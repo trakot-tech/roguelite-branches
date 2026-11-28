@@ -19,7 +19,7 @@ const SAVE_DIR: String = "user://save"
 const ABOUT_TEXT: String = """Cette version est une DÉMONSTRATION de test, pas le jeu complet.
 
 • Contenu : le refuge, deux routes, le conflit des deux communautés et le chef du premier palier seulement. Le retour au refuge après le chef marque la fin du contenu disponible : il n'y a pas encore de véritable boss final ni d'autres régions.
-• Graphismes, sons et textes sont PROVISOIRES (formes géométriques, sons synthétiques).
+• Graphismes, sons et textes sont PROVISOIRES (premier pixel art, sons synthétiques).
 • Coop à deux : testée en réseau local simulé ; le jeu par Internet n'a pas encore été vérifié.
 • Une pause (Échap / Start) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
 • Un journal de session est écrit sur cet ordinateur seulement (aucun envoi), pour vos retours de test."""
@@ -91,7 +91,7 @@ func _screen(id: StringName) -> VBoxContainer:
 
 func _build_main() -> void:
 	var box := _screen(&"main")
-	box.add_child(_label("Roguelite à embranchements — démo de test (J7)", 15))
+	box.add_child(_label("Roguelite à embranchements — prototype V1", 15))
 	_hero_button = _button("Héros : Sabreur   (changer)", _toggle_hero)
 	box.add_child(_hero_button)
 	_first_focus[&"main"] = _hero_button
@@ -204,7 +204,8 @@ func _build_new_world() -> void:
 func _build_about() -> void:
 	var box := _screen(&"about")
 	box.add_child(_label("À propos de cette démo", 15))
-	var t := _label(ABOUT_TEXT + "\n\nJournal de session : " + ProjectSettings.globalize_path(SessionLog.DIR), 11)
+	var log_line := "" if OS.has_feature("web") else "\n\nJournal de session : " + ProjectSettings.globalize_path(SessionLog.DIR)
+	var t := _label(ABOUT_TEXT + log_line, 11)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t.custom_minimum_size = Vector2(350, 0)
 	box.add_child(t)
