@@ -837,9 +837,13 @@ func _host_conflict() -> void:
 	client_intent({"move": 0.0, "attack_held": false, "jump_held": false, "interact_held": false})
 	await wait_s(0.5 + net.sim_latency_ms / 500.0)
 	var foot := RunGraph.gate_foot(arena.gate_by_id(&"to_lair").data)
-	host_hero().global_position = foot
-	guest_hero().global_position = foot + Vector2(-8, 0)
-	var moved := await wait_until(func() -> bool: return arena.encounter == SectorDefs.LAIR, 15.0)
+	# Avec latence et pertes simulées, un instantané en retard peut ramener l'invité : on repose les
+	# deux héros devant la porte jusqu'au passage de groupe (le test porte sur l'issue, pas sur la marche).
+	var moved := await wait_until(func() -> bool:
+		if arena.encounter != SectorDefs.LAIR:
+			host_hero().global_position = foot
+			guest_hero().global_position = foot + Vector2(-8, 0)
+		return arena.encounter == SectorDefs.LAIR, 15.0)
 	await wait_s(1.5)
 	v = await report()
 	check(moved and st.resolved and st.resolved_where == "offscreen" and st.alignment == st.attacker,
