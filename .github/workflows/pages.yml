@@ -37,6 +37,20 @@ jobs:
           mkdir -p build
           godot --headless --path . --export-release Web build/index.html
           test -s build/index.wasm && test -s build/index.pck
+      - name: Essai dans un navigateur (bloque la publication en cas d'échec)
+        run: |
+          pip install -q playwright
+          python -m playwright install --with-deps --only-shell chromium
+          (cd build && python -m http.server 8060 >/dev/null 2>&1 &)
+          sleep 2
+          mkdir -p smoke
+          python tools/web_smoke.py http://localhost:8060/ smoke
+      - name: Captures de l'essai
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: essai-navigateur
+          path: smoke
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build

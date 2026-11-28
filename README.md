@@ -39,4 +39,8 @@ Les touches clavier et manette sont modifiables. Les options permettent aussi de
 - Les captures et vidéos des jalons J1 à J8 citées dans les rapports ne sont pas incluses dans ce dépôt (poids) ; seules celles de la V1 le sont (`docs/media_v1/`).
 - Conception : `docs/cahier/` (cahier des charges) et `docs/JOURNAL_DECISIONS.md`. Dans ce journal, les décisions marquées [V] ont été validées par l'auteur ; celles marquées [D] ont été déléguées aux agents de développement.
 
+## Licence
+
+Le code est sous licence **MIT** (`LICENSE`), et les visuels de `art/` sont sous licence **CC BY 4.0** (`art/LICENSE.md`). Les crédits et la licence du moteur Godot sont dans `CREDITS.md`.
+
 Ce projet a été développé avec l'aide de Claude (Anthropic) et de ChatGPT (OpenAI).
