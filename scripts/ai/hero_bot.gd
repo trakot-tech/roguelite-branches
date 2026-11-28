@@ -1,0 +1,773 @@
+class_name HeroBot
+extends Node
+## Pilote automatique d'un héros, réservé aux tests en situation, aux rapports d'équilibrage
+## et à la vidéo de démonstration. Ce n'est pas une IA de jeu ni un compagnon.
+## Il n'a accès qu'à ce qu'un joueur voit : les télégraphes exposés par get_threats(),
+## et ne réagit qu'après un délai de réaction humain. Il écrit uniquement dans HeroIntent.
+
+const HERO_HALF := Vector2(7, 15)
+const SABREUR_RANGE: float = 24.0
+const MAGE_MIN: float = 70.0
+const MAGE_MAX: float = 160.0
+const DANGER_MARGIN: float = 4.0
+
+@export var hero: Hero
+## Délai entre l'apparition d'un télégraphe et la première réaction [T].
+@export var reaction_delay: float = 0.25
+@export var offense_enabled: bool = true
+@export var defense_enabled: bool = true
+## Erreur d'appréciation du timing (± s), tirée une fois par danger : un humain lit une barre
+## qui se remplit, pas un chronomètre au centième.
+@export var timing_noise: float = 0.08
+@export var noise_seed: int = 7
+
+var _rng := RandomNumberGenerator.new()
+var _noise: Dictionary = {}
+
+var last_action: String = ""
+## Frames passées par catégorie (attaque / défense / approche…) pour les rapports.
+var action_frames: Dictionary = {}
+
+var _clock: float = 0.0
+var _first_seen: Dictionary = {}
+var _jump_hold: float = 0.0
+## Intention écrite par le bot : celle du héros, ou une intention relais (test réseau : le bot
+## de l'hôte calcule, l'invité renvoie l'intention par le VRAI canal réseau).
+var out_intent: HeroIntent
+var _out: HeroIntent
+
+
+func _ready() -> void:
+	# Doit écrire l'intention AVANT le _physics_process du héros.
+	process_physics_priority = Combat.PRIORITY_BOT
+	_rng.seed = noise_seed
+	if hero != null:
+		hero.use_device_input = false
+
+
+func _physics_process(delta: float) -> void:
+	if hero == null or not is_instance_valid(hero):
+		return
+	_out = out_intent if out_intent != null else hero.intent
+	var it := _out
+	if hero.is_dead() or hero.absent:
+		it.move = 0.0
+		it.interact_held = false
+		it.attack_held = false
+		return
+	_clock += delta
+	it.move = 0.0
+	it.aim = Vector2.ZERO
+	it.attack_held = false
+	it.interact_held = false
+	_jump_hold = maxf(_jump_hold - delta, 0.0)
+	it.jump_held = _jump_hold > 0.0
+	if hero.is_on_floor() and _jump_hold <= 0.0:
+		_defensive_jump = false
+	var handled: bool = false
+	# Debout dans un danger de sol (ronces, braises armées) : en sortir d'abord, sauf menace
+	# imminente (un joueur ne reste pas à esquiver sur place dans les épines).
+	var threats := _visible_threats()
+	var imminent: bool = threats.any(func(th: Dictionary) -> bool: return float(th["time_to_hit"]) < 0.25 and (th["rect"] as Rect2).grow(6.0).has_point(hero.global_position + Vector2(0, -12)))
+	if not imminent and _leave_hazard():
+		handled = true
+	elif defense_enabled:
+		handled = _defend(threats)
+	if handled:
+		if offense_enabled and not it.dodge_pressed:
+			_keep_firing()
+	elif _leave_hazard():
+		pass
+	elif revive_partner and _revive_ally():
+		pass
+	elif offense_enabled and (nav_arena == null or _enemy_engaged()):
+		_attack()
+	elif nav_arena != null:
+		_navigate(delta)
+	var category: String = last_action.get_slice(" ", 0)
+	action_frames[category] = int(action_frames.get(category, 0)) + 1
+
+
+# --- Navigation (tests de parcours) ----------------------------------------------
+## Le bot suit le chemin de surfaces calculé par RunGraph (sauts simples uniquement) vers le
+## prochain point de son plan, puis vers la sortie visée. Il combat les ennemis proches et à
+## sa hauteur, relève son partenaire à terre. Outil de TEST : pas une IA de compagnon.
+
+## Arène dont on lit le secteur courant (active la navigation).
+var nav_arena: TestArena
+## Points à visiter dans ce secteur (détours), puis sortie à atteindre.
+var nav_points: Array[Vector2] = []
+var nav_gate: StringName = &""
+var revive_partner: bool = true
+## Conflit (tests) : communauté que ce bot attaque volontairement (&"" = n'intervient pas).
+## Il se défend toujours contre les combattants qui lui sont hostiles (marque -1).
+var engage_faction: StringName = &""
+## Demi-largeur du corps + marge, pour juger qu'on est vraiment hors d'un danger de sol.
+const HAZARD_BODY_MARGIN: float = 9.0
+const ENGAGE_RANGE: float = 170.0
+const ENGAGE_HEIGHT: float = 40.0
+const POINT_REACHED: float = 10.0
+var _last_pos: Vector2 = Vector2.ZERO
+var _stuck_time: float = 0.0
+var _air_target_x: float = NAN
+## Vrai si le saut en cours sert à éviter un danger (la défense garde alors la main en l'air).
+var _defensive_jump: bool = false
+
+
+func set_plan(points: Array[Vector2], gate: StringName) -> void:
+	nav_points = points.duplicate()
+	nav_gate = gate
+	_air_target_x = NAN
+
+
+## Ennemi vivant assez proche et à notre hauteur pour être combattu.
+func _enemy_engaged() -> bool:
+	var e := _nearest_enemy()
+	if e == null:
+		return false
+	var near: bool = absf(e.global_position.x - hero.global_position.x) <= ENGAGE_RANGE \
+		and absf(e.global_position.y - hero.global_position.y) <= ENGAGE_HEIGHT
+	if not near:
+		return false
+	# J8 : terrain sculpté — un ennemi proche peut être derrière un mur. On ne l'engage qu'avec une
+	# ligne de vue ; le Sabreur, en plus, seulement s'il peut l'atteindre par un court trajet.
+	var sim: ReachSim = nav_arena.nav_sim() if nav_arena != null else null
+	if sim == null:
+		return true
+	if not _line_of_sight(sim.grid, hero.global_position + Vector2(0, -14), e.global_position + Vector2(0, -12)):
+		return false
+	if hero.data.kind == HeroData.Kind.SABREUR:
+		var a := _spot_under(sim, hero.global_position)
+		var b := sim.nearest_spot(e.global_position)
+		if a.x < 0 or b.x < 0:
+			return false
+		var p := sim.path(a, b, false)
+		return not p.is_empty() and p.size() <= 12
+	return true
+
+
+func _line_of_sight(grid: TerrainGrid, a: Vector2, b: Vector2) -> bool:
+	var n: int = maxi(1, int(a.distance_to(b) / 4.0))
+	for i: int in range(1, n):
+		var c := grid.to_cell(a.lerp(b, float(i) / n))
+		if grid.is_solid(c.x, c.y):
+			return false
+	return true
+
+
+## Tests de boucle complète (J6) : ramasser ses propres récompenses accessibles (piédestaux),
+## y compris une trace du phénomène quand l'affleurement la rend atteignable.
+var collect_rewards: bool = false
+const REWARD_GIVE_UP: float = 15.0
+var _reward_tries: Dictionary = {}
+
+
+func _reward_step(delta: float) -> bool:
+	for node: Node in get_tree().get_nodes_in_group(&"pedestals"):
+		var p := node as RewardPedestal
+		if p == null or p.owner_slot != hero.player_slot or p.is_taken or p.refused or p.is_queued_for_deletion():
+			continue
+		if p.offer_kind == &"relic" and hero.loadout.is_full():
+			continue
+		var id: int = p.get_instance_id()
+		if float(_reward_tries.get(id, 0.0)) > REWARD_GIVE_UP:
+			continue
+		if p.is_on_it(hero) and hero.is_on_floor():
+			_out.interact_held = true
+			last_action = "recompense"
+			return true
+		var def: Dictionary = nav_arena.effective_def()
+		var tsim: ReachSim = nav_arena.nav_sim()
+		if tsim != null:
+			var a := _spot_under(tsim, hero.global_position)
+			var b := tsim.nearest_spot(p.global_position)
+			if a.x < 0 or b.x < 0 or tsim.path(a, b, false).is_empty():
+				continue
+		elif RunGraph.surface_path(def, hero.global_position, p.global_position, false).is_empty():
+			continue  # pas atteignable maintenant (trace hors affleurement)
+		_reward_tries[id] = float(_reward_tries.get(id, 0.0)) + delta
+		_go_to(p.global_position, delta)
+		return true
+	return false
+
+
+func _navigate(delta: float) -> void:
+	if collect_rewards and _reward_step(delta):
+		return
+	var goal: Vector2
+	if not nav_points.is_empty():
+		goal = nav_points[0]
+		if hero.global_position.distance_to(goal) <= POINT_REACHED and hero.is_on_floor():
+			nav_points.pop_front()
+			return
+	else:
+		var gate := nav_arena.gate_by_id(nav_gate)
+		if gate == null or not gate.is_open:
+			if offense_enabled:
+				_attack()
+			return
+		goal = RunGraph.gate_foot(gate.data)
+		# En plein saut sur terrain généré, frôler la porte ne coupe pas le mouvement.
+		if gate.contains(hero) and (hero.is_on_floor() or nav_arena.nav_sim() == null):
+			last_action = "attend (sortie)"
+			return
+	_go_to(goal, delta)
+
+
+## Se rendre à un point par le chemin de surfaces (sans ronces si possible).
+func _go_to(goal: Vector2, delta: float) -> void:
+	# J8 : secteur généré — graphe du validateur (mouvements rejouables), pas le graphe de surfaces.
+	var sim: ReachSim = nav_arena.nav_sim() if nav_arena != null else null
+	if sim != null:
+		_go_to_terrain(sim, goal, delta)
+		return
+	var def: Dictionary = nav_arena.effective_def()
+	var surfs := RunGraph.surfaces(def)
+	var path := RunGraph.surface_path(def, hero.global_position, goal, true)
+	if path.is_empty():
+		path = RunGraph.surface_path(def, hero.global_position, goal, false)
+	var pos := hero.global_position
+	# Détection de blocage : petit saut pour se dégager.
+	if pos.distance_to(_last_pos) < 0.5 and hero.is_on_floor():
+		_stuck_time += delta
+	else:
+		_stuck_time = 0.0
+	_last_pos = pos
+	if not hero.is_on_floor():
+		if not is_nan(_air_target_x):
+			_out.move = signf(_air_target_x - pos.x) if absf(_air_target_x - pos.x) > 3.0 else 0.0
+		last_action = "navigation (air)"
+		return
+	if path.size() <= 1:
+		_air_target_x = NAN
+		_out.move = signf(goal.x - pos.x) if absf(goal.x - pos.x) > 4.0 else 0.0
+		last_action = "navigation"
+		if _stuck_time > 1.0:
+			# Obstacle non cartographié (bloc fragile) : sauter PAR-DESSUS, vers le but.
+			_air_target_x = goal.x
+			_jump()
+			_stuck_time = 0.0
+		return
+	var a: Rect2 = surfs[path[0]]["rect"]
+	var b: Rect2 = surfs[path[1]]["rect"]
+	var b_one_way: bool = surfs[path[1]]["one_way"]
+	var a_one_way: bool = surfs[path[0]]["one_way"]
+	var rise: float = a.position.y - b.position.y
+	var lo: float = maxf(a.position.x, b.position.x)
+	var hi: float = minf(a.end.x, b.end.x)
+	var target_x: float
+	last_action = "navigation"
+	if rise > RunGraph.LEVEL_EPS:
+		if b_one_way and hi - lo >= RunGraph.MIN_OVERLAP:
+			# Sous la plateforme puis saut vertical à travers.
+			target_x = clampf(pos.x, lo + 8.0, hi - 8.0)
+			_out.move = signf(target_x - pos.x) if absf(target_x - pos.x) > 3.0 else 0.0
+			if absf(target_x - pos.x) <= 6.0:
+				_air_target_x = clampf(pos.x, b.position.x + 10.0, b.end.x - 10.0)
+				_jump()
+		else:
+			# Saut depuis le bord, en direction de la surface visée.
+			var dir: float = 1.0 if b.get_center().x > pos.x else -1.0
+			var edge: float = a.end.x - 6.0 if dir > 0.0 else a.position.x + 6.0
+			_out.move = dir
+			var near_b: float = (b.position.x - pos.x) if dir > 0.0 else (pos.x - b.end.x)
+			if absf(edge - pos.x) <= 24.0 or near_b <= 30.0:
+				_air_target_x = clampf(pos.x + dir * 60.0, b.position.x + 10.0, b.end.x - 10.0)
+				_jump()
+	elif rise < -RunGraph.LEVEL_EPS:
+		if hi - lo > 0.0 and a_one_way and pos.x >= b.position.x + 4.0 and pos.x <= b.end.x - 4.0:
+			_out.aim = Vector2(0, 1)
+			_out.jump_pressed = true  # bas + saut : descendre à travers la plateforme
+			_air_target_x = pos.x
+		else:
+			target_x = clampf(pos.x, b.position.x + 10.0, b.end.x - 10.0)
+			if hi - lo > 0.0:
+				# Surface plus basse qui dépasse : sortir par le bord qui la surplombe.
+				target_x = a.position.x - 10.0 if b.position.x < a.position.x - 4.0 else a.end.x + 10.0
+			_out.move = signf(target_x - pos.x)
+			_air_target_x = clampf(target_x, b.position.x + 10.0, b.end.x - 10.0)
+			var gap: float = maxf(0.0, maxf(b.position.x - a.end.x, a.position.x - b.end.x))
+			if gap > 40.0 and (absf(pos.x - a.end.x) < 16.0 or absf(pos.x - a.position.x) < 16.0):
+				_jump()
+	else:
+		var dir2: float = 1.0 if b.get_center().x > pos.x else -1.0
+		_out.move = dir2
+		var gap2: float = maxf(0.0, maxf(b.position.x - a.end.x, a.position.x - b.end.x))
+		if gap2 > 0.0 and (absf(pos.x - a.end.x) < 18.0 or absf(pos.x - a.position.x) < 18.0):
+			_air_target_x = clampf(pos.x + dir2 * 70.0, b.position.x + 10.0, b.end.x - 10.0)
+			_jump()
+	if _stuck_time > 1.2:
+		_jump()
+		_stuck_time = 0.0
+
+
+## --- Navigation J8 sur terrain généré -------------------------------------------------
+## Le bot suit les étapes TOLÉRANTES du validateur : marcher jusqu'à l'appui de départ, rejouer la
+## séquence d'entrées, reprendre depuis l'appui réellement atteint. Un mouvement raté est compté
+## (nav_misses) ; raté trois fois, il est écarté et le chemin recalculé.
+
+var debug_nav: bool = false
+## Mouvements dont l'arrivée réelle n'est pas sur la bande prévue.
+var nav_misses: Array = []
+var _steps: Array = []
+var _steps_goal := Vector2i(-9, -9)
+var _steps_sim: ReachSim = null
+var _fails: Dictionary = {}
+var _banned_links: Dictionary = {}
+var _edge: Dictionary = {}
+var _edge_frame: int = 0
+var _edge_from := Vector2i(-1, -1)
+var _edge_stall: float = 0.0
+var _runup: Dictionary = {}
+
+
+func _go_to_terrain(sim: ReachSim, goal: Vector2, delta: float) -> void:
+	var pos := hero.global_position
+	if not _edge.is_empty():
+		_exec_edge(sim, delta)
+		return
+	if not _runup.is_empty():
+		_step_runup(sim, delta)
+		return
+	if not hero.is_on_floor():
+		last_action = "navigation (air)"
+		return
+	last_action = "navigation"
+	if _steps_sim != sim:
+		_steps_sim = sim
+		_steps = []
+		_steps_goal = Vector2i(-9, -9)
+		_banned_links.clear()
+		_fails.clear()
+	var cur := _spot_under(sim, pos)
+	var goal_k := sim.nearest_spot(goal)
+	if goal_k.x < 0:
+		goal_k = _spot_under(sim, goal)
+	if cur.x < 0 or goal_k.x < 0:
+		_out.move = signf(goal.x - pos.x) if absf(goal.x - pos.x) > 4.0 else 0.0
+		last_action = "navigation (hors graphe)"
+		return
+	if sim.runs[cur] == sim.runs[goal_k]:
+		_steps = []
+		_out.move = signf(goal.x - pos.x) if absf(goal.x - pos.x) > 3.0 else 0.0
+		return
+	if _steps_goal != goal_k or _steps.is_empty() or sim.runs[_steps[0]["from"]] != sim.runs[cur]:
+		var plan: Variant = sim.human_plan(cur, goal_k, _banned_links)
+		_steps = plan if plan != null else _raw_steps(sim, cur, goal_k)
+		_steps_goal = goal_k
+		if debug_nav:
+			print("    [nav] plan depuis %s : %d étapes%s" % [cur, _steps.size(), "" if plan != null else " (NON TOLÉRANT)"])
+		if _steps.is_empty():
+			last_action = "navigation (aucun chemin)"
+			return
+	var e: Dictionary = _steps[0]["e"]
+	var from: Vector2i = _steps[0]["from"]
+	var start: Vector2 = sim.spots[from]
+	# Saut lancé : élan ; chute à petite vitesse : départ arrêté, direction tenue ensuite.
+	if absf(float(e["vx0"])) > 100.0:
+		_runup = {"e": e, "from": from, "start": start, "t": 0.0}
+		_step_runup(sim, delta)
+		return
+	var dx: float = start.x - pos.x
+	if absf(dx) > 2.0:
+		_out.move = signf(dx) * (1.0 if absf(dx) > 12.0 else 0.3)
+	elif absf(hero.velocity.x) > 12.0:
+		_out.move = 0.0
+	else:
+		_begin_edge(sim, e, from)
+
+
+## Repli quand aucun chemin tolérant n'existe (géométries anciennes) : chemin quelconque.
+func _raw_steps(sim: ReachSim, a: Vector2i, b: Vector2i) -> Array:
+	var out: Array = []
+	var p := sim.path(a, b, false)
+	for i: int in range(1, p.size()):
+		var e := sim.edge_between(p[i - 1], p[i])
+		if not e.is_empty() and e["kind"] != &"walk":
+			out.append({"from": p[i - 1], "e": e})
+	return out
+
+
+func _step_runup(sim: ReachSim, delta: float) -> void:
+	var e: Dictionary = _runup["e"]
+	var start: Vector2 = _runup["start"]
+	var dir: float = signf(float(e["vx0"]))
+	var rel: float = (hero.global_position.x - start.x) * dir  # < 0 : en deçà de l'appui
+	_runup["t"] = float(_runup["t"]) + delta
+	last_action = "navigation (élan)"
+	if not hero.is_on_floor() or float(_runup["t"]) > 6.0:
+		_runup = {}
+		return
+	if _runup.get("running", false):
+		if rel >= -0.5:
+			var from: Vector2i = _runup["from"]
+			_runup = {}
+			_begin_edge(sim, e, from)
+			return
+		_out.move = dir
+		return
+	# Se placer deux cellules en deçà (l'élan n'est simulé que si elles existent).
+	var back: float = rel + 15.0
+	if absf(back) > 2.0:
+		_out.move = -signf(back) * dir * (1.0 if absf(back) > 12.0 else 0.3)
+	elif absf(hero.velocity.x) < 12.0:
+		_runup["running"] = true
+		_out.move = dir
+
+
+func _spot_under(sim: ReachSim, p: Vector2) -> Vector2i:
+	var k := sim.nearest_spot(p)
+	if k.x >= 0:
+		return k
+	var c := sim.grid.to_cell(p + Vector2(0, 0.5))
+	for dy: int in [0, 1, -1]:
+		for dx: int in [0, -1, 1, -2, 2, -3, 3]:
+			if sim.spots.has(Vector2i(c.x + dx, c.y + dy)):
+				return Vector2i(c.x + dx, c.y + dy)
+	return Vector2i(-1, -1)
+
+
+func _begin_edge(sim: ReachSim, e: Dictionary, from: Vector2i) -> void:
+	_edge = e
+	_edge_from = from
+	_edge_frame = 0
+	_edge_stall = 0.0
+	_exec_edge(sim, 0.0)
+
+
+func _exec_edge(sim: ReachSim, delta: float) -> void:
+	var e := _edge
+	_edge_stall += delta
+	var dropped: bool = e["kind"] != &"fall" or hero.global_position.y > (sim.spots[_edge_from] as Vector2).y + 2.0
+	if _edge_frame > 3 and ((hero.is_on_floor() and dropped) or _edge_stall > 3.0):
+		var real := _spot_under(sim, hero.global_position)
+		_edge = {}
+		if real.x >= 0 and sim.runs[real] == sim.runs[e["to"]]:
+			if not _steps.is_empty():
+				_steps.pop_front()
+			return
+		var key := Vector2i(sim.runs[_edge_from], sim.runs[e["to"]])
+		_fails[key] = int(_fails.get(key, 0)) + 1
+		nav_misses.append({"from": _edge_from, "to": e["to"], "reel": hero.global_position, "kind": e["kind"], "e": e})
+		if debug_nav:
+			print("    [nav] RATÉ %s %s -> %s, arrivé en %s" % [e["kind"], _edge_from, e["to"], hero.global_position])
+		if _fails[key] >= 3:
+			_banned_links[key] = true
+		_steps = []
+		return
+	var move: float = 0.0
+	for m: Array in e["moves"]:
+		if int(m[0]) <= _edge_frame:
+			move = float(m[1])
+	_out.move = move
+	var drop: bool = e["drop"]
+	if _edge_frame == 0 and (int(e["hold"]) > 0 or drop):
+		_out.jump_pressed = true
+	if drop and _edge_frame == 0:
+		_out.aim = Vector2(0, 1)
+	_out.jump_held = _edge_frame < int(e["hold"])
+	_jump_hold = 0.0
+	last_action = "navigation (%s)" % e["kind"]
+	_edge_frame += 1
+
+
+var _leave_dir: float = 0.0
+var _leave_frame: int = -1000
+var _leave_since: int = 0
+
+
+## Dans les ronces : en sortir par le bord le plus proche avant toute autre chose.
+func _leave_hazard() -> bool:
+	var generated: bool = nav_arena != null and nav_arena.nav_sim() != null
+	if generated and not _edge.is_empty() and not hero.is_on_floor():
+		return false  # en plein saut prévu : ne pas le casser
+	# Tous les dangers de sol présents (ronces du secteur et sol brûlant temporaire).
+	for node: Node in get_tree().get_nodes_in_group(&"hazards"):
+		var r: Rect2 = (node as Hazard).rect
+		# Marge = demi-largeur du corps : les dégâts portent sur tout le corps, pas sur les pieds.
+		# Sur terrain généré, le plan ne pose jamais le corps dans les ronces mais peut prendre son élan
+		# au ras : seul un vrai contact compte (une marge plus large s'opposerait au plan sans fin).
+		var zone: Rect2 = r.grow_individual(6.0, 0.0, 6.0, 0.0) if generated else r.grow(HAZARD_BODY_MARGIN)
+		if zone.has_point(hero.global_position + Vector2(0, -0.5 if generated else -2.0)):
+			var to_left: float = hero.global_position.x - r.position.x
+			var to_right: float = r.end.x - hero.global_position.x
+			# Un côté choisi une fois (sinon oscillation au milieu de la fosse) ; saut contre le bord.
+			if not generated:
+				_out.move = -1.0 if to_left < to_right else 1.0
+				last_action = "sort des ronces"
+				return true
+			var now: int = Engine.get_physics_frames()
+			if _leave_frame < now - 30:
+				_leave_dir = -1.0 if to_left < to_right else 1.0
+				_leave_since = now
+			elif now - _leave_since > 70:  # bord infranchissable : essayer l'autre
+				_leave_dir = -_leave_dir
+				_leave_since = now
+			_leave_frame = now
+			_out.move = _leave_dir
+			if hero.is_on_floor() and hero.is_on_wall():
+				_out.jump_pressed = true
+			_out.jump_held = hero.velocity.y < 0.0 or _out.jump_pressed
+			last_action = "sort des ronces"
+			return true
+	return false
+
+
+## Partenaire à terre : s'en approcher et maintenir « interagir » (sans danger urgent).
+func _revive_ally() -> bool:
+	var ally: Hero = null
+	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
+		var h := node as Hero
+		if h != null and h != hero and h.is_dead():
+			ally = h
+	if ally == null:
+		return false
+	var d: float = ally.global_position.distance_to(hero.global_position)
+	if d <= Hero.REVIVE_RANGE - 8.0 and hero.is_on_floor():
+		_out.interact_held = true
+		last_action = "releve"
+		return true
+	if nav_arena != null:
+		_go_to(ally.global_position, get_physics_process_delta_time())
+	else:
+		_out.move = signf(ally.global_position.x - hero.global_position.x)
+	last_action = "rejoint (relever)"
+	return true
+
+
+# --- Perception -----------------------------------------------------------
+
+func hero_rect() -> Rect2:
+	return Rect2(hero.global_position - Vector2(HERO_HALF.x, HERO_HALF.y * 2.0), HERO_HALF * 2.0)
+
+
+func _visible_threats() -> Array[Dictionary]:
+	var ready_threats: Array[Dictionary] = []
+	var seen_now: Dictionary = {}
+	for node: Node in get_tree().get_nodes_in_group(Combat.THREAT_GROUP):
+		if not node.has_method("get_threats"):
+			continue
+		for t: Dictionary in node.get_threats():
+			var key := "%d_%s" % [t["id"], t["kind"]]
+			seen_now[key] = true
+			if not _first_seen.has(key):
+				_first_seen[key] = _clock
+				_noise[key] = _rng.randf_range(-timing_noise, timing_noise)
+			if _clock - float(_first_seen[key]) >= reaction_delay:
+				var perceived: Dictionary = t.duplicate()
+				perceived["time_to_hit"] = maxf(float(t["time_to_hit"]) + float(_noise[key]), 0.0)
+				ready_threats.append(perceived)
+	for key: String in _first_seen.keys():
+		if not seen_now.has(key):
+			_first_seen.erase(key)
+			_noise.erase(key)
+	return ready_threats
+
+
+## Temps estimé avant que le danger n'atteigne le héros.
+func _impact_time(t: Dictionary) -> float:
+	var speed: float = t["speed"]
+	var ttk: float = t["time_to_hit"]
+	if speed <= 0.0:
+		return ttk
+	var source: Vector2 = t["source"]
+	var dist: float = absf(hero.global_position.x - source.x)
+	if t["kind"] == &"orb" or t["kind"] == &"volley":
+		dist = (hero.global_position + Vector2(0, -15)).distance_to(source)
+	return ttk + maxf(dist - 20.0, 0.0) / speed
+
+
+# --- Défense --------------------------------------------------------------
+
+func _defend(threats: Array[Dictionary]) -> bool:
+	var me := hero_rect()
+	var urgent: Dictionary = {}
+	var best_time: float = INF
+	for t: Dictionary in threats:
+		var rect: Rect2 = t["rect"]
+		if not rect.grow(DANGER_MARGIN).intersects(me):
+			continue
+		var when: float = _impact_time(t)
+		if when < best_time:
+			best_time = when
+			urgent = t
+	if urgent.is_empty():
+		# En l'air au-dessus d'un danger : garder le saut long.
+		return _jump_hold > 0.0 and not hero.is_on_floor() and _defensive_jump
+	var kind: StringName = urgent["kind"]
+	var source: Vector2 = urgent["source"]
+	var away: float = signf(hero.global_position.x - source.x)
+	if away == 0.0:
+		away = -float(hero.facing)
+	match kind:
+		&"charge", &"wave":
+			# Sauter par-dessus au bon moment, sinon esquiver à travers.
+			if hero.is_on_floor() and best_time <= 0.3 and best_time >= 0.08:
+				_jump()
+				_defensive_jump = true
+				last_action = "saut (%s)" % kind
+			elif best_time < 0.08 and hero.dodge_cd.is_ready():
+				_dodge(-away)
+				last_action = "esquive a travers (%s)" % kind
+			return true
+		&"orb", &"volley":
+			if best_time < 0.18 and hero.dodge_cd.is_ready():
+				_dodge(away if not hero.is_on_wall() else -away)
+				last_action = "esquive (%s)" % kind
+			else:
+				_out.move = away if not hero.is_on_wall() else -away
+				last_action = "s'ecarte (%s)" % kind
+			return true
+		_:
+			# Coup au corps à corps / frappe au sol : sortir de la zone.
+			var rect: Rect2 = urgent["rect"]
+			var exit_dist: float = (rect.end.x - me.position.x) if away > 0.0 else (me.end.x - rect.position.x)
+			var can_walk: bool = exit_dist <= hero.data.run_speed * maxf(best_time - 0.05, 0.0)
+			if not can_walk and hero.dodge_cd.is_ready():
+				_dodge(away)
+				last_action = "esquive (%s)" % kind
+			else:
+				_out.move = away
+				last_action = "recule (%s)" % kind
+			return true
+
+
+func _jump() -> void:
+	_out.jump_pressed = true
+	_out.jump_held = true
+	_jump_hold = 0.4
+
+
+func _dodge(direction: float) -> void:
+	_out.move = direction
+	_out.aim = Vector2(direction, 0)
+	_out.dodge_pressed = true
+
+
+# --- Attaque --------------------------------------------------------------
+
+func _nearest_enemy() -> Enemy:
+	var best: Enemy = null
+	var best_d: float = INF
+	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
+		var e := node as Enemy
+		if e == null or not e.is_alive():
+			continue
+		var d: float = absf(e.global_position.x - hero.global_position.x)
+		if d < best_d:
+			best_d = d
+			best = e
+	for node: Node in get_tree().get_nodes_in_group(&"faction_units"):
+		var u := node as FactionUnit
+		if u == null or not u.is_alive() or u.retreating:
+			continue
+		if u.faction != engage_faction and u.mark != -1:
+			continue
+		var du: float = absf(u.global_position.x - hero.global_position.x)
+		if du < best_d and absf(u.global_position.y - hero.global_position.y) < 60.0:
+			best_d = du
+			best = u
+	return best
+
+
+## Le Mage continue de tirer en se déplaçant s'il fait déjà face à l'ennemi (mitraillage).
+func _keep_firing() -> void:
+	if hero.data.kind != HeroData.Kind.MAGE:
+		return
+	var target := _nearest_enemy()
+	if target == null or not _clean_first_strike(target):
+		return
+	var toward: float = signf(target.global_position.x - hero.global_position.x)
+	if toward == float(hero.facing):
+		_out.attack_held = true
+
+
+## Avant que l'équipe ait choisi son camp, un joueur qui veut soutenir une communauté vise :
+## pas de tir si un combattant de l'AUTRE communauté est sur la trajectoire, pas d'attaque de zone
+## près de lui (sinon le premier coup choisirait le mauvais camp). Outil de test.
+func _clean_first_strike(target: Enemy) -> bool:
+	if engage_faction == &"" or nav_arena == null or nav_arena.conflict == null or nav_arena.conflict.is_engaged():
+		return true
+	if not (target is FactionUnit):
+		return true
+	var hx: float = hero.global_position.x
+	var lo: float = minf(hx, target.global_position.x) - 12.0
+	var hi: float = maxf(hx, target.global_position.x) + 12.0
+	for node: Node in get_tree().get_nodes_in_group(&"faction_units"):
+		var u := node as FactionUnit
+		if u == null or not u.is_alive() or u.faction == engage_faction:
+			continue
+		if absf(u.global_position.y - hero.global_position.y) < 34.0 and u.global_position.x >= lo and u.global_position.x <= hi:
+			return false
+	return true
+
+
+func _zone_is_safe() -> bool:
+	if engage_faction == &"" or nav_arena == null or nav_arena.conflict == null or nav_arena.conflict.is_engaged():
+		return true
+	for node: Node in get_tree().get_nodes_in_group(&"faction_units"):
+		var u := node as FactionUnit
+		if u != null and u.is_alive() and u.faction != engage_faction and u.global_position.distance_to(hero.global_position) < 130.0:
+			return false
+	return true
+
+
+func _attack() -> void:
+	var target := _nearest_enemy()
+	if target == null:
+		return
+	var dx: float = target.global_position.x - hero.global_position.x
+	var dist: float = absf(dx) - target.body_size.x / 2.0
+	var toward: float = signf(dx) if dx != 0.0 else float(hero.facing)
+	if not _clean_first_strike(target):
+		# Trajectoire encombrée par l'autre camp : se replacer sans frapper.
+		_out.move = 0.0 if _hazard_ahead(toward) else toward
+		if hero.is_on_floor() and _stuck_time > 0.6:
+			_jump()
+		last_action = "vise (%s)" % target.name
+		return
+	var tsim: ReachSim = nav_arena.nav_sim() if nav_arena != null else null
+	if hero.data.kind == HeroData.Kind.SABREUR:
+		if dist > SABREUR_RANGE:
+			if tsim != null and (absf(target.global_position.y - hero.global_position.y) > 6.0 or not _edge.is_empty()):
+				_go_to_terrain(tsim, target.global_position, 1.0 / 60.0)  # J8 : contourner le relief
+			else:
+				_out.move = 0.0 if _hazard_ahead(toward) else toward
+			last_action = "approche"
+		else:
+			_out.move = toward * 0.25
+			_out.attack_pressed = true
+			if hero.zone_cd.is_ready() and dist < 40.0 and _zone_is_safe():
+				_out.zone_pressed = true
+			last_action = "combo"
+	else:
+		if dist > MAGE_MAX:
+			_out.move = 0.0 if _hazard_ahead(toward) else toward
+			last_action = "approche"
+		elif dist < MAGE_MIN and not hero.is_on_wall():
+			_out.move = 0.0 if _hazard_ahead(-toward, true) else -toward
+			_out.attack_held = float(hero.facing) == toward
+			last_action = "recule"
+		else:
+			_out.move = toward * 0.25
+			_out.attack_held = true
+			_out.attack_pressed = true
+			if hero.zone_cd.is_ready() and dist > 30.0 and dist < 85.0 and _zone_is_safe():
+				_out.zone_pressed = true
+			last_action = "tir"
+
+
+## Un joueur prudent n'avance pas dans des braises (danger temporaire) pour attaquer :
+## il attend à son bord (les braises s'éteignent) ou attaque depuis là où il est. En reculant,
+## il n'entre dans AUCUN danger (ronces comprises).
+func _hazard_ahead(direction: float, include_permanent: bool = false) -> bool:
+	if direction == 0.0 or not hero.is_on_floor():
+		return false
+	var probe := hero.global_position + Vector2(direction * 14.0, 0)
+	for node: Node in get_tree().get_nodes_in_group(&"hazards"):
+		var hz := node as Hazard
+		# Seulement les dangers temporaires (ils s'éteignent) ; les ronces se franchissent par la navigation.
+		var zone: Rect2 = hz.rect.grow(HAZARD_BODY_MARGIN)
+		if (include_permanent or hz.is_temporary()) and zone.has_point(probe + Vector2(0, -2)) and not zone.has_point(hero.global_position + Vector2(0, -2)):
+			return true
+	return false

@@ -1,0 +1,165 @@
+class_name RewardPedestal
+extends Node2D
+## Récompense INDIVIDUELLE d'un combat important (J5-b, provisoire) : un piédestal par joueur,
+## qui propose UNE relique ou UNE technique tirée par l'hôte (sans correction de malchance).
+## Prendre : se tenir dessus et maintenir « interagir ». Emplacements de reliques pleins :
+## haut/bas choisit la relique à DÉTRUIRE, puis maintenir « interagir » confirme (destruction
+## définitive pour l'expédition). S'éloigner annule. Décisions sur l'hôte, état répliqué.
+
+signal taken(slot: int, kind: StringName, id: StringName, destroyed: StringName)
+
+const RADIUS_X: float = 14.0
+const TAKE_TIME: float = 0.4
+const CONFIRM_TIME: float = 0.8
+
+## Joueur affiché localement (pour griser le piédestal d'un autre joueur).
+static var local_slot: int = 1
+
+var owner_slot: int = 1
+var offer_kind: StringName = &"relic"  # &"relic" ou &"technique"
+var offer_id: StringName = &""
+var is_taken: bool = false
+var selecting: bool = false
+var selection: int = -1
+var hold: float = 0.0
+## Faux chez l'invité : affichage seulement.
+var active: bool = true
+## L'offre ne sert pas à ce héros (tirée pour l'autre) : refus signalé, rien n'est perdu.
+var refused: bool = false
+
+var _prev_aim_y: float = 0.0
+var _clock: float = 0.0
+
+
+func setup(slot: int, kind: StringName, id: StringName) -> void:
+	owner_slot = slot
+	offer_kind = kind
+	offer_id = id
+
+
+func _ready() -> void:
+	add_to_group(Combat.NET_ENTITY_GROUP)
+	add_to_group(&"pedestals")
+	process_physics_priority = Combat.PRIORITY_ENEMY
+
+
+func owner_hero() -> Hero:
+	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
+		var h := node as Hero
+		if h != null and h.player_slot == owner_slot:
+			return h
+	return null
+
+
+func is_on_it(h: Hero) -> bool:
+	return h != null and absf(h.global_position.x - global_position.x) <= RADIUS_X and absf(h.global_position.y - global_position.y) <= 20.0
+
+
+func _physics_process(delta: float) -> void:
+	_clock += delta
+	queue_redraw()
+	if not active or is_taken:
+		return
+	var h := owner_hero()
+	if h == null or h.is_dead() or h.absent or not is_on_it(h):
+		selecting = false
+		selection = -1
+		hold = 0.0
+		return
+	var it: HeroIntent = h.intent
+	if offer_kind == &"technique" or not h.loadout.is_full():
+		selecting = false
+		hold = hold + delta if it.interact_held else 0.0
+		if hold >= TAKE_TIME:
+			_grant(h, -1)
+		return
+	# Emplacements pleins : choisir explicitement la relique à détruire, puis confirmer.
+	selecting = true
+	var ay: float = it.aim.y
+	if ay < -0.5 and _prev_aim_y >= -0.5:
+		selection = (selection - 1 + RelicDefs.SLOTS) % RelicDefs.SLOTS if selection >= 0 else RelicDefs.SLOTS - 1
+		hold = 0.0
+	elif ay > 0.5 and _prev_aim_y <= 0.5:
+		selection = (selection + 1) % RelicDefs.SLOTS
+		hold = 0.0
+	_prev_aim_y = ay
+	if selection >= 0 and it.interact_held:
+		hold += delta
+		if hold >= CONFIRM_TIME:
+			_grant(h, selection)
+	else:
+		hold = 0.0
+
+
+func _grant(h: Hero, replace_slot: int) -> void:
+	# Offre tirée pour un autre héros (place reprise par un autre invité, changement au refuge) :
+	# jamais accordée si elle ne sert pas à ce héros.
+	if offer_kind == &"relic" and not RelicDefs.usable_by(offer_id, h.data.hero_id):
+		_refuse()
+		return
+	if offer_kind == &"technique" and TechniqueDefs.ALL[offer_id]["hero"] != h.data.hero_id:
+		_refuse()
+		return
+	var destroyed: StringName = &""
+	if offer_kind == &"technique":
+		h.loadout.technique = offer_id
+	elif replace_slot >= 0:
+		destroyed = h.loadout.replace(replace_slot, offer_id)
+		if destroyed == &"":
+			return
+	elif not h.loadout.add(offer_id):
+		return
+	is_taken = true
+	Sfx.play(&"reward")
+	taken.emit(owner_slot, offer_kind, offer_id, destroyed)
+	queue_free()
+
+
+func offer_name() -> String:
+	return TechniqueDefs.display_name(offer_id) if offer_kind == &"technique" else RelicDefs.display_name(offer_id)
+
+
+func offer_desc() -> String:
+	var src: Dictionary = TechniqueDefs.ALL if offer_kind == &"technique" else RelicDefs.ALL
+	return src.get(offer_id, {}).get("desc", "")
+
+
+func _draw() -> void:
+	var mine: bool = owner_slot == local_slot
+	var a: float = 1.0 if mine else 0.35
+	draw_rect(Rect2(-9, -8, 18, 8), Color(0.45, 0.42, 0.5, a))
+	var gem := Color(0.95, 0.75, 0.3, a) if offer_kind == &"relic" else Color(0.5, 0.95, 0.75, a)
+	var bob: float = roundf(sin(_clock * 3.0) * 2.0)
+	var c := Vector2(0, -16 + bob)
+	var pts := PackedVector2Array([c + Vector2(0, -6), c + Vector2(5, 0), c + Vector2(0, 6), c + Vector2(-5, 0)])
+	draw_colored_polygon(pts, gem)
+	draw_string(ThemeDB.fallback_font, Vector2(-6, -26 + bob), "J%d" % owner_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 1, 1, 0.7 * a))
+	if hold > 0.0:
+		var total: float = CONFIRM_TIME if selecting else TAKE_TIME
+		draw_rect(Rect2(-10, 2, 20.0 * clampf(hold / total, 0.0, 1.0), 2), Color(1, 1, 1, 0.9))
+
+
+func net_type() -> StringName:
+	return &"pedestal"
+
+
+func net_state() -> Dictionary:
+	return {"p": global_position, "o": owner_slot, "k": offer_kind, "id": offer_id, "sel": selection, "s": selecting, "h": snappedf(hold, 0.05), "rf": refused}
+
+
+func apply_net_state(s: Dictionary) -> void:
+	active = false
+	global_position = s["p"]
+	owner_slot = s["o"]
+	offer_kind = s["k"]
+	offer_id = s["id"]
+	selection = s["sel"]
+	selecting = s["s"]
+	hold = s["h"]
+	refused = s.get("rf", false)
+	queue_redraw()
+
+
+func _refuse() -> void:
+	refused = true
+	hold = 0.0

@@ -1,0 +1,133 @@
+class_name EnemyTactics
+extends RefCounted
+## Combat collectif ÉLÉMENTAIRE des ennemis de base (J7, première version) — pas une IA générale :
+## trois règles lisibles et pédagogiques, chacune visible à l'écran.
+## 1. Tour de rôle : un seul grunt PRÉPARE, PORTE ou RÉCUPÈRE d'un coup sur un même héros à la fois
+##    (la récupération de l'un reste une vraie fenêtre de riposte, l'autre attend) ; un coup « vise »
+##    un héros dès que sa zone le couvre (en coop, deux héros côte à côte ne prennent jamais deux
+##    coups ensemble). Le grunt ne lance pas son coup si un projectile ou une autre attaque doit
+##    frapper ce héros au même moment ; le lanceur ne tire pas pendant un coup de mêlée imminent.
+## 2. Alerte : un grunt qui repère un héros ou qui est frappé (même de loin) lance un signal (icône
+##    bleue) ; ses voisins accourent pendant quelques secondes.
+## 3. Garde : un grunt s'interpose ENTRE le héros et un allié affaibli et lève sa garde (bouclier) :
+##    les coups venant de ce côté sont réduits pour lui ET pour l'allié qu'il couvre. On le contourne
+##    ou on utilise une attaque de zone. Seul l'hôte décide ; l'invité affiche les icônes.
+## Les combattants des communautés (carrefour) n'en font pas partie : leur bataille reste désordonnée
+## et ils ne visent un héros que s'il est hostile et tout proche [P].
+
+const MAX_MELEE_PER_HERO: int = 1
+## Distance d'attente du grunt qui patiente (hors de portée du coup).
+const WAIT_DISTANCE: float = 52.0
+const ALERT_RADIUS: float = 220.0
+const ALERT_HEIGHT: float = 60.0
+const ALERT_TIME: float = 4.0
+const GUARD_TIME: float = 1.4
+const GUARD_COOLDOWN: float = 6.0
+const GUARD_DAMAGE_MULT: float = 0.5
+const GUARD_ALLY_HP: float = 0.4
+const GUARD_RANGE: float = 70.0
+## Écart minimal entre deux menaces qui frappent le même héros (lisibilité, esquive possible) [T].
+const STACK_MARGIN: float = 0.35
+
+const BIT_ALERT: int = 1
+const BIT_GUARD: int = 2
+const BIT_WAIT: int = 4
+
+
+static func _hero_rect(hero: Hero) -> Rect2:
+	return Rect2(hero.global_position + Vector2(-8, -30), Vector2(16, 30))
+
+
+## Grunts dont un coup (préparation, coup, récupération) concerne ce héros : il le vise, ou sa
+## zone le couvre (coop : les zones touchent tous les héros présents).
+static func melee_busy_on(hero: Hero, except: Enemy, include_recovery: bool = true) -> int:
+	var n: int = 0
+	if hero == null:
+		return 0
+	var body := _hero_rect(hero)
+	for node: Node in hero.get_tree().get_nodes_in_group(&"enemies"):
+		var e := node as Grunt
+		if e == null or e == except or not e.is_alive():
+			continue
+		var busy: bool = e.phase == Enemy.Phase.WINDUP or e.phase == Enemy.Phase.ACTIVE \
+			or (include_recovery and e.phase == Enemy.Phase.RECOVERY)
+		if not busy:
+			continue
+		if e.target == hero or e.telegraph_rects()[0].grow(4.0).intersects(body):
+			n += 1
+	return n
+
+
+## Une autre menace annoncée (projectile, lanceur, chef, danger) frappera-t-elle ce héros dans la
+## fenêtre [de, à] secondes ?
+static func other_threat_hits(hero: Hero, from_t: float, to_t: float, except: Node) -> bool:
+	var body := _hero_rect(hero).grow(6.0)
+	for node: Node in hero.get_tree().get_nodes_in_group(Combat.THREAT_GROUP):
+		if node == except or node is Grunt or not node.has_method("get_threats"):
+			continue
+		for th: Dictionary in node.get_threats():
+			var t: float = float(th.get("time_to_hit", 99.0))
+			if t >= from_t and t <= to_t and (th["rect"] as Rect2).intersects(body):
+				return true
+	return false
+
+
+static func may_start_melee(attacker: Grunt, hero: Hero) -> bool:
+	if melee_busy_on(hero, attacker) >= MAX_MELEE_PER_HERO:
+		return false
+	# Le coup portera après la préparation : aucune autre menace ne doit tomber au même moment.
+	var hit_at: float = attacker.lunge.windup
+	return not other_threat_hits(hero, hit_at - STACK_MARGIN, hit_at + attacker.lunge.active + STACK_MARGIN, attacker)
+
+
+## Héros sous la menace d'un coup de mêlée imminent (le lanceur attend son tour).
+static func hero_under_melee_threat(hero: Hero) -> bool:
+	return melee_busy_on(hero, null, false) > 0
+
+
+## Alerte : les grunts voisins (même hauteur) accourent vers ce héros pendant ALERT_TIME.
+static func alert_allies(src: Enemy, hero: Hero) -> int:
+	var n: int = 0
+	if hero == null:
+		return 0
+	for node: Node in src.get_tree().get_nodes_in_group(&"enemies"):
+		var g := node as Grunt
+		if g == null or g == src or not g.is_alive():
+			continue
+		var d: Vector2 = g.global_position - src.global_position
+		if absf(d.x) <= ALERT_RADIUS and absf(d.y) <= ALERT_HEIGHT and g.alerted_until < g._clock + 0.5:
+			g.receive_alert(hero)
+			n += 1
+	return n
+
+
+## Allié affaibli, tout proche, menacé par ce héros (candidat à la garde) ?
+static func weak_ally_near(guard: Enemy, hero: Hero) -> Enemy:
+	if hero == null:
+		return null
+	for node: Node in guard.get_tree().get_nodes_in_group(&"enemies"):
+		var a := node as Grunt
+		if a == null or a == guard or not a.is_alive():
+			continue
+		if float(a.health.hp) > float(a.health.max_hp) * GUARD_ALLY_HP:
+			continue
+		if absf(a.global_position.x - guard.global_position.x) > GUARD_RANGE or absf(a.global_position.y - guard.global_position.y) > 20.0:
+			continue
+		if absf(hero.global_position.x - a.global_position.x) <= 60.0 and absf(hero.global_position.y - a.global_position.y) <= 40.0:
+			return a
+	return null
+
+
+## Un gardien couvre-t-il cette cible contre un coup venant de `from_x` ? (il se tient entre les deux)
+static func covered_by_guard(target: Grunt, from_x: float) -> bool:
+	for node: Node in target.get_tree().get_nodes_in_group(&"enemies"):
+		var g := node as Grunt
+		if g == null or g == target or not g.is_alive() or not g.is_guarding():
+			continue
+		if absf(g.global_position.y - target.global_position.y) > 20.0:
+			continue
+		var lo: float = minf(from_x, target.global_position.x)
+		var hi: float = maxf(from_x, target.global_position.x)
+		if g.global_position.x > lo and g.global_position.x < hi:
+			return true
+	return false

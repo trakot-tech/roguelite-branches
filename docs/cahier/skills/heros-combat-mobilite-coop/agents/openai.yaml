@@ -1,0 +1,5 @@
+interface:
+  display_name: "Heros combat mobilite coop"
+  short_description: "Concevoir héros de jeu d’action 2D, classes et armes iconiques, combats directionnels"
+policy:
+  allow_implicit_invocation: true

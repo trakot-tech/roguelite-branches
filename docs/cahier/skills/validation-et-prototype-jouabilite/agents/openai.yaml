@@ -1,0 +1,5 @@
+interface:
+  display_name: "Validation et prototype jouabilite"
+  short_description: "Valider choix de game design par scénarios de test, priorisation de prototypes, analy"
+policy:
+  allow_implicit_invocation: true

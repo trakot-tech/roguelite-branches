@@ -1,0 +1,5 @@
+interface:
+  display_name: "Creatures factions bosses vivants"
+  short_description: "Concevoir créatures, écosystèmes, factions autonomes, conflits pour ressources et bos"
+policy:
+  allow_implicit_invocation: true

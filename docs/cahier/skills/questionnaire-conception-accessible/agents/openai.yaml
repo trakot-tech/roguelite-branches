@@ -1,0 +1,5 @@
+interface:
+  display_name: "Questionnaire conception accessible"
+  short_description: "Conception de QCM de jeu vidéo, questions de brainstorming à cinq par série, oral/mob"
+policy:
+  allow_implicit_invocation: true

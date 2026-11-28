@@ -1,0 +1,430 @@
+class_name MainMenu
+extends Control
+## Menu principal (J7) : entièrement utilisable au clavier, à la manette ou à la souris.
+## Écrans : présentation de la démo (au premier lancement, puis sur demande), menu, rejoindre,
+## options, nouveau monde (avec confirmation ; l'ancien monde est ARCHIVÉ, jamais effacé).
+## Pilotable en ligne de commande (après « -- ») pour les tests à deux instances :
+##   --solo | --host | --join=ADRESSE   --port=N  --hero=sabreur|mage  --token=XYZ
+##   --bind=IP  --encounter=refuge|training|grunts|boss  --net-test=SCENARIO  --stay
+##   --lag=MS  --loss=0.05   (conditions réseau SIMULÉES, tests uniquement)
+##   --save-dir=DOSSIER  --resume | --abandon   --dev (arènes de test)  --no-journal
+##   --generated / --legacy-routes (J8 : routes A et B générées ; J7 par défaut tant que J8-b n est pas validé)
+
+signal launch_requested(cfg: Dictionary)
+
+const ARENA_SCENE: PackedScene = preload("res://scenes/arena/test_arena.tscn")
+const TOKEN_PATH: String = "user://net_token.txt"
+const NET_TEST_DRIVER: String = "res://tests/net_test_driver.gd"
+const SAVE_DIR: String = "user://save"
+const ABOUT_TEXT: String = """Cette version est une DÉMONSTRATION de test, pas le jeu complet.
+
+• Contenu : le refuge, deux routes, le conflit des deux communautés et le chef du premier palier seulement. Le retour au refuge après le chef marque la fin du contenu disponible : il n'y a pas encore de véritable boss final ni d'autres régions.
+• Graphismes, sons et textes sont PROVISOIRES (formes géométriques, sons synthétiques).
+• Coop à deux : testée en réseau local simulé ; le jeu par Internet n'a pas encore été vérifié.
+• Une pause (Échap / Start) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
+• Un journal de session est écrit sur cet ordinateur seulement (aucun envoi), pour vos retours de test."""
+
+## Message laissé par l'arène lors d'un retour au menu (déconnexion, refus…).
+static var last_message: String = ""
+
+## Tests : n'ouvre pas réellement la partie, émet launch_requested.
+var dry_run: bool = false
+var save_dir: String = SAVE_DIR
+var hero_id: StringName = &"sabreur"
+
+var _screens: Dictionary = {}
+var _hero_button: Button
+var _address: LineEdit
+var _port: LineEdit
+var _status: Label
+var _first_focus: Dictionary = {}
+var _howto_text: Label
+var _join_error: Label
+var _silent_focus: bool = false
+const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
+
+
+func _ready() -> void:
+	get_tree().auto_accept_quit = true
+	GameSettings.ensure_loaded()
+	var cfg := _parse_args()
+	if cfg.has("mode"):
+		GameSettings.apply()  # lancement direct (raccourcis .bat) : volume et plein écran respectés
+		_launch.call_deferred(cfg)
+		return
+	GameSettings.apply()
+	add_child(Sfx.new())
+	_build_ui()
+	show_screen(&"main" if GameSettings.intro_seen else &"about")
+
+
+# --- Construction -------------------------------------------------------------
+
+func _build_ui() -> void:
+	var bg := ColorRect.new()
+	bg.color = Color(0.09, 0.08, 0.11)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	_build_main()
+	_build_join()
+	_build_options()
+	_build_new_world()
+	_build_about()
+
+
+## Chaque écran défile si son contenu dépasse (texte agrandi) ; le défilement suit le focus.
+func _screen(id: StringName) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.position = Vector2(130, 11)
+	scroll.size = Vector2(380, 344)
+	scroll.follow_focus = true
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.visible = false
+	add_child(scroll)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(360, 0)
+	box.add_theme_constant_override("separation", 4)
+	scroll.add_child(box)
+	_screens[id] = scroll
+	return box
+
+
+func _build_main() -> void:
+	var box := _screen(&"main")
+	box.add_child(_label("Roguelite à embranchements — démo de test (J7)", 15))
+	_hero_button = _button("Héros : Sabreur   (changer)", _toggle_hero)
+	box.add_child(_hero_button)
+	_first_focus[&"main"] = _hero_button
+	var snap := SaveStore.read(SaveStore.recovery_path(save_dir), "reprise")
+	if not snap.is_empty():
+		var sector := StringName(String(snap.get("sector", "")))
+		var title: String = SectorDefs.SECTORS[sector]["title"] if SectorDefs.SECTORS.has(sector) else "?"
+		var was_host: bool = String(snap.get("mode", "solo")) == "host" and coop_available()
+		box.add_child(_label("Expédition interrompue par une panne — début du secteur « %s »" % title, 11))
+		var resume := _button("Reprendre l'expédition", func() -> void:
+			_launch({"mode": "host" if was_host else "solo", "recovery": "resume"}))
+		box.add_child(resume)
+		_first_focus[&"main"] = resume
+		box.add_child(_label("(Jouer ou héberger sans reprendre = abandon, compté comme un échec)", 11))
+	box.add_child(_button("Jouer en solo", func() -> void: _launch({"mode": "solo"})))
+	if coop_available():
+		box.add_child(_button("Héberger une partie (coop)", func() -> void: _launch({"mode": "host"})))
+		box.add_child(_button("Rejoindre une partie (coop)…", func() -> void: show_screen(&"join")))
+	else:
+		box.add_child(_label("Version navigateur : solo uniquement (la coop en ligne est dans la version PC).", 11))
+	if not storage_persistent():
+		var warn := _label(STORAGE_WARNING, 11)
+		warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		warn.custom_minimum_size = Vector2(340, 0)
+		warn.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45))
+		box.add_child(warn)
+	box.add_child(_button("Comment jouer", func() -> void: show_screen(&"howto")))
+	box.add_child(_button("Options…", func() -> void: show_screen(&"options")))
+	box.add_child(_button("Nouveau monde…", func() -> void: show_screen(&"new_world")))
+	box.add_child(_button("À propos de cette démo", func() -> void: show_screen(&"about")))
+	if not OS.has_feature("web"):
+		box.add_child(_button("Quitter", func() -> void: get_tree().quit()))
+	_status = _label(last_message, 11)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.custom_minimum_size = Vector2(340, 0)
+	box.add_child(_status)
+	last_message = ""
+
+
+func _build_join() -> void:
+	var box := _screen(&"join")
+	box.add_child(_label("Rejoindre une partie", 15))
+	var same := _button("Rejoindre sur CE PC (deux fenêtres, 127.0.0.1)", func() -> void: _join("127.0.0.1"))
+	box.add_child(same)
+	_first_focus[&"join"] = same
+	# Manette : la dernière adresse saisie est mémorisée et rejoignable sans clavier.
+	var last: String = _load_last_address()
+	if last != "":
+		box.add_child(_button("Rejoindre la dernière adresse : %s" % last, func() -> void: _join(last)))
+	box.add_child(_label("Ou saisir au clavier l'adresse IPv4 LOCALE affichée chez l'hôte :", 11))
+	_address = LineEdit.new()
+	_address.placeholder_text = "ex. 192.168.1.20"
+	_address.add_theme_font_size_override("font_size", GameSettings.font(12))
+	box.add_child(_address)
+	box.add_child(_label("Port :", 11))
+	_port = LineEdit.new()
+	_port.text = str(NetSync.DEFAULT_PORT)
+	_port.add_theme_font_size_override("font_size", GameSettings.font(12))
+	box.add_child(_port)
+	_join_error = _label("", 11)
+	_join_error.add_theme_color_override("font_color", Color(1.0, 0.6, 0.5))
+	box.add_child(_join_error)
+	box.add_child(_button("Rejoindre cette adresse", func() -> void:
+		var a: String = _address.text.strip_edges()
+		if a.count(".") != 3:
+			_join_error.text = "Saisissez une adresse IPv4 (quatre nombres séparés par des points)."
+			return
+		_save_last_address(a)
+		_join(a)))
+	var net_note := _label("Par Internet : adresse PUBLIQUE de la box de l'hôte et port UDP %d ouvert chez lui — non testé à ce jour." % NetSync.DEFAULT_PORT, 11)
+	net_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	net_note.custom_minimum_size = Vector2(350, 0)
+	box.add_child(net_note)
+	box.add_child(_button("Retour", func() -> void: show_screen(&"main")))
+
+
+func _build_options() -> void:
+	var box := _screen(&"options")
+	var panel := OptionsPanel.new()
+	box.add_child(panel)
+	panel.closed.connect(func() -> void: show_screen(&"main"))
+	_first_focus[&"options"] = panel
+
+
+func _build_new_world() -> void:
+	var box := _screen(&"new_world")
+	box.add_child(_label("Commencer un nouveau monde ?", 15))
+	var t := _label("Le monde actuel (communautés, découvertes, expédition interrompue éventuelle) sera ARCHIVÉ — jamais effacé — puis un monde neuf commencera, avec une première expédition sans surnaturel. Votre profil (techniques déjà débloquées, statistiques) est conservé.", 11)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t.custom_minimum_size = Vector2(340, 0)
+	box.add_child(t)
+	var cancel := _button("Annuler", func() -> void: show_screen(&"main"))
+	box.add_child(cancel)
+	_first_focus[&"new_world"] = cancel  # la validation par défaut ANNULE
+	box.add_child(_button("Archiver ce monde et en commencer un nouveau", func() -> void:
+		if not PlayerProfile.secure_before_archive(save_dir):
+			last_message = "Profil impossible à sécuriser (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
+			_rebuild()
+			return
+		var archived: String = SaveStore.archive(save_dir)
+		if archived == "" and SaveStore.last_error != "":
+			last_message = "Archivage impossible (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
+		elif archived != "":
+			last_message = "Nouveau monde prêt. Ancien monde archivé dans : %s%s" % [ProjectSettings.globalize_path(archived), (" — attention : " + SaveStore.last_error) if SaveStore.last_error != "" else ""]
+		else:
+			last_message = "Nouveau monde prêt (aucun monde précédent à archiver)."
+		_rebuild()))
+
+
+func _build_about() -> void:
+	var box := _screen(&"about")
+	box.add_child(_label("À propos de cette démo", 15))
+	var t := _label(ABOUT_TEXT + "\n\nJournal de session : " + ProjectSettings.globalize_path(SessionLog.DIR), 11)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t.custom_minimum_size = Vector2(350, 0)
+	box.add_child(t)
+	var ok := _button("Compris", _close_about)
+	box.add_child(ok)
+	_first_focus[&"about"] = ok
+	# Comment jouer : contenu adapté au dernier appareil utilisé (reconstruit à chaque ouverture).
+	var how := _screen(&"howto")
+	how.add_child(_label("Comment jouer", 15))
+	_howto_text = _label("", 11)
+	_howto_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_howto_text.custom_minimum_size = Vector2(350, 0)
+	how.add_child(_howto_text)
+	var back := _button("Retour", func() -> void: show_screen(&"main"))
+	how.add_child(back)
+	_first_focus[&"howto"] = back
+
+
+## La présentation compte comme vue dès qu'on la quitte (bouton ou Retour/B).
+func _close_about() -> void:
+	GameSettings.intro_seen = true
+	GameSettings.save_settings()
+	show_screen(&"main")
+
+
+func _load_last_address() -> String:
+	if not FileAccess.file_exists(LAST_ADDRESS_PATH):
+		return ""
+	var a: String = FileAccess.get_file_as_string(LAST_ADDRESS_PATH).strip_edges()
+	return a if a.count(".") == 3 and a.length() <= 15 else ""
+
+
+func _save_last_address(a: String) -> void:
+	var f := FileAccess.open(LAST_ADDRESS_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(a)
+
+
+func _rebuild() -> void:
+	for c: Node in get_children():
+		if not (c is Sfx):
+			remove_child(c)
+			c.queue_free()
+	_screens.clear()
+	_first_focus.clear()
+	_build_ui()
+	show_screen(&"main")
+
+
+# --- Navigation ---------------------------------------------------------------
+
+func show_screen(id: StringName) -> void:
+	if id == &"howto" and _howto_text != null:
+		_howto_text.text = HowToPlay.text()
+	for k: StringName in _screens:
+		(_screens[k] as Control).visible = k == id
+	var f: Variant = _first_focus.get(id)
+	_silent_focus = true  # focus donné par le programme : pas de son de déplacement
+	if f is OptionsPanel:
+		(f as OptionsPanel).focus_first()
+	elif f is Control:
+		(f as Control).grab_focus()
+	_silent_focus = false
+
+
+func current_screen() -> StringName:
+	for k: StringName in _screens:
+		if (_screens[k] as Control).visible:
+			return k
+	return &""
+
+
+func _input(event: InputEvent) -> void:
+	InputHints.note_event(event)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and current_screen() != &"main" and current_screen() != &"options":
+		if current_screen() == &"about":
+			_close_about()
+		else:
+			show_screen(&"main")
+		get_viewport().set_input_as_handled()
+
+
+func _toggle_hero() -> void:
+	hero_id = &"mage" if hero_id == &"sabreur" else &"sabreur"
+	_hero_button.text = "Héros : %s   (changer)" % ("Mage" if hero_id == &"mage" else "Sabreur")
+
+
+func _join(address: String) -> void:
+	_launch({"mode": "client", "address": address, "port": int(_port.text) if _port.text.is_valid_int() else NetSync.DEFAULT_PORT})
+
+
+func _label(text: String, size: int) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", GameSettings.font(size))
+	return l
+
+
+func _button(text: String, action: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.add_theme_font_size_override("font_size", GameSettings.font(13))
+	b.focus_mode = Control.FOCUS_ALL
+	b.pressed.connect(func() -> void:
+		Sfx.play(&"ui_ok")
+		action.call())
+	b.focus_entered.connect(func() -> void:
+		if not _silent_focus:
+			Sfx.play(&"ui_move"))
+	return b
+
+
+# --- Lancement ----------------------------------------------------------------
+
+## Coop en ligne (ENet) indisponible dans le navigateur ; « --no-coop » simule ce cas pour les tests.
+static var force_no_coop: bool = false  # tests : simule la version navigateur
+static var force_storage_volatile: bool = false  # tests : simule un navigateur sans stockage persistant
+const STORAGE_WARNING: String = "Attention : ce navigateur ne conserve pas les sauvegardes (navigation privée ou stockage bloqué). La partie sera perdue en fermant la page."
+
+
+## Faux dans un navigateur dont le stockage local (IndexedDB) n'est pas persistant.
+static func storage_persistent() -> bool:
+	return not force_storage_volatile and OS.is_userfs_persistent()
+
+
+static func coop_available() -> bool:
+	return not (force_no_coop or OS.has_feature("web") or OS.get_cmdline_user_args().has("--no-coop"))
+
+
+func _parse_args() -> Dictionary:
+	var cfg := {}
+	for arg: String in OS.get_cmdline_user_args():
+		if arg == "--solo":
+			cfg["mode"] = "solo"
+		elif arg == "--host":
+			cfg["mode"] = "host"
+		elif arg.begins_with("--join="):
+			cfg["mode"] = "client"
+			cfg["address"] = arg.get_slice("=", 1)
+		elif arg.begins_with("--port="):
+			cfg["port"] = int(arg.get_slice("=", 1))
+		elif arg.begins_with("--hero="):
+			cfg["hero"] = StringName(arg.get_slice("=", 1))
+		elif arg.begins_with("--token="):
+			cfg["token"] = arg.get_slice("=", 1)
+		elif arg.begins_with("--bind="):
+			cfg["bind"] = arg.get_slice("=", 1)
+		elif arg.begins_with("--encounter="):
+			cfg["encounter"] = StringName(arg.get_slice("=", 1))
+		elif arg.begins_with("--net-test="):
+			cfg["net_test"] = arg.get_slice("=", 1)
+		elif arg.begins_with("--lag="):
+			cfg["lag"] = int(arg.get_slice("=", 1))
+		elif arg.begins_with("--loss="):
+			cfg["loss"] = float(arg.get_slice("=", 1))
+		elif arg == "--no-predict":
+			cfg["predict"] = false
+		elif arg == "--stay":
+			cfg["stay_on_disconnect"] = true
+		elif arg.begins_with("--save-dir="):
+			cfg["save_dir"] = arg.get_slice("=", 1)
+		elif arg == "--resume":
+			cfg["recovery"] = "resume"
+		elif arg == "--abandon":
+			cfg["recovery"] = "abandon"
+		elif arg == "--dev":
+			cfg["dev"] = true
+		elif arg == "--generated":
+			cfg["generated"] = true
+		elif arg == "--legacy-routes":
+			cfg["generated"] = false
+		elif arg == "--no-journal":
+			cfg["no_journal"] = true
+	return cfg
+
+
+func _launch(cfg: Dictionary) -> void:
+	if cfg.get("mode", "solo") != "solo" and not coop_available():
+		cfg["mode"] = "solo"
+	if not cfg.has("hero"):
+		cfg["hero"] = hero_id if _hero_button != null else (&"mage" if cfg["mode"] == "client" else &"sabreur")
+	if cfg["mode"] == "client" and not cfg.has("token"):
+		cfg["token"] = _load_or_create_token()
+	# Sauvegardes : dossier normal pour le jeu ; les scénarios de test n'écrivent que si on leur
+	# donne explicitement un dossier (--save-dir), pour ne jamais toucher la vraie sauvegarde.
+	if not cfg.has("save_dir") and not cfg.has("net_test"):
+		cfg["save_dir"] = save_dir
+	if dry_run:
+		launch_requested.emit(cfg)
+		return
+	var arena: TestArena = ARENA_SCENE.instantiate()
+	arena.net_config = cfg
+	arena.start_encounter = cfg.get("encounter", SectorDefs.START)
+	# J8 : routes générées sur demande (--generated) ; par défaut et dans les scénarios de test, on garde
+	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.
+	arena.generated_routes = bool(cfg.get("generated", false))
+	if cfg.has("net_test"):
+		var driver: Node = load(NET_TEST_DRIVER).new()
+		driver.name = "NetTestDriver"
+		driver.set("scenario", cfg["net_test"])
+		arena.add_child(driver)
+	# Arène à la racine, au même chemin (/root/TestArena) sur les deux instances : requis par les RPC.
+	var tree := get_tree()
+	tree.root.add_child(arena)
+	tree.current_scene = arena
+	queue_free()
+
+
+## Jeton de reconnexion persistant : un invité qui relance le jeu retrouve sa place.
+func _load_or_create_token() -> String:
+	if FileAccess.file_exists(TOKEN_PATH):
+		var f := FileAccess.open(TOKEN_PATH, FileAccess.READ)
+		var t := f.get_as_text().strip_edges()
+		if t.length() >= 8:
+			return t
+	var token := "%08x%08x" % [randi(), randi()]
+	var w := FileAccess.open(TOKEN_PATH, FileAccess.WRITE)
+	if w != null:
+		w.store_string(token)
+	return token

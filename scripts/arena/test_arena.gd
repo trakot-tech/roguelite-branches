@@ -1,0 +1,1639 @@
+class_name TestArena
+extends Node2D
+## Monde de jeu du prototype : expédition (refuge → route A ou B → carrefour → repaire) et
+## rencontres de test (touches 1/2/3). Solo, ou coop en ligne à deux (hôte autoritaire, NetSync).
+## Géométrie placeholder construite en code depuis SectorDefs (validée par RunGraph).
+##
+## Règles d'équipe : PV individuels ; un héros à 0 PV est à terre (réanimable) ; l'équipe échoue
+## quand tous les présents sont à terre ; une victoire est créditée à chaque joueur de l'équipe.
+## Expédition : on change de secteur en se tenant dans une sortie physique, TOUTE l'équipe
+## présente, debout [P] ; aucune sortie gratuite vers le refuge en cours de route ; échec d'équipe
+## → retour au refuge ; victoire au repaire → ouverture du retour provisoire (pas une run réussie).
+
+signal encounter_cleared(encounter: StringName)
+## Résultat d'une rencontre : {"enc", "result" ("victory"/"defeat"), "slots": crédités}.
+signal encounter_outcome(outcome: Dictionary)
+## Changement de secteur effectué (hôte/solo) : (secteur, entrée).
+signal sector_entered(sector: StringName, entry: String)
+
+const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
+const MAGE: HeroData = preload("res://data/heroes/mage.tres")
+const HERO_SCENE: PackedScene = preload("res://scenes/heroes/hero.tscn")
+const DUMMY_SCENE: PackedScene = preload("res://scenes/enemies/training_dummy.tscn")
+const GRUNT_SCENE: PackedScene = preload("res://scenes/enemies/grunt.tscn")
+const BOSS_SCENE: PackedScene = preload("res://scenes/enemies/boss_draft.tscn")
+const LANCEUR_SCENE: PackedScene = preload("res://scenes/enemies/lanceur.tscn")
+const MENU_SCENE: String = "res://scenes/ui/main_menu.tscn"
+const GROUND_COLOR := Color(0.27, 0.29, 0.38)
+const PLATFORM_COLOR := Color(0.4, 0.43, 0.55)
+const RESPAWN_DELAY: float = 1.5
+const BACK_TO_MENU_DELAY: float = 2.5
+const GUEST_SPAWN_OFFSET := Vector2(24, 0)
+const REJOIN_IFRAMES: float = 1.5
+const REJOIN_PROTECTION_COOLDOWN: float = 30.0
+## Délai minimal entre deux changements de héros (outil de test, sans avantage).
+const SWAP_COOLDOWN_MS: int = 1000
+const CAMERA_OFFSET := Vector2(0, -40)
+const ENCOUNTER_ORDER: Array[StringName] = [&"training", &"grunts", &"boss"]
+## Alias conservé pour les tests existants.
+const ENCOUNTERS: Dictionary = SectorDefs.SECTORS
+## Résultats conservés (et répliqués) : les plus récents seulement.
+const MAX_OUTCOMES: int = 20
+
+@export var start_encounter: StringName = &"training"
+## Désactivé par les tests et rapports (une équipe à terre le reste).
+@export var auto_respawn: bool = true
+@export var boss_seed: int = 1
+## Dossier des sauvegardes (J6). Vide = aucune écriture disque (tests, outils) ; le menu fournit
+## « user://save ». Monde écrit au refuge ; point de reprise technique à l'entrée des secteurs.
+@export var save_dir: String = ""
+## Profil du joueur local (unité 7) : fichier séparé du monde, voisin du dossier de sauvegarde.
+var profile: PlayerProfile = null
+var profile_path: String = ""
+var _world_from_file: bool = false
+## Dernier problème de sauvegarde (échec ou avertissement), montré au joueur tant qu'une écriture complète n'a pas réussi.
+var _save_alert: String = ""
+## Vrai si le profil est à jour ET écrit/relu : condition pour effacer une reprise « périmée ».
+var _profile_synced: bool = false
+
+## Texte de la première manifestation : effets visibles, origine jamais expliquée [V].
+## (Revue J6 : purement sensoriel et mécanique — aucune provenance suggérée.)
+const INTRO_TEXT: String = "Des contours pâles se densifient… certains appuis changent de consistance."
+
+## Configuration fournie par le menu avant l'entrée dans l'arbre :
+## {"mode": "solo"|"host"|"client", "port", "address", "hero", "token", "bind"}.
+var net_config: Dictionary = {}
+var encounter: StringName = &""
+## Incrémenté à chaque chargement de secteur (même secteur rejoué) : l'invité recharge alors.
+var sector_version: int = 0
+## J8 : routes A et B GÉNÉRÉES (terrain sculpté). Désactivé par défaut : les tests historiques
+## gardent la géométrie J7 ; le menu l'active pour le jeu réel ; l'invité suit toujours l'hôte.
+var generated_routes: bool = false
+## Définition du secteur courant quand il est généré (sinon vide : définition statique).
+var _current_def: Dictionary = {}
+## Identité de génération du secteur courant {p, s, a, c, v} (instantanés, reprise).
+var current_gen: Dictionary = {}
+## Invité : identité reçue de l'hôte pour le secteur à charger ; grille reçue en repli.
+var _client_gen: Dictionary = {}
+var _client_grid: PackedByteArray = PackedByteArray()
+## Reprise : identité de génération à reconstruire telle quelle.
+var _forced_gen: Dictionary = {}
+## Cache des secteurs générés de l'expédition {"id|graine": def} (un retour au même secteur, une
+## défaite d'équipe rejouée : même géométrie, aucune nouvelle génération).
+var _gen_cache: Dictionary = {}
+var terrain_skin: TerrainSkin
+var boss: BossDraft
+## Chef de faction présent au repaire (J5-a), sinon null.
+var tier_boss: TierBoss
+## Tirages de butin (hôte), graine dérivée de l'expédition et du secteur.
+var loot_rng := RandomNumberGenerator.new()
+## Héros par joueur (1 = hôte/solo, 2 = invité).
+var heroes: Dictionary = {}
+var local_slot: int = 1
+var outcomes: Array[Dictionary] = []
+var gates: Array[SectorGate] = []
+## Expédition en cours : route choisie, secteurs traversés, trouvailles par joueur.
+## Préparé pour la sauvegarde/reprise (J6) : uniquement des données sérialisables.
+var run: Dictionary = {"route": "", "path": [], "trouvailles": {}}
+## Consigne de passage affichée (ex. « J1 attend J2 à la sortie »).
+var gate_hint: String = ""
+## Monde persistant (communautés, rapports, jalons), tenu par l'hôte/solo ; sauvegarde disque = J6.
+var world: WorldState = WorldState.new()
+## Épisode du conflit de l'expédition en cours (données d'expédition, null hors expédition).
+var conflict: ConflictState
+var conflict_director: ConflictDirector
+## Invité : dernier résumé du conflit reçu de l'hôte (affichage, tests).
+var conflict_view: Dictionary = {}
+
+var _respawn_timer: float = -1.0
+var _remaining: int = 0
+## Rencontre déjà résolue (victoire ou défaite) : plus aucun autre résultat jusqu'au rechargement.
+var _resolved: bool = false
+var _last_rejoin_protection: float = -1000.0
+var _last_swap_ms: Dictionary = {}
+var _client_sector_version: int = -1
+var _pending_meta: Dictionary = {}
+## Phénomène surnaturel du secteur courant (hôte/solo), sinon null.
+var imprint: Imprint
+## Restauration d'un point de reprise en cours : le secteur rechargé n'est pas un nouveau passage.
+var _restoring: bool = false
+## Comment l'équipe revient au refuge : "fin_contenu", "echec", "abandon", "retour" (J6).
+var _arrival_reason: String = ""
+## Bannière à afficher à l'arrivée au refuge (bilan de l'expédition).
+var _arrival_banner: String = ""
+## Diagnostic des sauvegardes (tests, rapport) : dernières écritures et reprise effectuée.
+var save_log: Array[String] = []
+var recovered_from: Dictionary = {}
+
+@onready var hero: Hero = $Hero
+@onready var level: Node2D = $Level
+@onready var actors: Node2D = $Actors
+@onready var camera: Camera2D = $Camera2D
+@onready var hud: Hud = $HUD
+@onready var net: NetSync = $NetSync
+
+
+## Menu de pause / confirmation de fermeture (stabilisation J6).
+var pause_menu: PauseMenu
+## Tests : ne pas fermer réellement le jeu après un abandon volontaire confirmé.
+var quit_after_abandon: bool = true
+
+
+## Journal de session local (J7) : seulement en jeu réel (lancé depuis le menu), jamais en test.
+var session_log: SessionLog
+## Hôte en attente : adresse locale à communiquer (J7).
+var host_line: String = ""
+## Mode développeur (J7) : raccourcis d'arènes de test réservés à l'option de lancement --dev.
+var dev_mode: bool = false
+
+
+func session_note(text: String) -> void:
+	if session_log != null:
+		session_log.note(text)
+
+
+func _ready() -> void:
+	dev_mode = bool(net_config.get("dev", false))
+	add_child(Sfx.new())
+	if net_config.has("mode") and not net_config.has("net_test") and not bool(net_config.get("no_journal", false)):
+		session_log = SessionLog.new()
+		add_child(session_log)
+		session_log.open("Mode : %s ; héros choisi : %s%s" % [net_config.get("mode", "?"), net_config.get("hero", "?"), " ; mode développeur" if dev_mode else ""])
+		sector_entered.connect(func(id: StringName, _e: String) -> void: session_log.sector(String(id), ENCOUNTERS[id]["title"]))
+		encounter_outcome.connect(func(o: Dictionary) -> void: session_log.note("issue de la rencontre %s : %s" % [o["enc"], "victoire" if o["result"] == "victory" else "équipe à terre"]))
+		if String(net_config.get("mode", "")) != "client":
+			_watch_local_hero(hero)
+		GameSettings.ensure_loaded()
+		if not GameSettings.help_at_start and hud.is_help_visible():
+			hud.toggle_help()
+	pause_menu = PauseMenu.new()
+	pause_menu.arena = self
+	add_child(pause_menu)
+	pause_menu.resume_requested.connect(_on_pause_closed)
+	pause_menu.quit_confirmed.connect(confirm_voluntary_quit)
+	pause_menu.menu_confirmed.connect(confirm_return_to_menu)
+	# La fermeture de la fenêtre passe par la confirmation (sauf instance de test sans fenêtre).
+	if not net_config.has("net_test"):
+		get_tree().auto_accept_quit = false
+	net.arena = self
+	hero.player_slot = NetSync.HOST_SLOT
+	heroes[NetSync.HOST_SLOT] = hero
+	hero.died.connect(_on_hero_died)
+	var mode: String = net_config.get("mode", "solo")
+	var chosen: HeroData = hero_data_by_id(net_config.get("hero", &""))
+	if chosen != null and mode != "client":
+		hero.data = chosen
+		hero.apply_data(chosen)
+	match mode:
+		"host":
+			_start_host()
+		"client":
+			_start_client()
+	net.prediction_enabled = bool(net_config.get("predict", true))
+	if net_config.has("lag") or net_config.has("loss"):
+		net.set_simulated_conditions(int(net_config.get("lag", 0)), float(net_config.get("loss", 0.0)))
+	if net_config.has("save_dir"):
+		save_dir = net_config["save_dir"]
+	# Sauvegardes : jamais chez l'invité (le monde est celui de l'hôte).
+	if save_dir != "" and mode != "client":
+		_load_world_save()
+		var snap := SaveStore.read(SaveStore.recovery_path(save_dir), "reprise")
+		if not snap.is_empty():
+			var problem: String = recovery_problem(snap)
+			if problem == "perime":
+				# Expédition déjà conclue et sauvegardée (panne entre deux écritures) : rien à reprendre.
+				if _profile_synced:
+					SaveStore.clear(SaveStore.recovery_path(save_dir))
+					save_log.append("reprise périmée ignorée")
+				else:
+					save_log.append("reprise périmée CONSERVÉE : profil non réparé")
+			elif problem != "":
+				_discard_invalid_recovery(problem)
+				return
+			elif bool(snap.get("failed", false)):
+				# L'équipe était à terre au moment de la panne : la reprise ne peut pas effacer l'échec.
+				abandon_recovery(snap, "echec")
+				return
+			elif String(net_config.get("recovery", "abandon")) == "resume":
+				restore_recovery(snap)
+				return
+			else:
+				abandon_recovery(snap)
+				return
+	load_sector(start_encounter)
+
+
+func _start_host() -> void:
+	var err := net.host(int(net_config.get("port", NetSync.DEFAULT_PORT)), String(net_config.get("bind", "*")))
+	if err != OK:
+		hud.banner = "Impossible d'héberger (port occupé ?)"
+		return
+	hero.show_player_tag = true
+	# J7 : adresse à communiquer au partenaire (réseau LOCAL), distincte de l'adresse publique.
+	var ips: Array[String] = NetSync.local_ipv4()
+	var shown: Array[String] = ips.slice(0, 2)
+	host_line = "Adresse LOCALE à donner au partenaire : %s · port %d\n(Par Internet : adresse publique et port ouvert, non testé)" % [" ou ".join(shown) if not shown.is_empty() else "introuvable", int(net_config.get("port", NetSync.DEFAULT_PORT))]
+	# L'aide des commandes ne doit pas recouvrir cette information.
+	if hud.is_help_visible():
+		hud.toggle_help()
+	session_note("hébergement (port %d) — adresse locale non journalisée" % int(net_config.get("port", NetSync.DEFAULT_PORT)))
+	net.guest_left.connect(func(_s: int) -> void: hud.banner = "Invité déconnecté — sa place est gardée")
+	net.guest_returned.connect(func(_s: int) -> void: hud.banner = "Invité de retour")
+	net.guest_joined.connect(func(_s: int) -> void: hud.banner = "")
+
+
+func _start_client() -> void:
+	# L'invité n'exécute aucune simulation : tous les héros sont de simples affichages.
+	_make_display_only(hero)
+	local_slot = NetSync.GUEST_SLOT
+	Trouvaille.local_slot = local_slot
+	HealSource.local_slot = local_slot
+	RewardPedestal.local_slot = local_slot
+	var token: String = net_config.get("token", "")
+	var err := net.join(String(net_config.get("address", "127.0.0.1")), int(net_config.get("port", NetSync.DEFAULT_PORT)), token, net_config.get("hero", &"mage"))
+	hud.banner = "Connexion à l'hôte…" if err == OK else "Connexion impossible"
+	net.joined.connect(func(_s: int) -> void: hud.banner = "")
+	net.join_refused.connect(func(reason: String) -> void: _leave_with_message("Refusé : %s" % reason))
+	net.connection_failed.connect(func() -> void: _leave_with_message("Hôte injoignable"))
+	net.server_lost.connect(func() -> void: _leave_with_message("Connexion à l'hôte perdue"))
+
+
+func _leave_with_message(text: String) -> void:
+	hud.banner = text
+	net.close()
+	if net_config.get("stay_on_disconnect", false):
+		return
+	get_tree().create_timer(BACK_TO_MENU_DELAY).timeout.connect(func() -> void:
+		if is_inside_tree():
+			MainMenu.last_message = text
+			get_tree().change_scene_to_file(MENU_SCENE))
+
+
+static func hero_data_by_id(id: StringName) -> HeroData:
+	match id:
+		&"sabreur":
+			return SABREUR
+		&"mage":
+			return MAGE
+	return null
+
+
+func hero_for_slot(slot: int) -> Hero:
+	var h: Hero = heroes.get(slot)
+	return h if h != null and is_instance_valid(h) else null
+
+
+func local_hero() -> Hero:
+	return hero_for_slot(local_slot)
+
+
+## Héros présents (non déconnectés).
+func present_heroes() -> Array[Hero]:
+	var out: Array[Hero] = []
+	for slot: int in heroes:
+		var h := hero_for_slot(slot)
+		if h != null and not h.absent:
+			out.append(h)
+	return out
+
+
+func sector_def() -> Dictionary:
+	if not _current_def.is_empty():
+		return _current_def
+	return ENCOUNTERS[encounter]
+
+
+## J8 : définition générée du secteur `id` (hôte/solo : génération validée, mise en cache ; reprise :
+## reconstruction de la tentative enregistrée ; invité : reconstruction de la tentative de l'hôte,
+## ou grille reçue). Renvoie la définition statique si le secteur n'est pas généré ici.
+func _generated_def(id: StringName) -> Dictionary:
+	if _is_remote_view():
+		if _client_gen.is_empty() or String(_client_gen.get("p", "")) != String(SectorDefs.SECTORS[id]["generated"]):
+			return ENCOUNTERS[id]
+		if not _client_grid.is_empty():
+			var fromg := SectorBuilder.from_grid_bytes(id, _client_gen, _client_grid)
+			if not fromg.is_empty():
+				return fromg
+		var rb := SectorBuilder.rebuild(id, _client_gen)
+		if rb.is_empty():
+			# Empreinte différente (autre version, calcul divergent) : on demande la grille à l'hôte.
+			net.request_grid()
+			return ENCOUNTERS[id]
+		return rb
+	if not generated_routes:
+		return ENCOUNTERS[id]
+	if not _forced_gen.is_empty():
+		var rb2 := SectorBuilder.rebuild(id, _forced_gen)
+		_forced_gen = {}
+		if not rb2.is_empty():
+			return SectorBuilder.complete(id, rb2)
+	var seed_value := SectorBuilder.sector_seed(world.world_seed, int(run.get("expedition", world.expeditions_started)), id)
+	var key: String = "%s|%d" % [id, seed_value]
+	if not _gen_cache.has(key):
+		_gen_cache[key] = SectorBuilder.build(id, seed_value)
+	return _gen_cache[key]
+
+
+## Graphe de navigation du secteur généré courant (bots de test) : celui de la validation, ou
+## recalculé une fois (secteur reconstruit sans validation).
+func nav_sim() -> ReachSim:
+	if _current_def.is_empty() or not _current_def.has("terrain"):
+		return null
+	if not _current_def.has("nav"):
+		var sim := ReachSim.new(_current_def["terrain"])
+		sim.build()
+		_current_def["nav"] = sim
+	return _current_def["nav"]
+
+
+func gate_by_id(id: StringName) -> SectorGate:
+	for g: SectorGate in gates:
+		if g.id() == id:
+			return g
+	return null
+
+
+# --- Secteurs -------------------------------------------------------------------
+
+## Compatibilité : rencontres de test et anciens appels.
+func load_encounter(id: StringName) -> void:
+	load_sector(id)
+
+
+## Charge un secteur. Hôte/solo : géométrie, sorties, ennemis, et équipe placée à l'entrée.
+## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
+func load_sector(id: StringName, entry: String = "") -> void:
+	# L'équipe quitte le carrefour (sortie, échec) avant la fin de la bataille : elle se termine sans elle.
+	if conflict_director != null:
+		conflict_director.resolve_offscreen()
+		conflict_director = null
+	encounter = id
+	sector_version += 1
+	_current_def = {}
+	current_gen = {}
+	var def: Dictionary = ENCOUNTERS[id]
+	if SectorBuilder.is_generated(id):
+		var gdef := _generated_def(id)
+		if gdef.has("terrain"):
+			def = gdef
+			_current_def = gdef
+			current_gen = gdef["gen"]
+	if entry == "" or not def["entries"].has(entry):
+		entry = SectorDefs.default_entry(id)
+	# Retirer de l'arbre tout de suite : un ancien nœud ne doit plus simuler, ni être vu
+	# par les groupes (HUD, bot), ni décompter la nouvelle rencontre.
+	var old: Array[Node] = []
+	old.append_array(level.get_children())
+	# Hôte comme invité : aucun acteur ne survit à un changement de secteur (l'invité recrée les
+	# siens depuis l'instantané suivant).
+	if _is_remote_view():
+		net.client_clear_entities()
+	old.append_array(actors.get_children())
+	for child: Node in get_children():
+		if child is Projectile or child is EnemyProjectile:
+			old.append(child)
+	for child: Node in old:
+		child.get_parent().remove_child(child)
+		child.queue_free()
+	gates.clear()
+	boss = null
+	tier_boss = null
+	imprint = null
+	_resolved = false
+	gate_hint = ""
+	var width: float = def["width"]
+	var height: float = def["height"]
+	var top: float = def.get("top", 360.0 - height)
+	var bottom: float = def.get("bottom", 360.0)
+	var terrain: TerrainGrid = def.get("terrain")
+	terrain_skin = null
+	if terrain != null:
+		# J8 : terrain sculpté — habillage TileMapLayer séparé ; collisions par rectangles fusionnés
+		# (cadre compris), sans rectangles colorés.
+		terrain_skin = TerrainSkin.new()
+		level.add_child(terrain_skin)
+		terrain_skin.build(terrain)
+	else:
+		_add_backdrop(width, height, def["tint"])
+	for rect: Rect2 in def["solid"]:
+		_add_block(rect, false, terrain == null)
+	for rect: Rect2 in def["platforms"]:
+		_add_block(rect, true, terrain == null)
+	if terrain == null:
+		_add_block(Rect2(-16, 360 - height - 200, 16, height + 200), false)
+		_add_block(Rect2(width, 360 - height - 200, 16, height + 200), false)
+	for r: Rect2 in def["hazards"]:
+		var hz := Hazard.new()
+		hz.setup(r, not _is_remote_view())
+		level.add_child(hz)
+	for g: Dictionary in def["gates"]:
+		var gate := SectorGate.new()
+		gate.setup(g)
+		level.add_child(gate)
+		gates.append(gate)
+	camera.limit_left = 0
+	camera.limit_top = int(top)
+	camera.limit_right = int(width)
+	camera.limit_bottom = int(bottom)
+	hud.encounter_name = def["title"]
+	if _is_remote_view():
+		hud.banner = ""  # la bannière du nouveau secteur arrive par les méta-données
+		_apply_pending_meta()
+		return  # L'invité reçoit ennemis et positions par les instantanés.
+	if not _restoring:
+		_track_run(id, def)
+	for pos: Vector2 in def["dummies"]:
+		_spawn(DUMMY_SCENE, pos)
+	_remaining = 0
+	for pos: Vector2 in def["grunts"]:
+		var grunt: Enemy = _spawn(GRUNT_SCENE, pos)
+		grunt.defeated.connect(_on_enemy_defeated)
+		_remaining += 1
+	for pos: Vector2 in def["lanceurs"]:
+		var l: Enemy = _spawn(LANCEUR_SCENE, pos)
+		l.defeated.connect(_on_enemy_defeated)
+		_remaining += 1
+	for pos: Vector2 in def["trouvailles"]:
+		var t := Trouvaille.new()
+		t.position = pos
+		actors.add_child(t)
+		t.collected.connect(_on_trouvaille.bind(pos))
+	# J7 : soin rare (une source par itinéraire, une utilisation par héros).
+	for pos: Vector2 in def.get("sources", []):
+		var src := HealSource.new()
+		src.position = pos
+		actors.add_child(src)
+		src.used.connect(_on_heal_used)
+	for fr: Dictionary in def.get("fragile", []):
+		var blk := Breakable.new()
+		blk.setup(fr["rect"], int(fr["res"]))
+		actors.add_child(blk)
+	if def["boss"] != null and bool(def.get("tier_boss", false)):
+		_spawn_tier_boss(def)
+	elif def["boss"] != null:
+		var b: BossDraft = BOSS_SCENE.instantiate()
+		b.rng_seed = boss_seed
+		b.position = def["boss"]
+		actors.add_child(b)
+		b.defeated.connect(_on_enemy_defeated)
+		boss = b
+		_remaining += 1
+	if bool(def.get("conflict", false)):
+		_start_conflict_episode()
+	if def["kind"] == "lair":
+		hud.encounter_name = _lair_title(def["title"])
+	_spawn_phenomenon(id)
+	_place_team(def["entries"][entry])
+	camera.reset_smoothing()
+	hud.banner = ""
+	if id == SectorDefs.START and _arrival_banner != "":
+		hud.banner = _arrival_banner
+		_arrival_banner = ""
+	if _save_alert != "":
+		hud.banner = (hud.banner + "\n" if hud.banner != "" else "") + _save_alert
+	sector_entered.emit(id, entry)
+
+
+## Phénomène surnaturel prévu pour ce secteur par le plan de l'expédition (jamais à la première
+## expédition, jamais hors expédition). L'introduction attend l'équipe dans la zone ; un cycle
+## ordinaire suit ses propres durées.
+func _spawn_phenomenon(id: StringName) -> void:
+	# J8 : sur un secteur généré, les tracés J7 (rectangles du secteur écrit à la main) ne valent
+	# plus ; on utilise les tracés calculés et validés avec la génération (voir PhenomenonPlanner).
+	if not _current_def.is_empty() and not (_current_def.get("phenomena", {}) as Dictionary).is_empty():
+		_spawn_generated_phenomenon(id)
+		return
+	if not _current_def.is_empty():
+		return
+	var plan: Dictionary = run.get("phenomena", {})
+	if not plan.has(id) or conflict == null or conflict.detached or not SectorDefs.is_run_sector(id):
+		return
+	var layout_id: StringName = plan[id]
+	if not PhenomenaDefs.has_layout(layout_id):
+		return  # donnée invalide : jamais de plantage (invariant 7)
+	var is_intro: bool = bool(run.get("supernatural_intro", false)) and PhenomenaDefs.intro_plan().get(id, &"") == layout_id \
+		and not world.supernatural_intro_seen
+	var imp := Imprint.new()
+	imp.setup(layout_id, is_intro, hash([world.world_seed, int(run.get("expedition", 0)), String(id), sector_version]))
+	# Déjà observée dans cette expédition (reprise après panne) : jamais comptée ni annoncée deux fois.
+	imp.already_witnessed = (run.get("phenomena_seen", []) as Array).has(String(id))
+	actors.add_child(imp)
+	imp.first_surfacing.connect(_on_first_surfacing)
+	imprint = imp
+	# Trace : une récompense individuelle accessible seulement pendant un affleurement.
+	var trace: Variant = imp.layout.get("trace")
+	if trace != null:
+		loot_rng.seed = hash([world.expeditions_started, String(id), sector_version, "trace"])
+		_spawn_rewards(trace, false)
+
+
+## J8 : même logique que _spawn_phenomenon (introduction, cycles, trace), avec le tracé calculé
+## pour la géométrie générée (« intro » pour l'introduction, « alt » pour un cycle ordinaire).
+func _spawn_generated_phenomenon(id: StringName) -> void:
+	var plan: Dictionary = run.get("phenomena", {})
+	if not plan.has(id) or conflict == null or conflict.detached or not SectorDefs.is_run_sector(id):
+		return
+	var layout_id: StringName = plan[id]
+	var lays: Dictionary = _current_def["phenomena"]
+	var kind: String = "intro" if String(layout_id).ends_with("_intro") else "alt"
+	if not lays.has(kind):
+		kind = lays.keys()[0]
+	var is_intro: bool = bool(run.get("supernatural_intro", false)) and PhenomenaDefs.intro_plan().get(id, &"") == layout_id \
+		and not world.supernatural_intro_seen
+	var imp := Imprint.new()
+	imp.setup_custom(layout_id, lays[kind], is_intro, hash([world.world_seed, int(run.get("expedition", 0)), String(id), sector_version]))
+	imp.already_witnessed = (run.get("phenomena_seen", []) as Array).has(String(id))
+	actors.add_child(imp)
+	imp.first_surfacing.connect(_on_first_surfacing)
+	imprint = imp
+	var trace: Variant = imp.layout.get("trace")
+	if trace != null:
+		loot_rng.seed = hash([world.expeditions_started, String(id), sector_version, "trace"])
+		_spawn_rewards(trace, false)
+
+
+func _on_first_surfacing(imp: Imprint) -> void:
+	world.record_phenomenon_witnessed(encounter, imp.layout_id, imp.intro)
+	var seen: Array = run.get("phenomena_seen", [])
+	seen.append(String(encounter))
+	run["phenomena_seen"] = seen
+	if imp.intro:
+		run["supernatural_intro_seen"] = true
+		hud.banner = INTRO_TEXT
+	# Revue J6 : ce CONSTAT (pas un objet ni un succès) est reporté dans le point de reprise, pour
+	# qu'une panne puis un abandon ne fasse jamais rejouer l'introduction.
+	var flags: Dictionary = {"supernatural_intro_seen": world.supernatural_intro_seen, "supernatural_intro_pending": world.supernatural_intro_pending,
+		"phenomena_witnessed": world.phenomena_witnessed, "witness_log": world.witness_log.duplicate(true)}
+	var seen_now: Array = (run["phenomena_seen"] as Array).duplicate()
+	_patch_recovery(func(s: Dictionary) -> void:
+		for k: String in flags:
+			s["world"][k] = flags[k]
+		s["run"]["phenomena_seen"] = seen_now)
+
+
+## Plateformes praticables maintenant (bots de test, outils) : le phénomène en tient compte.
+func effective_def() -> Dictionary:
+	var d: Dictionary = sector_def()
+	if imprint != null and is_instance_valid(imprint):
+		return imprint.effective_def(d)
+	return d
+
+
+## Suivi de l'expédition : départ du refuge = nouvelle expédition.
+func _track_run(id: StringName, def: Dictionary) -> void:
+	if def["kind"] == "test":
+		return
+	if id == SectorDefs.START:
+		_end_expedition()
+		# Sauvegarde NORMALE : le monde entre deux expéditions (avant la préparation de la suivante,
+		# qui est déterministe : relancer le jeu au refuge redonne exactement la même expédition).
+		var both_saved: bool = _save_world()
+		if save_dir != "" and both_saved:
+			SaveStore.clear(SaveStore.recovery_path(save_dir))
+		var start: Dictionary = world.begin_expedition()
+		# Progression TEMPORAIRE : reliques et technique sont perdues au retour au refuge.
+		for slot: int in heroes:
+			var hh := hero_for_slot(slot)
+			if hh != null:
+				hh.loadout.clear()
+				hh.echo_count = 0
+		conflict = ConflictState.new()
+		conflict.setup(start["conflict"])
+		# supernatural_intro : jamais vrai à la première expédition ; vrai à celle qui suit la
+		# première victoire de palier (et aux suivantes tant qu'elle n'a pas réellement eu lieu).
+		# phenomena : manifestations prévues par secteur (introduction sur les deux routes, puis cycles).
+		run = {"route": "", "path": [String(id)], "trouvailles": {}, "expedition": start["expedition"],
+			"supernatural_intro": start["supernatural_intro"], "boss_faction": "",
+			"phenomena": start["phenomena"], "phenomena_seen": [], "techniques_before": world.techniques_unlocked.size()}
+		return
+	run["path"].append(String(id))
+	if def["route"] != "":
+		run["route"] = def["route"]
+
+
+## Fin de l'expédition précédente (retour au refuge, quelle qu'en soit l'issue) : un épisode jamais
+## atteint se déroule hors présence ; puis consommation / regain des communautés.
+func _end_expedition() -> void:
+	if conflict == null:
+		return
+	if not conflict.resolved:
+		ConflictDirector.resolve_unwitnessed(conflict)
+		_on_conflict_resolved(conflict)
+	if not conflict.detached:
+		world.end_expedition()
+		if profile != null:
+			profile.count_expedition(PlayerProfile.expedition_key(world.world_seed, int(run.get("expedition", world.expeditions_started))))
+		var reason: String = _arrival_reason if _arrival_reason != "" else "retour"
+		var tech_before: int = int(run.get("techniques_before", world.techniques_unlocked.size()))
+		world.record_expedition_end(reason, {"route": run.get("route", ""), "boss_faction": run.get("boss_faction", ""),
+			"chief_defeated": run.get("chief_defeated", ""), "phenomena_seen": run.get("phenomena_seen", []).duplicate(),
+			"alignment": conflict.alignment, "volontaire": _voluntary_quit})
+		_arrival_banner = _expedition_report(reason, world.techniques_unlocked.size() > tech_before)
+		session_note("fin d'expédition n°%d : %s — %s" % [world.expeditions_started, reason, _arrival_banner])
+	_arrival_reason = ""
+	conflict = null
+
+
+## Bilan affiché au refuge. Trois notions jamais confondues [V] : « palier franchi », « fin du
+## contenu disponible » (retour provisoire) et « expédition complète réussie » (jamais en V1).
+func _expedition_report(reason: String, new_technique: bool) -> String:
+	match reason:
+		"fin_contenu":
+			# Revue UX J7 : annoncer clairement la fin de la démo (sans fausse victoire finale).
+			var text: String = "FIN DE LA DÉMO — Palier 1 franchi · fin du contenu disponible (expédition non achevée)"
+			if new_technique:
+				text += " · +1 technique"
+			return text + "\nMerci ! Vous pouvez repartir (le monde a changé) ou remplir la fiche de test."
+		"echec":
+			return "Expédition échouée — retour au refuge\nConservés : monde, découvertes, techniques débloquées · Perdus : reliques, technique équipée"
+		"abandon":
+			return "Expédition abandonnée (fermeture volontaire) — comptée comme un échec" if _voluntary_quit else "Expédition interrompue par une panne, abandonnée — comptée comme un échec"
+	return ""
+
+
+## Carrefour : la bataille est déjà en cours à l'arrivée de l'équipe (aucun choix proposé).
+func _start_conflict_episode() -> void:
+	if conflict == null:
+		# Secteur chargé directement (tests, outil) : épisode hors expédition.
+		conflict = ConflictState.new()
+		conflict.setup(world.plan_conflict())
+		conflict.detached = true  # jamais persisté dans le monde
+	if conflict.resolved:
+		return
+	conflict_director = ConflictDirector.new()
+	actors.add_child(conflict_director)
+	conflict_director.resolved.connect(_on_conflict_resolved)
+	conflict_director.engaged.connect(_on_conflict_engaged)
+	conflict_director.start(conflict, actors)
+
+
+## Bascule « indécis → camp » rendue observable : le camp adverse se retourne contre l'équipe.
+func _on_conflict_engaged(state: ConflictState) -> void:
+	run["boss_faction"] = String(state.boss_faction())
+	hud.banner = "Les %s vous prennent pour cible" % WorldState.faction_name(WorldState.opposing(state.alignment))
+	session_note("camp choisi par le premier coup : soutien des %s (chef adverse : %s)" % [WorldState.faction_name(state.alignment), WorldState.chief_label(state.boss_faction())])
+
+
+## Issue de l'épisode (sur place ou hors présence) : conséquences persistantes appliquées une fois.
+func _on_conflict_resolved(state: ConflictState) -> void:
+	if not state.detached:
+		world.apply_conflict(state.result())
+	run["boss_faction"] = String(state.boss_faction())
+	if state.resolved_where == "battle" and encounter == SectorDefs.CONVERGENCE:
+		if state.winner == state.attacker:
+			hud.banner = "Les %s emportent l'eau des %s" % [WorldState.faction_name(state.attacker), WorldState.faction_name(state.defender)]
+		else:
+			hud.banner = "Les %s repoussent le pillage" % WorldState.faction_name(state.defender)
+
+
+## Repaire : préparé pour J5, l'occupant est le chef du camp OPPOSÉ à l'équipe (jamais
+## « la communauté qui tient le territoire »). Le boss reste le boss provisoire en J4.
+func _lair_title(base: String) -> String:  # titre court : il tient dans le HUD
+	var bf: String = String(run.get("boss_faction", ""))
+	if bf == "":
+		return base
+	return "Repaire — %s" % WorldState.chief_label(StringName(bf))
+
+
+## Repaire : l'occupant est le chef du camp OPPOSÉ à l'équipe (actes au carrefour). Même lieu ;
+## détails selon l'occupant (étendard, jarres = eau réelle de sa communauté).
+## Repaire chargé sans conflit (outil/test) : chef du Puits par défaut [P] (documenté).
+func _spawn_tier_boss(def: Dictionary) -> void:
+	var bf := StringName(String(def.get("chief", run.get("boss_faction", ""))))
+	if bf == &"":
+		bf = WorldState.PUITS
+	var b: TierBoss = BossPuits.new() if bf == WorldState.PUITS else BossCretes.new()
+	b.rng_seed = boss_seed
+	b.position = def["boss"]
+	actors.add_child(b)
+	b.setup_team(present_heroes().size())
+	b.defeated.connect(_on_enemy_defeated)
+	tier_boss = b
+	_remaining += 1
+	var decor := LairDecor.new()
+	decor.setup(bf, world.water(bf), def["width"])
+	actors.add_child(decor)
+
+
+## Trouvaille (J7) : une vraie récompense de découverte, par les systèmes existants.
+## - Pour CELUI qui la ramasse : une offre individuelle (relique ou technique débloquée) apparaît sur
+##   place, à prendre par choix explicite (règles du butin J5-b, sans correction de malchance).
+## - Pour le monde : la première découverte de ce lieu est mémorisée (« découverte importante »,
+##   conservée même après un échec). Aucune puissance permanente.
+func _on_trouvaille(slot: int, pos: Vector2) -> void:
+	var t: Dictionary = run["trouvailles"]
+	t[slot] = int(t.get(slot, 0)) + 1
+	Sfx.play(&"pickup")
+	var first: bool = false
+	var place: String = "%s:%d,%d" % [encounter, int(pos.x), int(pos.y)]
+	var new_places: Array = run.get("new_discoveries", [])
+	if not _is_remote_view() and SectorDefs.is_run_sector(encounter) and conflict != null and not conflict.detached:
+		first = world.record_discovery(place)
+		if first:
+			new_places.append(place)
+			run["new_discoveries"] = new_places
+			# Découverte = constat durable : reportée dans le point de reprise (une panne puis un
+			# abandon ne doit pas l'effacer, revue J7).
+			var discs: Array = world.discoveries.duplicate()
+			_patch_recovery(func(s: Dictionary) -> void:
+				s["world"]["discoveries"] = discs
+				s["run"]["new_discoveries"] = new_places.duplicate())
+	var h := hero_for_slot(slot)
+	if h == null or _is_remote_view():
+		return
+	# Récompense à chaque expédition (souhait du joueur : une vraie utilité). Le volume total du butin
+	# est un point ouvert à arbitrer (revue J7 : emplacements rarement pleins avant le chef).
+	loot_rng.seed = hash([world.expeditions_started, String(encounter), sector_version, "trouvaille", slot])
+	var offer: Dictionary = roll_offer(h)
+	if not offer.is_empty():
+		var p := RewardPedestal.new()
+		p.setup(slot, offer["kind"], offer["id"])
+		p.position = pos + Vector2(14.0 * (slot - 1), 0)  # piédestaux de J1 et J2 côte à côte
+		actors.add_child(p)
+		p.taken.connect(_on_reward_taken)
+	var what: String = "une récompense se révèle" if not offer.is_empty() else "rien de plus à prendre"
+	hud.banner = "J%d : trouvaille — %s%s" % [slot, what, " (nouvelle découverte)" if first else ""]
+	session_note("trouvaille J%d en %s%s" % [slot, encounter, " (nouvelle découverte)" if first else ""])
+
+
+## Soin rare utilisé (une fois par héros et par source).
+func _on_heal_used(slot: int, healed: int) -> void:
+	hud.banner = "J%d : source — +%d PV (une seule fois)" % [slot, healed]
+	session_note("soin J%d : +%d PV en %s" % [slot, healed, encounter])
+
+
+## Replace toute l'équipe à un point d'entrée, PV pleins (début de secteur, réapparition).
+## Les héros absents (invité déconnecté) suivent aussi : à leur retour, ils sont dans le bon secteur.
+func _place_team(at: Vector2) -> void:
+	_respawn_timer = -1.0
+	for slot: int in heroes:
+		var h := hero_for_slot(slot)
+		if h != null:
+			h.revive(at + GUEST_SPAWN_OFFSET * (slot - 1))
+
+
+## Passage d'un secteur à l'autre : l'équipe garde ses PV (pas de soin en changeant de branche).
+func _take_gate(gate: SectorGate) -> void:
+	var keep: Dictionary = {}
+	for slot: int in heroes:
+		var h := hero_for_slot(slot)
+		if h != null:
+			keep[slot] = {"hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining}
+	if gate.data["to"] == SectorDefs.START:
+		# Retour par le dispositif provisoire après le chef : fin du contenu disponible.
+		_arrival_reason = "fin_contenu" if String(run.get("chief_defeated", "")) != "" else "retour"
+	load_sector(gate.data["to"], gate.data["entry"])
+	for slot: int in keep:
+		var h := hero_for_slot(slot)
+		if h != null:
+			h.health.hp = clampi(int(keep[slot]["hp"]), 1, h.health.max_hp)
+			h.zone_cd.remaining = keep[slot]["z"]
+			h.dodge_cd.remaining = keep[slot]["d"]
+	# Entrée validée d'un secteur d'expédition = point de reprise technique cohérent.
+	write_recovery(gate.data["entry"])
+
+
+func swap_hero() -> bool:
+	return swap_hero_for_slot(local_slot)
+
+
+## Le héros se choisit au refuge et se garde pendant l'expédition (le cahier range le héros dans
+## l'état de run ; le changement libre est un outil de test, journal J1-b/J2). Autorisé seulement
+## au refuge (choix avant le départ) et dans les rencontres de test.
+func can_swap_here() -> bool:
+	if not ENCOUNTERS.has(encounter):
+		return false  # secteur inconnu : refus par défaut
+	var kind: String = ENCOUNTERS[encounter]["kind"]
+	return kind == "test" or kind == "hub"
+
+
+## Changement de héros : impossible à terre (pas une résurrection), refusé en expédition, sans
+## soin ni recharge offerts, et l'équipement incompatible avec le nouveau héros est retiré.
+func swap_hero_for_slot(slot: int) -> bool:
+	var h := hero_for_slot(slot)
+	if h == null or h.state != Hero.State.NORMAL or h.absent:
+		return false
+	if not can_swap_here():
+		if slot == local_slot:
+			hud.banner = "Héros choisi au refuge : pas de changement pendant l'expédition"
+		return false
+	var now: int = Time.get_ticks_msec()
+	if now - int(_last_swap_ms.get(slot, -100000)) < SWAP_COOLDOWN_MS:
+		return false
+	_last_swap_ms[slot] = now
+	h.swap_data(MAGE if h.data == SABREUR else SABREUR)
+	return true
+
+
+# --- Équipe et sorties (hôte ou solo) ------------------------------------------
+
+func _physics_process(delta: float) -> void:
+	if _is_remote_view():
+		return
+	if _respawn_timer >= 0.0:
+		_respawn_timer -= delta
+		if _respawn_timer < 0.0:
+			if SectorDefs.is_run_sector(encounter):
+				# Échec de l'expédition : retour au refuge (aucune récompense de victoire).
+				_arrival_reason = "echec"
+				load_sector(SectorDefs.START)
+				pass  # bilan d'échec affiché par le refuge (_expedition_report)
+			else:
+				# Rencontre de test : rejouée entière (ennemis compris).
+				load_sector(encounter)
+		return
+	_process_gates(delta)
+
+
+## Passage de groupe : toute l'équipe présente, debout, dans la même sortie ouverte.
+func _process_gates(delta: float) -> void:
+	var team := present_heroes()
+	var down: Array[Hero] = team.filter(func(h: Hero) -> bool: return h.is_dead())
+	var hint: String = ""
+	for gate: SectorGate in gates:
+		var inside: Array[Hero] = team.filter(func(h: Hero) -> bool: return gate.contains(h) and not h.is_dead())
+		if not gate.is_open or inside.is_empty():
+			gate.hold = 0.0
+			continue
+		if not down.is_empty():
+			hint = "Relevez J%d avant de partir" % down[0].player_slot
+			gate.hold = 0.0
+			continue
+		if inside.size() < team.size():
+			var waiting: int = inside[0].player_slot
+			hint = "J%d attend à la sortie « %s » — l'équipe part ensemble" % [waiting, gate.data["label"]]
+			gate.hold = 0.0
+			continue
+		gate.hold += delta / SectorGate.HOLD_TIME
+		gate.queue_redraw()
+		if gate.hold >= 1.0:
+			gate_hint = ""
+			_take_gate(gate)
+			return
+	gate_hint = hint
+
+
+func _process(_delta: float) -> void:
+	var h := local_hero()
+	if h != null:
+		camera.global_position = h.global_position + h.visual_offset + CAMERA_OFFSET
+	hud.hero = h
+	hud.partner = hero_for_slot(NetSync.GUEST_SLOT if local_slot == NetSync.HOST_SLOT else NetSync.HOST_SLOT)
+	hud.gate_hint = gate_hint if gate_hint != "" or host_line == "" or net.guest_connected() else host_line
+	hud.run_info = run
+	hud.ping_ms = net.rtt_ms if net.is_client() else -1.0
+	for g: SectorGate in gates:
+		g.queue_redraw()
+
+
+func _on_hero_died() -> void:
+	if _resolved or _is_remote_view():
+		return
+	for h: Hero in present_heroes():
+		if not h.is_dead():
+			return  # Il reste quelqu'un debout : réanimation possible.
+	hud.banner = "Équipe à terre"
+	Sfx.play(&"defeat")
+	_record_outcome("defeat")
+	# Revue J6 : tuer le jeu pendant « Équipe à terre » ne doit pas effacer l'échec.
+	if SectorDefs.is_run_sector(encounter) and encounter != SectorDefs.START:
+		_patch_recovery(func(s: Dictionary) -> void: s["failed"] = true)
+	if auto_respawn:
+		_respawn_timer = RESPAWN_DELAY
+
+
+func _on_enemy_defeated(enemy: Enemy) -> void:
+	if not enemy.is_inside_tree() or enemy.get_parent() != actors:
+		return
+	_remaining -= 1
+	# Une rencontre déjà perdue ne peut plus être gagnée (ex. zone du Mage qui explose après le wipe).
+	if _remaining > 0 or _resolved:
+		return
+	# Victoire d'équipe : les héros à terre sont relevés et chacun est crédité.
+	for h: Hero in present_heroes():
+		if h.is_dead():
+			h.revive_in_place()
+	var outcome := _record_outcome("victory")
+	var names: Array[String] = []
+	for slot: int in outcome["slots"]:
+		names.append("J%d" % slot)
+	var kind: String = sector_def()["kind"]
+	for g: SectorGate in gates:
+		if g.data["requires_clear"]:
+			g.is_open = true
+	if kind == "lair":
+		world.record_tier_boss_victory()
+		Sfx.play(&"victory")
+		session_note("chef vaincu (%s) — palier 1 franchi" % String(run.get("boss_faction", "")))
+		var who: String = "le chef"
+		if enemy is TierBoss:
+			var tb := enemy as TierBoss
+			world.record_chief_defeat(tb.faction)
+			run["chief_defeated"] = String(tb.faction)
+			who = "le " + WorldState.chief_label(tb.faction)
+		# Défaite non canonique (retraite) ; fin du contenu actuel : palier franchi, retour
+		# provisoire — JAMAIS « expédition réussie ».
+		hud.banner = "Palier 1 franchi (provisoire) — %s bat en retraite, retour ouvert" % who
+		_spawn_rewards(Vector2(70 + 60, 320))  # récompenses individuelles du combat de chef (J5-b)
+	elif kind == "test":
+		hud.banner = "Victoire d'équipe (%s) — 1 / 2 / 3 pour recommencer" % " + ".join(names) if heroes.size() > 1 else "Rencontre terminée — 1 / 2 / 3 pour recommencer"
+	else:
+		hud.banner = "Secteur dégagé"
+		if kind == "route" and not gates.is_empty():
+			# Combat important (secteur de route nettoyé) : une récompense par joueur, près de la sortie.
+			var foot := RunGraph.gate_foot(gates[0].data)
+			_spawn_rewards(foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0))
+	encounter_cleared.emit(encounter)
+
+
+## Récompenses INDIVIDUELLES d'un combat important (J5-b) : un piédestal par joueur, offre tirée
+## par l'hôte (graine d'expédition), sans correction de malchance ; seuls les objets utilisables
+## par ce héros et non déjà portés sont éligibles (proposition pour le point [O] du cahier).
+func _spawn_rewards(anchor: Vector2, reseed: bool = true) -> void:
+	if reseed:
+		loot_rng.seed = hash([world.expeditions_started, String(encounter), sector_version])
+	var slots: Array = heroes.keys()
+	slots.sort()
+	var i: int = 0
+	for slot: int in slots:
+		var h := hero_for_slot(slot)
+		if h == null:
+			continue
+		var offer := roll_offer(h)
+		if offer.is_empty():
+			continue
+		var p := RewardPedestal.new()
+		p.setup(slot, offer["kind"], offer["id"])
+		p.position = anchor + Vector2(-30.0 * i, 0)
+		actors.add_child(p)
+		p.taken.connect(_on_reward_taken)
+		i += 1
+
+
+## Tirage d'une offre pour un héros : technique débloquée (30 %) ou relique éligible.
+func roll_offer(h: Hero) -> Dictionary:
+	var techs: Array[StringName] = []
+	for t: StringName in world.techniques_unlocked:
+		if TechniqueDefs.ALL[t]["hero"] == h.data.hero_id and h.loadout.technique != t:
+			techs.append(t)
+	# Revue J6 : jamais deux offres identiques en attente pour le même joueur dans le secteur
+	# (ex. trace de l'empreinte puis récompense de nettoyage) — la seconde serait inutilisable.
+	var pending: Array[StringName] = []
+	for n: Node in actors.get_children():
+		var p := n as RewardPedestal
+		if p != null and p.owner_slot == h.player_slot and not p.is_taken and not p.is_queued_for_deletion():
+			pending.append(p.offer_id)
+	techs.assign(techs.filter(func(x: StringName) -> bool: return not pending.has(x)))
+	var relics: Array[StringName] = []
+	for r: StringName in RelicDefs.ORDER:
+		if RelicDefs.usable_by(r, h.data.hero_id) and not h.loadout.has(r) and not pending.has(r):
+			relics.append(r)
+	var roll: float = loot_rng.randf()
+	if not techs.is_empty() and (relics.is_empty() or roll < 0.3):
+		return {"kind": &"technique", "id": techs[loot_rng.randi_range(0, techs.size() - 1)]}
+	if relics.is_empty():
+		return {}
+	return {"kind": &"relic", "id": relics[loot_rng.randi_range(0, relics.size() - 1)]}
+
+
+func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: StringName) -> void:
+	var what: String = ("technique " + TechniqueDefs.display_name(id)) if kind == &"technique" else ("relique " + RelicDefs.display_name(id))
+	hud.banner = "J%d : %s%s" % [slot, what, (" — %s détruite" % RelicDefs.display_name(destroyed)) if destroyed != &"" else ""]
+	session_note("récompense J%d : %s%s" % [slot, what, (" (remplace %s)" % RelicDefs.display_name(destroyed)) if destroyed != &"" else ""])
+
+
+## Crédit de résultat par joueur : base des futures récompenses individuelles.
+## Un joueur à terre ou déconnecté (place réservée) au moment de la victoire est crédité.
+func _record_outcome(result: String) -> Dictionary:
+	var slots: Array[int] = []
+	for slot: int in heroes:
+		if hero_for_slot(slot) != null:
+			slots.append(slot)
+	slots.sort()
+	var outcome := {"enc": encounter, "result": result, "slots": slots}
+	_resolved = true
+	outcomes.append(outcome)
+	if outcomes.size() > MAX_OUTCOMES:
+		outcomes.pop_front()
+	encounter_outcome.emit(outcome)
+	return outcome
+
+
+# --- Sauvegardes (J6) ---------------------------------------------------------------
+
+## Monde sauvegardé (sauvegarde normale). Absent : nouveau monde (graine propre tirée au hasard).
+## Illisible et sans copie de secours valide : nouveau monde, fichier altéré mis de côté.
+func _load_world_save() -> void:
+	_load_world_only()
+	_load_profile()
+
+
+## Profil du joueur local (unité 7) : fichier séparé. Absent : créé depuis le monde relu (migration
+## sans perte). Ses techniques sont ajoutées au monde chargé (catalogue personnel conservé d'un monde
+## à l'autre). Jamais chez l'invité (son monde est celui de l'hôte).
+func _load_profile() -> void:
+	profile_path = PlayerProfile.path_for(save_dir)
+	profile = PlayerProfile.load_or_migrate(profile_path, world.to_dict() if _world_from_file else {})
+	# Réparation après une panne entre les deux écritures : le monde relu est fusionné dans le profil.
+	var repaired: bool = _world_from_file and profile.origin == "relu" and profile.absorb_world(world.to_dict())
+	_merge_profile_into_world()
+	save_log.append("profil %s%s" % [profile.origin, " (réparé depuis le monde)" if repaired else ""])
+	_profile_synced = true
+	if profile.origin != "relu" or repaired:
+		_profile_synced = profile.save(profile_path)
+		if not _profile_synced:
+			_note_save_problem("Profil non enregistré (%s)" % SaveStore.last_error)
+		elif SaveStore.last_warning != "":
+			_note_save_problem("Attention : " + SaveStore.last_warning)
+
+
+## Union profil -> monde (sans doublon). À refaire après TOUT remplacement du monde (reprise, abandon).
+func _merge_profile_into_world() -> void:
+	if profile == null:
+		return
+	for tech: StringName in profile.techniques:
+		if not world.techniques_unlocked.has(tech):
+			world.techniques_unlocked.append(tech)
+
+
+## Profil <- monde (techniques débloquées pendant l'expédition), écrit avec la sauvegarde du monde.
+func _save_profile() -> bool:
+	if profile == null or profile_path == "" or _is_remote_view():
+		return true
+	profile.add_techniques(world.techniques_unlocked)
+	var ok: bool = profile.save(profile_path)
+	save_log.append("profil écrit" if ok else "échec écriture profil : " + SaveStore.last_error)
+	if not ok:
+		_note_save_problem("SAUVEGARDE DU PROFIL ÉCHOUÉE (%s)" % SaveStore.last_error)
+	elif SaveStore.last_warning != "":
+		_note_save_problem("Attention : " + SaveStore.last_warning)
+	return ok
+
+
+func _load_world_only() -> void:
+	_world_from_file = false
+	var path: String = SaveStore.world_path(save_dir)
+	var d := SaveStore.read(path, "monde")
+	if not d.is_empty():
+		world = WorldState.from_dict(d.get("world", {}))
+		_world_from_file = true
+		save_log.append("monde relu (%s)" % (SaveStore.last_error if SaveStore.last_error != "" else "ok"))
+		return
+	if FileAccess.file_exists(path):
+		DirAccess.copy_absolute(path, path + ".illisible")
+		hud.banner = "Sauvegarde illisible (%s) : nouveau monde — fichier mis de côté" % SaveStore.last_error
+		save_log.append("monde illisible : " + SaveStore.last_error)
+	world = WorldState.new()
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	world.world_seed = rng.randi()
+
+
+## Rend un problème de sauvegarde VISIBLE (bannière du HUD, y compris à l'arrivée au refuge).
+func _note_save_problem(text: String) -> void:
+	_save_alert = text
+	save_log.append("ALERTE : " + text)
+	if hud != null:
+		hud.banner = text
+
+
+## Vrai si le monde ET le profil sont écrits (la reprise technique ne s'efface qu'alors).
+func _save_world() -> bool:
+	if save_dir == "" or _is_remote_view():
+		return true
+	var ok := SaveStore.write(SaveStore.world_path(save_dir), "monde", {"world": world.to_dict(), "saved_at": Time.get_datetime_string_from_system()})
+	save_log.append("monde écrit" if ok else "échec écriture monde : " + SaveStore.last_error)
+	if not ok:
+		_note_save_problem("SAUVEGARDE DU MONDE ÉCHOUÉE (%s)" % SaveStore.last_error)
+	elif SaveStore.last_warning != "":
+		_note_save_problem("Attention : " + SaveStore.last_warning)
+	else:
+		_save_alert = ""
+	var pok: bool = _save_profile()
+	return ok and pok
+
+
+## État d'un héros à l'entrée du secteur (identifiants, jamais d'objets).
+func hero_snapshot(h: Hero) -> Dictionary:
+	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining,
+		"relics": h.loadout.relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count}
+
+
+## Applique un état de héros sauvegardé. Données inconnues ou incompatibles ignorées (jamais de
+## plantage) ; PV bornés ; aucune relique en double ; équipement réservé à l'autre héros retiré.
+func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
+	var data := hero_data_by_id(StringName(String(s.get("hero", ""))))
+	if data != null and data != h.data:
+		h.data = data
+		h.apply_data(data)
+	h.loadout.clear()
+	for r: Variant in s.get("relics", []):
+		var id := StringName(String(r))
+		if RelicDefs.ORDER.has(id) and RelicDefs.usable_by(id, h.data.hero_id):
+			h.loadout.add(id)
+	var tech := StringName(String(s.get("tech", "")))
+	if TechniqueDefs.ALL.has(tech) and TechniqueDefs.ALL[tech]["hero"] == h.data.hero_id:
+		h.loadout.technique = tech
+	h.health.hp = clampi(int(s.get("hp", h.health.max_hp)), 1, h.health.max_hp)
+	h.zone_cd.remaining = maxf(float(s.get("z", 0.0)), 0.0)
+	h.dodge_cd.remaining = maxf(float(s.get("d", 0.0)), 0.0)
+	h.echo_count = maxi(int(s.get("echo", 0)), 0)
+
+
+## Point de reprise technique à l'entrée d'un secteur d'expédition (hôte/solo seulement) :
+## monde, épisode du conflit, route et chemin, inventaires — tous à CET instant.
+func write_recovery(entry: String) -> void:
+	if save_dir == "" or _is_remote_view() or not SectorDefs.is_run_sector(encounter) or encounter == SectorDefs.START:
+		return
+	if conflict == null or conflict.detached:
+		return
+	var hs: Dictionary = {}
+	for slot: int in heroes:
+		var h := hero_for_slot(slot)
+		if h != null:
+			hs[slot] = hero_snapshot(h)
+	var snap: Dictionary = {"sector": encounter, "entry": entry, "sector_version": sector_version,
+		"world": world.to_dict(), "conflict": conflict.to_dict(), "run": run.duplicate(true), "heroes": hs,
+		"guest_token": net._guest_token, "mode": String(net_config.get("mode", "solo")),
+		"saved_at": Time.get_datetime_string_from_system(), "gen": current_gen.duplicate()}
+	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap)
+	save_log.append(("reprise écrite : %s" % encounter) if ok else "échec écriture reprise : " + SaveStore.last_error)
+	if not ok:
+		_note_save_problem("POINT DE REPRISE NON ENREGISTRÉ (%s)" % SaveStore.last_error)
+
+
+## Reprise après une panne de l'hôte : début du dernier secteur, état complet de cette entrée.
+## L'invité retrouve sa place (et son héros, ses reliques) en se reconnectant avec son jeton.
+func restore_recovery(snap: Dictionary) -> void:
+	var sector := StringName(String(snap.get("sector", "")))
+	if not ENCOUNTERS.has(sector) or not SectorDefs.is_run_sector(sector) or sector == SectorDefs.START:
+		abandon_recovery(snap)
+		return
+	world = WorldState.from_dict(snap.get("world", {}))
+	_merge_profile_into_world()
+	conflict = ConflictState.from_dict(snap["conflict"]) if not (snap.get("conflict", {}) as Dictionary).is_empty() else null
+	run = (snap.get("run", {}) as Dictionary).duplicate(true)
+	sector_version = int(snap.get("sector_version", 1)) - 1
+	var hs: Dictionary = snap.get("heroes", {})
+	if hs.has(NetSync.HOST_SLOT):
+		apply_hero_snapshot(hero, hs[NetSync.HOST_SLOT])
+	# Invité de la session interrompue : héros recréé, absent, place réservée à SON jeton.
+	if hs.has(NetSync.GUEST_SLOT) and net.is_host() and NetSync.is_valid_token(String(snap.get("guest_token", ""))):
+		var g := spawn_guest(StringName(String(hs[NetSync.GUEST_SLOT].get("hero", "mage"))))
+		apply_hero_snapshot(g, hs[NetSync.GUEST_SLOT])
+		net.reserve_for(String(snap["guest_token"]))
+		g.set_absent(true)
+	elif hs.has(NetSync.GUEST_SLOT) and bool(net_config.get("local_guest", false)):
+		# Tests hors réseau : deuxième héros local (aucune connexion à réserver).
+		apply_hero_snapshot(spawn_guest(StringName(String(hs[NetSync.GUEST_SLOT].get("hero", "mage")))), hs[NetSync.GUEST_SLOT])
+	# J8 : même géométrie qu'avant la panne (tentative enregistrée, reconstruite sans revalider).
+	_forced_gen = (snap.get("gen", {}) as Dictionary).duplicate()
+	_restoring = true
+	load_sector(sector, String(snap.get("entry", "")))
+	_restoring = false
+	for slot: int in hs:
+		var h := hero_for_slot(slot)
+		if h != null:
+			apply_hero_snapshot(h, hs[slot])
+	recovered_from = {"sector": sector, "entry": snap.get("entry", ""), "saved_at": snap.get("saved_at", "")}
+	hud.banner = "Reprise technique : début du secteur « %s »" % ENCOUNTERS[sector]["title"]
+	save_log.append("reprise restaurée : %s" % sector)
+
+
+## Reprise refusée : l'expédition interrompue compte comme un ÉCHEC, avec ses conséquences (le
+## monde du point de reprise, l'épisode résolu hors présence). Jamais un moyen d'effacer une
+## expédition qui tourne mal. `reason` = "echec" si l'équipe était déjà à terre.
+func abandon_recovery(snap: Dictionary, reason: String = "abandon") -> void:
+	world = WorldState.from_dict(snap["world"])
+	_merge_profile_into_world()
+	conflict = ConflictState.from_dict(snap["conflict"])
+	run = (snap["run"] as Dictionary).duplicate(true)
+	_arrival_reason = reason
+	save_log.append("reprise abandonnée (%s)" % reason)
+	load_sector(SectorDefs.START)
+
+
+## Point de reprise utilisable ? "" = oui ; "perime" = expédition déjà conclue au refuge ; sinon
+## description du défaut (données manquantes ou de mauvais type : jamais de plantage).
+func recovery_problem(snap: Dictionary) -> String:
+	for key: String in ["world", "conflict", "run", "heroes"]:
+		if not (snap.get(key) is Dictionary):
+			return "donnée « %s » manquante ou invalide" % key
+	var sector: Variant = snap.get("sector")
+	if not (sector is StringName or sector is String) or not ENCOUNTERS.has(StringName(String(sector))) \
+			or not SectorDefs.is_run_sector(StringName(String(sector))) or StringName(String(sector)) == SectorDefs.START:
+		return "secteur invalide"
+	if not ConflictState.is_valid_dict(snap["conflict"]):
+		return "épisode du conflit invalide"
+	for slot: Variant in snap["heroes"]:
+		if not (slot is int) or not (snap["heroes"][slot] is Dictionary):
+			return "état de héros invalide"
+	var exp_id: int = int(snap["run"].get("expedition", 0)) if (snap["run"].get("expedition", 0) is int) else 0
+	for e: Dictionary in world.expedition_log:
+		if int(e.get("expedition", -1)) == exp_id and exp_id > 0:
+			return "perime"
+	return ""
+
+
+## Point de reprise inutilisable : on ne peut ni le reprendre ni rejouer l'épisode ; l'expédition
+## est comptée comme abandonnée sur le monde de la dernière sauvegarde normale.
+func _discard_invalid_recovery(problem: String) -> void:
+	var path: String = SaveStore.recovery_path(save_dir)
+	DirAccess.copy_absolute(path, path + ".illisible")
+	SaveStore.clear(path)
+	world.expeditions_started += 1  # l'expédition interrompue a bien eu lieu
+	world.end_expedition()
+	world.record_expedition_end("abandon", {"note": "point de reprise illisible : " + problem})
+	save_log.append("reprise illisible : " + problem)
+	load_sector(start_encounter)
+	hud.banner = "Point de reprise illisible (%s) : expédition comptée comme abandonnée" % problem
+
+
+## Réécrit une partie du point de reprise (sans toucher à l'instant d'entrée du secteur).
+func _patch_recovery(patch: Callable) -> void:
+	if save_dir == "" or _is_remote_view():
+		return
+	var path: String = SaveStore.recovery_path(save_dir)
+	var snap := SaveStore.read(path, "reprise")
+	if snap.is_empty():
+		return
+	patch.call(snap)
+	SaveStore.write(path, "reprise", snap)
+
+
+# --- Invité (gérés par l'hôte) ------------------------------------------------
+
+func spawn_guest(hero_id: StringName) -> Hero:
+	var h: Hero = HERO_SCENE.instantiate()
+	h.player_slot = NetSync.GUEST_SLOT
+	h.use_device_input = false
+	h.data = hero_data_by_id(hero_id) if hero_data_by_id(hero_id) != null else MAGE
+	h.show_player_tag = true
+	add_child(h)
+	h.died.connect(_on_hero_died)
+	heroes[NetSync.GUEST_SLOT] = h
+	hero.show_player_tag = true
+	var host_hero := hero_for_slot(NetSync.HOST_SLOT)
+	if host_hero != null or not ENCOUNTERS.has(encounter):
+		# Reprise : aucun secteur encore chargé, l'équipe sera placée à l'entrée par load_sector.
+		h.global_position = (host_hero.global_position if host_hero != null else Vector2.ZERO) + GUEST_SPAWN_OFFSET
+	else:
+		h.global_position = sector_def()["entries"][SectorDefs.default_entry(encounter)] + GUEST_SPAWN_OFFSET
+	return h
+
+
+func set_guest_absent(value: bool) -> void:
+	var h := hero_for_slot(NetSync.GUEST_SLOT)
+	if h == null:
+		return
+	h.set_absent(value)
+	if not value:
+		# Retour à l'endroit exact du départ (corps à terre compris) : une déconnexion ne
+		# doit ni téléporter vers l'hôte, ni rapprocher un allié à relever.
+		# Courte protection [P], au plus une fois par REJOIN_PROTECTION_COOLDOWN.
+		var now: float = Time.get_ticks_msec() / 1000.0
+		if not h.is_dead() and now - _last_rejoin_protection >= REJOIN_PROTECTION_COOLDOWN:
+			h.health.grant_invulnerability(REJOIN_IFRAMES)
+			_last_rejoin_protection = now
+	else:
+		_on_hero_died()  # Si l'hôte était seul debout… et à terre, l'équipe a perdu.
+
+
+func remove_guest() -> void:
+	var h := hero_for_slot(NetSync.GUEST_SLOT)
+	heroes.erase(NetSync.GUEST_SLOT)
+	if h != null:
+		h.queue_free()
+
+
+# --- Données pour l'invité --------------------------------------------------------
+
+## État des sorties (ouverture, progression du passage), dans l'ordre du secteur.
+func gates_state() -> Array:
+	var out: Array = []
+	for g: SectorGate in gates:
+		out.append([g.is_open, snappedf(g.hold, 0.01)])
+	return out
+
+
+## Méta-données rares (envoyées en fiable par l'hôte quand elles changent).
+func meta() -> Dictionary:
+	return {"sv": sector_version, "b": hud.banner, "o": outcomes.duplicate(true), "hint": gate_hint, "run": run.duplicate(true),
+		"cf": conflict.summary() if conflict != null else {}}
+
+
+func client_apply_snapshot(snap: Dictionary) -> void:
+	var reloaded: bool = false
+	if snap["e"] != encounter or int(snap.get("sv", 0)) != _client_sector_version:
+		_client_sector_version = int(snap.get("sv", 0))
+		var g: Dictionary = snap.get("gen", {})
+		if g != _client_gen:
+			_client_grid = PackedByteArray()
+		_client_gen = g
+		net.client_clear_entities()
+		load_sector(snap["e"])
+		reloaded = true
+		# Journal de l'invité : changements de secteur aussi (les dégâts y sont regroupés).
+		if session_log != null and ENCOUNTERS.has(snap["e"]):
+			session_log.sector(String(snap["e"]), ENCOUNTERS[snap["e"]]["title"])
+	var gs: Array = snap.get("g", [])
+	for i: int in mini(gs.size(), gates.size()):
+		gates[i].is_open = gs[i][0]
+		gates[i].hold = gs[i][1]
+	var seen: Dictionary = {}
+	for entry: Array in snap["h"]:
+		var slot: int = entry[0]
+		seen[slot] = true
+		var h := hero_for_slot(slot)
+		var created: bool = false
+		if h == null:
+			h = HERO_SCENE.instantiate()
+			h.player_slot = slot
+			h.data = hero_data_by_id(entry[1]["d"])
+			add_child(h)
+			_make_display_only(h)
+			heroes[slot] = h
+			created = true
+		# Héros local de l'invité : prédit (mouvement seul), les autres restent de simples affichages.
+		var local_predicted: bool = slot == local_slot and net.prediction_enabled
+		if local_predicted and not h.predicted:
+			_make_predicted(h)
+			created = true
+		if slot == local_slot:
+			_watch_local_hero(h)
+		h.show_player_tag = true
+		# Héros changé (au refuge) : l'historique de prédiction ne vaut plus -> recalage franc.
+		var swapped: bool = h.data != null and h.data.hero_id != entry[1]["d"]
+		h.apply_net_state(entry[1], hero_data_by_id)
+		if h.predicted and entry[1].has("mv"):
+			net.queue_reconcile(h, entry[1]["mv"], int(snap.get("ack", -1)), reloaded or created or swapped)
+	for slot: int in heroes.keys():
+		if not seen.has(slot) and slot != NetSync.HOST_SLOT:
+			var stale := hero_for_slot(slot)
+			if stale != null:
+				stale.queue_free()
+			heroes.erase(slot)
+	net.client_apply_entities(snap["n"], actors)
+
+
+## J8 : grille autoritaire reçue de l'hôte (repli quand la reconstruction locale diffère).
+func client_receive_grid(sector: StringName, gen: Dictionary, data: PackedByteArray) -> void:
+	if sector != encounter:
+		return
+	_client_gen = gen
+	_client_grid = data
+	net.client_clear_entities()
+	load_sector(encounter)
+
+
+## Bannière, résultats, consigne de passage et état d'expédition (fiables, quand ils changent).
+## Méta et instantanés voyagent sur des canaux différents : une méta d'un secteur que l'invité
+## n'a pas encore chargé est mise en attente, puis appliquée au chargement de ce secteur.
+func client_apply_meta(m: Dictionary) -> void:
+	if int(m.get("sv", -1)) > _client_sector_version:
+		_pending_meta = m
+		return
+	_apply_meta_now(m)
+
+
+func _apply_pending_meta() -> void:
+	if not _pending_meta.is_empty() and int(_pending_meta.get("sv", -1)) <= _client_sector_version:
+		var m: Dictionary = _pending_meta
+		_pending_meta = {}
+		_apply_meta_now(m)
+
+
+func _apply_meta_now(m: Dictionary) -> void:
+	hud.banner = m.get("b", "")
+	outcomes.assign(m.get("o", []))
+	gate_hint = m.get("hint", "")
+	run = m.get("run", run)
+	conflict_view = m.get("cf", {})
+	if ENCOUNTERS.has(encounter) and ENCOUNTERS[encounter]["kind"] == "lair":
+		hud.encounter_name = _lair_title(ENCOUNTERS[encounter]["title"])
+
+
+func _make_display_only(h: Hero) -> void:
+	h.use_device_input = false
+	h.process_mode = Node.PROCESS_MODE_DISABLED
+
+
+## Héros local de l'invité : présent dans la physique pour simuler SON mouvement, piloté par
+## NetSync (prédiction/réconciliation) ; jamais de combat local.
+func _make_predicted(h: Hero) -> void:
+	h.use_device_input = false
+	h.predicted = true
+	h.process_mode = Node.PROCESS_MODE_INHERIT
+
+
+# --- Entrées ------------------------------------------------------------------
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree():
+		request_quit()
+
+
+# --- Pause et fermeture volontaire (stabilisation J6) ------------------------------
+
+## Expédition en cours qu'une fermeture volontaire ferait abandonner (hôte ou solo seulement).
+func quit_is_abandon() -> bool:
+	return not _is_remote_view() and conflict != null and not conflict.detached \
+		and SectorDefs.is_run_sector(encounter) and encounter != SectorDefs.START
+
+
+func pause_stops_world() -> bool:
+	return not net.is_host() and not _is_remote_view()
+
+
+func quit_warning() -> String:
+	if quit_is_abandon():
+		return "Quitter maintenant ABANDONNE l'expédition : elle comptera comme un échec (conséquences du conflit appliquées, reliques et objets de l'expédition perdus). Le monde sera sauvegardé. Une simple pause, elle, ne compte jamais comme un abandon."
+	if _is_remote_view():
+		return "Vous quittez la partie de l'hôte. Votre place vous reste réservée environ 2 minutes ; l'expédition de l'hôte continue."
+	return "Le monde est déjà sauvegardé (refuge ou arène de test)."
+
+
+## Échap / Start : ouvre ou ferme la pause. Croix de la fenêtre : demande de fermeture.
+func toggle_pause() -> void:
+	if pause_menu.visible:
+		pause_menu.close()
+	else:
+		_open_pause(false)
+
+
+func request_quit() -> void:
+	_open_pause(true)
+
+
+func _open_pause(ask_quit: bool) -> void:
+	pause_menu.open(ask_quit)
+	if pause_stops_world():
+		get_tree().paused = true
+	_set_local_controls(false)
+
+
+func _on_pause_closed() -> void:
+	get_tree().paused = false
+	# Revue J7 : rendre les commandes un court instant APRÈS la fermeture (B ferme la pause et sert
+	# aussi à l'esquive : sans ce délai, la même pression déclencherait une esquive).
+	get_tree().create_timer(0.15, true).timeout.connect(func() -> void:
+		if is_inside_tree() and not pause_menu.visible:
+			_set_local_controls(true))
+
+
+## Pendant le menu, les commandes du joueur local ne pilotent plus son héros (coop : le monde continue).
+func _set_local_controls(enabled: bool) -> void:
+	if _is_remote_view():
+		net.use_device_input = enabled
+		if not enabled:
+			net.local_intent.copy_from(HeroIntent.new())
+		return
+	var h := hero_for_slot(NetSync.HOST_SLOT)
+	if h != null and net_config.has("mode"):
+		h.use_device_input = enabled
+		if not enabled:
+			h.intent = HeroIntent.new()
+
+
+## Fermeture confirmée. Expédition en cours (hôte/solo) : ABANDON — l'expédition compte comme un
+## échec, ses conséquences sont appliquées et le monde est sauvegardé au refuge, le point de reprise
+## effacé ; aucun PV ni objet n'est rendu. Ailleurs : fermeture simple. Puis le jeu se ferme.
+func confirm_voluntary_quit() -> void:
+	get_tree().paused = false
+	if quit_is_abandon():
+		_arrival_reason = "abandon"
+		_voluntary_quit = true
+		load_sector(SectorDefs.START)
+		save_log.append("abandon volontaire (fermeture confirmée)")
+	if session_log != null:
+		session_log.close("fermeture par le joueur")
+	if _is_remote_view():
+		net.close()
+	if quit_after_abandon:
+		get_tree().quit()
+
+
+## Retour au menu principal (même règle d'abandon que pour quitter ; l'hôte ferme sa session).
+func confirm_return_to_menu() -> void:
+	get_tree().paused = false
+	if quit_is_abandon():
+		_arrival_reason = "abandon"
+		_voluntary_quit = true
+		load_sector(SectorDefs.START)
+		save_log.append("abandon volontaire (retour au menu)")
+	if session_log != null:
+		session_log.close("retour au menu")
+	net.close()
+	if quit_after_abandon:
+		get_tree().change_scene_to_file(MENU_SCENE)
+		queue_free()
+
+
+var _voluntary_quit: bool = false
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("pause"):
+		toggle_pause()
+		get_viewport().set_input_as_handled()
+		return
+	if pause_menu != null and pause_menu.visible:
+		return
+	if event.is_action_pressed("swap_hero"):
+		if _is_remote_view():
+			net.request_swap()
+		else:
+			swap_hero()
+	elif _is_remote_view():
+		return
+	elif (not dev_mode or SectorDefs.is_run_sector(encounter)) and (event.is_action_pressed("encounter_1") or event.is_action_pressed("encounter_2") \
+			or event.is_action_pressed("encounter_3") or event.is_action_pressed("encounter_next")):
+		# Revue J6 : raccourcis de TEST inactifs pendant une expédition (ils permettaient de
+		# quitter un échec ou une expédition sans conséquence).
+		return
+	elif event.is_action_pressed("encounter_1"):
+		load_sector(&"training")
+	elif event.is_action_pressed("encounter_2"):
+		load_sector(&"grunts")
+	elif event.is_action_pressed("encounter_3"):
+		load_sector(&"boss")
+	elif event.is_action_pressed("encounter_next"):
+		var i: int = ENCOUNTER_ORDER.find(encounter)
+		load_sector(ENCOUNTER_ORDER[(i + 1) % ENCOUNTER_ORDER.size()])
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+# --- Construction -------------------------------------------------------------
+
+func _spawn(scene: PackedScene, pos: Vector2) -> Node2D:
+	var node: Node2D = scene.instantiate()
+	node.position = pos
+	actors.add_child(node)
+	return node
+
+
+func _add_block(rect: Rect2, one_way: bool, visual_rect: bool = true) -> void:
+	var body := StaticBody2D.new()
+	body.collision_layer = Combat.PLATFORM_MASK if one_way else Combat.WORLD_MASK
+	body.collision_mask = 0
+	body.position = rect.get_center()
+	var shape := RectangleShape2D.new()
+	shape.size = rect.size
+	var collision := CollisionShape2D.new()
+	collision.shape = shape
+	collision.one_way_collision = one_way
+	body.add_child(collision)
+	if visual_rect:
+		var visual := ColorRect.new()
+		visual.color = PLATFORM_COLOR if one_way else GROUND_COLOR
+		visual.size = rect.size
+		visual.position = -rect.size / 2.0
+		body.add_child(visual)
+	# Repérable par rectangle : le phénomène surnaturel peut effacer une plateforme du présent.
+	body.set_meta(&"rect", rect)
+	body.add_to_group(&"terrain_blocks")
+	level.add_child(body)
+
+
+## Fond teinté par secteur : chaque lieu reste reconnaissable (géographie cohérente).
+func _add_backdrop(width: float, height: float, tint: Color) -> void:
+	var top: float = 360.0 - height
+	var sky := ColorRect.new()
+	sky.color = tint.darkened(0.35)
+	sky.position = Vector2(-16, top - 40)
+	sky.size = Vector2(width + 32, height + 80)
+	sky.z_index = -20
+	level.add_child(sky)
+	var count: int = int(width / 150.0) + 1
+	for i: int in count:
+		var r := ColorRect.new()
+		r.color = tint
+		r.size = Vector2(90 + (i * 37) % 70, 120 + (i * 53) % 110 + (height - 360.0) * 0.6)
+		r.position = Vector2(i * 150 + 20, 320 - r.size.y)
+		r.z_index = -10
+		level.add_child(r)
+
+
+## Vue distante : instance invitée (connectée ou dont la session vient de se terminer).
+## Elle ne simule rien et ne peut pas faire apparaître d'ennemis.
+func _is_remote_view() -> bool:
+	return net.is_client() or net.client_session_ended
+
+
+func _exit_tree() -> void:
+	# Hors de l'arène (menu), la fenêtre se ferme normalement.
+	if get_tree() != null:
+		get_tree().auto_accept_quit = true
+		get_tree().paused = false
+
+
+## Journal de session : dégâts subis par le joueur LOCAL (par source), chutes et relèves.
+func _watch_local_hero(h: Hero) -> void:
+	if session_log == null or h == null or h.has_meta(&"journal"):
+		return
+	h.set_meta(&"journal", true)
+	h.hurt.connect(func(info: DamageInfo) -> void: session_log.damage(info.amount, String(info.ability_id)))
+	h.died.connect(func() -> void: session_log.note("le joueur local est à terre (%s)" % encounter))
+	h.revived.connect(func() -> void: session_log.note("le joueur local est relevé"))

@@ -1,0 +1,692 @@
+class_name Hero
+extends CharacterBody2D
+## Contrôleur commun des héros jouables (solo et coop).
+## Paramètres : HeroData. Attaques : HeroKit. Entrée : HeroIntent (données) — lue au clavier/
+## manette, écrite par un bot de test, ou reçue de l'invité par l'hôte en coop.
+## En coop, seul l'hôte simule ; chez l'invité le héros n'est qu'un affichage (apply_net_state).
+## « DEAD » = à terre : réanimable par un allié ; l'équipe perd quand tous sont à terre.
+## Origine du nœud = pieds du personnage.
+
+signal hero_changed(data: HeroData)
+signal hurt(info: DamageInfo)
+signal died
+signal revived
+
+enum State { NORMAL, LOCKED, DODGE, HURT, DEAD, REVIVING }
+
+## Réanimation risquée [V] : le releveur est immobile et sans attaque pendant REVIVE_TIME,
+## un coup reçu l'interrompt et remet la jauge à zéro. Valeurs [T].
+const REVIVE_RANGE: float = 30.0
+const REVIVE_TIME: float = 2.0
+const REVIVE_HP_RATIO: float = 0.3
+const REVIVE_IFRAMES: float = 1.0
+
+const ATTACK_BUFFER: float = 0.2
+## Invulnérabilité après un coup reçu (évite l'enchaînement de dégâts) [T].
+const HURT_IFRAMES: float = 0.7
+## Perte de contrôle après un coup [T].
+const HURT_STUN: float = 0.25
+## Durée pendant laquelle les plateformes sont ignorées après « bas + saut ».
+const DROP_THROUGH_TIME: float = 0.2
+## Sous ce facteur de déplacement, un verrou d'attaque interdit aussi le saut.
+const JUMP_IN_LOCK_MIN_FACTOR: float = 0.5
+const BODY_SIZE := Vector2(14, 30)
+
+@export var data: HeroData
+@export var use_device_input: bool = true
+## Joueur qui contrôle ce héros (1 = hôte ou solo, 2 = invité).
+@export var player_slot: int = 1
+
+## Progression de la réanimation, portée par le héros À TERRE.
+var revive_progress: float = 0.0
+## Invité déconnecté : héros conservé hors jeu (ni ciblé, ni simulé) en attendant son retour.
+var absent: bool = false
+## Étiquette « J1 / J2 » au-dessus de la tête (activée en coop).
+var show_player_tag: bool = false
+var _last_auth_state: State = State.NORMAL
+var _revive_target: Hero
+
+var intent := HeroIntent.new()
+var state: State = State.NORMAL
+var facing: int = 1
+var combo_step: int = 0
+var primary_cd := Cooldown.new()
+var zone_cd := Cooldown.new()
+var dodge_cd := Cooldown.new()
+var kit: HeroKit
+
+var _coyote: float = 0.0
+var _jump_buffer: float = 0.0
+var _attack_buffer: float = 0.0
+var _combo_window: float = 0.0
+var _lock_time: float = 0.0
+var _lock_move_factor: float = 1.0
+var _dodge_time: float = 0.0
+var _dodge_dir: Vector2 = Vector2.ZERO
+var _air_dodge_used: bool = false
+var _hurt_time: float = 0.0
+var _drop_time: float = 0.0
+
+## Statistiques de session (équilibrage, rapports de bots).
+var damage_taken: int = 0
+var hits_taken: int = 0
+
+@onready var health: Health = $Health
+
+
+func _ready() -> void:
+	add_to_group(&"heroes")
+	hurt.connect(func(_i: DamageInfo) -> void: Sfx.play(&"hurt"))
+	process_physics_priority = Combat.PRIORITY_HERO
+	health.auto_tick = false
+	collision_mask = Combat.WORLD_MASK | Combat.PLATFORM_MASK
+	# Un appui sur l'angle d'une plateforme compte comme du sol : sinon le héros reste perché,
+	# ne peut plus sauter et glisse lentement (constaté par les tests de parcours, J3).
+	floor_max_angle = deg_to_rad(60.0)
+	floor_snap_length = 4.0
+	apply_data(data)
+
+
+func apply_data(new_data: HeroData) -> void:
+	data = new_data
+	if data == null:
+		return
+	kit = HeroKit.create(data.kind)
+	health.max_hp = data.max_hp
+	health.reset()
+	primary_cd.reset()
+	zone_cd.reset()
+	dodge_cd.reset()
+	state = State.NORMAL
+	combo_step = 0
+	_lock_time = 0.0
+	_attack_buffer = 0.0
+	_hurt_time = 0.0
+	velocity = Vector2.ZERO
+	hero_changed.emit(data)
+	queue_redraw()
+
+
+## Change de personnage EN JEU sans aucun avantage : même proportion de PV, recharges en
+## cours conservées, réanimation interrompue. (apply_data, lui, remet tout à neuf.)
+func swap_data(new_data: HeroData) -> void:
+	_cancel_revive()
+	var ratio: float = float(health.hp) / float(maxi(health.max_hp, 1))
+	# Recharges conservées EN PROPORTION (jamais remises à zéro par un changement de héros).
+	var zone_frac: float = zone_cd.remaining / maxf(data.zone_cooldown, 0.001)
+	var dodge_frac: float = dodge_cd.remaining / maxf(data.dodge_cooldown, 0.001)
+	var primary_left: float = primary_cd.remaining
+	var inv: float = health.invulnerable_time
+	apply_data(new_data)
+	# Arrondi au désavantage du joueur : aucun PV gagné en changeant de héros.
+	health.hp = clampi(floori(health.max_hp * ratio), 1, health.max_hp)
+	health.invulnerable_time = inv
+	zone_cd.start(data.zone_cooldown)
+	zone_cd.remaining = clampf(zone_frac, 0.0, 1.0) * data.zone_cooldown
+	dodge_cd.start(data.dodge_cooldown)
+	dodge_cd.remaining = clampf(dodge_frac, 0.0, 1.0) * data.dodge_cooldown
+	primary_cd.remaining = primary_left
+	# Équipement : reliques réservées à l'autre héros et technique incompatible retirées (pas de
+	# transfert, pas de duplication : c'est le même équipement, filtré).
+	loadout.strip_incompatible(data.hero_id)
+
+
+## Remet le héros en jeu (arène de test) sans changer de personnage.
+func revive(at: Vector2) -> void:
+	global_position = at
+	apply_data(data)
+
+
+func is_dead() -> bool:
+	return state == State.DEAD
+
+
+## Relevé par un allié : PV partiels et courte invulnérabilité.
+func revive_in_place(hp_ratio: float = REVIVE_HP_RATIO) -> void:
+	health.hp = maxi(1, ceili(health.max_hp * hp_ratio))
+	health.grant_invulnerability(REVIVE_IFRAMES)
+	state = State.NORMAL
+	revive_progress = 0.0
+	velocity = Vector2.ZERO
+	revived.emit()
+
+
+## Met le héros hors jeu (invité déconnecté) ou le remet en jeu. Son état est conservé.
+func set_absent(value: bool) -> void:
+	absent = value
+	visible = not value
+	if value:
+		_cancel_revive()
+		remove_from_group(&"heroes")
+		collision_layer = 0
+		process_mode = Node.PROCESS_MODE_DISABLED
+	else:
+		add_to_group(&"heroes")
+		collision_layer = Combat.HERO_MASK
+		process_mode = Node.PROCESS_MODE_INHERIT
+		intent = HeroIntent.new()
+
+
+func is_reviving() -> bool:
+	return state == State.REVIVING
+
+
+## Appelé par les attaques ennemies. Les i-frames (esquive ou après coup) annulent le coup.
+func receive_hit(info: DamageInfo, _source: Node) -> bool:
+	if state == State.DEAD or absent or not health.apply_damage(info):
+		return false
+	damage_taken += info.amount
+	hits_taken += 1
+	reset_combo()
+	_attack_buffer = 0.0
+	_cancel_revive()
+	hurt.emit(info)
+	if health.is_dead():
+		state = State.DEAD
+		revive_progress = 0.0
+		velocity = Vector2(info.knockback.x * 0.5, -120.0)
+		died.emit()
+		return true
+	health.grant_invulnerability(HURT_IFRAMES)
+	state = State.HURT
+	_hurt_time = HURT_STUN
+	velocity = info.knockback
+	return true
+
+
+func _physics_process(delta: float) -> void:
+	if predicted or input_driven:
+		return  # invité : prédit par NetSync ; héros invité chez l'hôte : avancé d'un pas par intention reçue
+	if use_device_input:
+		intent.read_device()
+	step(delta)
+	intent.clear_edges()
+
+
+# --- Prédiction locale (héros de l'invité, chez l'invité) --------------------------
+## Le héros local de l'invité simule SON MOUVEMENT immédiatement (course, saut, esquive,
+## verrous d'attaque) ; tout le reste (dégâts, PV, projectiles, collisions de combat,
+## invulnérabilités, résultats) reste décidé par l'hôte. À chaque instantané, NetSync repart
+## de l'état autoritaire, rejoue les intentions non encore appliquées par l'hôte et absorbe
+## l'écart dans un décalage VISUEL qui s'estompe (aucune téléportation visible).
+
+## Héros prédit (chez l'invité) : son _physics_process ne fait rien, NetSync le pilote.
+var predicted: bool = false
+## Chez l'hôte : le héros de l'invité n'avance que d'un pas par intention reçue (rythme de l'invité).
+var input_driven: bool = false
+## État « au sol » transmis par l'hôte avec le mouvement (réconciliation).
+var _auth_on_floor: bool = true
+## Slot de l'invité (= NetSync.GUEST_SLOT, recopié pour éviter un cycle de chargement hero ↔ NetSync).
+const GUEST_SLOT_ID: int = 2
+
+## Équipement temporaire de l'expédition (reliques, technique), tenu par l'hôte (J5-b).
+var loadout := Loadout.new()
+## Compteur de touches (relique Écho de frappe).
+var echo_count: int = 0
+## Effets différés en attente (hôte) : {"t", "kind", "pos"}.
+var _deferred: Array[Dictionary] = []
+var _deferred_window: Array[float] = []
+var _clock_fx: float = 0.0
+## Vrai pendant un pas de prédiction : les kits n'infligent ni ne créent rien.
+var predicting: bool = false
+## Vrai pendant le rejeu de réconciliation : pas d'effets visuels en double.
+var replaying: bool = false
+## Écart d'affichage absorbé lors d'une correction ; décroît vers zéro.
+var visual_offset: Vector2 = Vector2.ZERO
+const VISUAL_OFFSET_DECAY: float = 0.08
+## Planche pixel art (unité 9, visuel seulement) ; vrai pendant _draw si le sprite a été dessiné
+## (les kits omettent alors leurs armes géométriques).
+var art := HeroArt.new()
+var sprite_drawn: bool = false
+
+
+## Un pas de simulation de mouvement seul (prédiction ou rejeu).
+func predict_step(delta: float) -> void:
+	predicting = true
+	step(delta)
+	predicting = false
+
+
+## État de mouvement complet (position, vitesse, timers, verrous, recharges) : tout ce qui
+## influence le prochain pas. Identique côté hôte et invité pour un rejeu exact.
+func movement_state() -> Array:
+	return [global_position, velocity, facing, state, _coyote, _jump_buffer, _attack_buffer,
+		_combo_window, combo_step, _lock_time, _lock_move_factor, _dodge_time, _dodge_dir,
+		_air_dodge_used, _hurt_time, _drop_time, primary_cd.remaining, zone_cd.remaining,
+		dodge_cd.remaining, collision_mask, is_on_floor()]
+
+
+func set_movement_state(m: Array) -> void:
+	global_position = m[0]
+	velocity = m[1]
+	facing = m[2]
+	state = int(m[3]) as State
+	_coyote = m[4]
+	_jump_buffer = m[5]
+	_attack_buffer = m[6]
+	_combo_window = m[7]
+	combo_step = m[8]
+	_lock_time = m[9]
+	_lock_move_factor = m[10]
+	_dodge_time = m[11]
+	_dodge_dir = m[12]
+	_air_dodge_used = m[13]
+	_hurt_time = m[14]
+	_drop_time = m[15]
+	primary_cd.remaining = m[16]
+	zone_cd.remaining = m[17]
+	dodge_cd.remaining = m[18]
+	collision_mask = m[19]
+	_auth_on_floor = bool(m[20]) if m.size() > 20 else true
+
+
+## Après un déplacement direct : recalcule « au sol » SANS bouger, d'après ce que dit l'hôte
+## (sinon un héros que l'hôte voit en l'air serait recollé au sol par l'accroche, et inversement).
+func refresh_floor() -> void:
+	var v := velocity
+	var p := global_position
+	var snap := floor_snap_length
+	if _auth_on_floor:
+		velocity = Vector2(0, 60)  # 1 px vers le bas : trouve le sol sous les pieds
+	else:
+		velocity = Vector2.ZERO
+		floor_snap_length = 0.0
+	move_and_slide()
+	global_position = p
+	velocity = v
+	floor_snap_length = snap
+
+
+func _process(delta: float) -> void:
+	if visual_offset != Vector2.ZERO:
+		visual_offset = visual_offset.lerp(Vector2.ZERO, 1.0 - exp(-delta / VISUAL_OFFSET_DECAY))
+		if visual_offset.length() < 0.25:
+			visual_offset = Vector2.ZERO
+		queue_redraw()
+
+
+func step(delta: float) -> void:
+	if data == null:
+		return
+	# Invulnérabilité au temps de l'hôte (héros invité : NetSync la décompte à chaque image) ;
+	# en rejeu, PV et invulnérabilité viennent de l'hôte.
+	if not input_driven and not replaying:
+		health.tick(delta)
+	primary_cd.tick(delta)
+	zone_cd.tick(delta)
+	dodge_cd.tick(delta)
+	if not replaying:
+		kit.tick(self, delta)  # effets visuels : pas vieillis par le rejeu
+	# Sang-froid (relique) : sous 30 % PV, la zone se recharge moitié plus vite. Prédit aussi chez
+	# l'invité (équipement et PV répliqués) : même recharge des deux côtés.
+	if loadout.has(&"sang_froid") and health.hp * 10 < health.max_hp * 3:
+		zone_cd.tick(delta * 0.5)
+	if not predicting and not replaying:
+		_tick_deferred(delta)
+	_tick_timers(delta)
+
+	if is_on_floor():
+		_coyote = data.coyote_time
+		_air_dodge_used = false
+	if intent.jump_pressed:
+		_jump_buffer = data.jump_buffer
+	if intent.attack_pressed or (intent.attack_held and kit.allows_hold_fire()):
+		_attack_buffer = ATTACK_BUFFER
+
+	if state == State.DEAD or state == State.HURT:
+		_process_passive(delta)
+	elif state == State.DODGE:
+		_process_dodge(delta)
+	elif state == State.REVIVING:
+		_process_reviving(delta)
+	else:
+		if state == State.NORMAL and intent.interact_held and absf(intent.move) <= 0.5 and try_start_revive():
+			pass
+		elif intent.dodge_pressed and try_dodge():
+			pass
+		elif intent.zone_pressed and try_zone():
+			pass
+		elif _attack_buffer > 0.0 and try_primary():
+			_attack_buffer = 0.0
+		if state != State.DODGE and state != State.REVIVING:
+			_process_move(delta)
+	move_and_slide()
+	queue_redraw()
+
+
+# --- Réanimation -----------------------------------------------------------
+
+## Allié à terre le plus proche à portée, ou null.
+func find_downed_ally() -> Hero:
+	var best: Hero = null
+	var best_d: float = REVIVE_RANGE
+	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
+		var other := node as Hero
+		if other == null or other == self or not other.is_dead():
+			continue
+		var d: float = other.global_position.distance_to(global_position)
+		if d <= best_d:
+			best_d = d
+			best = other
+	return best
+
+
+func try_start_revive() -> bool:
+	if not is_on_floor():
+		return false
+	var target := find_downed_ally()
+	if target == null:
+		return false
+	_revive_target = target
+	state = State.REVIVING
+	_attack_buffer = 0.0
+	return true
+
+
+func _process_reviving(delta: float) -> void:
+	velocity.x = 0.0
+	velocity.y = minf(velocity.y + data.gravity * delta, data.max_fall_speed)
+	var target := _revive_target
+	var still_valid: bool = target != null and is_instance_valid(target) and target.is_dead() \
+		and not target.absent and target.global_position.distance_to(global_position) <= REVIVE_RANGE
+	# Lâcher le bouton, bouger ou esquiver interrompt la réanimation (jauge remise à zéro).
+	if not still_valid or not intent.interact_held or absf(intent.move) > 0.5 or intent.dodge_pressed:
+		_cancel_revive()
+		return
+	if predicting:
+		return  # prédiction : immobilisation locale seulement, la réanimation est décidée par l'hôte
+	target.revive_progress += delta
+	if target.revive_progress >= REVIVE_TIME:
+		target.revive_in_place()
+		_revive_target = null
+		state = State.NORMAL
+
+
+func _cancel_revive() -> void:
+	if _revive_target != null and is_instance_valid(_revive_target) and not predicting:
+		_revive_target.revive_progress = 0.0
+	_revive_target = null
+	if state == State.REVIVING:
+		state = State.NORMAL
+
+
+# --- État réseau (affichage chez l'invité) ---------------------------------
+
+func net_state() -> Dictionary:
+	var s := {
+		"d": data.hero_id, "p": global_position, "v": velocity, "f": facing, "s": state,
+		"hp": health.hp, "mhp": health.max_hp, "inv": health.invulnerable_time, "cs": combo_step,
+		"zcd": zone_cd.remaining, "zd": zone_cd.duration, "dcd": dodge_cd.remaining,
+		"rv": revive_progress, "ab": absent, "k": kit.net_state(), "lo": loadout.to_net(),
+	}
+	# État de mouvement complet : seulement pour le héros que l'invité prédit (instantanés plus légers).
+	if player_slot == GUEST_SLOT_ID:
+		s["mv"] = movement_state()
+	return s
+
+
+## Applique l'état reçu de l'hôte. `data_lookup` résout l'identifiant de héros en HeroData.
+## Héros prédit : le mouvement n'est PAS appliqué ici (NetSync le réconcilie), seulement
+## ce que l'hôte décide seul (PV, invulnérabilité, réanimation, absence, personnage).
+func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
+	if data == null or data.hero_id != s["d"]:
+		apply_data(data_lookup.call(s["d"]))
+	var old_state: State = _last_auth_state
+	var old_hp: int = health.hp
+	_last_auth_state = int(s["s"]) as State
+	if not predicted:
+		global_position = s["p"]
+		velocity = s["v"]
+		facing = s["f"]
+		state = _last_auth_state
+	health.hp = s["hp"]
+	# Mêmes signaux que chez l'hôte, pour les futurs retours visuels/sonores de l'invité.
+	if health.hp < old_hp:
+		hurt.emit(DamageInfo.make(old_hp - health.hp, &"net"))
+	if _last_auth_state == State.DEAD and old_state != State.DEAD:
+		died.emit()
+	elif old_state == State.DEAD and _last_auth_state != State.DEAD:
+		revived.emit()
+	health.max_hp = s["mhp"]
+	health.invulnerable_time = s["inv"]
+	if not predicted:
+		combo_step = s["cs"]
+		zone_cd.remaining = s["zcd"]
+		dodge_cd.remaining = s["dcd"]
+	zone_cd.duration = s["zd"]
+	revive_progress = s["rv"]
+	if s.has("lo"):
+		loadout.from_net(s["lo"])
+	if bool(s["ab"]) != absent:
+		absent = s["ab"]
+		visible = not absent
+	# Héros prédit : ses effets de coupe sont affichés localement, sans attendre l'hôte.
+	if not (predicted and kit is SabreurKit):
+		kit.apply_net_state(s["k"])
+	queue_redraw()
+
+
+# --- Actions -------------------------------------------------------------
+
+func try_primary() -> bool:
+	if state != State.NORMAL:
+		return false
+	var strafing: bool = intent.attack_held and kit.allows_hold_fire() and not intent.attack_pressed
+	if absf(intent.move) > 0.2 and not strafing:
+		facing = 1 if intent.move > 0.0 else -1
+	var ok: bool = kit.primary(self)
+	if ok and not predicting:
+		Sfx.play(&"swing", 1.15 if data.kind == HeroData.Kind.MAGE else 1.0)
+	return ok
+
+
+## La zone peut annuler le verrou d'une attaque de base, pas une esquive.
+func try_zone() -> bool:
+	if state == State.DODGE or not zone_cd.is_ready():
+		return false
+	if not kit.zone(self):
+		return false
+	zone_cd.start(data.zone_cooldown)
+	if not predicting:
+		Sfx.play(&"swing", 0.7)
+	return true
+
+
+## L'esquive peut annuler le verrou d'une attaque. Une seule esquive aérienne par saut.
+func try_dodge() -> bool:
+	if not dodge_cd.is_ready():
+		return false
+	if not is_on_floor() and _air_dodge_used:
+		return false
+	var dir: Vector2 = kit.dodge_direction(self)
+	if dir == Vector2.ZERO:
+		dir = Vector2(facing, 0)
+	if not is_on_floor():
+		_air_dodge_used = true
+	if absf(dir.x) > 0.01:
+		facing = 1 if dir.x > 0.0 else -1
+	state = State.DODGE
+	_dodge_time = data.dodge_duration
+	_dodge_dir = dir
+	if not replaying:
+		Sfx.play(&"dodge")
+	velocity = dir * data.dodge_speed
+	health.grant_invulnerability(data.dodge_iframes)
+	dodge_cd.start(data.dodge_cooldown)
+	_attack_buffer = 0.0
+	if not predicting:
+		RelicEffects.on_dodge(self)
+	return true
+
+
+## Appelé par le kit : immobilise partiellement le héros pendant une attaque.
+func lock(duration: float, move_factor: float) -> void:
+	state = State.LOCKED
+	_lock_time = duration
+	_lock_move_factor = move_factor
+
+
+func advance_combo(window: float, length: int) -> void:
+	combo_step = (combo_step + 1) % length
+	_combo_window = window
+
+
+func reset_combo() -> void:
+	combo_step = 0
+	_combo_window = 0.0
+
+
+func is_dodging() -> bool:
+	return state == State.DODGE
+
+
+# --- Mouvement -----------------------------------------------------------
+
+func _tick_timers(delta: float) -> void:
+	_coyote = maxf(_coyote - delta, 0.0)
+	_jump_buffer = maxf(_jump_buffer - delta, 0.0)
+	_attack_buffer = maxf(_attack_buffer - delta, 0.0)
+	if _combo_window > 0.0:
+		_combo_window -= delta
+		if _combo_window <= 0.0:
+			combo_step = 0
+	if state == State.LOCKED:
+		_lock_time -= delta
+		if _lock_time <= 0.0:
+			state = State.NORMAL
+	elif state == State.HURT:
+		_hurt_time -= delta
+		if _hurt_time <= 0.0:
+			state = State.NORMAL
+	if _drop_time > 0.0:
+		_drop_time -= delta
+		if _drop_time <= 0.0:
+			collision_mask |= Combat.PLATFORM_MASK
+
+
+## Recul ou chute sans contrôle (coup reçu, mort).
+func _process_passive(delta: float) -> void:
+	var friction: float = data.ground_accel * (0.5 if state == State.HURT else 1.0)
+	if is_on_floor():
+		velocity.x = move_toward(velocity.x, 0.0, friction * delta)
+	velocity.y = minf(velocity.y + data.gravity * delta, data.max_fall_speed)
+
+
+## Debout sur une plateforme traversable ? (pas sur le décor plein)
+func is_on_platform() -> bool:
+	if not is_on_floor():
+		return false
+	for i: int in get_slide_collision_count():
+		var col := get_slide_collision(i)
+		var body := col.get_collider() as CollisionObject2D
+		if body != null and col.get_normal().y < -0.5 and (body.collision_layer & Combat.PLATFORM_MASK) != 0:
+			return true
+	return false
+
+
+func _process_move(delta: float) -> void:
+	var move: float = clampf(intent.move, -1.0, 1.0)
+	var factor: float = _lock_move_factor if state == State.LOCKED else 1.0
+	var accel: float = data.ground_accel if is_on_floor() else data.air_accel
+	velocity.x = move_toward(velocity.x, move * data.run_speed * factor, accel * delta)
+	# Tir en mitraillage [P] : un kit à tir maintenu garde son orientation tant que l'attaque est tenue.
+	var strafing: bool = intent.attack_held and kit.allows_hold_fire()
+	if state == State.NORMAL and absf(move) > 0.2 and not strafing:
+		facing = 1 if move > 0.0 else -1
+
+	var g: float = data.gravity
+	if velocity.y > 0.0:
+		g *= data.fall_gravity_mult
+	elif velocity.y < 0.0 and not intent.jump_held:
+		g *= data.low_jump_gravity_mult
+	velocity.y = minf(velocity.y + g * delta, data.max_fall_speed)
+
+	var can_jump: bool = state == State.NORMAL or _lock_move_factor >= JUMP_IN_LOCK_MIN_FACTOR
+	# Bas + saut sur une plateforme traversable : descendre au lieu de sauter.
+	if _jump_buffer > 0.0 and can_jump and intent.aim.y > 0.5 and is_on_platform():
+		collision_mask &= ~Combat.PLATFORM_MASK
+		_drop_time = DROP_THROUGH_TIME
+		_jump_buffer = 0.0
+		_coyote = 0.0
+		velocity.y = maxf(velocity.y, 40.0)
+		return
+	if _jump_buffer > 0.0 and _coyote > 0.0 and can_jump:
+		velocity.y = -data.jump_velocity
+		_jump_buffer = 0.0
+		_coyote = 0.0
+
+
+func _process_dodge(delta: float) -> void:
+	velocity = _dodge_dir * data.dodge_speed
+	_dodge_time -= delta
+	if _dodge_time <= 0.0:
+		state = State.NORMAL
+		velocity = Vector2(_dodge_dir.x * data.run_speed, _dodge_dir.y * data.run_speed * 0.5)
+
+
+# --- Visuel : planche pixel art (unité 9), formes géométriques en repli ------
+
+func _draw() -> void:
+	draw_set_transform(visual_offset)  # écart de réconciliation absorbé visuellement
+	if data == null:
+		return
+	var col: Color = data.color
+	sprite_drawn = art.draw(self)
+	if state == State.DEAD:
+		if not sprite_drawn:
+			draw_rect(Rect2(-BODY_SIZE.y / 2.0, -10, BODY_SIZE.y, 10), col.darkened(0.5))
+		# Jauge de réanimation au-dessus du héros à terre (toujours visible : « à relever »).
+		draw_rect(Rect2(-16, -22, 32, 6), Color(0, 0, 0, 0.75))
+		draw_rect(Rect2(-16, -22, 32, 6), Color(0.5, 1.0, 0.6, 0.8), false, 1.0)
+		if revive_progress > 0.0:
+			draw_rect(Rect2(-15, -21, 30.0 * clampf(revive_progress / REVIVE_TIME, 0.0, 1.0), 4), Color(0.5, 1.0, 0.6))
+		if show_player_tag:
+			draw_string(ThemeDB.fallback_font, Vector2(-6, -26), "J%d" % player_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
+		return
+	if state == State.HURT:
+		col = Color.WHITE  # jamais la couleur des télégraphes
+	elif health.is_invulnerable():
+		col = Color(col.lightened(0.55), 0.55)
+	if not sprite_drawn:  # repli : formes géométriques d'origine
+		var body := Rect2(-BODY_SIZE.x / 2.0, -BODY_SIZE.y, BODY_SIZE.x, BODY_SIZE.y)
+		draw_rect(body, col)
+		draw_rect(body, col.darkened(0.5), false, 1.0)
+		# Bandeau des yeux : indique l'orientation.
+		draw_rect(Rect2(-1 if facing > 0 else -6, -26, 7, 2), Color(0.1, 0.1, 0.12))
+	# Numéro du joueur au-dessus de la tête (lisible en coop).
+	if show_player_tag:
+		draw_string(ThemeDB.fallback_font, Vector2(-4, -34), "J%d" % player_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
+	if state == State.REVIVING and _revive_target != null and is_instance_valid(_revive_target):
+		# Le releveur voit aussi la progression (il ne regarde pas forcément le corps).
+		var p: float = clampf(_revive_target.revive_progress / REVIVE_TIME, 0.0, 1.0)
+		draw_rect(Rect2(-12, -46, 24, 4), Color(0, 0, 0, 0.75))
+		draw_rect(Rect2(-11, -45, 22.0 * p, 2), Color(0.5, 1.0, 0.6))
+	kit.draw(self)
+
+
+# --- Effets différés (reliques, synergies ; hôte) -----------------------------
+
+## Programme un effet (coup secondaire) ; refusé au-delà du plafond par seconde (garde-fou).
+func schedule_effect(delay: float, kind: StringName, pos: Vector2, origin: StringName = &"") -> bool:
+	_deferred_window = _deferred_window.filter(func(t: float) -> bool: return _clock_fx - t < 1.0)
+	if _deferred_window.size() >= RelicEffects.MAX_DEFERRED_PER_SECOND:
+		return false
+	_deferred_window.append(_clock_fx)
+	_deferred.append({"t": delay, "kind": kind, "pos": pos, "origin": origin})
+	if delay <= 0.0:
+		_tick_deferred(0.0)
+	return true
+
+
+func _tick_deferred(delta: float) -> void:
+	_clock_fx += delta
+	if _deferred.is_empty():
+		return
+	var due: Array[Dictionary] = []
+	for e: Dictionary in _deferred:
+		e["t"] = float(e["t"]) - delta
+		if float(e["t"]) <= 0.0:
+			due.append(e)
+	for e: Dictionary in due:
+		_deferred.erase(e)
+		RelicEffects.run_deferred(self, e["kind"], e["pos"], e.get("origin", &""))

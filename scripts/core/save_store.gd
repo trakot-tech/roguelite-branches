@@ -1,0 +1,186 @@
+class_name SaveStore
+extends RefCounted
+## Fichiers de sauvegarde (J6). Deux fichiers, deux rôles distincts [V] :
+## - « monde » : sauvegarde NORMALE, écrite au refuge entre deux expéditions (monde, déblocages,
+##   conséquences du conflit, jalons). Jamais écrite en pleine expédition.
+## - « reprise » : point de reprise TECHNIQUE, écrit par l'hôte à l'entrée de chaque secteur
+##   d'expédition, effacé au retour au refuge. Il ne sert qu'après une panne de l'hôte (aucun
+##   bouton « sauvegarder/recharger » [V]) : on repart au début du dernier secteur, avec le monde,
+##   l'épisode du conflit, la route et les inventaires TELS QU'ILS ÉTAIENT à cette entrée.
+##
+## Format : texte Godot (var_to_str : types conservés, aucun objet) dans une enveloppe versionnée
+## avec somme de contrôle. Écriture atomique : fichier temporaire, puis remplacement ; la version
+## précédente est gardée en « .bak » et relue si le fichier principal est illisible ou altéré.
+
+const FORMAT: int = 1
+const WORLD_FILE: String = "monde.sav"
+const RECOVERY_FILE: String = "reprise.sav"
+
+## Dernière erreur de lecture (diagnostic, message au joueur).
+static var last_error: String = ""
+## Avertissement non bloquant de la dernière écriture (ex. copie de secours impossible) : "" = aucun.
+static var last_warning: String = ""
+
+
+static func world_path(dir: String) -> String:
+	return dir.path_join(WORLD_FILE)
+
+
+static func recovery_path(dir: String) -> String:
+	return dir.path_join(RECOVERY_FILE)
+
+
+## Écrit `payload` de façon atomique. Retourne vrai si le fichier final est en place et relisible.
+static func write(path: String, kind: String, payload: Dictionary) -> bool:
+	last_warning = ""
+	var dir: String = path.get_base_dir()
+	if not DirAccess.dir_exists_absolute(dir):
+		DirAccess.make_dir_recursive_absolute(dir)
+	var body: String = var_to_str(payload)
+	var env: Dictionary = {"format": FORMAT, "kind": kind, "check": body.hash(), "body": body}
+	var tmp: String = path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		last_error = "écriture impossible (%s)" % tmp
+		return false
+	f.store_string(var_to_str(env))
+	f.flush()
+	f.close()
+	# 1. Le temporaire doit être relisible AVANT de toucher à quoi que ce soit.
+	if _read_one(tmp, kind).is_empty():
+		var why: String = last_error
+		DirAccess.remove_absolute(tmp)
+		last_error = "temporaire illisible (%s)" % why
+		return false
+	# 2. Copie de secours : seulement depuis un principal VALIDE (un principal altéré n'écrase jamais
+	# la dernière bonne copie), via un temporaire vérifié puis renommage. Un secours impossible à
+	# écrire ne bloque PAS la sauvegarde du principal : l'avertissement est consigné (last_warning)
+	# et l'appelant le montre au joueur.
+	var had_valid: bool = false
+	if FileAccess.file_exists(path):
+		had_valid = not _read_one(path, kind).is_empty()
+		if had_valid and not _refresh_backup(path, kind):
+			last_warning = "copie de secours non mise à jour (%s)" % path.get_file()
+	# 3. Remplacement par renommage. Le principal n'est JAMAIS supprimé tant que le remplacement
+	# n'est pas confirmé ; s'il est déjà invalide (rien à protéger), on peut le retirer et réessayer.
+	var err: Error = DirAccess.rename_absolute(tmp, path)
+	if err != OK and not had_valid:
+		DirAccess.remove_absolute(path)
+		err = DirAccess.rename_absolute(tmp, path)
+	if err != OK:
+		DirAccess.remove_absolute(tmp)
+		last_error = "remplacement impossible (%s) — fichier précédent conservé" % error_string(err)
+		return false
+	# 4. Le NOUVEAU fichier doit être relisible (pas la copie de secours) ; sinon on restaure.
+	if _read_one(path, kind).is_empty():
+		var why2: String = last_error
+		var restored: bool = had_valid and _restore_from_backup(path, kind)
+		last_error = "fichier écrit illisible (%s)%s" % [why2, "" if restored or not had_valid else " ET restauration du secours impossible"]
+		return false
+	last_error = ""
+	return true
+
+
+## Copie `path` en `.bak` via un temporaire vérifié (le secours existant reste intact en cas d'échec).
+static func _refresh_backup(path: String, kind: String) -> bool:
+	var btmp: String = path + ".bak.tmp"
+	if DirAccess.copy_absolute(path, btmp) != OK or _read_one(btmp, kind).is_empty():
+		DirAccess.remove_absolute(btmp)
+		return false
+	if DirAccess.rename_absolute(btmp, path + ".bak") != OK:
+		DirAccess.remove_absolute(btmp)
+		return false
+	return true
+
+
+## Remet le secours à la place d'un principal invalide, via temporaire vérifié.
+static func _restore_from_backup(path: String, kind: String) -> bool:
+	var rtmp: String = path + ".rest.tmp"
+	var ok: bool = DirAccess.copy_absolute(path + ".bak", rtmp) == OK and not _read_one(rtmp, kind).is_empty() \
+			and DirAccess.rename_absolute(rtmp, path) == OK
+	if not ok:
+		DirAccess.remove_absolute(rtmp)
+	return ok
+
+
+## Lit un fichier ; {} si absent, illisible, d'une autre nature, d'un autre format ou altéré.
+## Essaie la copie de secours si le fichier principal est inutilisable.
+static func read(path: String, kind: String) -> Dictionary:
+	var d := _read_one(path, kind)
+	if d.is_empty() and FileAccess.file_exists(path + ".bak"):
+		var reason: String = last_error
+		d = _read_one(path + ".bak", kind)
+		if not d.is_empty():
+			last_error = "fichier principal inutilisable (%s) : copie de secours relue" % reason
+	return d
+
+
+static func _read_one(path: String, kind: String) -> Dictionary:
+	last_error = ""
+	if not FileAccess.file_exists(path):
+		last_error = "absent"
+		return {}
+	var text: String = FileAccess.get_file_as_string(path)
+	# Une sauvegarde ne contient que des données : tout objet sérialisé est refusé d'emblée.
+	var forbidden := RegEx.create_from_string("(Object|Resource|SubResource|ExtResource)\\s*\\(")
+	if forbidden.search(text) != null:
+		last_error = "contenu non autorisé"
+		return {}
+	var env: Variant = str_to_var(text)
+	if not (env is Dictionary) or not (env as Dictionary).has("body"):
+		last_error = "illisible"
+		return {}
+	var e: Dictionary = env
+	if int(e.get("format", -1)) != FORMAT or String(e.get("kind", "")) != kind:
+		last_error = "format ou nature inattendus"
+		return {}
+	var body: String = String(e["body"])
+	if body.hash() != int(e.get("check", 0)):
+		last_error = "somme de contrôle invalide (fichier altéré)"
+		return {}
+	var payload: Variant = str_to_var(body)
+	if not (payload is Dictionary):
+		last_error = "contenu invalide"
+		return {}
+	return payload
+
+
+## Efface un point de reprise (retour au refuge, abandon) : fichier, temporaire et secours.
+static func clear(path: String) -> void:
+	for p: String in [path, path + ".tmp", path + ".bak", path + ".bak.tmp", path + ".rest.tmp"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
+
+
+## « Nouveau monde » (J7) : ARCHIVE le monde actuel (monde, reprise, copies de secours) dans
+## user://archives_mondes/<date>/ puis vide le dossier de sauvegarde. Rien n'est effacé sans copie.
+## Retourne le dossier d'archive. "" = rien à archiver (last_error vide) ou ÉCHEC (last_error
+## renseigné : l'ancien monde est alors intact et l'archive partielle est retirée).
+static func archive(dir: String) -> String:
+	last_error = ""
+	if not DirAccess.dir_exists_absolute(dir):
+		return ""
+	var files: Array[String] = []
+	for f: String in DirAccess.get_files_at(dir):
+		if not f.begins_with(PlayerProfile.FILE):  # le profil du joueur survit au changement de monde (unité 7)
+			files.append(f)
+	if files.is_empty():
+		return ""
+	var stamp: String = Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	var dest: String = "user://archives_mondes".path_join("monde_" + stamp)
+	var n: int = 1
+	while DirAccess.dir_exists_absolute(dest):
+		n += 1
+		dest = "user://archives_mondes".path_join("monde_%s_%d" % [stamp, n])
+	DirAccess.make_dir_recursive_absolute(dest)
+	for f: String in files:
+		if DirAccess.copy_absolute(dir.path_join(f), dest.path_join(f)) != OK:
+			last_error = "copie impossible : " + f
+			for g: String in DirAccess.get_files_at(dest):
+				DirAccess.remove_absolute(dest.path_join(g))
+			DirAccess.remove_absolute(dest)
+			return ""
+	for f: String in files:
+		if DirAccess.remove_absolute(dir.path_join(f)) != OK:
+			last_error = "suppression impossible : %s (l'archive complète existe : %s)" % [f, dest]
+	return dest

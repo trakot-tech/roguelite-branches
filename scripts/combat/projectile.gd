@@ -1,0 +1,65 @@
+class_name Projectile
+extends Node2D
+## Projectile simple : avance, touche le premier ennemi ou le décor, puis disparaît.
+
+const RADIUS: float = 4.0
+
+var velocity: Vector2 = Vector2.ZERO
+var info: DamageInfo
+var lifetime: float = 1.0
+var color: Color = Color(0.6, 0.85, 1.0)
+
+var _shape := CircleShape2D.new()
+var _query := PhysicsShapeQueryParameters2D.new()
+
+
+func setup(p_velocity: Vector2, p_info: DamageInfo, p_lifetime: float, p_color: Color) -> void:
+	velocity = p_velocity
+	info = p_info
+	lifetime = p_lifetime
+	color = p_color
+
+
+func _ready() -> void:
+	z_index = 5
+	process_physics_priority = Combat.PRIORITY_PROJECTILE
+	add_to_group(Combat.NET_ENTITY_GROUP)
+	_shape.radius = RADIUS
+	_query.shape = _shape
+	_query.collision_mask = Combat.WORLD_MASK | Combat.ENEMY_MASK
+	_query.collide_with_bodies = true
+
+
+func _physics_process(delta: float) -> void:
+	lifetime -= delta
+	if lifetime <= 0.0:
+		queue_free()
+		return
+	global_position += velocity * delta
+	_query.transform = Transform2D(0.0, global_position)
+	var results := get_world_2d().direct_space_state.intersect_shape(_query, 4)
+	for result: Dictionary in results:
+		var target: Object = result.get("collider")
+		if target != null and target.has_method("receive_hit"):
+			target.receive_hit(info, self)
+		queue_free()
+		return
+
+
+func _draw() -> void:
+	draw_circle(Vector2.ZERO, RADIUS, color)
+	draw_circle(Vector2.ZERO, RADIUS - 2.0, Color.WHITE)
+
+
+func net_type() -> StringName:
+	return &"proj"
+
+
+func net_state() -> Dictionary:
+	return {"p": global_position, "c": color}
+
+
+func apply_net_state(s: Dictionary) -> void:
+	global_position = s["p"]
+	color = s["c"]
+	queue_redraw()

@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Tests coop à DEUX (et trois) VRAIES INSTANCES Godot, en boucle locale (127.0.0.1).
+# Usage : bash tools/run_net_tests.sh            (variables : GODOT, OUT)
+# Chaque instance est un processus séparé lancé depuis le menu principal ; elles communiquent
+# uniquement par ENet. Temps réel (pas de --fixed-fps). Code de sortie 0 si tout passe.
+
+# Binaire : variable GODOT, sinon « godot » du PATH.
+GODOT=${GODOT:-godot}
+# Petite machine : en cas de manque de mémoire, le noyau tue d'abord les instances de test, pas le reste.
+NICE_OOM=""; command -v choom >/dev/null 2>&1 && choom -n 1000 -- true >/dev/null 2>&1 && NICE_OOM="choom -n 1000 --"
+cd "$(dirname "$0")/.." || exit 1
+OUT=${OUT:-"${TEMP:-/tmp}/rb_net"}
+mkdir -p "$OUT"
+FAIL=0
+
+# Interruption ou fin anormale : aucune instance Godot orpheline ne garde ses ports.
+cleanup() { pkill -TERM -P $$ 2>/dev/null; sleep 0.5; pkill -KILL -P $$ 2>/dev/null; }
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+run() { timeout -k 5 ${RUN_TIMEOUT:-120} $NICE_OOM "$GODOT" --headless --path . res://scenes/ui/main_menu.tscn -- "$@"; }
+verdict() { # nom, code attendu 0
+	if [ "$2" -ne 0 ]; then echo "  ECHEC $1 (code $2)"; FAIL=1; else echo "  ok    $1"; fi
+}
+
+echo "== Scénario 1 : coop complète (hôte + invité)"
+run --host --bind=127.0.0.1 --port=24571 --hero=sabreur --encounter=training --net-test=core > "$OUT/1_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24571 --hero=mage --token=jetonA-coop1 --net-test=client > "$OUT/1_invite.log" 2>&1 & C=$!
+wait $H; HC=$?; wait $C; CC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/1_hote.log"
+verdict "processus hôte" $HC; verdict "processus invité" $CC
+
+echo "== Scénario 2 : déconnexion, refus d'un intrus, reconnexion (3 instances invitées successives)"
+run --host --bind=127.0.0.1 --port=24572 --hero=sabreur --encounter=training --net-test=disconnect > "$OUT/2_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24572 --hero=mage --token=jetonB-coop2 --net-test=client > "$OUT/2_invite1.log" 2>&1
+C1=$?
+sleep 1
+run --join=127.0.0.1 --port=24572 --hero=sabreur --token=intrus-0000 --net-test=client_refused > "$OUT/2_intrus.log" 2>&1
+C3=$?
+sleep 1
+run --join=127.0.0.1 --port=24572 --hero=mage --token=jetonB-coop2 --net-test=client > "$OUT/2_invite2.log" 2>&1
+C2=$?
+wait $H; HC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/2_hote.log"
+grep -E "NET refus" "$OUT/2_intrus.log"
+verdict "processus hôte" $HC; verdict "invité n°1 (part)" $C1; verdict "intrus refusé" $C3; verdict "invité n°2 (revient)" $C2
+
+echo "== Scénario 3 : perte brutale de l'hôte"
+run --host --bind=127.0.0.1 --port=24573 --hero=sabreur --encounter=training --net-test=host_quit > "$OUT/3_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24573 --hero=mage --token=jetonC-coop3 --stay --net-test=expect_host_loss > "$OUT/3_invite.log" 2>&1 & C=$!
+wait $H; HC=$?; wait $C; CC=$?
+grep -E "^NET (ok|ECHEC)|perte de l'hote" "$OUT/3_hote.log" "$OUT/3_invite.log" | sed 's|.*/||'
+verdict "processus hôte" $HC; verdict "invité (perte de l'hôte gérée)" $CC
+
+echo "== Scénario 4 : plantage brutal de l'invité (processus tué) puis reprise immédiate"
+run --host --bind=127.0.0.1 --port=24576 --hero=sabreur --encounter=training --net-test=crash > "$OUT/4_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24576 --hero=mage --token=jetonD-coop4 --net-test=client > "$OUT/4_invite_plante.log" 2>&1
+echo "  (instance invitée tuée, code $? — attendu non nul)"
+run --join=127.0.0.1 --port=24576 --hero=mage --token=jetonD-coop4 --net-test=client > "$OUT/4_invite_relance.log" 2>&1
+C2=$?
+wait $H; HC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/4_hote.log"
+verdict "processus hôte" $HC; verdict "invité relancé" $C2
+
+run_pair() { # nom, port, scénario hôte, options supplémentaires (communes aux deux instances)
+	local name=$1 port=$2 scen=$3; shift 3
+	run --host --bind=127.0.0.1 --port=$port --hero=sabreur --net-test=$scen "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
+	sleep 1.5
+	run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test=relay_client "$@" > "$OUT/${name}_invite.log" 2>&1 & local c=$!
+	wait $h; local hc=$?; wait $c; local cc=$?
+	grep -E "^NET (ok|ECHEC|mesure)|NETRESULT" "$OUT/${name}_hote.log"
+	verdict "processus hôte" $hc; verdict "processus invité" $cc
+}
+
+echo "== Scénario 5 (J3) : expédition complète route A à deux instances (refuge → A → carrefour → repaire → refuge)"
+run_pair 5_route_a 24580 route_a
+
+echo "== Scénario 6 (J3) : route B avec latence SIMULÉE 60 ms par sens et 2 % de pertes (≠ vrai test Internet)"
+run_pair 6_route_b_lag 24581 route_b --lag=60 --loss=0.02
+
+echo "== Scénario 7 (J3) : joueurs devant deux sorties différentes, puis regroupement"
+run_pair 7_divergence 24582 divergence
+
+echo "== Scénario 8 (J3/J4) : latence ressentie par l'invité, 2 % de pertes, AVANT (sans prédiction) / APRÈS (prédiction)"
+for LAG in 0 50 100; do
+	echo "-- latence simulée $LAG ms par sens, 2 % de pertes, SANS prédiction (référence J3)"
+	run_pair 8_latence_${LAG}_sans $((24590 + LAG / 10)) latency --lag=$LAG --loss=0.02 --no-predict
+	echo "-- latence simulée $LAG ms par sens, 2 % de pertes, AVEC prédiction (J4)"
+	run_pair 8_latence_${LAG}_pred $((24620 + LAG / 10)) latency --lag=$LAG --loss=0.02
+done
+
+
+echo "== Scénario 9 (J4) : conflit des communautés à deux instances (engagement de l'invité, camp d'équipe, retraite)"
+run_pair 9_conflit 24640 conflict
+
+echo "== Scénario 10 (J4) : conflit avec mauvaise connexion simulée (100 ms par sens, 5 % de pertes)"
+run_pair 10_conflit_lag 24641 conflict --lag=100 --loss=0.05
+
+echo "== Scénario 11 (J5-a) : les deux chefs de faction à deux instances (combat complet, synchronisation, trafic)"
+RUN_TIMEOUT=330 run_pair 11_chefs 24650 chiefs
+
+echo "== Scénario 12 (J5-a) : chefs avec mauvaise connexion simulée (100 ms par sens, 3 % de pertes)"
+RUN_TIMEOUT=330 run_pair 12_chefs_lag 24651 chiefs --lag=100 --loss=0.03
+
+echo "== Scénario 13 (J5-b/c) : butin individuel pris par l'invité, synergie Mage (invité) -> Sabreur (hôte)"
+run_pair 13_progression 24670 progression
+
+echo "== Scénario 14 (J5-b/c) : idem avec 100 ms par sens et 2 % de pertes"
+run_pair 14_progression_lag 24671 progression --lag=100 --loss=0.02
+
+echo "== Scénario 15 (J6) : première manifestation surnaturelle à deux instances (réplication, prédiction sur l'empreinte, effets secondaires)"
+run_pair 15_surnaturel 24680 supernatural
+
+echo "== Scénario 16 (J6) : idem avec 100 ms par sens et 2 % de pertes"
+run_pair 16_surnaturel_lag 24681 supernatural --lag=100 --loss=0.02
+
+echo "== Scénario 17 (J6) : PANNE DE L'HÔTE (processus tué) puis reprise au début du dernier secteur, invité qui revient, intrus refusé"
+SAVE17="$OUT/save17"; rm -rf "$SAVE17"; mkdir -p "$SAVE17"
+SAVE17_GD=$(cygpath -m "$SAVE17" 2>/dev/null || echo "$SAVE17")
+run --host --bind=127.0.0.1 --port=24690 --hero=sabreur --save-dir="$SAVE17_GD" --net-test=host_crash_1 > "$OUT/17_hote_avant.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24690 --hero=mage --token=jeton-panne17 --stay --net-test=expect_host_loss > "$OUT/17_invite_avant.log" 2>&1 & C=$!
+wait $H; HC=$?; wait $C; CC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT|PLANTAGE" "$OUT/17_hote_avant.log"
+if grep -q "PLANTAGE SIMULE" "$OUT/17_hote_avant.log" && ! grep -q "NETRESULT.*[1-9] echec" "$OUT/17_hote_avant.log" && [ -f "$SAVE17/reprise.sav" ]; then echo "  ok    hôte tué en pleine expédition (code $HC ; point de reprise laissé sur le disque)"; else echo "  ECHEC panne de l hôte non reproduite"; FAIL=1; fi
+if grep -q "NET ECHEC" "$OUT/17_hote_avant.log"; then FAIL=1; fi
+verdict "invité : perte de l'hôte gérée" $CC
+run --host --bind=127.0.0.1 --port=24690 --hero=sabreur --save-dir="$SAVE17_GD" --resume --net-test=host_crash_2 > "$OUT/17_hote_reprise.log" 2>&1 & H=$!
+sleep 2
+run --join=127.0.0.1 --port=24690 --hero=sabreur --token=intrus-1717 --net-test=client_refused > "$OUT/17_intrus.log" 2>&1
+IC=$?
+sleep 1
+run --join=127.0.0.1 --port=24690 --hero=sabreur --token=jeton-panne17 --net-test=relay_client > "$OUT/17_invite_retour.log" 2>&1 & C=$!
+wait $H; HC=$?; wait $C; CC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/17_hote_reprise.log"
+grep -E "NET refus" "$OUT/17_intrus.log"
+verdict "processus hôte (reprise)" $HC; verdict "intrus refusé (place réservée)" $IC; verdict "invité revenu" $CC
+echo "== Scénario 18 (J7) : soin rare et trouvaille pris par l'invité, entraide des ennemis affichée chez lui"
+run_pair 18_j7 24700 j7
+
+echo "== Scénario 19 (J7) : idem avec 100 ms par sens et 2 % de pertes"
+run_pair 19_j7_lag 24701 j7 --lag=100 --loss=0.02
+echo "== Scénario 20 (T-06) : attaques quasi simultanées de camps opposés, une par processus (arbitrage de l'hôte, un seul camp, un seul chef des deux côtés)"
+run_pair 20_arbitrage 24710 arbitration
+
+echo "== Scénario 21 (T-15) : combo élémentaire + attaques simultanées à deux processus (PV exacts identiques, la chaîne s'arrête)"
+run_pair 21_combo_simultane 24711 combo_sim
+
+echo "== Scénario 22 (T-16) : l'invité équipé perd seul sa connexion, la session continue, il revient avec son jeton (identité et inventaire identiques)"
+MARK22="$OUT/22_marqueur"; rm -f "$MARK22"
+run --host --bind=127.0.0.1 --port=24712 --hero=sabreur --encounter=training --net-test=reconnect_equipped --marker="$MARK22" > "$OUT/22_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24712 --hero=mage --token=jeton-equipe22 --net-test=client > "$OUT/22_invite1.log" 2>&1
+C1=$?
+# L'invité ne revient qu'une fois que l'hôte a constaté qu'il poursuit seul (marqueur posé par l'hôte).
+for _ in $(seq 1 300); do [ -f "$MARK22" ] && break; sleep 0.2; done
+[ -f "$MARK22" ] || { echo "  ECHEC marqueur de l'hôte absent"; FAIL=1; }
+run --join=127.0.0.1 --port=24712 --hero=mage --token=jeton-equipe22 --net-test=client > "$OUT/22_invite2.log" 2>&1
+C2=$?
+wait $H; HC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/22_hote.log"
+verdict "processus hôte" $HC; verdict "invité n°1 (part)" $C1; verdict "invité n°2 (revient)" $C2
+echo "== Erreurs moteur éventuelles"
+grep -hE "SCRIPT ERROR|Parse Error" "$OUT"/*.log | sort | uniq -c | head -20
+if [ $FAIL -eq 0 ]; then echo "RÉSULTAT RÉSEAU : TOUT PASSE"; else echo "RÉSULTAT RÉSEAU : ÉCHECS"; fi
+exit $FAIL

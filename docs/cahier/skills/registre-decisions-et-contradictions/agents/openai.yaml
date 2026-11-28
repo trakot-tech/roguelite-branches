@@ -1,0 +1,5 @@
+interface:
+  display_name: "Registre decisions et contradictions"
+  short_description: "Audit de décisions de game design, révision de QCM historiques, corrections et arbitr"
+policy:
+  allow_implicit_invocation: true

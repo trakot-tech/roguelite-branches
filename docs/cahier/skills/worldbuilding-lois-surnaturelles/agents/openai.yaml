@@ -1,0 +1,5 @@
+interface:
+  display_name: "Worldbuilding lois surnaturelles"
+  short_description: "Inventer un univers de jeu original, biomes et lois surnaturelles cohérentes en gamep"
+policy:
+  allow_implicit_invocation: true

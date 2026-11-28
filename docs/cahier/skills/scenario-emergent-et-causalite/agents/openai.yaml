@@ -1,0 +1,5 @@
+interface:
+  display_name: "Scenario emergent et causalite"
+  short_description: "Créer scénarios émergents et événements réactifs pour jeu vidéo : événements sans dia"
+policy:
+  allow_implicit_invocation: true

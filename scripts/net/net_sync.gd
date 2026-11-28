@@ -1,0 +1,900 @@
+class_name NetSync
+extends Node
+## Coop en ligne à deux joueurs, HÔTE AUTORITAIRE (ENet, API multijoueur haut niveau de Godot).
+##
+## Hôte  : simule tout (héros, ennemis, projectiles, dégâts, mort, réanimation, victoire).
+##         Reçoit les intentions de l'invité et diffuse 60 fois par seconde un instantané de
+##         l'état visible (non fiable, ordonné : seul le plus récent compte). Bannière et résultats
+##         de rencontre partent à part, en fiable, uniquement quand ils changent.
+## Invité : n'exécute AUCUNE simulation de jeu. Il envoie ses intentions et affiche l'instantané.
+##          Une divergence de simulation est donc impossible par construction ; le coût est une
+##          latence d'entrée ≈ un aller-retour réseau (pas de prédiction locale en J2) [P].
+## Intentions : non fiables et ordonnées, avec numéro de séquence. Les appuis (« fronts ») sont
+##          transmis comme COMPTEURS cumulés : un paquet perdu ne fait perdre aucun appui.
+## Solo   : ce nœud reste inactif, le jeu fonctionne exactement comme avant.
+##
+## Nœud enfant de l'arène, au même chemin sur les deux instances (requis par les RPC).
+
+signal guest_joined(slot: int)
+signal guest_left(slot: int)
+signal guest_returned(slot: int)
+signal joined(slot: int)
+signal join_refused(reason: String)
+signal connection_failed
+signal server_lost
+
+enum Mode { SOLO, HOST, CLIENT }
+
+const ENTITY_GROUP: StringName = Combat.NET_ENTITY_GROUP
+const DEFAULT_PORT: int = 24570
+const HOST_SLOT: int = 1
+const GUEST_SLOT: int = 2
+## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
+const RESERVE_TIME: float = 120.0
+const PROTOCOL: int = 2
+const REFUSE_DELAY: float = 0.3
+## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
+## pendant que l'ancienne connexion n'a pas encore expiré.
+const MAX_ENET_PEERS: int = 2
+## Un pair qui ne demande pas à rejoindre dans ce délai est déconnecté (anti-squat).
+const HANDSHAKE_TIMEOUT_MS: int = 3000
+## Sans intention reçue depuis ce délai, le héros de l'invité est mis au neutre (coupure brutale).
+const INPUT_STALE_MS: int = 250
+## Sans instantané depuis ce délai, l'invité considère l'hôte perdu.
+const SNAPSHOT_STALE_MS: int = 3000
+## Détection de coupure ENet (ms) : plus courte que le défaut (~30 s).
+const PEER_TIMEOUT_MIN_MS: int = 2000
+const PEER_TIMEOUT_MAX_MS: int = 5000
+const TOKEN_MIN: int = 8
+const TOKEN_MAX: int = 64
+## Indices du paquet d'intention : [move, aim.x, aim.y, maintiens, saut, attaque, zone, esquive, séquence].
+const INPUT_SIZE: int = 9
+## Pas du héros invité simulés au plus par image chez l'hôte (rattrapage après un à-coup).
+const MAX_INPUT_QUEUE: int = 3
+## Retard maximal (intentions en attente) avant fusion des plus anciennes.
+const MAX_INPUT_BACKLOG: int = 6
+## Paquets perdus comblés au plus (au-delà : simple saut de séquence).
+const MAX_GAP_FILL: int = 3
+## Saut de séquence maximal accepté (au-delà : paquet forgé ou corrompu).
+const MAX_SEQ_JUMP: int = 600
+## Au-delà (1,5 s sans accusé), les plus anciennes intentions sont oubliées : rejeu borné.
+const MAX_PREDICTION_HISTORY: int = 90
+## Écart au-delà duquel la correction est franche (pas de glissement visuel).
+const SNAP_DISTANCE: float = 48.0
+
+var mode: Mode = Mode.SOLO
+var arena: TestArena
+## Joueur local : 1 = hôte (ou solo), 2 = invité (0 tant que l'hôte n'a pas accepté).
+var local_slot: int = HOST_SLOT
+## Invité : intention envoyée à l'hôte. Lue au clavier/manette sauf si un test l'écrit.
+var local_intent := HeroIntent.new()
+var use_device_input: bool = true
+## Vrai après la fin d'une session invitée (déconnexion) : l'arène ne redevient pas « solo ».
+var client_session_ended: bool = false
+
+var snapshots_sent: int = 0
+var snapshots_received: int = 0
+var inputs_received: int = 0
+var refusals: int = 0
+var last_snapshot_tick: int = -1
+var last_snapshot_bytes: int = 0
+var max_snapshot_bytes: int = 0
+var snapshot_bytes_total: int = 0
+## Octets émis sur le fil (compression et en-têtes ENet compris).
+var wire_bytes_sent: int = 0
+var _sampled_bytes: int = 0
+var _sampled_count: int = 0
+## Plus gros instantané envoyé juste après un changement de secteur.
+var transition_max_bytes: int = 0
+## Invité : aller-retour lissé (ms) et échantillons récents.
+var rtt_ms: float = 0.0
+var rtt_samples: Array[float] = []
+## Conditions réseau simulées (tests).
+var sim_latency_ms: int = 0
+var sim_loss: float = 0.0
+var sim_dropped: int = 0
+var _sim_rng := RandomNumberGenerator.new()
+var _outbox: Array = []
+var _sent_times: Dictionary = {}
+var _first_snapshot_ms: int = 0
+var _last_sent_sector_version: int = -1
+
+var _peer: ENetMultiplayerPeer
+var _guest_peer: int = 0
+var _guest_token: String = ""
+var _reserve_left: float = -1.0
+var _pending_peers: Dictionary = {}
+var _remote_intent := HeroIntent.new()
+var _last_input_ms: int = 0
+var _last_seq: int = -1
+## File des intentions reçues (hôte) et dernière intention appliquée (accusé envoyé à l'invité).
+var _input_queue: Array[PackedFloat32Array] = []
+## Pas du héros invité encore autorisés (seau de jetons, voir la boucle hôte).
+var _step_tokens: int = 1
+## Diagnostic côté hôte : intentions fusionnées sans pas, pas comblés, images sans pas (famine).
+var inputs_merged: int = 0
+var steps_gap_filled: int = 0
+var starved_frames: int = 0
+var _last_applied_seq: int = -1
+## Prédiction (invité) : intentions envoyées non encore accusées.
+var prediction_enabled: bool = true
+var _history: Array = []
+var prediction_corrections: int = 0
+var prediction_snaps: int = 0
+var correction_total: float = 0.0
+var correction_max: float = 0.0
+## Diagnostic : champs de l'état de mouvement qui différaient entre la prédiction et l'hôte
+## pour la même intention accusée (indice du champ → nombre de fois).
+var divergent_fields: Dictionary = {}
+var replayed_steps: int = 0
+var _last_counts: Array[int] = [0, 0, 0, 0]
+var _tick: int = 0
+var _next_net_id: int = 1
+var _sent_meta_hash: int = 0
+# Invité
+var _client_entities: Dictionary = {}
+var _join_token: String = ""
+var _join_hero: StringName = &"mage"
+var _seq: int = 0
+var _edge_counts: Array[int] = [0, 0, 0, 0]
+var _last_snapshot_ms: int = 0
+var _server_lost_emitted: bool = false
+
+
+func _ready() -> void:
+	# Avant les héros : l'hôte recopie l'intention reçue, l'invité envoie la sienne.
+	process_physics_priority = Combat.PRIORITY_BOT - 5
+	var pump := NetSnapshotPump.new()
+	pump.net = self
+	add_child(pump)
+
+
+func is_host() -> bool:
+	return mode == Mode.HOST
+
+
+func is_client() -> bool:
+	return mode == Mode.CLIENT
+
+
+func guest_connected() -> bool:
+	return _guest_peer != 0
+
+
+func reserve_left() -> float:
+	return _reserve_left
+
+
+static func is_valid_token(token: String) -> bool:
+	if token.length() < TOKEN_MIN or token.length() > TOKEN_MAX:
+		return false
+	for c: String in token:
+		if not (c.is_valid_identifier() or c.is_valid_int() or c == "-"):
+			return false
+	return true
+
+
+# --- Connexion -------------------------------------------------------------
+
+func host(port: int = DEFAULT_PORT, bind_ip: String = "*") -> Error:
+	_peer = ENetMultiplayerPeer.new()
+	_peer.set_bind_ip(bind_ip)
+	var err := _peer.create_server(port, MAX_ENET_PEERS)
+	if err != OK:
+		_peer = null
+		return err
+	_peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
+	multiplayer.multiplayer_peer = _peer
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	mode = Mode.HOST
+	local_slot = HOST_SLOT
+	return OK
+
+
+func join(address: String, port: int, token: String, hero_id: StringName) -> Error:
+	# L'identifiant de pair du client est tiré du générateur aléatoire global : sans
+	# initialisation, deux lancements identiques obtiennent le MÊME identifiant (constaté en test),
+	# ce qui fait confondre une relance avec l'ancienne connexion.
+	randomize()
+	_pending_reconcile = []
+	_history.clear()
+	_peer = ENetMultiplayerPeer.new()
+	var err := _peer.create_client(address, port)
+	if err != OK:
+		_peer = null
+		return err
+	_shorten_timeout(1)
+	_peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)  # identique des deux côtés
+	multiplayer.multiplayer_peer = _peer
+	last_snapshot_tick = -1
+	_client_entities.clear()
+	multiplayer.connected_to_server.connect(_on_connected_to_server)
+	multiplayer.connection_failed.connect(_on_connection_failed)
+	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	mode = Mode.CLIENT
+	local_slot = 0
+	_join_token = token
+	_join_hero = hero_id
+	return OK
+
+
+func close() -> void:
+	_pending_reconcile = []
+	_history.clear()
+	if arena != null and arena.hero_for_slot(GUEST_SLOT) != null:
+		arena.hero_for_slot(GUEST_SLOT).input_driven = false  # repasse en simulation normale
+	if mode == Mode.CLIENT:
+		client_session_ended = true
+	if _peer != null:
+		_peer.close()
+	_peer = null
+	# Un pair « hors ligne » plutôt que null : get_unique_id()/autorité restent valides.
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	mode = Mode.SOLO
+
+
+func _exit_tree() -> void:
+	if mode != Mode.SOLO:
+		close()
+
+
+func _shorten_timeout(peer_id: int) -> void:
+	if _peer == null:
+		return
+	var p := _peer.get_peer(peer_id)
+	if p != null:
+		p.set_timeout(32, PEER_TIMEOUT_MIN_MS, PEER_TIMEOUT_MAX_MS)
+
+
+func _on_peer_connected(id: int) -> void:
+	print("NetSync : pair %d connecté" % id)
+	# L'invité doit d'abord demander à rejoindre (version, jeton, héros) dans le délai imparti.
+	_pending_peers[id] = Time.get_ticks_msec()
+	_shorten_timeout(id)
+
+
+func _on_peer_disconnected(id: int) -> void:
+	print("NetSync : pair %d déconnecté (invité actuel %d)" % [id, _guest_peer])
+	_pending_peers.erase(id)
+	if id != _guest_peer:
+		return
+	_guest_peer = 0
+	_reserve_left = RESERVE_TIME
+	arena.set_guest_absent(true)
+	guest_left.emit(GUEST_SLOT)
+
+
+func _on_connected_to_server() -> void:
+	_rpc_request_join.rpc_id(1, PROTOCOL, _join_token, _join_hero)
+
+
+func _on_connection_failed() -> void:
+	mode = Mode.SOLO
+	connection_failed.emit()
+
+
+func _on_server_disconnected() -> void:
+	_emit_server_lost()
+
+
+func _emit_server_lost() -> void:
+	if _server_lost_emitted:
+		return
+	_server_lost_emitted = true
+	server_lost.emit()
+
+
+# --- RPC invité → hôte -----------------------------------------------------
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_join(protocol: int, token: String, hero_id: StringName) -> void:
+	if not is_host():
+		return
+	var peer: int = multiplayer.get_remote_sender_id()
+	print("NetSync : demande de connexion du pair %d (invité actuel %d, réserve %.1f s)" % [peer, _guest_peer, _reserve_left])
+	_pending_peers.erase(peer)
+	if peer == _guest_peer:
+		# Même pair qui redemande (nouvelle instance ayant obtenu le même identifiant, ou demande
+		# répétée) : on la traite comme une reprise — séquence d'intentions remise à zéro.
+		_reset_input_tracking()
+		_sent_meta_hash = 0  # la nouvelle instance doit recevoir bannière, consigne et expédition
+		_rpc_join_accepted.rpc_id(peer, GUEST_SLOT)
+		guest_returned.emit(GUEST_SLOT)
+		return
+	var refusal: String = ""
+	if protocol != PROTOCOL:
+		refusal = "Version incompatible"
+	elif not is_valid_token(token):
+		refusal = "Jeton invalide"
+	elif _guest_peer != 0 and token != _guest_token:
+		refusal = "Partie complète"
+	elif _guest_peer == 0 and _reserve_left >= 0.0 and token != _guest_token:
+		refusal = "Place réservée au joueur déconnecté"
+	if refusal != "":
+		refusals += 1
+		_rpc_join_refused.rpc_id(peer, refusal)
+		_disconnect_later(peer)
+		return
+	var returning: bool = false
+	if _guest_peer != 0:
+		# Même jeton alors que l'ancienne connexion n'a pas encore expiré (plantage, Wi-Fi) :
+		# la nouvelle connexion reprend la place, l'ancienne est fermée.
+		var old: int = _guest_peer
+		_guest_peer = 0
+		_disconnect_later(old)
+		returning = true
+	elif _reserve_left >= 0.0:
+		_reserve_left = -1.0
+		arena.set_guest_absent(false)
+		returning = true
+	_guest_peer = peer
+	_reset_input_tracking()
+	if returning:
+		guest_returned.emit(GUEST_SLOT)
+	else:
+		_guest_token = token
+		arena.spawn_guest(hero_id if hero_id in [&"sabreur", &"mage"] else &"mage")
+		guest_joined.emit(GUEST_SLOT)
+	_rpc_join_accepted.rpc_id(peer, GUEST_SLOT)
+	_sent_meta_hash = 0  # renvoyer les méta-données au nouvel invité
+
+
+## Reprise après panne de l'hôte (J6) : la place de l'invité de la session interrompue lui est
+## réservée (même mécanisme qu'une déconnexion) ; il la retrouve avec son jeton.
+func reserve_for(token: String) -> void:
+	_guest_token = token
+	_reserve_left = RESERVE_TIME
+
+
+func _disconnect_later(peer: int) -> void:
+	get_tree().create_timer(REFUSE_DELAY).timeout.connect(func() -> void:
+		if _peer != null and _peer.get_peer(peer) != null:
+			_peer.disconnect_peer(peer))
+
+
+func _reset_input_tracking() -> void:
+	_remote_intent = HeroIntent.new()
+	_last_seq = -1
+	_last_applied_seq = -1
+	_step_tokens = 1
+	_input_queue.clear()
+	_last_counts = [0, 0, 0, 0]
+	_last_input_ms = Time.get_ticks_msec()
+
+
+## Intention de l'invité : non fiable et ordonnée (seule la plus récente compte).
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _rpc_input(data: PackedFloat32Array) -> void:
+	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer or data.size() != INPUT_SIZE:
+		return
+	var seq: int = int(data[8])
+	# Séquence ancienne (doublon, retard) ou saut absurde (paquet forgé) : ignorée.
+	if seq <= _last_seq or (_last_seq > 0 and seq > _last_seq + MAX_SEQ_JUMP):
+		return
+	_last_seq = seq
+	inputs_received += 1
+	_last_input_ms = Time.get_ticks_msec()
+	# File d'attente : l'hôte applique UNE intention par image, comme l'invité qui la prédit
+	# (sinon le rejeu de l'invité diverge dès que les paquets arrivent groupés).
+	_input_queue.append(data)
+
+
+## Applique une intention reçue (maintiens + fronts déduits des compteurs cumulés).
+func _apply_input_packet(data: PackedFloat32Array) -> void:
+	_remote_intent.merge_packed(PackedFloat32Array([data[0], data[1], data[2], data[3]]))
+	var edges: Array[bool] = []
+	for i: int in 4:
+		var c: int = int(data[4 + i]) if is_finite(data[4 + i]) else _last_counts[i]
+		edges.append(c > _last_counts[i])
+		_last_counts[i] = maxi(_last_counts[i], c)
+	_remote_intent.jump_pressed = _remote_intent.jump_pressed or edges[0]
+	_remote_intent.attack_pressed = _remote_intent.attack_pressed or edges[1]
+	_remote_intent.zone_pressed = _remote_intent.zone_pressed or edges[2]
+	_remote_intent.dodge_pressed = _remote_intent.dodge_pressed or edges[3]
+	_last_applied_seq = int(data[8])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_swap() -> void:
+	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer:
+		arena.swap_hero_for_slot(GUEST_SLOT)
+
+
+func request_swap() -> void:
+	if is_client() and local_slot != 0:
+		_rpc_request_swap.rpc_id(1)
+
+
+# --- RPC hôte → invité -----------------------------------------------------
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_join_accepted(slot: int) -> void:
+	local_slot = slot
+	_last_snapshot_ms = Time.get_ticks_msec()
+	joined.emit(slot)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_join_refused(reason: String) -> void:
+	join_refused.emit(reason)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _rpc_snapshot(snap: Dictionary) -> void:
+	if not is_client() or local_slot == 0:
+		return
+	var tick: int = snap.get("t", 0)
+	if tick <= last_snapshot_tick:
+		return
+	last_snapshot_tick = tick
+	snapshots_received += 1
+	var now: int = Time.get_ticks_msec()
+	_last_snapshot_ms = now
+	# Aller-retour mesuré : envoi de l'intention n° « ack » → instantané qui l'a appliquée.
+	var ack: int = snap.get("ack", -1)
+	if _sent_times.has(ack):
+		var sample: float = float(now - int(_sent_times[ack]))
+		rtt_ms = sample if rtt_samples.is_empty() else lerpf(rtt_ms, sample, 0.1)
+		rtt_samples.append(sample)
+		if rtt_samples.size() > 600:
+			rtt_samples.pop_front()
+		for s: int in _sent_times.keys():
+			if s <= ack:
+				_sent_times.erase(s)
+	arena.client_apply_snapshot(snap)
+
+
+## Méta-données rares (bannière, résultats, consigne de passage, expédition) : fiables,
+## envoyées seulement quand elles changent.
+@rpc("authority", "call_remote", "reliable")
+func _rpc_meta(m: Dictionary) -> void:
+	if is_client():
+		arena.client_apply_meta(m)
+
+
+# --- J8 : géométrie générée autoritaire ---------------------------------------------
+## L'invité reconstruit le secteur depuis l'identité de génération reçue dans l'instantané
+## {plan, graine, tentative, empreinte, version}. Si son empreinte diffère (autre version, calcul
+## divergent), il demande la GRILLE de l'hôte (quelques Ko, fiable) et recharge le secteur.
+var grids_requested: int = 0
+var grids_received: int = 0
+
+
+func request_grid() -> void:
+	if is_client() and local_slot != 0:
+		grids_requested += 1
+		_rpc_request_grid.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_grid() -> void:
+	if not is_host() or arena == null or arena.current_gen.is_empty():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	_rpc_receive_grid.rpc_id(sender, String(arena.encounter), arena.current_gen, SectorBuilder.grid_bytes(arena.sector_def()))
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_receive_grid(sector: String, gen: Dictionary, data: PackedByteArray) -> void:
+	if not is_client() or arena == null:
+		return
+	grids_received += 1
+	arena.client_receive_grid(StringName(sector), gen, data)
+
+
+# --- Conditions réseau simulées (TESTS UNIQUEMENT) --------------------------------
+
+## Latence ajoutée (ms, un sens) et perte (0..1) sur les paquets sortants de CETTE instance.
+## Les paquets fiables sont retardés mais jamais perdus. Ne remplace pas un vrai test Internet.
+func set_simulated_conditions(latency_ms: int, loss: float, rng_seed: int = 12345) -> void:
+	sim_latency_ms = maxi(latency_ms, 0)
+	sim_loss = clampf(loss, 0.0, 0.9)
+	_sim_rng.seed = rng_seed
+
+
+func _emit(call: Callable, droppable: bool) -> void:
+	if sim_latency_ms <= 0 and sim_loss <= 0.0:
+		call.call()
+		return
+	if droppable and _sim_rng.randf() < sim_loss:
+		sim_dropped += 1
+		return
+	_outbox.append([Time.get_ticks_msec() + sim_latency_ms, call])
+
+
+func _flush_outbox() -> void:
+	var now: int = Time.get_ticks_msec()
+	while not _outbox.is_empty() and int(_outbox[0][0]) <= now:
+		var entry: Array = _outbox.pop_front()
+		if _peer != null:
+			(entry[1] as Callable).call()
+
+
+func _process(_delta: float) -> void:
+	_flush_outbox()
+	_collect_wire_stats()
+
+
+## Mesures réseau pour les rapports et le HUD.
+func stats() -> Dictionary:
+	var sorted: Array = rtt_samples.duplicate()
+	sorted.sort()
+	var p95: float = sorted[int(sorted.size() * 0.95)] if not sorted.is_empty() else -1.0
+	var avg: float = 0.0
+	for s: float in sorted:
+		avg += s
+	avg = avg / sorted.size() if not sorted.is_empty() else -1.0
+	return {"rtt_avg": avg, "rtt_p95": p95, "rtt_max": sorted[-1] if not sorted.is_empty() else -1.0,
+		"snap_avg_bytes": float(_sampled_bytes) / maxf(_sampled_count, 1),
+		"snap_max_bytes": max_snapshot_bytes, "transition_max_bytes": transition_max_bytes,
+		"kbps_avg": wire_bytes_sent * 8.0 / 1000.0 / maxf((Time.get_ticks_msec() - _first_snapshot_ms) / 1000.0, 0.001) if snapshots_sent > 0 else 0.0,
+		"wire_bytes": wire_bytes_sent,
+		"snapshots_sent": snapshots_sent, "dropped": sim_dropped,
+		"prediction": prediction_enabled, "corrections": prediction_corrections, "snaps": prediction_snaps,
+		"correction_avg": correction_total / maxf(prediction_corrections, 1), "correction_max": correction_max,
+		"replayed": replayed_steps, "merged": inputs_merged, "gap_filled": steps_gap_filled, "starved": starved_frames, "diverge": divergent_fields.duplicate()}
+
+
+# --- Boucle -----------------------------------------------------------------
+
+func _physics_process(delta: float) -> void:
+	var now: int = Time.get_ticks_msec()
+	if is_client():
+		_apply_pending_reconcile()  # dans le pas de physique, avant la prédiction de cette image
+	if is_host():
+		for id: int in _pending_peers.keys():
+			if now - int(_pending_peers[id]) > HANDSHAKE_TIMEOUT_MS:
+				_pending_peers.erase(id)
+				if _peer != null:
+					_peer.disconnect_peer(id)
+		if _reserve_left >= 0.0:
+			_reserve_left -= delta
+			if _reserve_left < 0.0:
+				_guest_token = ""
+				arena.remove_guest()
+		var guest := arena.hero_for_slot(GUEST_SLOT)
+		if guest != null and guest.absent:
+			guest.input_driven = false
+		elif guest != null:
+			# Le héros de l'invité avance d'UN pas par intention reçue, au rythme de l'invité qui
+			# prédit exactement ces pas (sinon la gigue réseau ajoute/retire des pas et la prédiction
+			# diverge). Paquet perdu : pas comblé avec l'intention suivante (fronts conservés par
+			# les compteurs). Rafale : au plus MAX_INPUT_QUEUE pas par image ; au-delà d'un retard
+			# de MAX_INPUT_BACKLOG, les plus anciennes sont fusionnées (aucun appui perdu, retard borné).
+			var live: bool = not _input_queue.is_empty() or (_last_input_ms > 0 and now - _last_input_ms <= INPUT_STALE_MS)
+			guest.input_driven = live
+			# Seau de jetons : +1 pas par image de l'hôte, réserve de MAX_INPUT_QUEUE ; impossible
+			# d'accélérer le héros en envoyant plus d'intentions (ou des séquences « trouées »).
+			_step_tokens = mini(_step_tokens + 1, MAX_INPUT_QUEUE)
+			if live:
+				if _input_queue.is_empty():
+					starved_frames += 1
+				# Invulnérabilité et timers de PV au temps de l'hôte (pas au rythme des intentions).
+				guest.health.tick(delta)
+				while _input_queue.size() > MAX_INPUT_BACKLOG:
+					_apply_input_packet(_input_queue.pop_front())
+					inputs_merged += 1
+				while not _input_queue.is_empty() and _step_tokens > 0:
+					var data: PackedFloat32Array = _input_queue.pop_front()
+					var gap: int = 1 if _last_applied_seq <= 0 else clampi(int(data[8]) - _last_applied_seq, 1, mini(MAX_GAP_FILL, _step_tokens))
+					_apply_input_packet(data)
+					for i: int in gap:
+						guest.intent.copy_from(_remote_intent)
+						guest.step(delta)
+						guest.intent.clear_edges()
+						_remote_intent.clear_edges()
+					_step_tokens -= gap
+					steps_gap_filled += gap - 1
+			else:
+				if _guest_peer != 0:
+					_remote_intent = HeroIntent.new()  # coupure brutale : plus rien n'est « maintenu »
+				guest.intent.copy_from(_remote_intent)
+				_remote_intent.clear_edges()
+	elif is_client() and local_slot != 0 and _peer != null:
+		if now - _last_snapshot_ms > SNAPSHOT_STALE_MS:
+			_emit_server_lost()
+			return
+		if use_device_input:
+			local_intent.read_device()
+		var sim := _send_input()
+		_predict(sim, delta)
+
+
+## Envoie l'intention de cette image et renvoie l'intention EXACTE que l'hôte appliquera
+## (mêmes valeurs flottantes 32 bits, mêmes fronts) : c'est elle que l'invité prédit.
+func _send_input() -> HeroIntent:
+	var it := local_intent
+	if it.jump_pressed: _edge_counts[0] += 1
+	if it.attack_pressed: _edge_counts[1] += 1
+	if it.zone_pressed: _edge_counts[2] += 1
+	if it.dodge_pressed: _edge_counts[3] += 1
+	_seq += 1
+	var holds: PackedFloat32Array = it.pack()
+	var data := PackedFloat32Array([holds[0], holds[1], holds[2], float(int(holds[3]) & ~HeroIntent.EDGE_BITS),
+		_edge_counts[0], _edge_counts[1], _edge_counts[2], _edge_counts[3], _seq])
+	var sim := HeroIntent.new()
+	sim.merge_packed(PackedFloat32Array([data[0], data[1], data[2], data[3]]))
+	sim.jump_pressed = it.jump_pressed
+	sim.attack_pressed = it.attack_pressed
+	sim.zone_pressed = it.zone_pressed
+	sim.dodge_pressed = it.dodge_pressed
+	_sent_times[_seq] = Time.get_ticks_msec()
+	if _sent_times.size() > 512:
+		_sent_times.erase(_sent_times.keys()[0])
+	_emit(func() -> void: _rpc_input.rpc_id(1, data), true)
+	_flush()
+	it.clear_edges()
+	return sim
+
+
+# --- Prédiction et réconciliation (invité) --------------------------------------------
+
+## Héros prédit localement, ou null (prédiction désactivée, pas encore créé, absent, à terre…).
+func predicted_hero() -> Hero:
+	if not prediction_enabled or not is_client():
+		return null
+	var h := arena.local_hero()
+	return h if h != null and h.predicted else null
+
+
+func _predict(sim: HeroIntent, delta: float) -> void:
+	var h := predicted_hero()
+	if h == null:
+		return
+	var entry: Array = [_seq, sim, []]
+	_history.append(entry)
+	if _history.size() > MAX_PREDICTION_HISTORY:
+		_history.pop_front()
+	h.intent.copy_from(sim)
+	h.predict_step(delta)
+	h.intent.clear_edges()
+	entry[2] = h.movement_state()  # état prédit après cette intention (diagnostic de divergence)
+
+
+## Réconciliation : repartir de l'état autoritaire (accusé = dernière intention appliquée par
+## l'hôte), rejouer les intentions suivantes, et absorber l'écart dans un décalage visuel.
+func reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool) -> void:
+	var sim_before: Vector2 = h.global_position
+	var before: Vector2 = sim_before + h.visual_offset
+	for e: Array in _history:
+		if int(e[0]) == ack and not (e[2] as Array).is_empty():
+			_note_divergence(e[2], auth)
+			break
+	while not _history.is_empty() and int(_history[0][0]) <= ack:
+		_history.pop_front()
+	h.set_movement_state(auth)
+	h.refresh_floor()
+	var dt: float = 1.0 / Engine.physics_ticks_per_second
+	h.replaying = true
+	for entry: Array in _history:
+		h.intent.copy_from(entry[1])
+		h.predict_step(dt)
+		h.intent.clear_edges()
+	h.replaying = false
+	replayed_steps += _history.size()
+	# correction = écart de la position SIMULÉE (la vraie erreur de prédiction) ; le décalage visuel
+	# absorbe en plus ce qui reste d'un lissage précédent (sinon il serait recompté à chaque instantané).
+	var correction: float = (sim_before - h.global_position).length()
+	var error: Vector2 = before - h.global_position
+	if hard_reset or correction > SNAP_DISTANCE:
+		# Changement de secteur, réapparition, recul important : on recale franchement.
+		h.visual_offset = Vector2.ZERO
+		if not hard_reset:
+			prediction_snaps += 1
+	else:
+		h.visual_offset = error
+		if correction > 0.5:
+			prediction_corrections += 1
+			correction_total += correction
+			correction_max = maxf(correction_max, correction)
+
+
+## Appelé après la simulation de la frame (NetSnapshotPump, priorité haute).
+func send_snapshot() -> void:
+	if not is_host() or _guest_peer == 0:
+		return
+	var peer: int = _guest_peer
+	var m: Dictionary = arena.meta()
+	var mh: int = hash(m)
+	if mh != _sent_meta_hash:
+		_sent_meta_hash = mh
+		_emit(func() -> void: _rpc_meta.rpc_id(peer, m), false)
+	var snap := build_snapshot()
+	_emit(func() -> void: _rpc_snapshot.rpc_id(peer, snap), true)
+	_flush()
+	if snapshots_sent == 0:
+		_first_snapshot_ms = Time.get_ticks_msec()
+	snapshots_sent += 1
+	# Taille brute (avant compression ENet) : mesurée 1 fois sur 10, et à chaque changement de secteur.
+	var transition: bool = int(snap["sv"]) != _last_sent_sector_version
+	if transition or snapshots_sent % 10 == 1:
+		last_snapshot_bytes = var_to_bytes(snap).size()
+		_sampled_bytes += last_snapshot_bytes
+		_sampled_count += 1
+		max_snapshot_bytes = maxi(max_snapshot_bytes, last_snapshot_bytes)
+	if transition:
+		_last_sent_sector_version = int(snap["sv"])
+		transition_max_bytes = maxi(transition_max_bytes, last_snapshot_bytes)
+
+
+## Envoie immédiatement les paquets en attente (≈ une demi-trame de latence en moins).
+func _flush() -> void:
+	if _peer != null and _peer.host != null and sim_latency_ms <= 0:
+		_peer.host.flush()
+
+
+## Octets réellement émis sur le réseau (compressés, en-têtes ENet compris).
+func _collect_wire_stats() -> void:
+	if _peer != null and _peer.host != null:
+		wire_bytes_sent += int(_peer.host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA))
+
+
+func build_snapshot() -> Dictionary:
+	_tick += 1
+	var heroes: Array = []
+	for slot: int in arena.heroes:
+		var h := arena.hero_for_slot(slot)
+		if h != null:
+			heroes.append([slot, h.net_state()])
+	var ents: Array = []
+	for node: Node in get_tree().get_nodes_in_group(ENTITY_GROUP):
+		if node.is_queued_for_deletion() or not arena.is_ancestor_of(node):
+			continue
+		var id: int = node.get_meta(&"net_id", 0)
+		if id == 0:
+			id = _next_net_id
+			_next_net_id += 1
+			node.set_meta(&"net_id", id)
+		ents.append([id, node.net_type(), node.net_state()])
+	var snap_out: Dictionary = {"t": _tick, "e": arena.encounter, "sv": arena.sector_version, "g": arena.gates_state(),
+		"ack": _last_applied_seq, "h": heroes, "n": ents}
+	# J8 : identité de génération du secteur (dans l instantané même : l invité l a au chargement).
+	if not arena.current_gen.is_empty():
+		snap_out["gen"] = arena.current_gen
+	return snap_out
+
+
+# --- Entités côté invité ----------------------------------------------------
+
+## Crée, met à jour et retire les entités affichées chez l'invité (jamais simulées).
+func client_apply_entities(ents: Array, parent: Node) -> void:
+	var seen: Dictionary = {}
+	for entry: Array in ents:
+		var id: int = entry[0]
+		var type: StringName = entry[1]
+		var state: Dictionary = entry[2]
+		seen[id] = true
+		var node: Node = _client_entities.get(id)
+		if node == null or not is_instance_valid(node):
+			node = _create_entity(type)
+			if node == null:
+				continue
+			node.process_mode = Node.PROCESS_MODE_DISABLED
+			node.set_meta(&"net_id", id)
+			if node is EnemyProjectile or node is Breakable or node is Hazard or node is RewardPedestal or node is Imprint:
+				node.apply_net_state(state)
+			parent.add_child(node)
+			_client_entities[id] = node
+		node.apply_net_state(state)
+	for id: int in _client_entities.keys():
+		if not seen.has(id):
+			var gone: Node = _client_entities[id]
+			_client_entities.erase(id)
+			if is_instance_valid(gone):
+				gone.get_parent().remove_child(gone)
+				gone.queue_free()
+
+
+func client_entity_count(type: StringName = &"") -> int:
+	var n: int = 0
+	for node: Node in _client_entities.values():
+		if is_instance_valid(node) and (type == &"" or node.net_type() == type):
+			n += 1
+	return n
+
+
+func client_clear_entities() -> void:
+	for node: Node in _client_entities.values():
+		if is_instance_valid(node) and node.get_parent() != null:
+			node.get_parent().remove_child(node)
+			node.queue_free()
+	_client_entities.clear()
+
+
+## Registre des entités répliquées : type réseau → scène (chemin) ou script.
+## Tout nouveau type d'entité DOIT être ajouté ici (vérifié par test : un type inconnu chez
+## l'invité serait invisible pour lui).
+const ENTITY_REGISTRY: Dictionary = {
+	&"grunt": "res://scenes/enemies/grunt.tscn",
+	&"boss": "res://scenes/enemies/boss_draft.tscn",
+	&"lanceur": "res://scenes/enemies/lanceur.tscn",
+	&"dummy": "res://scenes/enemies/training_dummy.tscn",
+	&"proj": "res://scripts/combat/projectile.gd",
+	&"eproj": "res://scripts/combat/enemy_projectile.gd",
+	&"trouvaille": "res://scripts/world/trouvaille.gd",
+	&"faction_unit": "res://scripts/world/faction_unit.gd",
+	&"reserve": "res://scripts/world/water_reserve.gd",
+	&"breakable": "res://scripts/world/breakable.gd",
+	&"hazard": "res://scripts/world/hazard.gd",
+	&"lair_decor": "res://scripts/world/lair_decor.gd",
+	&"boss_puits": "res://scripts/enemies/boss_puits.gd",
+	&"boss_cretes": "res://scripts/enemies/boss_cretes.gd",
+	&"pedestal": "res://scripts/world/reward_pedestal.gd",
+	&"fx_flash": "res://scripts/world/fx_flash.gd",
+	&"imprint": "res://scripts/world/imprint.gd",
+	&"heal_source": "res://scripts/world/heal_source.gd",
+}
+
+
+func _create_entity(type: StringName) -> Node:
+	if not ENTITY_REGISTRY.has(type):
+		push_error("NetSync : type d'entité inconnu %s (absent d'ENTITY_REGISTRY)" % type)
+		return null
+	var res: Resource = load(ENTITY_REGISTRY[type])
+	if res is PackedScene:
+		return (res as PackedScene).instantiate()
+	return (res as GDScript).new()
+
+
+func _note_divergence(mine: Array, auth: Array) -> void:
+	for k: int in mini(mine.size(), auth.size()):
+		var a: Variant = mine[k]
+		var b: Variant = auth[k]
+		var differs: bool = false
+		if a is Vector2:
+			differs = (a as Vector2).distance_to(b) > 0.05
+		elif a is float:
+			differs = absf(float(a) - float(b)) > 0.001
+		else:
+			differs = a != b
+		if differs:
+			divergent_fields[k] = int(divergent_fields.get(k, 0)) + 1
+
+
+## Réconciliation différée : l'instantané arrive pendant le traitement réseau (hors pas de
+## physique) ; le rejeu des intentions doit se faire DANS le pas de physique, comme chez l'hôte
+## (sinon les déplacements rejoués divergent légèrement de ceux de l'hôte). On ne garde que
+## le plus récent ; un rechargement/une création (recalage franc) n'est jamais perdu.
+var _pending_reconcile: Array = []
+
+
+func queue_reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool) -> void:
+	var hard: bool = hard_reset or (not _pending_reconcile.is_empty() and bool(_pending_reconcile[3]))
+	_pending_reconcile = [h, auth, ack, hard]
+
+
+func _apply_pending_reconcile() -> void:
+	if _pending_reconcile.is_empty():
+		return
+	var p: Array = _pending_reconcile
+	_pending_reconcile = []
+	if is_instance_valid(p[0]) and (p[0] as Hero).predicted:
+		reconcile(p[0], p[1], p[2], p[3])
+
+
+## Adresses IPv4 LOCALES (réseau domestique) de cette machine, pour l'hôte (J7). Ce ne sont PAS des
+## adresses publiques : par Internet, il faut l'adresse publique de la box et un port ouvert.
+static func local_ipv4() -> Array[String]:
+	var out: Array[String] = []
+	for a: String in IP.get_local_addresses():
+		if a.count(".") != 3 or a.begins_with("127.") or a.begins_with("169.254."):
+			continue
+		var p := a.split(".")
+		var b: int = int(p[1])
+		if a.begins_with("10.") or a.begins_with("192.168.") or (a.begins_with("172.") and b >= 16 and b <= 31):
+			out.append(a)
+	# Ordre : réseau domestique d'abord (192.168.x, puis 10.x) ; en dernier les plages souvent prises
+	# par des cartes virtuelles (192.168.56.x de VirtualBox, 172.16-31.x de Docker/WSL/Hyper-V).
+	out.sort_custom(func(x: String, y: String) -> bool: return _ip_rank(x) < _ip_rank(y))
+	return out
+
+
+static func _ip_rank(a: String) -> int:
+	if a.begins_with("192.168.56."):
+		return 3
+	if a.begins_with("192.168."):
+		return 0
+	if a.begins_with("10."):
+		return 1
+	return 2

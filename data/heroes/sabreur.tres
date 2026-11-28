@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="HeroData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/heroes/hero_data.gd" id="1_data"]
+
+[resource]
+script = ExtResource("1_data")
+hero_id = &"sabreur"
+display_name = "Sabreur"
+kind = 0
+color = Color(0.3, 0.8, 0.62, 1)
+max_hp = 100
+run_speed = 135.0
+dodge_speed = 330.0
+dodge_duration = 0.18
+dodge_iframes = 0.2
+dodge_cooldown = 0.5
+zone_cooldown = 4.0

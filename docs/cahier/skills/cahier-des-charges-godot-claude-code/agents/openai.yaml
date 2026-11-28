@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cahier des charges Godot + Claude Code"
+  short_description: "GDD traçable, audit, MVP et transmission sûre à Claude Code"
+  default_prompt: "Prépare un cahier des charges Godot fidèle aux décisions, avec suivi des points ouverts et tests, sans inventer de contenu validé."

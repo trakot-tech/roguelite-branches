@@ -1,0 +1,321 @@
+extends Node
+## Tests J1-a. Lancer : godot --headless --path . --fixed-fps 60 res://tests/test_runner.tscn
+## Code de sortie 0 = tous les tests passent.
+
+const HERO_SCENE: PackedScene = preload("res://scenes/heroes/hero.tscn")
+const DUMMY_SCENE: PackedScene = preload("res://scenes/enemies/training_dummy.tscn")
+const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
+const MAGE: HeroData = preload("res://data/heroes/mage.tres")
+const FLOOR_Y: float = 320.0
+
+var _passed: int = 0
+var _failed: int = 0
+
+
+func _ready() -> void:
+	await _run_all()
+	print("RESULTAT : %d ok, %d echec(s)" % [_passed, _failed])
+	get_tree().quit(1 if _failed > 0 else 0)
+
+
+func check(condition: bool, label: String) -> void:
+	if condition:
+		_passed += 1
+		print("  ok    ", label)
+	else:
+		_failed += 1
+		printerr("  ECHEC ", label)
+
+
+func _run_all() -> void:
+	test_display_settings()
+	test_input_map()
+	test_cooldown()
+	test_health()
+	await test_jump(SABREUR)
+	await test_jump(MAGE)
+	await test_sabreur_combo()
+	await test_sabreur_air_attack()
+	await test_sabreur_zone_cooldown()
+	await test_mage_projectile()
+	await test_mage_zone_telegraph()
+	await test_mage_moves_while_casting()
+	await test_dodge_iframes(SABREUR)
+	await test_dodge_iframes(MAGE)
+	await test_mage_air_blink_up()
+	print("--- J1-b ---")
+	await (preload("res://tests/suite_j1b.gd").new()).run(self)
+	print("--- J2 (hors reseau) ---")
+	await (preload("res://tests/suite_j2.gd").new()).run(self)
+	print("--- J3 (hors reseau) ---")
+	await (preload("res://tests/suite_j3.gd").new()).run(self)
+	print("--- J4 (hors reseau) ---")
+	await (preload("res://tests/suite_j4.gd").new()).run(self)
+	print("--- J5-a (chefs, repaire, terrain generique) ---")
+	await (preload("res://tests/suite_j5a.gd").new()).run(self)
+	print("--- J5-b (reliques, techniques, butin) ---")
+	await (preload("res://tests/suite_j5b.gd").new()).run(self)
+	print("--- J5-c (synergies Sabreur / Mage) ---")
+	await (preload("res://tests/suite_j5c.gd").new()).run(self)
+	print("--- J5 final (non-regression des 3 defauts) ---")
+	await (preload("res://tests/suite_j5_final.gd").new()).run(self)
+	print("--- J6 (surnaturel, sauvegarde, reprise) ---")
+	await _suite("res://tests/suite_j6.gd")
+	print("--- J6 stabilisation (fermeture volontaire, camps depuis A et B) ---")
+	await _suite("res://tests/suite_j6_stab.gd")
+	print("--- J7 (version testable par un humain) ---")
+	await _suite("res://tests/suite_j7.gd")
+	print("--- V1 (mandat autonome : version Web, completions T-xx) ---")
+	await _suite("res://tests/suite_v1.gd")
+
+
+# --- Aides ----------------------------------------------------------------
+
+func _make_world() -> Node2D:
+	var world := Node2D.new()
+	add_child(world)
+	var floor_body := StaticBody2D.new()
+	var shape := RectangleShape2D.new()
+	shape.size = Vector2(4000, 40)
+	var collision := CollisionShape2D.new()
+	collision.shape = shape
+	floor_body.add_child(collision)
+	floor_body.position = Vector2(1000, FLOOR_Y + 20)
+	world.add_child(floor_body)
+	return world
+
+
+func _spawn_hero(world: Node2D, data: HeroData, x: float = 100.0) -> Hero:
+	var hero: Hero = HERO_SCENE.instantiate()
+	hero.use_device_input = false
+	hero.data = data
+	hero.position = Vector2(x, FLOOR_Y)
+	world.add_child(hero)
+	return hero
+
+
+func _spawn_dummy(world: Node2D, x: float, y: float = FLOOR_Y) -> TrainingDummy:
+	var dummy: TrainingDummy = DUMMY_SCENE.instantiate()
+	dummy.position = Vector2(x, y)
+	world.add_child(dummy)
+	return dummy
+
+
+func _frames(count: int) -> void:
+	for i: int in count:
+		await get_tree().physics_frame
+
+
+func _cleanup(world: Node2D) -> void:
+	world.queue_free()
+	await _frames(1)
+
+
+# --- Tests synchrones -----------------------------------------------------
+
+func test_display_settings() -> void:
+	check(ProjectSettings.get_setting("display/window/size/viewport_width") == 640, "affichage : largeur interne 640")
+	check(ProjectSettings.get_setting("display/window/size/viewport_height") == 360, "affichage : hauteur interne 360")
+	check(ProjectSettings.get_setting("display/window/stretch/mode") == "viewport", "affichage : stretch mode viewport")
+	check(ProjectSettings.get_setting("display/window/stretch/scale_mode") == "integer", "affichage : echelle entiere")
+	check(ProjectSettings.get_setting("rendering/textures/canvas_textures/default_texture_filter") == 0, "affichage : filtre nearest")
+
+
+func test_input_map() -> void:
+	for action: String in ["move_left", "move_right", "move_up", "move_down", "jump", "attack", "zone", "dodge", "interact"]:
+		var events := InputMap.action_get_events(action) if InputMap.has_action(action) else []
+		var has_key := events.any(func(e: InputEvent) -> bool: return e is InputEventKey)
+		var has_pad := events.any(func(e: InputEvent) -> bool: return e is InputEventJoypadButton or e is InputEventJoypadMotion)
+		check(has_key and has_pad, "entrees : '%s' clavier + manette" % action)
+
+
+func test_cooldown() -> void:
+	var cd := Cooldown.new()
+	check(cd.is_ready(), "recharge : prete au depart")
+	cd.start(1.0)
+	check(not cd.is_ready(), "recharge : bloquee apres start")
+	cd.tick(0.6)
+	check(not cd.is_ready() and is_equal_approx(cd.remaining, 0.4), "recharge : decompte partiel")
+	cd.tick(0.5)
+	check(cd.is_ready() and cd.remaining == 0.0, "recharge : prete, jamais negative")
+
+
+func test_health() -> void:
+	var h := Health.new()
+	h.max_hp = 20
+	add_child(h)
+	var died_count: Array[int] = [0]
+	h.died.connect(func() -> void: died_count[0] += 1)
+	check(h.apply_damage(DamageInfo.make(5, &"t")) and h.hp == 15, "PV : degats appliques")
+	h.grant_invulnerability(0.3)
+	check(not h.apply_damage(DamageInfo.make(5, &"t")) and h.hp == 15, "PV : invulnerabilite bloque")
+	h.tick(0.31)
+	check(h.apply_damage(DamageInfo.make(50, &"t")) and h.hp == 0 and died_count[0] == 1, "PV : mort a 0, pas de negatif")
+	check(not h.apply_damage(DamageInfo.make(5, &"t")) and died_count[0] == 1, "PV : pas de degats apres la mort")
+	h.queue_free()
+
+
+# --- Tests en simulation physique -----------------------------------------
+
+func test_jump(data: HeroData) -> void:
+	var world := _make_world()
+	var hero := _spawn_hero(world, data)
+	await _frames(5)
+	check(hero.is_on_floor(), "%s : au sol au depart" % data.display_name)
+	hero.intent.jump_pressed = true
+	hero.intent.jump_held = true
+	await _frames(15)
+	check(hero.position.y < FLOOR_Y - 30.0, "%s : saut (hauteur %.0f px)" % [data.display_name, FLOOR_Y - hero.position.y])
+	hero.intent.jump_held = false
+	await _frames(70)
+	check(hero.is_on_floor(), "%s : retombe au sol" % data.display_name)
+	await _cleanup(world)
+
+
+func test_sabreur_combo() -> void:
+	var world := _make_world()
+	var hero := _spawn_hero(world, SABREUR, 100.0)
+	var dummy := _spawn_dummy(world, 125.0)
+	await _frames(5)
+	var steps: Array[int] = []
+	for i: int in 3:
+		hero.intent.attack_pressed = true
+		await _frames(2)
+		steps.append(hero.combo_step)
+		await _frames(18)
+	check(steps == [1, 2, 0], "Sabreur : combo 3 coups puis retour au debut %s" % str(steps))
+	check(dummy.total_damage == SabreurKit.combo_total(), "Sabreur : degats du combo = %d (obtenu %d)" % [SabreurKit.combo_total(), dummy.total_damage])
+	await _cleanup(world)
+
+
+func test_sabreur_air_attack() -> void:
+	var world := _make_world()
+	var hero := _spawn_hero(world, SABREUR, 100.0)
+	var dummy := _spawn_dummy(world, 125.0)
+	await _frames(5)
+	hero.intent.jump_pressed = true
+	hero.intent.jump_held = true
+	await _frames(6)
+	check(not hero.is_on_floor(), "Sabreur : en l'air avant l'attaque aerienne")
+	hero.intent.attack_pressed = true
+	await _frames(2)
+	check(dummy.total_damage == 10, "Sabreur : attaque aerienne touche (degats %d)" % dummy.total_damage)
+	await _cleanup(world)
+
+
+func test_sabreur_zone_cooldown() -> void:
+	var world := _make_world()
+	var hero := _spawn_hero(world, SABREUR, 100.0)
+	var behind := _spawn_dummy(world, 60.0)
+	var front := _spawn_dummy(world, 140.0)
+	await _frames(5)
+	hero.intent.zone_pressed = true
+	await _frames(2)
+	check(behind.total_damage == SabreurKit.ZONE_DAMAGE and front.total_damage == SabreurKit.ZONE_DAMAGE, "Sabreur : onde tranchante touche devant et derriere")
+	check(not hero.zone_cd.is_ready(), "Sabreur : zone en recharge")
+	await _frames(20)
+	hero.intent.zone_pressed = true
+	await _frames(2)
+	check(front.total_damage == SabreurKit.ZONE_DAMAGE, "Sabreur : zone refusee pendant la recharge")
+	await _frames(230)
+	hero.intent.zone_pressed = true
+	await _frames(2)
+	check(front.total_damage == 2 * SabreurKit.ZONE_DAMAGE, "Sabreur : zone disponible apres 4 s")
+	await _cleanup(world)
+
+
+func test_mage_projectile() -> void:
+	var world := _make_world()
+	var hero := _spawn_hero(world, MAGE, 100.0)
+	var dummy := _spawn_dummy(world, 260.0)
+	await _frames(5)
+	hero.intent.attack_pressed = true
+	await _frames(3)
+	check(world.get_children().any(func(n: Node) -> bool: return n is Projectile), "Mage : projectile cree")
+	await _frames(60)
+	check(dummy.total_damage == MageKit.PROJ_DAMAGE, "Mage : projectile touche a distance (degats %d)" % dummy.total_damage)
+	check(not world.get_children().any(func(n: Node) -> bool: return n is Projectile), "Mage : projectile detruit apres impact")
+	await _cleanup(world)
+
+
+func test_mage_zone_telegraph() -> void:
+	var world := _make_world()
+	var hero := _spawn_hero(world, MAGE, 100.0)
+	var dummy := _spawn_dummy(world, 160.0)
+	await _frames(5)
+	hero.intent.zone_pressed = true
+	await _frames(5)
+	check(dummy.total_damage == 0, "Mage : zone telegraphiee (pas de degats immediats)")
+	await _frames(15)
+	check(dummy.total_damage == 20, "Mage : zone explose apres le delai (degats %d)" % dummy.total_damage)
+	check(not hero.zone_cd.is_ready(), "Mage : zone en recharge")
+	await _cleanup(world)
+
+
+func test_mage_moves_while_casting() -> void:
+	var world := _make_world()
+	var hero := _spawn_hero(world, MAGE, 100.0)
+	await _frames(5)
+	var start_x: float = hero.position.x
+	hero.intent.move = 1.0
+	hero.intent.attack_held = true
+	hero.intent.attack_pressed = true
+	var projectiles_seen: int = 0
+	for i: int in 30:
+		await _frames(1)
+		projectiles_seen = maxi(projectiles_seen, world.get_children().filter(func(n: Node) -> bool: return n is Projectile).size())
+	check(hero.position.x - start_x > 40.0, "Mage : avance en tirant (%.0f px en 0,5 s)" % (hero.position.x - start_x))
+	check(projectiles_seen >= 2, "Mage : tir maintenu (%d projectiles simultanes)" % projectiles_seen)
+	await _cleanup(world)
+
+
+func test_dodge_iframes(data: HeroData) -> void:
+	var world := _make_world()
+	var hero := _spawn_hero(world, data, 100.0)
+	await _frames(5)
+	var start_x: float = hero.position.x
+	hero.intent.dodge_pressed = true
+	await _frames(2)
+	check(hero.is_dodging() and hero.health.is_invulnerable(), "%s : esquive active et invulnerable" % data.display_name)
+	check(not hero.health.apply_damage(DamageInfo.make(10, &"t")), "%s : degats ignores pendant l'esquive" % data.display_name)
+	await _frames(30)
+	check(not hero.is_dodging() and not hero.health.is_invulnerable(), "%s : fin d'esquive et d'invulnerabilite" % data.display_name)
+	check(hero.position.x - start_x > 45.0, "%s : distance d'esquive %.0f px" % [data.display_name, hero.position.x - start_x])
+	check(hero.health.apply_damage(DamageInfo.make(10, &"t")) and hero.health.hp == 90, "%s : vulnerable apres l'esquive" % data.display_name)
+	await _cleanup(world)
+
+
+func test_mage_air_blink_up() -> void:
+	var world := _make_world()
+	var hero := _spawn_hero(world, MAGE, 100.0)
+	await _frames(5)
+	hero.intent.jump_pressed = true
+	hero.intent.jump_held = true
+	await _frames(8)
+	var y_before: float = hero.position.y
+	hero.intent.aim = Vector2(0, -1)
+	hero.intent.dodge_pressed = true
+	await _frames(6)
+	check(hero.position.y < y_before - 30.0, "Mage : esquive magique orientable vers le haut")
+	await _frames(8)
+	check(not hero.is_dodging() and not hero.is_on_floor(), "Mage : esquive terminee, toujours en l'air")
+	hero.dodge_cd.reset()  # isole la regle « une esquive aerienne » de la recharge
+	hero.intent.dodge_pressed = true
+	await _frames(2)
+	check(not hero.is_dodging(), "Mage : une seule esquive aerienne par saut")
+	await _frames(90)
+	check(hero.is_on_floor(), "Mage : retombe au sol")
+	hero.dodge_cd.reset()
+	hero.intent.dodge_pressed = true
+	await _frames(2)
+	check(hero.is_dodging(), "Mage : esquive rechargee a l'atterrissage")
+	await _cleanup(world)
+
+
+## Charge une suite ; une suite qui ne compile pas compte comme un ÉCHEC (jamais un succès muet).
+func _suite(path: String) -> void:
+	var script: GDScript = load(path)
+	if script == null or not script.can_instantiate():
+		check(false, "Suite %s chargee (erreur de compilation)" % path)
+		return
+	await script.new().run(self)

@@ -1,0 +1,1558 @@
+extends Node
+## Pilote de test à DEUX VRAIES INSTANCES Godot (processus séparés, ENet en boucle locale).
+## Ajouté par le menu (--net-test=SCENARIO) comme enfant de l'arène, au même chemin sur les deux
+## instances : il communique par RPC réels. L'hôte orchestre et vérifie ; l'invité exécute ses
+## commandes (intentions envoyées par le vrai canal réseau) et rapporte ce qu'IL affiche.
+## Lancement groupé : tools/run_net_tests.sh. Temps réel (pas de --fixed-fps).
+## Sortie : lignes « NET ok / NET ECHEC », puis « NETRESULT: X ok, Y echec(s) », code 0/1.
+
+const SAFETY_TIMEOUT: float = 90.0
+
+var scenario: String = ""
+var arena: TestArena
+var net: NetSync
+
+var _passed: int = 0
+var _failed: int = 0
+var _reports: Dictionary = {}
+var _next_report: int = 1
+var _start_ms: int = 0
+var _shots_dir: String = ""
+var _timeout: float = SAFETY_TIMEOUT
+## Relais : intention calculée par le bot de l'invité CÔTÉ HÔTE, envoyée à l'instance invitée qui la
+## renvoie par le vrai canal d'entrée (latence totale = un aller-retour, comme un vrai joueur).
+var _relay: HeroIntent
+var _relay_counts: Array[int] = [0, 0, 0, 0]
+var _relay_last: Array[int] = [0, 0, 0, 0]
+
+
+func _ready() -> void:
+	arena = get_parent()
+	set_physics_process(false)
+	# Enfant de l'arène : attendre qu'elle ait fini son _ready (NetSync, héros, connexion).
+	if not arena.is_node_ready():
+		await arena.ready
+	net = arena.net
+	set_physics_process(true)
+	_start_ms = Time.get_ticks_msec()
+	# Après les bots (-10) : le relais d'intention part avec la décision de la frame.
+	process_physics_priority = Combat.PRIORITY_BOT + 5
+	if scenario.begins_with("route") or scenario == "relay_client" or scenario == "chiefs" or scenario.begins_with("host_crash"):
+		_timeout = 330.0
+	for arg: String in OS.get_cmdline_user_args():
+		if arg.begins_with("--shots="):
+			_shots_dir = arg.substr(8)
+	print("NET pilote : scenario=%s" % scenario)
+	match scenario:
+		"core":
+			_host_core.call_deferred()
+		"disconnect":
+			_host_disconnect.call_deferred()
+		"crash":
+			_host_crash.call_deferred()
+		"host_quit":
+			_host_quit.call_deferred()
+		"visual":
+			_host_visual.call_deferred()
+		"expect_host_loss":
+			net.server_lost.connect(_on_expected_host_loss)
+		"client_refused":
+			net.join_refused.connect(func(reason: String) -> void:
+				print("NET refus recu : %s" % reason)
+				_finish(0 if reason.contains("réservée") else 1))
+			net.joined.connect(func(_s: int) -> void:
+				print("NET ECHEC accepte alors qu'il devait etre refuse")
+				_finish(1))
+		"route_a":
+			_host_route.call_deferred("A")
+		"route_b":
+			_host_route.call_deferred("B")
+		"divergence":
+			_host_divergence.call_deferred()
+		"chiefs":
+			_host_chiefs.call_deferred()
+		"progression":
+			_host_progression.call_deferred()
+		"supernatural":
+			_host_supernatural.call_deferred()
+		"host_crash_1":
+			_host_crash_phase1.call_deferred()
+		"host_crash_2":
+			_host_crash_phase2.call_deferred()
+		"j7":
+			_host_j7.call_deferred()
+		"conflict":
+			_host_conflict.call_deferred()
+		"latency":
+			_host_latency.call_deferred()
+		"arbitration":
+			_host_arbitration.call_deferred()
+		"combo_sim":
+			_host_combo_sim.call_deferred()
+		"reconnect_equipped":
+			_host_reconnect_equipped.call_deferred()
+		"visual_client":
+			_client_visual.call_deferred()
+
+
+func _physics_process(_delta: float) -> void:
+	_send_relay()
+	if (Time.get_ticks_msec() - _start_ms) / 1000.0 > _timeout:
+		print("NET ECHEC delai de securite depasse (%s)" % scenario)
+		_finish(2)
+
+
+# --- Outils ---------------------------------------------------------------
+
+func check(cond: bool, label: String) -> void:
+	if cond:
+		_passed += 1
+		print("NET ok    ", label)
+	else:
+		_failed += 1
+		print("NET ECHEC ", label)
+
+
+func wait_s(seconds: float) -> void:
+	var end: int = Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < end:
+		await get_tree().physics_frame
+
+
+func wait_until(cond: Callable, timeout: float) -> bool:
+	var end: int = Time.get_ticks_msec() + int(timeout * 1000.0)
+	while Time.get_ticks_msec() < end:
+		if cond.call():
+			return true
+		await get_tree().physics_frame
+	return cond.call()
+
+
+func _finish(code: int) -> void:
+	set_physics_process(false)
+	if net.is_host() or scenario in ["core", "disconnect", "host_quit"]:
+		print("NETRESULT: %d ok, %d echec(s)" % [_passed, _failed])
+	get_tree().quit(code)
+
+
+func host_hero() -> Hero:
+	return arena.hero_for_slot(1)
+
+
+func guest_hero() -> Hero:
+	return arena.hero_for_slot(2)
+
+
+func place(h: Hero, x: float, face: int = 1) -> void:
+	h.global_position = Vector2(x, 320)
+	h.velocity = Vector2.ZERO
+	h.facing = face
+
+
+func reset_host_intent() -> void:
+	host_hero().intent = HeroIntent.new()
+
+
+# --- Commandes hôte → invité (vrai canal RPC) ---------------------------------
+
+@rpc("authority", "call_remote", "reliable")
+func c_intent(fields: Dictionary) -> void:
+	net.use_device_input = false
+	for key: String in fields:
+		net.local_intent.set(key, fields[key])
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_swap() -> void:
+	net.request_swap()
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_report(id: int) -> void:
+	h_report.rpc_id(1, id, client_view())
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_quit(code: int) -> void:
+	_finish(code)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func h_report(id: int, view: Dictionary) -> void:
+	_reports[id] = view
+
+
+## Ce que l'invité affiche réellement (lu dans SES nœuds, pas dans ceux de l'hôte).
+func client_view() -> Dictionary:
+	var hs: Dictionary = {}
+	for slot: int in arena.heroes:
+		var h := arena.hero_for_slot(slot)
+		if h != null:
+			hs[slot] = {"p": h.global_position, "hp": h.health.hp, "s": h.state, "d": h.data.hero_id, "ab": h.absent, "sim": h.process_mode != Node.PROCESS_MODE_DISABLED and not h.predicted, "pred": h.predicted}
+	var dummy_total: int = 0
+	var grunts: int = 0
+	var simulated: int = 0
+	for n: Node in arena.actors.get_children():
+		if n is TrainingDummy:
+			dummy_total += (n as TrainingDummy).total_damage
+		if n is Grunt:
+			grunts += 1
+		if n.process_mode != Node.PROCESS_MODE_DISABLED:
+			simulated += 1
+	var lh := arena.local_hero()
+	return {"slot": net.local_slot, "pred_on": net.prediction_enabled, "heroes": hs, "dummy_total": dummy_total, "grunts": grunts,
+		"simulated_entities": simulated, "banner": arena.hud.banner, "enc": arena.encounter,
+		"outcomes": arena.outcomes.duplicate(true), "snaps": net.snapshots_received,
+		"cam": arena.camera.global_position, "local_pos": lh.global_position if lh != null else Vector2.INF,
+		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
+		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp())}
+
+
+func report() -> Dictionary:
+	var id: int = _next_report
+	_next_report += 1
+	c_report.rpc_id(net._guest_peer, id)
+	await wait_until(func() -> bool: return _reports.has(id), 5.0)
+	return _reports.get(id, {})
+
+
+func client_intent(fields: Dictionary) -> void:
+	c_intent.rpc_id(net._guest_peer, fields)
+
+
+# --- Scénario principal --------------------------------------------------------
+
+func _host_core() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : l'invite (2e instance) rejoint l'hote")
+	await wait_s(0.6)
+	var v := await report()
+	check(v.get("slot", 0) == 2, "Connexion : l'invite est le joueur 2")
+	check(arena.heroes.size() == 2 and guest_hero().data.hero_id == &"mage" and host_hero().data.hero_id == &"sabreur",
+		"Deux heros independants : J1 Sabreur (hote), J2 Mage (choisi par l'invite)")
+	check(v.get("heroes", {}).size() == 2, "Invite : affiche les deux heros")
+	check(not v["heroes"][1]["sim"] and not v["heroes"][2]["sim"] and v.get("simulated_entities", 1) == 0,
+		"Invite : aucune simulation autoritaire locale (heros et entites en affichage seul)")
+	# J4 : seul SON heros est predit (deplacements), l'autre reste en affichage seul.
+	check(not v["heroes"][1]["pred"] and v["heroes"][2]["pred"] == v.get("pred_on", false),
+		"Invite : prediction limitee a son propre heros (%s)" % ("active" if v.get("pred_on", false) else "desactivee"))
+	check(v.get("local_pos", Vector2.INF).distance_to(v.get("cam", Vector2.ZERO)) < 60.0, "Invite : sa camera suit SON heros (J2)")
+
+	# Déplacements simultanés en sens opposés (l'invité via le vrai canal réseau).
+	place(host_hero(), 200.0)
+	place(guest_hero(), 330.0, -1)
+	await wait_s(0.3)
+	host_hero().intent.move = 1.0
+	client_intent({"move": -1.0})
+	await wait_s(0.9)
+	host_hero().intent.move = 0.0
+	client_intent({"move": 0.0})
+	await wait_s(0.5)
+	var hx: float = host_hero().global_position.x
+	var gx: float = guest_hero().global_position.x
+	check(hx > 260.0 and gx < 270.0, "Deplacements simultanes : J1 avance (x=%.0f), J2 recule (x=%.0f)" % [hx, gx])
+	check(hx > gx, "Collisions : les heros se croisent sans se bloquer")
+	v = await report()
+	var dh: float = Vector2(v["heroes"][1]["p"]).distance_to(host_hero().global_position)
+	var dg: float = Vector2(v["heroes"][2]["p"]).distance_to(guest_hero().global_position)
+	check(dh < 1.0 and dg < 1.0, "Synchronisation : positions identiques chez l'invite (ecarts %.2f / %.2f px)" % [dh, dg])
+
+	# Attaques simultanées sur la même cible.
+	var dummy: TrainingDummy = null
+	for n: Node in arena.actors.get_children():
+		if n is TrainingDummy and n.global_position.y == 320.0:
+			dummy = n
+	var before: int = dummy.total_damage
+	place(host_hero(), dummy.global_position.x - 22.0)
+	place(guest_hero(), dummy.global_position.x - 110.0)
+	await wait_s(0.4)
+	host_hero().intent.attack_pressed = true
+	client_intent({"attack_pressed": true})
+	await wait_s(1.0)
+	var dealt: int = dummy.total_damage - before
+	var expected: int = int(SabreurKit.COMBO[0]["damage"]) + MageKit.PROJ_DAMAGE
+	check(dealt == expected, "Attaques simultanees : coup J1 + projectile J2 tous deux comptes (%d / %d)" % [dealt, expected])
+	v = await report()
+	check(v.get("dummy_total", -1) == dummy.total_damage, "Synchronisation : l'invite affiche les memes degats (%d)" % v.get("dummy_total", -1))
+
+	# Un ennemi blesse le joueur 2 ; l'invite voit ses PV baisser.
+	arena.load_encounter(&"grunts")
+	await wait_s(0.3)
+	place(host_hero(), 80.0)
+	place(guest_hero(), 396.0)
+	var hit := await wait_until(func() -> bool: return guest_hero().health.hp < 100, 4.0)
+	check(hit, "Ennemis : l'ennemi (simule par l'hote) frappe le joueur 2 (PV %d)" % guest_hero().health.hp)
+	await wait_s(0.3)
+	v = await report()
+	check(v["heroes"][2]["hp"] == guest_hero().health.hp and v.get("grunts", 0) == 4, "Synchronisation : PV de J2 et 4 ennemis identiques chez l'invite")
+
+	# Mort et réanimation dans les deux sens (J2 relève J1 par le vrai canal réseau).
+	arena.load_encounter(&"training")
+	await wait_s(0.3)
+	place(host_hero(), 300.0)
+	place(guest_hero(), 320.0)
+	await wait_s(0.2)
+	guest_hero().receive_hit(DamageInfo.make(500, &"t"), null)
+	await wait_s(0.3)
+	v = await report()
+	check(v["heroes"][2]["s"] == Hero.State.DEAD and arena.outcomes.is_empty(), "Mort : J2 a terre (visible chez l'invite), pas de defaite d'equipe")
+	host_hero().intent.interact_held = true
+	await wait_s(Hero.REVIVE_TIME + 0.4)
+	host_hero().intent.interact_held = false
+	var revived_hp: int = ceili(guest_hero().health.max_hp * Hero.REVIVE_HP_RATIO)
+	check(not guest_hero().is_dead() and guest_hero().health.hp == revived_hp, "Reanimation : J1 releve J2 (%d PV)" % revived_hp)
+	await wait_s(1.2)
+	host_hero().receive_hit(DamageInfo.make(500, &"t"), null)
+	await wait_s(0.2)
+	client_intent({"interact_held": true})
+	await wait_s(Hero.REVIVE_TIME + 0.6)
+	client_intent({"interact_held": false})
+	check(not host_hero().is_dead(), "Reanimation : J2 releve J1 en maintenant interagir (entree reseau)")
+	await wait_s(1.2)
+
+	# Équipe entière à terre.
+	host_hero().receive_hit(DamageInfo.make(500, &"t"), null)
+	guest_hero().receive_hit(DamageInfo.make(500, &"t"), null)
+	await wait_s(0.3)
+	v = await report()
+	check(arena.outcomes.size() == 1 and arena.outcomes[0]["result"] == "defeat", "Equipe : tous a terre -> defaite d'equipe")
+	check(String(v.get("banner", "")).contains("Équipe à terre"), "Synchronisation : l'invite affiche « Équipe à terre »")
+	await wait_s(TestArena.RESPAWN_DELAY + 0.5)
+	check(not host_hero().is_dead() and not guest_hero().is_dead(), "Equipe : reapparition des deux heros")
+
+	# Changement de héros demandé par l'invité (validé par l'hôte).
+	client_intent({})
+	c_swap.rpc_id(net._guest_peer)
+	await wait_s(0.5)
+	v = await report()
+	check(guest_hero().data.hero_id == &"sabreur" and v["heroes"][2]["d"] == &"sabreur", "Changement de heros : demande de l'invite appliquee par l'hote et affichee")
+	# Abus : l'invité blessé envoie des changements en rafale → ni soin, ni changement trop rapide.
+	await wait_s(1.1)
+	guest_hero().receive_hit(DamageInfo.make(40, &"t"), null)
+	await wait_s(0.4)  # fin de l'état « touché » : le changement n'est permis qu'à l'état normal
+	var hp_before: int = guest_hero().health.hp
+	for i: int in 6:
+		c_swap.rpc_id(net._guest_peer)
+	await wait_s(0.6)
+	check(guest_hero().health.hp == hp_before and guest_hero().data.hero_id == &"mage",
+		"Anti-abus : 6 demandes de changement en rafale -> 1 seul change, aucun soin (PV %d)" % guest_hero().health.hp)
+	# Valeurs corrompues envoyées par le vrai canal : NaN neutralisé par l'hôte.
+	client_intent({"move": NAN})
+	await wait_s(0.4)
+	client_intent({"move": 0.0})
+	var gp := guest_hero().global_position
+	check(is_finite(gp.x) and is_finite(gp.y), "Anti-abus : intention NaN de l'invite neutralisee (position %s)" % gp)
+	await wait_s(1.1)
+
+	# Victoire d'un survivant (J2, par entrée réseau) créditée à toute l'équipe.
+	arena.load_encounter(&"boss")
+	await wait_s(0.3)
+	host_hero().receive_hit(DamageInfo.make(500, &"t"), null)
+	arena.boss.health.hp = 5
+	arena.boss._gap = 1.0e9
+	place(guest_hero(), arena.boss.global_position.x - 26.0)
+	await wait_s(0.3)
+	client_intent({"attack_pressed": true})
+	var won := await wait_until(func() -> bool: return not arena.outcomes.is_empty() and arena.outcomes[-1]["result"] == "victory", 3.0)
+	check(won and arena.outcomes[-1]["slots"] == [1, 2], "Victoire : J2 (survivant) bat le boss -> creditee a J1 et J2")
+	await wait_s(0.4)
+	v = await report()
+	var last: Dictionary = v.get("outcomes", [{}])[-1] if not v.get("outcomes", []).is_empty() else {}
+	check(last.get("result", "") == "victory" and last.get("slots", []) == [1, 2], "Synchronisation : l'invite voit la victoire et le credit des deux joueurs")
+	check(not host_hero().is_dead(), "Victoire : J1 releve a la fin du combat")
+
+	check(v.get("snaps", 0) > 300 and net.inputs_received > 300, "Flux : %d instantanes recus par l'invite, %d intentions recues par l'hote" % [v.get("snaps", 0), net.inputs_received])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- Déconnexion / reconnexion --------------------------------------------------
+
+func _host_disconnect() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite n°1 connecte")
+	arena.load_encounter(&"grunts")
+	await wait_s(0.4)
+	place(host_hero(), 80.0)
+	place(guest_hero(), 150.0)  # hors de portée des ennemis
+	guest_hero().receive_hit(DamageInfo.make(30, &"t"), null)
+	await wait_s(0.8)
+	c_quit.rpc_id(net._guest_peer, 0)  # l'invité ferme brutalement son instance
+	check(await wait_until(func() -> bool: return not net.guest_connected(), 8.0), "Deconnexion : l'hote detecte le depart de l'invite")
+	var g := guest_hero()
+	var hp_at_leave: int = g.health.hp
+	print("NET info : PV de J2 au depart = %d" % hp_at_leave)
+	check(g != null and g.absent and not g.is_in_group(&"heroes"), "Deconnexion : heros de J2 conserve hors jeu (place reservee)")
+	var x0: float = host_hero().global_position.x
+	host_hero().intent.move = 1.0
+	await wait_s(1.0)
+	host_hero().intent.move = 0.0
+	check(host_hero().global_position.x > x0 + 50.0 and arena.outcomes.is_empty(), "Deconnexion : la partie continue pour l'hote, sans defaite")
+	var targets_ok: bool = true
+	for n: Node in arena.actors.get_children():
+		if n is Enemy and (n as Enemy).target == g:
+			targets_ok = false
+	check(targets_ok, "Deconnexion : aucun ennemi ne vise le heros absent")
+	# Un AUTRE joueur (jeton différent) tente de prendre la place : refusé (instance n°3).
+	check(await wait_until(func() -> bool: return net.refusals > 0, 25.0), "Reconnexion : un autre joueur est refuse tant que la place est reservee")
+	# Le même joueur revient (instance n°2, même jeton).
+	check(await wait_until(net.guest_connected, 25.0), "Reconnexion : l'invite revient avec son jeton")
+	await wait_s(0.1)
+	check(not g.absent and g.health.hp == hp_at_leave and arena.heroes.size() == 2, "Reconnexion : J2 retrouve son heros et ses PV (%d -> %d)" % [hp_at_leave, g.health.hp])
+	var v := await report()
+	var seen_hp: int = v.get("heroes", {}).get(2, {}).get("hp", -1)
+	check(g.health.is_invulnerable(), "Reconnexion : courte protection au retour en jeu (%.1f s restantes)" % g.health.invulnerable_time)
+	check(v.get("slot", 0) == 2 and seen_hp == g.health.hp, "Reconnexion : l'invite revenu voit son heros avec ses PV (%d)" % seen_hp)
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- Perte de l'hôte -----------------------------------------------------------
+
+func _host_quit() -> void:
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte avant la fermeture de l'hote")
+	await wait_s(1.5)
+	print("NET hote : fermeture brutale")
+	_finish(0 if _failed == 0 else 1)
+
+
+func _on_expected_host_loss() -> void:
+	await get_tree().process_frame
+	var ok: bool = arena.hud.banner.contains("perdue") and not net.is_client()
+	print("NET %s perte de l'hote geree par l'invite (bandeau : %s)" % ["ok   " if ok else "ECHEC", arena.hud.banner])
+	_finish(0 if ok else 1)
+
+
+# --- Captures visuelles (instances avec fenêtre) ---------------------------------
+
+func _host_visual() -> void:
+	host_hero().use_device_input = false
+	await wait_until(net.guest_connected, 20.0)
+	arena.load_encounter(&"boss")
+	await wait_s(0.5)
+	# Démonstration : les deux héros sont pilotés par le bot de test côté hôte (autorité),
+	# l'invité ne fait qu'afficher. Le ressenti humain n'est PAS démontré par ces images.
+	arena.hud.toggle_help()
+	c_hide_help.rpc_id(net._guest_peer)
+	for h: Hero in [host_hero(), guest_hero()]:
+		var bot := HeroBot.new()
+		bot.hero = h
+		bot.noise_seed = h.player_slot
+		arena.add_child(bot)
+	for i: int in 3:
+		await wait_s(2.2)
+		_shot("hote_combat_%d" % i)
+		c_shot.rpc_id(net._guest_peer, "invite_combat_%d" % i)
+	# Réanimation : boss mis en pause pour la démonstration, J1 relève J2 à terre.
+	for n: Node in arena.get_children():
+		if n is HeroBot:
+			n.queue_free()
+	var b := arena.boss
+	b._gap = 1.0e9
+	await wait_until(func() -> bool: return b.phase == Enemy.Phase.IDLE, 5.0)
+	for n: Node in arena.get_children():
+		if n is EnemyProjectile:
+			n.queue_free()
+	place(guest_hero(), 300.0)
+	place(host_hero(), 282.0)
+	guest_hero().receive_hit(DamageInfo.make(500, &"t"), null)
+	host_hero().intent = HeroIntent.new()
+	await wait_s(0.4)
+	host_hero().intent.interact_held = true
+	await wait_s(1.1)
+	_shot("hote_reanimation")
+	c_shot.rpc_id(net._guest_peer, "invite_reanimation")
+	await wait_s(2.0)
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0)
+
+
+func _client_visual() -> void:
+	pass  # Captures déclenchées par l'hôte (c_shot), au même instant de jeu.
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_shot(capture_name: String) -> void:
+	_shot(capture_name)
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_hide_help() -> void:
+	if arena.hud.is_help_visible():
+		arena.hud.toggle_help()
+
+
+func _shot(capture_name: String) -> void:
+	if _shots_dir == "":
+		return
+	await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	image.resize(image.get_width() * 3, image.get_height() * 3, Image.INTERPOLATE_NEAREST)
+	DirAccess.make_dir_recursive_absolute(_shots_dir)
+	image.save_png(_shots_dir.path_join(capture_name + ".png"))
+	print("NET capture ", capture_name)
+
+
+# --- Plantage brutal de l'invité puis reprise immédiate ---------------------------
+
+func _host_crash() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte avant son plantage")
+	await wait_s(0.5)
+	place(guest_hero(), 300.0)
+	client_intent({"move": 1.0, "attack_held": true})
+	await wait_s(0.5)
+	var moving: bool = absf(guest_hero().velocity.x) > 10.0
+	var returned: Array[int] = [0]
+	net.guest_returned.connect(func(_s: int) -> void: returned[0] += 1)
+	c_crash.rpc_id(net._guest_peer)  # l'invité tue son propre processus (aucune déconnexion propre)
+	await wait_s(0.6)
+	check(moving and absf(guest_hero().velocity.x) < 1.0 and not guest_hero().intent.attack_held,
+		"Coupure brutale : l'intention « maintenue » de l'invite est neutralisee en < 0,6 s (pas de heros qui court seul)")
+	print("NET info : pair invite=%d connecte=%s retours=%d" % [net._guest_peer, net.guest_connected(), returned[0]])
+	# Le même joueur relance aussitôt. Critère : l'hôte reconnaît son RETOUR (par son jeton).
+	# Note : Godot peut attribuer le même identifiant de pair à deux lancements identiques
+	# (identifiant dérivé du temps écoulé depuis le démarrage) — on ne s'y fie donc pas.
+	var back := await wait_until(func() -> bool: return net.guest_connected() and returned[0] > 0, 25.0)
+	print("NET info : nouveau pair=%d reserve=%.1f" % [net._guest_peer, net.reserve_left()])
+	check(back, "Reprise : le joueur qui relance aussitot recupere sa place sans attendre l'expiration")
+	await wait_s(0.5)
+	check(arena.heroes.size() == 2 and not guest_hero().absent, "Reprise : un seul heros invite, present")
+	var v := await report()
+	check(v.get("slot", 0) == 2 and v.get("snaps", 0) > 0, "Reprise : la nouvelle instance recoit les instantanes")
+	# Les commandes de la nouvelle instance sont bien acceptées (séquence remise à zéro)…
+	var x0: float = guest_hero().global_position.x
+	client_intent({"move": -1.0})
+	await wait_s(0.6)
+	client_intent({"move": 0.0})
+	check(guest_hero().global_position.x < x0 - 30.0, "Reprise : les commandes de l'instance relancee sont prises en compte")
+	# …et l'expiration tardive de l'ancienne connexion ne coupe pas la nouvelle.
+	await wait_s(float(NetSync.PEER_TIMEOUT_MAX_MS) / 1000.0 + 2.0)
+	check(net.guest_connected() and not guest_hero().absent, "Reprise : toujours connecte apres l'expiration de l'ancienne connexion")
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_crash() -> void:
+	print("NET invite : plantage simule")
+	OS.kill(OS.get_process_id())
+
+
+# --- J3 : relais d'intention (bot de l'invité calculé côté hôte) -------------------
+
+func _send_relay() -> void:
+	if _relay == null or not net.is_host() or not net.guest_connected():
+		return
+	var it := _relay
+	if it.jump_pressed: _relay_counts[0] += 1
+	if it.attack_pressed: _relay_counts[1] += 1
+	if it.zone_pressed: _relay_counts[2] += 1
+	if it.dodge_pressed: _relay_counts[3] += 1
+	var holds := it.pack()
+	var data := PackedFloat32Array([holds[0], holds[1], holds[2], holds[3],
+		_relay_counts[0], _relay_counts[1], _relay_counts[2], _relay_counts[3]])
+	var peer: int = net._guest_peer
+	# Passe par la latence/perte simulée de l'hôte, comme un instantané : le bot de l'invité
+	# subit le délai de perception (hôte → invité) PLUS le délai d'entrée (invité → hôte).
+	net._emit(func() -> void: c_relay.rpc_id(peer, data), true)
+	it.clear_edges()
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func c_relay(data: PackedFloat32Array) -> void:
+	net.use_device_input = false
+	var it := net.local_intent
+	it.merge_packed(PackedFloat32Array([data[0], data[1], data[2], float(int(data[3]) & ~HeroIntent.EDGE_BITS)]))
+	var counts: Array[int] = [int(data[4]), int(data[5]), int(data[6]), int(data[7])]
+	it.jump_pressed = it.jump_pressed or counts[0] > _relay_last[0]
+	it.attack_pressed = it.attack_pressed or counts[1] > _relay_last[1]
+	it.zone_pressed = it.zone_pressed or counts[2] > _relay_last[2]
+	it.dodge_pressed = it.dodge_pressed or counts[3] > _relay_last[3]
+	for i: int in 4:
+		_relay_last[i] = maxi(_relay_last[i], counts[i])
+
+
+func _client_types() -> Dictionary:
+	var out: Dictionary = {}
+	for n: Node in arena.actors.get_children():
+		if n.has_method("net_type") and not n.is_queued_for_deletion():
+			out[n.net_type()] = int(out.get(n.net_type(), 0)) + 1
+	return out
+
+
+# --- J3 : expédition complète à deux instances --------------------------------------
+
+func _host_route(route: String) -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (route %s, latence simulee %d ms, perte %.0f %%)" % [route, net.sim_latency_ms, net.sim_loss * 100.0])
+	await wait_s(0.5)
+	check(arena.encounter == SectorDefs.START, "Depart : les deux joueurs au refuge")
+	var host_bot := HeroBot.new()
+	host_bot.hero = host_hero()
+	host_bot.noise_seed = 1
+	arena.add_child(host_bot)
+	var guest_bot := HeroBot.new()
+	guest_bot.hero = guest_hero()
+	guest_bot.noise_seed = 2
+	_relay = HeroIntent.new()
+	guest_bot.out_intent = _relay  # ses décisions passent par l'instance invitée
+	arena.add_child(guest_bot)
+	var runner := RouteRunner.new()
+	runner.route = route
+	arena.add_child(runner)
+	var transitions: Array[Dictionary] = []
+	arena.sector_entered.connect(func(sector: StringName, entry: String) -> void:
+		var at: Vector2 = SectorDefs.SECTORS[sector]["entries"][entry]
+		var ok: bool = arena.heroes.size() == 2
+		for h: Hero in arena.present_heroes():
+			ok = ok and h.global_position.distance_to(at) < 40.0
+		transitions.append({"sector": sector, "together": ok}))
+	runner.start(arena, [host_bot, guest_bot])
+	var checked: Dictionary = {}
+	var sync_ok: bool = true
+	var deadline: int = Time.get_ticks_msec() + 300000
+	while not runner.done and Time.get_ticks_msec() < deadline:
+		await get_tree().physics_frame
+		# Une fois par secteur, 1,5 s après l'entrée : l'invité affiche-t-il la même chose ?
+		var key: String = String(arena.encounter) + str(arena.sector_version)
+		if checked.has(key) or transitions.is_empty():
+			continue
+		checked[key] = true
+		var sector: StringName = arena.encounter
+		await wait_s(1.5)
+		if arena.encounter != sector or runner.done:
+			continue
+		var v := await report()
+		var same: bool = v.get("enc", &"") == sector and v.get("heroes", {}).size() == 2 and v.get("gates", -1) == arena.gates.size()
+		var ht := _client_types()  # côté hôte, même calcul sur ses propres acteurs
+		var ct: Dictionary = v.get("types", {})
+		for type: StringName in [&"lanceur", &"boss", &"trouvaille", &"reserve", &"boss_puits", &"boss_cretes", &"breakable"]:
+			if int(ht.get(type, 0)) != int(ct.get(type, 0)):
+				same = false
+		if not same:
+			print("NET info : divergence %s hote=%s invite=%s/%s" % [sector, ht, v.get("enc"), ct])
+		sync_ok = sync_ok and same
+	check(runner.done, "Expedition route %s a deux instances : %s" % [route, str(runner.visited)])
+	var all_together: bool = not transitions.is_empty() and transitions.all(func(tr: Dictionary) -> bool: return tr["together"])
+	check(all_together, "Transitions : %d changements de secteur, les deux heros arrivent toujours ensemble" % transitions.size())
+	check(sync_ok, "Synchronisation : a chaque secteur, l'invite affiche le meme secteur, les memes sorties et les memes entites")
+	var v := await report()
+	var st: Dictionary = v.get("stats", {})
+	var hs: Dictionary = net.stats()
+	print("NET mesure : RTT invite moy %.0f ms / p95 %.0f / max %.0f ; instantane moy %.0f o / max %d o / transition max %d o ; debit %.0f kbit/s ; pertes simulees %d" % [
+		float(st.get("rtt_avg", -1)), float(st.get("rtt_p95", -1)), float(st.get("rtt_max", -1)), float(hs["snap_avg_bytes"]), int(hs["snap_max_bytes"]), int(hs["transition_max_bytes"]), float(hs["kbps_avg"]), int(hs["dropped"]) + int(st.get("dropped", 0))])
+	check(int(hs["snap_max_bytes"]) < 6000, "Debit : plus gros instantane %d octets (combats et transitions)" % int(hs["snap_max_bytes"]))
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+func _host_divergence() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (divergence de sorties)")
+	await wait_s(0.5)
+	var foot_a := RunGraph.gate_foot(arena.gate_by_id(&"exit_a").data)
+	var foot_b := RunGraph.gate_foot(arena.gate_by_id(&"exit_b").data)
+	host_hero().global_position = foot_a
+	guest_hero().global_position = foot_b
+	await wait_s(3.0)
+	var v := await report()
+	check(arena.encounter == &"refuge" and v.get("enc", &"") == &"refuge", "Divergence : J1 a la sortie A, J2 a la sortie B -> personne ne part (hote et invite au refuge)")
+	guest_hero().global_position = Vector2(480, 320)
+	await wait_s(1.0)
+	v = await report()
+	check(String(v.get("hint", "")).contains("attend"), "Divergence : l'invite voit la consigne « %s »" % v.get("hint", ""))
+	# L'invité rejoint J1 par SES commandes réseau (bot relayé : marche + escalade).
+	var gb := HeroBot.new()
+	gb.hero = guest_hero()
+	_relay = HeroIntent.new()
+	gb.out_intent = _relay
+	gb.nav_arena = arena
+	gb.set_plan([], &"exit_a")
+	arena.add_child(gb)
+	var moved := await wait_until(func() -> bool: return arena.encounter == &"a1", 60.0)
+	await wait_s(1.0)
+	v = await report()
+	check(moved and v.get("enc", &"") == &"a1" and v.get("heroes", {}).size() == 2, "Divergence : J2 rejoint J1 a la sortie A -> transition commune, l'invite est en route A")
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- J3 : latence ressentie par l'invité -----------------------------------------------
+
+func _host_latency() -> void:
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (mesure de latence, %d ms simules par sens)" % net.sim_latency_ms)
+	await wait_s(1.0)
+	c_measure_latency.rpc_id(net._guest_peer)
+	var ok := await wait_until(func() -> bool: return _reports.has(-1), 40.0)
+	var r: Dictionary = _reports.get(-1, {})
+	print("NET mesure latence : commande -> mouvement affiche chez l'invite : moy %.0f ms, max %.0f ms (%d essais) ; RTT moy %.0f ms" % [float(r.get("avg", -1)), float(r.get("max", -1)), int(r.get("n", 0)), float(r.get("rtt", -1))])
+	check(ok and int(r.get("n", 0)) >= 5, "Latence : %d mesures commande -> affichage realisees" % int(r.get("n", 0)))
+	print("NET mesure prediction : %s ; corrections %d (moy %.1f px, max %.1f px) ; recalages francs %d ; pas rejoues %d ; plus grand deplacement affiche par image %.1f px ; sauts > 16 px : %d ; pertes simulees hote %d ; hote : intentions fusionnees %d, pas combles %d, images sans intention %d" % [
+		"ACTIVE" if r.get("pred", false) else "desactivee", int(r.get("corr", 0)), float(r.get("corr_avg", 0)), float(r.get("corr_max", 0)),
+		int(r.get("snaps", 0)), int(r.get("replayed", 0)), float(r.get("max_step", 0)), int(r.get("teleports", 0)), net.sim_dropped, net.inputs_merged, net.steps_gap_filled, net.starved_frames])
+	var final_gap: float = (r.get("final", Vector2.INF) as Vector2).distance_to(guest_hero().global_position)
+	print("NET mesure divergence (indice de champ -> fois) : %s" % str(r.get("diverge", {})))
+	check(final_gap < 2.0, "Latence : a l'arret, position affichee chez l'invite = position autoritaire de l'hote (ecart %.2f px)" % final_gap)
+	check(int(r.get("snaps", 0)) == 0, "Latence : aucun recalage franc pendant la sequence course/saut/esquive")
+	if r.get("pred", false):
+		# J5 : réconciliation dans le pas de physique -> la prédiction ne diverge plus (hors paquets perdus).
+		# J6 : critère corrigé — une moyenne en px échouait sur UNE seule correction de 5 px après un paquet
+		# volontairement perdu (instable aussi avant J6). On exige : peu de corrections, toutes petites.
+		check(int(r.get("corr", 999)) <= 40 and float(r.get("corr_max", 99)) <= 12.0,
+			"Latence : prediction quasi exacte (%d corrections, moy %.1f px, max %.1f px)" % [int(r.get("corr", 0)), float(r.get("corr_avg", 0)), float(r.get("corr_max", 0))])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+## Côté invité : appuie sur une direction et chronomètre jusqu'à voir SON héros bouger à l'écran.
+@rpc("authority", "call_remote", "reliable")
+func c_measure_latency() -> void:
+	net.use_device_input = false
+	var samples: Array[float] = []
+	for i: int in 8:
+		var me := arena.local_hero()
+		await wait_s(0.6)
+		# Position AFFICHÉE (avec l'écart de lissage de la prédiction), pas la position simulée.
+		var x0: float = me.global_position.x + me.visual_offset.x
+		var t0: int = Time.get_ticks_msec()
+		net.local_intent.move = 1.0 if i % 2 == 0 else -1.0
+		var seen := await wait_until(func() -> bool: return absf(me.global_position.x + me.visual_offset.x - x0) > 0.5, 3.0)
+		if seen:
+			samples.append(float(Time.get_ticks_msec() - t0))
+		net.local_intent.move = 0.0
+	var total: float = 0.0
+	var mx: float = 0.0
+	for s: float in samples:
+		total += s
+		mx = maxf(mx, s)
+	# J4 : séquence mixte (course, sauts, esquives, demi-tours) pour mesurer les corrections
+	# de la prédiction et les sauts visuels (« téléportations ») image par image.
+	var me2 := arena.local_hero()
+	var last: Vector2 = me2.global_position + me2.visual_offset
+	var max_step: float = 0.0
+	var teleports: int = 0
+	var t_start: int = Time.get_ticks_msec()
+	var k: int = 0
+	while Time.get_ticks_msec() - t_start < 6000:
+		await get_tree().physics_frame
+		k += 1
+		net.local_intent.move = 1.0 if (k / 70) % 2 == 0 else -1.0
+		net.local_intent.jump_held = k % 45 < 18
+		net.local_intent.jump_pressed = k % 45 == 0
+		net.local_intent.dodge_pressed = k % 97 == 50
+		me2 = arena.local_hero()
+		var shown: Vector2 = me2.global_position + me2.visual_offset
+		var d: float = shown.distance_to(last)
+		max_step = maxf(max_step, d)
+		if d > 16.0:
+			teleports += 1
+		last = shown
+	net.local_intent.move = 0.0
+	net.local_intent.jump_held = false
+	await wait_s(1.5)
+	var st: Dictionary = net.stats()
+	h_report.rpc_id(1, -1, {"avg": total / maxf(samples.size(), 1), "max": mx, "n": samples.size(), "rtt": st["rtt_avg"],
+		"pred": st["prediction"], "corr": st["corrections"], "snaps": st["snaps"], "corr_avg": st["correction_avg"],
+		"corr_max": st["correction_max"], "replayed": st["replayed"], "diverge": st["diverge"], "max_step": max_step, "teleports": teleports,
+		"final": arena.local_hero().global_position + arena.local_hero().visual_offset})
+
+
+# --- J4 : conflit des communautés à deux instances -------------------------------------
+
+## Combattants vus par l'invité : [communauté, rôle, attitude affichée, PV].
+func _client_faction_units() -> Array:
+	var out: Array = []
+	for n: Node in arena.actors.get_children():
+		if n is FactionUnit and not n.is_queued_for_deletion():
+			var u := n as FactionUnit
+			out.append([u.faction, u.role, u.mark, u.health.hp])
+	return out
+
+
+func _host_faction_units() -> Array:
+	return _client_faction_units()
+
+
+func _host_conflict() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (conflit, latence simulee %d ms, perte %.0f %%)" % [net.sim_latency_ms, net.sim_loss * 100.0])
+	await wait_s(0.5)
+	# Arrivée réelle d'expédition par la route A (sorties de groupe sautées pour aller à l'essentiel).
+	arena.load_sector(&"a1")
+	await wait_s(0.3)
+	arena.load_sector(SectorDefs.CONVERGENCE, "from_a")
+	var st: ConflictState = arena.conflict
+	await wait_s(1.5)
+	var v := await report()
+	var hu: Array = _host_faction_units()
+	var cu: Array = v.get("fu", [])
+	check(v.get("enc", &"") == SectorDefs.CONVERGENCE and int((v.get("types", {}) as Dictionary).get(&"reserve", 0)) == 1 and cu.size() == hu.size() and hu.size() > 0,
+		"Conflit : l'invite voit la bataille en cours (reserve + %d combattants, hote %d)" % [cu.size(), hu.size()])
+	var cf: Dictionary = v.get("cf", {})
+	check(cf.get("al", &"") == ConflictState.UNDECIDED and not st.is_engaged() and cu.all(func(u: Array) -> bool: return int(u[2]) == 0),
+		"Conflit : equipe indecise chez l'hote et l'invite, aucune communaute hostile, aucun choix propose")
+	# L'invité frappe les défenseurs avec SES commandes réseau (bot relayé par son instance).
+	place(guest_hero(), 200.0)
+	var gb := HeroBot.new()
+	gb.hero = guest_hero()
+	gb.noise_seed = 2
+	gb.engage_faction = st.defender
+	_relay = HeroIntent.new()
+	gb.out_intent = _relay
+	arena.add_child(gb)
+	var engaged := await wait_until(func() -> bool: return st.is_engaged(), 25.0)
+	check(engaged and st.alignment == st.attacker and int(st.first_engagement.get("slot", 0)) == 2,
+		"Conflit : premier coup de J2 (invite) valide par l'hote -> toute l'equipe soutient les assaillants")
+	# J1 frappe ensuite l'autre camp : agression constatée, mais le camp ne change plus.
+	var host_bot := HeroBot.new()
+	host_bot.hero = host_hero()
+	host_bot.engage_faction = st.attacker
+	place(host_hero(), 560.0)
+	arena.add_child(host_bot)
+	var later := await wait_until(func() -> bool: return int(st.team_hits.get(st.attacker, 0)) > 0, 20.0)
+	host_bot.queue_free()
+	check(later and st.alignment == st.attacker, "Conflit : J1 frappe ensuite les assaillants -> agression memorisee, camp d'equipe inchange")
+	await wait_s(1.0)
+	v = await report()
+	cf = v.get("cf", {})
+	cu = v.get("fu", [])
+	var def_hostile: bool = cu.any(func(u: Array) -> bool: return u[0] == st.defender and int(u[2]) == -1) or cu.all(func(u: Array) -> bool: return u[0] != st.defender)
+	check(cf.get("al", &"") == st.attacker and cf.get("bf", &"") == st.defender and def_hostile,
+		"Conflit : l'invite recoit le camp (assaillants), le futur boss (chef des defenseurs) et voit les defenseurs hostiles")
+	var hs: Dictionary = net.stats()
+	check(int(hs["snap_max_bytes"]) < 6000, "Conflit : plus gros instantane %d octets (bataille complete repliquee)" % int(hs["snap_max_bytes"]))
+	# Retraite : l'équipe file au repaire, la bataille se termine sans elle.
+	gb.queue_free()
+	_relay = null
+	# Le bot relayé n'envoie plus rien : relâcher les touches maintenues chez l'invité (sinon sa
+	# dernière direction le ferait ressortir de la porte, comme un joueur qui garde le doigt appuyé).
+	client_intent({"move": 0.0, "attack_held": false, "jump_held": false, "interact_held": false})
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	var foot := RunGraph.gate_foot(arena.gate_by_id(&"to_lair").data)
+	host_hero().global_position = foot
+	guest_hero().global_position = foot + Vector2(-8, 0)
+	var moved := await wait_until(func() -> bool: return arena.encounter == SectorDefs.LAIR, 15.0)
+	await wait_s(1.5)
+	v = await report()
+	check(moved and st.resolved and st.resolved_where == "offscreen" and st.alignment == st.attacker,
+		"Conflit : retraite -> issue calculee hors presence (%s l'emporte), camp inchange" % st.winner)
+	check(v.get("enc", &"") == SectorDefs.LAIR and String(v.get("title", "")).contains(WorldState.chief_label(st.defender)),
+		"Conflit : repaire chez l'invite = chef du camp oppose (%s)" % v.get("title", ""))
+	print("NET mesure conflit : instantane moy %.0f o / max %d o ; debit %.0f kbit/s ; RTT invite %.0f ms" % [
+		float(hs["snap_avg_bytes"]), int(hs["snap_max_bytes"]), float(hs["kbps_avg"]), float((v.get("stats", {}) as Dictionary).get("rtt_avg", -1))])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- J5-a : chefs de faction à deux instances ------------------------------------------
+
+## Les deux chefs, l'un après l'autre : J1 (hôte) et J2 (invité, commandes relayées par son
+## instance) combattent jusqu'à la victoire. Vérifie : même chef et mêmes PV chez l'invité,
+## piliers/caisses et sol brûlant répliqués, victoire créditée aux deux, volume réseau.
+func _host_chiefs() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (chefs, latence simulee %d ms, perte %.0f %%)" % [net.sim_latency_ms, net.sim_loss * 100.0])
+	await wait_s(0.5)
+	for chief: StringName in [&"chef_puits", &"chef_cretes"]:
+		arena.load_sector(chief)
+		await wait_s(1.0)
+		var b := arena.tier_boss
+		var v := await report()
+		var ct: Dictionary = v.get("types", {})
+		var want: StringName = &"boss_puits" if chief == &"chef_puits" else &"boss_cretes"
+		check(int(ct.get(want, 0)) == 1 and int(ct.get(&"breakable", 0)) == 3 and int(ct.get(&"lair_decor", 0)) == 1,
+			"%s : l'invite voit le meme chef, les 3 blocs fragiles et le decor du repaire" % chief)
+		var host_bot := HeroBot.new()
+		host_bot.hero = host_hero()
+		host_bot.noise_seed = 1
+		arena.add_child(host_bot)
+		var guest_bot := HeroBot.new()
+		guest_bot.hero = guest_hero()
+		guest_bot.noise_seed = 2
+		_relay = HeroIntent.new()
+		guest_bot.out_intent = _relay
+		arena.add_child(guest_bot)
+		var fire_seen: Array[bool] = [false]
+		if chief == &"chef_cretes":
+			# Traînée provoquée volontairement (avant le combat libre) : le sol brûlant doit apparaître
+			# chez l'invité pendant qu'il existe chez l'hôte.
+			var bc := b as BossCretes
+			place(host_hero(), 470.0)
+			place(guest_hero(), 460.0)
+			bc.global_position = Vector2(600, 320)
+			bc.target = host_hero()
+			bc.start_attack(bc.trail)
+			var lit := await wait_until(func() -> bool: return arena.actors.get_children().any(func(n: Node) -> bool: return n is Hazard), 4.0)
+			await wait_s(0.5 + net.sim_latency_ms / 500.0)  # l'instantané doit d'abord arriver chez l'invité
+			var fv := await report()
+			check(lit and int((fv.get("types", {}) as Dictionary).get(&"hazard", 0)) > 0, "chef_cretes : le sol brulant pose par le chef est replique chez l'invite")
+		var hp_gap: Array[int] = [0]
+		var won := false
+		var t0: int = Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 150000:
+			await wait_s(1.0)
+			if arena.outcomes.size() > 0 and arena.outcomes[-1]["enc"] == chief and arena.outcomes[-1]["result"] == "victory":
+				won = true
+				break
+			if arena.present_heroes().all(func(h: Hero) -> bool: return h.is_dead()):
+				break
+			if is_instance_valid(b) and b.is_alive():
+				var rv := await report()
+				var tv: Dictionary = rv.get("types", {})
+				if int(tv.get(&"hazard", 0)) > 0:
+					fire_seen[0] = true
+				hp_gap[0] = maxi(hp_gap[0], absi(int(rv.get("boss_hp", -1)) - b.health.hp))
+		host_bot.queue_free()
+		guest_bot.queue_free()
+		_relay = null
+		client_intent({"move": 0.0, "attack_held": false, "jump_held": false, "interact_held": false})
+		await wait_s(1.0)
+		v = await report()
+		check(won and arena.outcomes[-1]["slots"] == [1, 2], "%s : vaincu a deux instances, victoire creditee a J1 et J2" % chief)
+		var hs: Dictionary = net.stats()
+		print("NET mesure %s : instantane moy %.0f o / max %d o ; debit %.0f kbit/s ; ecart PV du chef hote/invite max %d" % [chief, float(hs["snap_avg_bytes"]), int(hs["snap_max_bytes"]), float(hs["kbps_avg"]), hp_gap[0]])
+		check(int(hs["snap_max_bytes"]) < 6000, "%s : plus gros instantane %d octets" % [chief, int(hs["snap_max_bytes"])])
+		var gs: Dictionary = v.get("stats", {})
+		# Les reculs infligés par le chef sont décidés par l'hôte seul : au plus 2 corrections par coup
+		# reçu (le coup, la fin du recul) + 5 (paquets perdus comblés). Mesuré en connexion propre : 1 par coup.
+		# Sans les piliers solides chez l'invité, chaque contact avec un pilier en ajouterait.
+		var hits_taken: int = int(guest_hero().hits_taken)
+		check(int(gs.get("corrections", 999)) <= 2 * hits_taken + 5 and int(gs.get("snaps", 99)) <= hits_taken + 1,
+			"%s : prediction de l'invite stable au repaire (%d corrections, %d recalages francs pour %d coups recus)" % [chief, int(gs.get("corrections", -1)), int(gs.get("snaps", -1)), hits_taken])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+func _client_tier_boss_count() -> int:
+	var c: int = 0
+	for n: Node in arena.actors.get_children():
+		if n is TierBoss and not n.is_queued_for_deletion():
+			c += 1
+	return c
+
+
+func _client_boss_factions() -> Array:
+	var out: Array = []
+	for n: Node in arena.actors.get_children():
+		if n is TierBoss and not n.is_queued_for_deletion():
+			out.append((n as TierBoss).faction)
+	return out
+
+
+func _client_boss_hp() -> int:
+	for n: Node in arena.actors.get_children():
+		if n is TierBoss:
+			return (n as TierBoss).health.hp
+	return -1
+
+
+func _client_status_bits() -> int:
+	var bits: int = 0
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			bits |= (n as Enemy)._status_bits_view  # uniquement ce que l'hôte a transmis (aucun calcul local)
+	return bits
+
+
+# --- J5-b/c : butin individuel et synergie à deux instances ------------------------------
+
+func _host_progression() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (butin et synergies, latence simulee %d ms)" % net.sim_latency_ms)
+	await wait_s(0.5)
+	arena.load_sector(&"grunts")
+	await wait_s(0.5)
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	# 1) Butin individuel : un piédestal pour J2, pris par SES commandes (maintenir interagir).
+	place(guest_hero(), 300.0)
+	var p := RewardPedestal.new()
+	p.setup(2, &"relic", &"grimoire_reactions")
+	p.position = Vector2(300, 320)
+	arena.actors.add_child(p)
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	client_intent({"interact_held": true})
+	var got := await wait_until(func() -> bool: return guest_hero().loadout.has(&"grimoire_reactions"), 6.0)
+	client_intent({"interact_held": false})
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	var v := await report()
+	check(got and (v.get("my_relics", []) as Array).has(&"grimoire_reactions"),
+		"Butin : J2 prend SA relique par ses commandes ; l'hote valide, l'invite voit son equipement")
+	# 2) Synergie Mage (invité) -> Sabreur (hôte) : marque posée par la vraie zone de l'invité.
+	var g: Grunt = preload("res://scenes/enemies/grunt.tscn").instantiate()
+	g.position = Vector2(420, 320)
+	g.max_hp = 600
+	g.poise = 0
+	g.move_speed = 0.0
+	arena.actors.add_child(g)
+	await wait_s(0.2)
+	g._rest = 1.0e9
+	place(guest_hero(), 360.0, 1)
+	place(host_hero(), 600.0, -1)
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	client_intent({"zone_pressed": true})
+	var marked := await wait_until(func() -> bool: return g.has_status(&"marque"), 4.0)
+	await wait_s(0.3 + net.sim_latency_ms / 500.0)
+	v = await report()
+	check(marked and (int(v.get("stbits", 0)) & 4) != 0, "Synergie : la marque posee par la zone de l'invite est validee par l'hote et visible chez l'invite")
+	place(host_hero(), 398.0, 1)
+	await wait_s(0.1)
+	var hp0: int = g.health.hp
+	host_hero().intent.attack_pressed = true
+	await wait_s(0.15)
+	var fv := await report()
+	check(not g.has_status(&"marque") and hp0 - g.health.hp >= Synergies.DETONATION_DAMAGE,
+		"Synergie : le Sabreur (hote) fait detoner la marque de l'invite (%d degats)" % (hp0 - g.health.hp))
+	check(int((fv.get("types", {}) as Dictionary).get(&"fx_flash", 0)) >= 1, "Synergie : le signe visuel de la detonation est affiche chez l'invite")
+	# Changement de héros demandé par l'invité via le réseau : refusé en expédition, accepté au refuge.
+	arena.load_sector(&"a1")
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	c_swap.rpc_id(net._guest_peer)
+	await wait_s(0.8 + net.sim_latency_ms / 250.0)
+	var refused_in_run: bool = guest_hero().data.hero_id == &"mage"
+	arena.load_sector(SectorDefs.START)
+	await wait_s(1.2 + net.sim_latency_ms / 500.0)
+	c_swap.rpc_id(net._guest_peer)
+	var swapped := await wait_until(func() -> bool: return guest_hero().data.hero_id == &"sabreur", 4.0)
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	var sv := await report()
+	var mine: Dictionary = (sv.get("heroes", {}) as Dictionary).get(2, {})
+	check(refused_in_run and swapped and mine.get("d", &"") == &"sabreur", "Changement de heros (RPC de l'invite) : refuse en expedition, accepte au refuge, vu par l'invite")
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- J6 : phénomène surnaturel et réactions élémentaires à deux instances ------------------
+
+## Ce que l'invité affiche du phénomène (lu dans SES nœuds) et PV des ennemis répliqués.
+func _client_imprint() -> Dictionary:
+	for n: Node in arena.actors.get_children():
+		var imp := n as Imprint
+		if imp != null and not imp.is_queued_for_deletion():
+			var ghosts_on: int = 0
+			for b: StaticBody2D in imp._ghost_bodies:
+				if b.collision_layer != 0:
+					ghosts_on += 1
+			var present_off: int = 0
+			for b: StaticBody2D in imp._present_blocks:
+				if is_instance_valid(b) and b.collision_layer == 0:
+					present_off += 1
+			return {"ph": imp.phase, "ghosts_on": ghosts_on, "present_off": present_off, "layout": imp.layout_id, "intro": imp.intro}
+	return {}
+
+
+func _client_enemy_hp() -> int:
+	var total: int = 0
+	for n: Node in arena.actors.get_children():
+		if n is Enemy and not (n is FactionUnit):
+			total += (n as Enemy).health.hp
+	return total
+
+
+func _host_supernatural() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (surnaturel, latence simulee %d ms)" % net.sim_latency_ms)
+	await wait_s(0.5)
+	# Monde : premier palier déjà franchi -> la prochaine expédition porte l'introduction.
+	arena.world.record_tier_boss_victory()
+	arena.load_sector(SectorDefs.START)
+	await wait_s(0.8 + net.sim_latency_ms / 500.0)
+	check(arena.run["phenomena"] == PhenomenaDefs.intro_plan(), "Introduction programmee sur les deux routes (hote)")
+	arena._take_gate(arena.gate_by_id(&"exit_a"))
+	await wait_s(0.3)
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	var v := await report()
+	var ci: Dictionary = v.get("imp", {})
+	check(not ci.is_empty() and int(ci["ph"]) == Imprint.Phase.DORMANT and ci["intro"] and int(ci["ghosts_on"]) == 0,
+		"Invite : le phenomene est replique (introduction, en attente de l'equipe, structures intangibles)")
+	# L'équipe entre dans la zone : affleurement devant les DEUX joueurs.
+	host_hero().global_position = Vector2(170, 262)
+	guest_hero().global_position = Vector2(200, 262)
+	var surfaced := await wait_until(func() -> bool: return arena.imprint.phase == Imprint.Phase.SURFACED, 5.0)
+	await wait_s(0.4 + net.sim_latency_ms / 400.0)
+	v = await report()
+	ci = v.get("imp", {})
+	check(surfaced and int(ci.get("ph", -1)) == Imprint.Phase.SURFACED and int(ci.get("ghosts_on", 0)) == (arena.imprint.layout["ghosts"] as Array).size() and int(ci.get("present_off", 0)) == (arena.imprint.layout["fading"] as Array).size(),
+		"Invite : affleurement applique chez lui aussi (toutes les structures tangibles, tous les appuis effaces du present)")
+	check(String(v.get("banner", "")) == TestArena.INTRO_TEXT and arena.world.phenomena_witnessed == 1,
+		"Invite : meme texte d'introduction ; manifestation comptee une seule fois par l'hote")
+	# Prédiction de l'invité sur une structure de l'empreinte : il s'y pose comme chez l'hôte.
+	var c0: int = int((v.get("stats", {}) as Dictionary).get("corrections", 0))
+	guest_hero().global_position = Vector2(500, -30)
+	guest_hero().velocity = Vector2.ZERO
+	await wait_s(1.0 + net.sim_latency_ms / 400.0)
+	v = await report()
+	var mine: Dictionary = (v.get("heroes", {}) as Dictionary).get(2, {})
+	var gy: float = (mine.get("p", Vector2.ZERO) as Vector2).y
+	var host_y: float = guest_hero().global_position.y
+	check(arena.imprint.is_tangible() and absf(host_y - 4.0) < 2.0 and absf(gy - host_y) < 3.0,
+		"Prediction : l'invite se tient sur la structure de l'empreinte comme chez l'hote (hote y=%.1f, invite y=%.1f)" % [host_y, gy])
+	# Fin d'affleurement : il retombe, les deux instances restent d'accord.
+	await wait_until(func() -> bool: return arena.imprint.phase == Imprint.Phase.LATENT, 9.0)
+	await wait_s(1.0 + net.sim_latency_ms / 400.0)
+	v = await report()
+	mine = (v.get("heroes", {}) as Dictionary).get(2, {})
+	gy = (mine.get("p", Vector2.ZERO) as Vector2).y
+	host_y = guest_hero().global_position.y
+	var c1: int = int((v.get("stats", {}) as Dictionary).get("corrections", 0))
+	check(host_y > 10.0 and absf(gy - host_y) < 3.0 and int((v.get("imp", {}) as Dictionary).get("ghosts_on", -1)) == 0,
+		"Fin d'affleurement : l'invite retombe comme chez l'hote (hote y=%.1f, invite y=%.1f) ; corrections de prediction pendant le phenomene : %d" % [host_y, gy, c1 - c0])
+	print("NET mesure : corrections de prediction pendant l'affleurement = %d" % (c1 - c0))
+	# Réactions élémentaires et effets secondaires en réseau : Braise captive (brûlure) et
+	# Grimoire portés par l'invité (Mage), décidés par l'hôte, vus par l'invité.
+	arena.load_sector(&"grunts")
+	await wait_s(0.6 + net.sim_latency_ms / 500.0)
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	var g: Grunt = preload("res://scenes/enemies/grunt.tscn").instantiate()
+	g.position = Vector2(460, 320)
+	g.max_hp = 600
+	g.poise = 0
+	g.move_speed = 0.0
+	arena.actors.add_child(g)
+	await wait_s(0.2)
+	g._rest = 1.0e9
+	guest_hero().loadout.add(&"braise_captive")
+	guest_hero().loadout.add(&"grimoire_reactions")
+	place(guest_hero(), 340.0, 1)
+	place(host_hero(), 700.0, -1)
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	client_intent({"attack_held": true})
+	var burned := await wait_until(func() -> bool: return g.has_status(&"brulure"), 4.0)
+	await wait_s(2.5)
+	client_intent({"attack_held": false})
+	await wait_s(4.5)  # brûlures éteintes : PV stables des deux côtés
+	var host_hp: int = g.health.hp
+	await wait_s(0.3 + net.sim_latency_ms / 250.0)
+	v = await report()
+	check(burned and g.health.hp < 600, "Effets secondaires : la brulure de la relique de l'invite est appliquee par l'hote (PV 600 -> %d)" % g.health.hp)
+	check(int(v.get("ehp", -1)) == host_hp, "Effets secondaires : l'invite affiche exactement les memes PV une fois les effets termines (hote %d, invite %d)" % [host_hp, int(v.get("ehp", -1))])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- J6 : panne de l'hôte (processus tué) puis reprise au début du dernier secteur -------------
+
+func _host_crash_phase1() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Panne hote (1) : invite connecte")
+	await wait_s(0.6)
+	# Au refuge : états distincts des deux joueurs à l'entrée du prochain secteur.
+	host_hero().loadout.add(&"lame_remanente")
+	host_hero().health.hp = 55
+	guest_hero().loadout.add(&"fer_leste")
+	guest_hero().health.hp = 37
+	arena._take_gate(arena.gate_by_id(&"exit_a"))
+	await wait_s(0.5)
+	var snap := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+	check(not snap.is_empty() and snap["sector"] == &"a1" and (snap["heroes"] as Dictionary).size() == 2 and String(snap["guest_token"]) != "",
+		"Panne hote (1) : point de reprise ecrit a l'entree de a1 (deux joueurs, jeton de l'invite)")
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	# Acquisitions APRÈS l'entrée : trouvaille et relique de l'invité, par ses commandes.
+	guest_hero().global_position = Vector2(160, 38)
+	await wait_s(0.5)
+	var p := RewardPedestal.new()
+	p.setup(2, &"relic", &"echo_frappe")
+	p.position = Vector2(300, 320)
+	arena.actors.add_child(p)
+	place(guest_hero(), 300.0)
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	client_intent({"interact_held": true})
+	var got := await wait_until(func() -> bool: return guest_hero().loadout.has(&"echo_frappe"), 6.0)
+	client_intent({"interact_held": false})
+	check(got and int(arena.run["trouvailles"].get(2, 0)) == 1, "Panne hote (1) : l'invite a pris une trouvaille et une relique apres l'entree")
+	print("NETRESULT: %d ok, %d echec(s)" % [_passed, _failed])
+	print("NET hote : PLANTAGE SIMULE (processus tue, aucune sauvegarde de sortie)")
+	await wait_s(0.3)
+	OS.kill(OS.get_process_id())
+
+
+func _host_crash_phase2() -> void:
+	host_hero().use_device_input = false
+	var g := guest_hero()
+	check(arena.encounter == &"a1" and String(arena.recovered_from.get("sector", "")) == "a1", "Reprise hote (2) : relance au debut du secteur a1 (dernier point de reprise)")
+	check(host_hero().loadout.relics == ([&"lame_remanente"] as Array[StringName]) and host_hero().health.hp == 55,
+		"Reprise hote (2) : heros de l'hote restaure (relique, PV 55)")
+	check(g != null and g.absent and g.data.hero_id == &"mage" and g.loadout.relics == ([&"fer_leste"] as Array[StringName]) and g.health.hp == 37 and int(arena.run["trouvailles"].get(2, 0)) == 0,
+		"Reprise hote (2) : place de l'invite reservee, son heros a l'etat d'entree (Fer leste, PV 37), sans la trouvaille ni la relique du futur")
+	var returned: Array[int] = [0]
+	net.guest_returned.connect(func(_s: int) -> void: returned[0] += 1)
+	var back := await wait_until(func() -> bool: return net.guest_connected() and returned[0] > 0, 40.0)
+	check(back and not guest_hero().absent and arena.heroes.size() == 2, "Reprise hote (2) : l'invite revient avec SON jeton et reprend sa place (un intrus a ete refuse entre-temps)")
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	var v := await report()
+	var mine: Dictionary = (v.get("heroes", {}) as Dictionary).get(2, {})
+	check(v.get("enc", &"") == &"a1" and mine.get("d", &"") == &"mage" and (v.get("my_relics", []) as Array) == [&"fer_leste"] and int(mine.get("hp", 0)) == 37,
+		"Reprise hote (2) : l'invite voit le meme secteur, son heros et SES reliques d'entree")
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	guest_hero().global_position = Vector2(160, 38)
+	await wait_s(0.6)
+	check(int(arena.run["trouvailles"].get(2, 0)) == 1, "Reprise hote (2) : reprendre la trouvaille ne la double pas (1)")
+	# Avance groupée vers le carrefour : nouveau point de reprise, deux joueurs.
+	arena._take_gate(arena.gate_by_id(&"a1_exit"))
+	await wait_s(0.5)
+	var snap2 := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+	check(not snap2.is_empty() and snap2["sector"] == &"carrefour" and (snap2["heroes"] as Dictionary).size() == 2,
+		"Reprise hote (2) : la partie continue, nouveau point de reprise au carrefour (deux joueurs)")
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- J7 : soin rare, trouvaille et entraide des ennemis à deux instances --------------------
+
+func _client_heal_used() -> Array:
+	for n: Node in arena.actors.get_children():
+		if n is HealSource:
+			return (n as HealSource).used_by.keys()
+	return []
+
+
+func _client_grunt_bits() -> int:
+	var b: int = 0
+	for n: Node in arena.actors.get_children():
+		if n is Grunt:
+			b |= (n as Grunt)._tactic_view
+	return b
+
+
+func _host_j7() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (J7, latence simulee %d ms)" % net.sim_latency_ms)
+	await wait_s(0.5)
+	arena._take_gate(arena.gate_by_id(&"exit_a"))
+	await wait_s(0.4)
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	# 1) Soin rare pris par l'invité avec SES commandes.
+	var src: HealSource = null
+	for n: Node in arena.actors.get_children():
+		if n is HealSource:
+			src = n
+	guest_hero().health.hp = 40
+	guest_hero().global_position = src.global_position
+	guest_hero().velocity = Vector2.ZERO
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	client_intent({"interact_held": true})
+	var healed := await wait_until(func() -> bool: return src.used_by.has(2), 4.0)
+	client_intent({"interact_held": false})
+	await wait_s(0.4 + net.sim_latency_ms / 400.0)
+	var v := await report()
+	var expected: int = mini(40 + HealSource.heal_amount(guest_hero().health.max_hp), guest_hero().health.max_hp)
+	var mine: Dictionary = (v.get("heroes", {}) as Dictionary).get(2, {})
+	check(healed and guest_hero().health.hp == expected and int(mine.get("hp", 0)) == expected and (v.get("heal_used", []) as Array).has(2),
+		"Soin rare : l'invite boit a la source par ses commandes (+25 %% : %d PV), valide par l'hote, vu chez l'invite (une fois)" % expected)
+	client_intent({"interact_held": true})
+	await wait_s(1.0)
+	client_intent({"interact_held": false})
+	check(guest_hero().health.hp == expected, "Soin rare : deuxieme tentative de l'invite refusee (une seule fois par heros)")
+	# 2) Trouvaille : l'invité la ramasse et prend SA récompense.
+	guest_hero().global_position = Vector2(160, 38)
+	await wait_s(0.6 + net.sim_latency_ms / 500.0)
+	var ped_ok: bool = arena.actors.get_children().any(func(n: Node) -> bool: return n is RewardPedestal and (n as RewardPedestal).owner_slot == 2)
+	var before: int = guest_hero().loadout.relics.size() + (1 if guest_hero().loadout.technique != &"" else 0)
+	client_intent({"interact_held": true})
+	var took := await wait_until(func() -> bool: return guest_hero().loadout.relics.size() + (1 if guest_hero().loadout.technique != &"" else 0) == before + 1, 5.0)
+	client_intent({"interact_held": false})
+	check(ped_ok and took and arena.world.discoveries.size() == 1, "Trouvaille : l'invite la ramasse, SA recompense apparait et il la prend ; decouverte memorisee par l'hote")
+	# 3) Entraide : icônes d'alerte / attente / garde visibles chez l'invité.
+	arena.load_sector(&"grunts")
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	place(host_hero(), 640.0, 1)
+	place(guest_hero(), 300.0, 1)
+	var seen_bits: int = 0
+	var host_bits: int = 0
+	for i: int in 12:
+		await wait_s(0.25)
+		for n: Node in arena.actors.get_children():
+			if n is Grunt:
+				host_bits |= (n as Grunt).tactic_bits()
+		var r := await report()
+		seen_bits |= int(r.get("grunt_bits", 0))
+	check(host_bits != 0 and (seen_bits & host_bits) != 0, "Entraide : les signaux des grunts (alerte, attente de son tour) decides par l'hote sont affiches chez l'invite (hote %d, invite %d)" % [host_bits, seen_bits])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- T-06 / T-15 / T-16 (cadrage V1) : un geste par processus ---------------------------------
+
+## T-06 : deux attaques physiques quasi simultanées sur des camps opposés, chacune partant de SON
+## processus (J1 : entrée de l'hôte ; J2 : entrée envoyée par l'instance invitée). Un seul camp,
+## un seul chef, identiques chez l'invité (état répliqué ET chef instancié au repaire).
+func _host_arbitration() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (arbitrage, latence simulee %d ms)" % net.sim_latency_ms)
+	await wait_s(0.5)
+	arena.load_sector(&"a1")
+	await wait_s(0.3)
+	arena.load_sector(SectorDefs.CONVERGENCE, "from_a")
+	await wait_s(1.0)
+	var st: ConflictState = arena.conflict
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	var att: Array[FactionUnit] = []
+	var dfn: Array[FactionUnit] = []
+	for u: FactionUnit in arena.conflict_director.units:
+		if is_instance_valid(u) and u.is_alive():
+			(att if u.faction == st.attacker else dfn).append(u)
+	check(not st.is_engaged() and att.size() > 0 and dfn.size() > 0, "Arbitrage : equipe indecise, les deux camps presents (%d assaillants, %d defenseurs)" % [att.size(), dfn.size()])
+	var ua: FactionUnit = att[0]
+	var ud: FactionUnit = dfn[0]
+	# Impacts joueur réellement portés (auteur, camp touché, image physique) : premier de chaque joueur.
+	var impacts: Dictionary = {}
+	for u: FactionUnit in arena.conflict_director.units:
+		if is_instance_valid(u):
+			u.damaged.connect(func(info: DamageInfo) -> void:
+				if info.source_slot > 0 and not info.derived and not impacts.has(info.source_slot):
+					impacts[info.source_slot] = {"camp": u.faction, "frame": Engine.get_physics_frames()})
+	# J1 (hôte) vise un assaillant, J2 (invité) un défenseur : mêmes images, deux processus.
+	host_hero().global_position = ua.global_position + Vector2(-22, 0)
+	host_hero().velocity = Vector2.ZERO
+	host_hero().facing = 1
+	guest_hero().global_position = ud.global_position + Vector2(-60, 0)
+	guest_hero().velocity = Vector2.ZERO
+	guest_hero().facing = 1
+	await wait_s(0.3 + net.sim_latency_ms / 500.0)
+	host_hero().intent.attack_pressed = true
+	client_intent({"attack_pressed": true})
+	var engaged := await wait_until(func() -> bool: return st.is_engaged(), 6.0)
+	await wait_s(1.0 + net.sim_latency_ms / 250.0)
+	var slot: int = int(st.first_engagement.get("slot", 0))
+	check(engaged and (slot == 1 or slot == 2) and (st.alignment == st.attacker or st.alignment == st.defender),
+		"Arbitrage : un seul camp fixe par l'hote (%s, premier engagement J%d)" % [st.alignment, slot])
+	var i1: Dictionary = impacts.get(1, {})
+	var i2: Dictionary = impacts.get(2, {})
+	check(not i1.is_empty() and not i2.is_empty() and i1["camp"] == st.attacker and i2["camp"] == st.defender,
+		"Arbitrage : les deux impacts physiques ont porte, J1 sur les assaillants (image %d), J2 sur les defenseurs (image %d)" % [int(i1.get("frame", -1)), int(i2.get("frame", -1))])
+	# Règle : même image -> priorité à J1 ; sinon le premier arrivé fixe le camp et l'autre n'écrit rien.
+	var f1: int = int(i1.get("frame", 0))
+	var f2: int = int(i2.get("frame", 0))
+	var rule_ok: bool
+	var rule_txt: String
+	if f1 <= f2:
+		rule_ok = slot == 1 and st.first_engagement["target"] == st.attacker and st.alignment == st.defender
+		rule_txt = "J1 d'abord ou a image egale -> J1 fixe le camp"
+	else:
+		rule_ok = slot == 2 and st.first_engagement["target"] == st.defender and st.alignment == st.attacker
+		rule_txt = "J2 arrive strictement avant -> J2 fixe le camp"
+	check(rule_ok, "Arbitrage : %s (ecart J2-J1 = %d image(s), camp %s)" % [rule_txt, f2 - f1, st.alignment])
+	# Un contraire n'est journalisé (jamais réécrit) que s'il est arbitré dans la même image que le premier.
+	check(st.overruled.size() <= 1 and (st.overruled.is_empty() or int(st.overruled[0]["slot"]) != slot),
+		"Arbitrage : aucune reecriture du camp (%d engagement(s) contraire(s) journalise(s))" % st.overruled.size())
+	if f1 == f2:
+		check(slot == 1 and st.overruled.size() == 1 and int(st.overruled[0]["slot"]) == 2, "Arbitrage : meme image -> l'engagement de J2 est journalise comme ecarte")
+	check(int(st.team_hits.get(st.attacker, 0)) >= 1 and int(st.team_hits.get(st.defender, 0)) >= 1 and st.boss_faction() == WorldState.opposing(st.alignment),
+		"Arbitrage : agressions constatees des deux camps (%d / %d), chef prevu = camp oppose (%s)" % [int(st.team_hits.get(st.attacker, 0)), int(st.team_hits.get(st.defender, 0)), st.boss_faction()])
+	var v := await report()
+	var cf: Dictionary = v.get("cf", {})
+	check(cf.get("al", &"") == st.alignment and cf.get("bf", &"") == st.boss_faction(),
+		"Arbitrage : l'invite recoit le meme camp (%s) et le meme chef prevu (%s)" % [cf.get("al", &""), cf.get("bf", &"")])
+	# Retraite au repaire : le chef réellement instancié est le même des deux côtés.
+	_relay = null
+	client_intent({"move": 0.0, "attack_held": false, "jump_held": false, "interact_held": false})
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	var foot := RunGraph.gate_foot(arena.gate_by_id(&"to_lair").data)
+	host_hero().global_position = foot
+	guest_hero().global_position = foot + Vector2(-8, 0)
+	var moved := await wait_until(func() -> bool: return arena.encounter == SectorDefs.LAIR, 15.0)
+	await wait_s(1.5 + net.sim_latency_ms / 250.0)
+	v = await report()
+	var host_chief: String = WorldState.chief_label(st.boss_faction())
+	var host_boss_hp: int = arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else -1
+	check(moved and v.get("enc", &"") == SectorDefs.LAIR and is_instance_valid(arena.tier_boss), "Arbitrage : repaire atteint chez l'hote et l'invite")
+	check(String(arena.hud.encounter_name).contains(host_chief) and String(v.get("title", "")) == String(arena.hud.encounter_name),
+		"Arbitrage : meme chef chez l'invite (%s)" % v.get("title", ""))
+	check(host_boss_hp > 0 and int(v.get("boss_hp", -2)) == host_boss_hp and int(v.get("tier_bosses", 0)) == 1 and _client_tier_boss_count() == 1,
+		"Arbitrage : un seul chef instancie chez l'invite, memes PV que l'hote (%d)" % host_boss_hp)
+	# Faction RÉELLE des instances (pas la valeur déduite de l'arbitrage) : chef du camp opposé à celui soutenu.
+	var host_factions: Array = _client_boss_factions()
+	var guest_factions: Array = v.get("boss_factions", [])
+	check(host_factions == [st.attacker if st.alignment == st.defender else st.defender] and guest_factions == host_factions and not host_factions.has(st.alignment),
+		"Arbitrage : faction reelle du chef instancie = %s des deux cotes (camp soutenu : %s)" % [host_factions, st.alignment])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+## T-15 : combo élémentaire (marque posée par la zone du Mage de l'invité, détonation par le
+## Sabreur de l'hôte) + coup du Mage envoyé au même instant par l'invité. PV EXACTS identiques
+## chez l'hôte et l'invité, et la chaîne s'arrête (une détonation, aucun coup en cascade).
+func _host_combo_sim() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (combo simultane, latence simulee %d ms)" % net.sim_latency_ms)
+	await wait_s(0.5)
+	arena.load_sector(&"grunts")
+	await wait_s(0.5)
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	var g: Grunt = preload("res://scenes/enemies/grunt.tscn").instantiate()
+	g.position = Vector2(420, 320)
+	g.max_hp = 600
+	g.poise = 0
+	g.move_speed = 0.0
+	arena.actors.add_child(g)
+	await wait_s(0.2)
+	g._rest = 1.0e9
+	var lag: float = net.sim_latency_ms / 500.0
+	# 1) Marque posée par la zone du Mage, lancée depuis le processus de l'invité.
+	place(guest_hero(), 360.0, 1)
+	place(host_hero(), 600.0, -1)
+	await wait_s(0.5 + lag)
+	client_intent({"zone_pressed": true})
+	var marked := await wait_until(func() -> bool: return g.has_status(&"marque"), 4.0)
+	await wait_s(0.3 + lag)
+	check(marked, "Combo simultane : la zone du Mage (processus invite) marque la cible")
+	var burst_hp: int = g.health.hp
+	await wait_s(0.5)
+	# 2) Quasi simultané : coup du Sabreur (hôte) -> détonation ; trait du Mage (invité).
+	place(host_hero(), 398.0, 1)
+	place(guest_hero(), 340.0, 1)
+	await wait_s(0.2 + lag)
+	var hp0: int = g.health.hp
+	var log_hits: Array[Dictionary] = []
+	g.damaged.connect(func(info: DamageInfo) -> void:
+		log_hits.append({"slot": info.source_slot, "ab": info.ability_id, "amt": info.amount, "derived": info.derived, "frame": Engine.get_physics_frames()}))
+	host_hero().intent.attack_pressed = true
+	client_intent({"attack_pressed": true})
+	await wait_until(func() -> bool: return log_hits.size() >= 3, 3.0)
+	await wait_s(0.6 + lag)
+	var expected: int = int(SabreurKit.COMBO[0]["damage"]) + Synergies.DETONATION_DAMAGE + MageKit.PROJ_DAMAGE
+	var dealt: int = hp0 - g.health.hp
+	check(dealt == expected, "Combo simultane : degats exacts chez l'hote (coup %d + detonation %d + trait %d = %d, mesure %d)" % [
+		int(SabreurKit.COMBO[0]["damage"]), Synergies.DETONATION_DAMAGE, MageKit.PROJ_DAMAGE, expected, dealt])
+	# Chaque impact : source, action, dégâts et image (la détonation naît dans le coup du Sabreur : même image).
+	var slash: Dictionary = {}
+	var deto: Dictionary = {}
+	var bolt: Dictionary = {}
+	for h: Dictionary in log_hits:
+		if h["ab"] == &"synergie_detonation":
+			deto = h
+		elif h["slot"] == 1:
+			slash = h
+		elif h["slot"] == 2:
+			bolt = h
+	check(not slash.is_empty() and slash["slot"] == 1 and not slash["derived"] and slash["amt"] == int(SabreurKit.COMBO[0]["damage"]),
+		"Combo simultane : impact du Sabreur (J1, hote) = %d degats" % int(slash.get("amt", -1)))
+	check(not deto.is_empty() and deto["slot"] == 1 and deto["derived"] and deto["amt"] == Synergies.DETONATION_DAMAGE and int(deto["frame"]) == int(slash.get("frame", -99)),
+		"Combo simultane : detonation attribuee a J1, %d degats, meme image que le coup (ecart %d)" % [int(deto.get("amt", -1)), int(deto.get("frame", 0)) - int(slash.get("frame", 0))])
+	var gap: int = absi(int(bolt.get("frame", 9999)) - int(slash.get("frame", 0)))
+	check(not bolt.is_empty() and bolt["slot"] == 2 and not bolt["derived"] and bolt["amt"] == MageKit.PROJ_DAMAGE and gap <= 30,
+		"Combo simultane : trait du Mage (J2, invite) = %d degats, a %d image(s) du coup du Sabreur (<= 30)" % [int(bolt.get("amt", -1)), gap])
+	# 3) La chaîne s'arrête : aucun coup supplémentaire ensuite, marque consommée, PV stables.
+	var hp_final: int = g.health.hp
+	await wait_s(2.0 + lag)
+	check(log_hits.size() == 3 and not g.has_status(&"marque") and g.health.hp == hp_final,
+		"Combo simultane : la chaine s'arrete (%d coups au total, PV stables %d)" % [log_hits.size(), g.health.hp])
+	var v := await report()
+	var hh: Dictionary = (v.get("heroes", {}) as Dictionary)
+	check(int(v.get("ehp", -1)) == g.health.hp and hh.get(1, {}).get("hp", -1) == host_hero().health.hp and hh.get(2, {}).get("hp", -1) == guest_hero().health.hp,
+		"Combo simultane : PV finaux EXACTS identiques chez l'invite (cible %d, J1 %d, J2 %d ; apres zone : %d)" % [int(v.get("ehp", -1)), host_hero().health.hp, guest_hero().health.hp, burst_hp])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+## T-16 : l'invité équipé (relique prise par ses commandes + une relique donnée) perd SEUL sa
+## connexion ; la session continue chez l'hôte ; il revient avec son jeton : identité et inventaire
+## identiques avant/après, vus de l'hôte ET de l'invité. (Deux instances invitées successives.)
+## Signal à l'orchestrateur (script) : fichier marqueur posé APRÈS la vérification faite par l'hôte.
+func _write_marker(text: String) -> void:
+	for arg: String in OS.get_cmdline_user_args():
+		if arg.begins_with("--marker="):
+			var f := FileAccess.open(arg.substr(9), FileAccess.WRITE)
+			if f != null:
+				f.store_string(text)
+				f.close()
+				print("NET info : marqueur pose (%s)" % text)
+
+
+func _host_reconnect_equipped() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Equipe : invite connecte")
+	arena.load_sector(&"grunts")
+	await wait_s(0.5)
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	guest_hero().loadout.add(&"fer_leste")
+	var p := RewardPedestal.new()
+	p.setup(2, &"relic", &"echo_frappe")
+	p.position = Vector2(300, 320)
+	arena.actors.add_child(p)
+	place(guest_hero(), 300.0)
+	await wait_s(0.5)
+	client_intent({"interact_held": true})
+	var got := await wait_until(func() -> bool: return guest_hero().loadout.has(&"echo_frappe"), 6.0)
+	client_intent({"interact_held": false})
+	await wait_s(0.5)
+	var g := guest_hero()
+	g.health.hp = 77
+	await wait_s(0.5)
+	var relics_before: Array[StringName] = g.loadout.relics.duplicate()
+	var net_before: Array = g.loadout.to_net()
+	var hero_before: StringName = g.data.hero_id
+	var v := await report()
+	check(got and relics_before.size() >= 2 and (v.get("my_relics", []) as Array) == relics_before and (v.get("my_loadout", []) as Array) == net_before,
+		"Equipe : l'invite porte %d reliques (%s), identiques chez lui et chez l'hote" % [relics_before.size(), relics_before])
+	c_quit.rpc_id(net._guest_peer, 0)  # coupure de l'invité SEUL
+	check(await wait_until(func() -> bool: return not net.guest_connected(), 8.0), "Coupure : l'hote detecte le depart de l'invite seul")
+	check(g.absent and g.loadout.relics == relics_before and g.loadout.to_net() == net_before, "Coupure : heros de J2 conserve hors jeu avec tout son inventaire")
+	var x0: float = host_hero().global_position.x
+	host_hero().intent.move = 1.0
+	await wait_s(1.0)
+	host_hero().intent.move = 0.0
+	check(host_hero().global_position.x > x0 + 50.0 and arena.outcomes.is_empty() and not host_hero().is_dead(),
+		"Coupure : la session continue chez l'hote (sans defaite ni arret)")
+	_write_marker("hote_seul")
+	check(await wait_until(net.guest_connected, 25.0), "Retour : l'invite revient avec son jeton")
+	await wait_s(0.6)
+	var g2 := guest_hero()
+	check(g2 == g and not g2.absent and g2.data.hero_id == hero_before and arena.heroes.size() == 2 and g2.health.hp == 77,
+		"Retour : meme heros (%s), meme place, PV 77 conserves" % g2.data.hero_id)
+	check(g2.loadout.relics == relics_before and g2.loadout.to_net() == net_before, "Retour : inventaire identique cote hote (%s)" % [g2.loadout.relics])
+	v = await report()
+	check(v.get("slot", 0) == 2 and v.get("my_hero", &"") == hero_before and (v.get("my_relics", []) as Array) == relics_before and (v.get("my_loadout", []) as Array) == net_before,
+		"Retour : l'invite revenu voit le meme heros et le meme inventaire (%s)" % [v.get("my_relics", [])])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)

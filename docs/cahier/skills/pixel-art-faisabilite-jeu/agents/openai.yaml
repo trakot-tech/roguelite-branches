@@ -1,0 +1,5 @@
+interface:
+  display_name: "Pixel art faisabilite jeu"
+  short_description: "Évaluer faisabilité et production de sprites, spritesheets et effets pour un action-p"
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="HeroData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/heroes/hero_data.gd" id="1_data"]
+
+[resource]
+script = ExtResource("1_data")
+hero_id = &"mage"
+display_name = "Mage"
+kind = 1
+color = Color(0.35, 0.6, 0.95, 1)
+max_hp = 100
+run_speed = 130.0
+dodge_speed = 420.0
+dodge_duration = 0.15
+dodge_iframes = 0.2
+dodge_cooldown = 0.5
+zone_cooldown = 4.0

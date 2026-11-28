@@ -1,0 +1,42 @@
+# Roguelite Branches (prototype V1)
+
+Roguelite d'action-plateforme en pixel art. Deux héros (le **Sabreur**, au katana, et le **Mage**, au grimoire) quittent un refuge par l'une de deux routes, traversent un carrefour où **deux communautés s'affrontent**, puis affrontent le chef du camp adverse dans son repaire. Votre premier coup au carrefour décide du camp que vous soutenez, sachant que ne frapper personne est aussi un choix. Le monde se souvient : réserves, rancunes et chefs reviennent d'une expédition à l'autre, et une première victoire de palier fait affleurer le surnaturel sur le chemin suivant.
+
+## ▶ Jouer dans le navigateur
+
+**https://trakot-tech.github.io/roguelite-branches/**
+
+La version navigateur se joue **en solo**. La coop en ligne à deux, avec un hôte et un invité, existe dans le projet mais n'est pas disponible dans un navigateur. Les sauvegardes restent dans le navigateur, sauf en navigation privée, qui les efface : un message vous prévient dans ce cas.
+
+## Commandes (modifiables dans Options → Commandes)
+
+| Action | Clavier | Manette |
+|---|---|---|
+| Se déplacer | flèches ou ZQSD | stick / croix |
+| Sauter (bas + saut : descendre) | Espace | A |
+| Attaque (Mage : maintenir pour un tir continu) | J ou X | X |
+| Attaque de zone (avec recharge) | K ou C | Y |
+| Esquive | L, V ou Maj | B ou RB |
+| Prendre, boire, relever (maintenir) | E | LB |
+| Changer de héros (au refuge) | Tab | Select |
+| Pause / aide / plein écran | Échap / F1 / F11 | Start |
+
+## Accessibilité
+
+Les touches clavier et manette sont modifiables. Les options permettent aussi de régler les secousses et flashs (normal, réduit ou désactivé), d'activer une aide aux daltoniens (le danger passe en jaune avec des hachures) et d'agrandir le texte.
+
+## État du projet
+
+- C'est un **prototype** : le premier palier de la première région. Le retour au refuge marque la fin du contenu disponible, sans fausse « victoire finale ».
+- Les visuels et les sons sont **provisoires**. Le pixel art est original et généré par `tools/gen_sprites.py`, et les sons sont synthétisés par le jeu au démarrage.
+- **Tests** : 747 vérifications automatisées hors ligne, plus 22 scénarios réseau à deux instances (voir `docs/RECETTE_V1.md`). Le ressenti, l'équilibre réel des deux héros et la coop sur de vrais réseaux restent à juger par des joueurs (`docs/TESTS_HUMAINS_RESTANTS.md`).
+
+## Développement
+
+- Moteur : **Godot 4.7.2**, rendu Compatibilité, résolution interne 640×360 à l'échelle entière.
+- Tests : `godot --headless --path . --fixed-fps 60 res://tests/test_runner.tscn` (code de sortie 0 si tout passe) et `bash tools/run_net_tests.sh` pour le réseau.
+- La version navigateur est exportée et publiée automatiquement par `.github/workflows/pages.yml` à chaque mise à jour de `main`.
+- Les captures et vidéos des jalons J1 à J8 citées dans les rapports ne sont pas incluses dans ce dépôt (poids) ; seules celles de la V1 le sont (`docs/media_v1/`).
+- Conception : `docs/cahier/` (cahier des charges) et `docs/JOURNAL_DECISIONS.md`. Dans ce journal, les décisions marquées [V] ont été validées par l'auteur ; celles marquées [D] ont été déléguées aux agents de développement.
+
+Ce projet a été développé avec l'aide de Claude (Anthropic) et de ChatGPT (OpenAI).

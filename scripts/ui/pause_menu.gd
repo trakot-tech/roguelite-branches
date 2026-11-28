@@ -1,0 +1,180 @@
+class_name PauseMenu
+extends CanvasLayer
+## Pause et fermeture volontaire (stabilisation J6, arbitrage du joueur) :
+## - la PAUSE n'est jamais un abandon (solo : le jeu s'arrête ; coop en ligne : la partie continue,
+##   le menu masque seulement les commandes du joueur local) ;
+## - QUITTER pendant une expédition (hôte ou solo) est un ABANDON : avertissement clair, annulable ;
+##   s'il est confirmé, l'expédition compte comme un échec, le monde est sauvegardé, puis le jeu se ferme ;
+## - la fermeture de la fenêtre (croix, Alt+F4) passe par la même confirmation ;
+## - l'invité qui quitte ne fait pas abandonner l'hôte : sa place lui reste réservée.
+## Une panne brutale (plantage, processus tué, coupure de courant) ne passe par AUCUN de ces chemins :
+## elle reste éligible à la reprise technique (on ne peut pas la distinguer d'un plantage réel).
+
+signal resume_requested
+signal quit_confirmed
+signal menu_confirmed
+
+const PANEL_COLOR := Color(0.05, 0.05, 0.08, 0.9)
+
+var arena: TestArena
+var confirming: bool = false
+
+var _panel: PanelContainer
+var _title: Label
+var _text: Label
+var _btn_a: Button
+var _btn_b: Button
+var _btn_opt: Button
+var _btn_help: Button
+var _btn_menu: Button
+## Écran courant : aide affichée ; confirmation de retour au menu (plutôt que de quitter le jeu).
+var helping: bool = false
+var to_menu: bool = false
+var _options: OptionsPanel
+var _box: VBoxContainer
+
+
+func _init() -> void:
+	layer = 60
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	visible = false
+
+
+func _ready() -> void:
+	var root := CenterContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(root)
+	_panel = PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = PANEL_COLOR
+	style.set_content_margin_all(10)
+	_panel.add_theme_stylebox_override("panel", style)
+	_panel.custom_minimum_size = Vector2(360, 0)
+	root.add_child(_panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	_panel.add_child(box)
+	_title = Label.new()
+	_title.add_theme_font_size_override("font_size", GameSettings.font(16))
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_title)
+	_text = Label.new()
+	_text.add_theme_font_size_override("font_size", GameSettings.font(11))
+	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_text.custom_minimum_size = Vector2(340, 0)
+	box.add_child(_text)
+	_btn_a = Button.new()
+	_btn_opt = Button.new()
+	_btn_help = Button.new()
+	_btn_menu = Button.new()
+	_btn_b = Button.new()
+	for b: Button in [_btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+		b.add_theme_font_size_override("font_size", GameSettings.font(12))
+		b.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
+		box.add_child(b)
+	_btn_opt.text = "Options…"
+	_btn_help.text = "Comment jouer"
+	_btn_menu.text = "Menu principal…"
+	_btn_a.pressed.connect(_on_a)
+	_btn_b.pressed.connect(_on_b)
+	_btn_opt.pressed.connect(_show_options)
+	_btn_help.pressed.connect(_show_help)
+	_btn_menu.pressed.connect(func() -> void:
+		to_menu = true
+		_show_confirm())
+	# Options (J7) : volume, son coupé, plein écran… sans quitter la partie.
+	_options = OptionsPanel.new()
+	_options.visible = false
+	box.add_child(_options)
+	_options.closed.connect(_show_pause)
+	_box = box
+
+
+## Ouvre la pause (ou directement la confirmation si l'on demande à quitter).
+func open(ask_quit: bool) -> void:
+	visible = true
+	if ask_quit:
+		_show_confirm()
+	else:
+		_show_pause()
+
+
+func close() -> void:
+	visible = false
+	confirming = false
+	resume_requested.emit()
+
+
+func _show_options() -> void:
+	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+		c.visible = false
+	_options.visible = true
+	_options.focus_first()
+
+
+## Comment jouer (adapté au clavier ou à la manette) ; « Reprendre » ramène à la pause.
+func _show_help() -> void:
+	helping = true
+	for c: Control in [_btn_opt, _btn_help, _btn_menu, _btn_b]:
+		c.visible = false
+	_title.text = "Comment jouer"
+	_text.text = HowToPlay.text()
+	_btn_a.text = "Retour"
+	_btn_a.grab_focus()
+
+
+func _show_pause() -> void:
+	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+		c.visible = true
+	_options.visible = false
+	confirming = false
+	helping = false
+	to_menu = false
+	_title.text = "Pause"
+	_text.text = "La partie est arrêtée." if arena.pause_stops_world() else "Coop en ligne : la partie continue pendant que ce menu est ouvert."
+	_btn_a.text = "Reprendre"
+	_btn_b.text = "Quitter le jeu…"
+	_btn_a.grab_focus()
+
+
+func _show_confirm() -> void:
+	confirming = true
+	for c: Control in [_btn_opt, _btn_help, _btn_menu]:
+		c.visible = false
+	_title.text = "Revenir au menu ?" if to_menu else "Quitter ?"
+	_text.text = arena.quit_warning()
+	_btn_a.text = "Annuler (continuer à jouer)"
+	if to_menu:
+		_btn_b.text = "Menu principal" if not arena.quit_is_abandon() else "Abandonner l'expédition et revenir au menu"
+	else:
+		_btn_b.text = "Quitter" if not arena.quit_is_abandon() else "Quitter et abandonner l'expédition"
+	_btn_a.grab_focus()  # la touche de validation par défaut ANNULE : pas d'abandon par réflexe
+
+
+func _on_a() -> void:
+	if helping or (confirming and to_menu):
+		_show_pause()
+		return
+	close()
+
+
+func _on_b() -> void:
+	if not confirming:
+		_show_confirm()  # toujours une confirmation avant de fermer
+		return
+	visible = false
+	if to_menu:
+		menu_confirmed.emit()
+	else:
+		quit_confirmed.emit()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel"):
+		if confirming or helping:
+			_show_pause()
+		else:
+			close()
+		get_viewport().set_input_as_handled()

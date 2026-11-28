@@ -1,0 +1,5 @@
+interface:
+  display_name: "Reliques roguelite synergies"
+  short_description: "Concevoir reliques et builds roguelite, tirages aléatoires sans correction de malchan"
+policy:
+  allow_implicit_invocation: true
