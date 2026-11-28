@@ -8,6 +8,10 @@ Roguelite d'action-plateforme en pixel art. Deux héros (le **Sabreur**, au kata
 
 La version navigateur se joue **en solo**. La coop en ligne à deux, avec un hôte et un invité, existe dans le projet mais n'est pas disponible dans un navigateur. Les sauvegardes restent dans le navigateur, sauf en navigation privée, qui les efface : un message vous prévient dans ce cas.
 
+## 💾 Version PC (coop en ligne à deux)
+
+Les versions **Windows** et **Linux** sont dans les [Releases](https://github.com/trakot-tech/roguelite-branches/releases). Elles permettent de jouer en solo ou en **coop à deux** : un joueur héberge la partie et l'autre la rejoint avec son adresse IP. Par Internet, l'hôte doit ouvrir le port du jeu sur sa box. Le jeu par Internet n'a pas encore été vérifié par des joueurs.
+
 ## Commandes (modifiables dans Options → Commandes)
 
 | Action | Clavier | Manette |
