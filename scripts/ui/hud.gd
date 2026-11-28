@@ -36,6 +36,8 @@ var _banner: Label
 ## J5-b : équipement de l'expédition et panneau de récompense.
 var _loadout: Label
 var _reward: Label
+## Bilan d'expédition (panneau modal au refuge), null si fermé.
+var report_panel: ExpeditionReport
 
 
 func _ready() -> void:
@@ -113,6 +115,16 @@ func _build_boss_bar() -> void:
 	_boss_label.position = Vector2(BOSS_BAR_X, 14)
 
 
+## Affiche le bilan d'expédition (remplace la bannière tant qu'il est ouvert).
+func show_report(report: Dictionary) -> void:
+	if report_panel != null and is_instance_valid(report_panel):
+		report_panel.queue_free()
+	_help_panel.visible = false
+	report_panel = ExpeditionReport.new()
+	report_panel.setup(report)
+	add_child(report_panel)
+
+
 func is_help_visible() -> bool:
 	return _help_panel.visible
 
@@ -172,6 +184,7 @@ func _process(delta: float) -> void:
 		parts.append("Ping ~%d ms" % roundi(ping_ms))
 	_run.text = "   ".join(parts)
 	_banner.text = banner
+	_banner.visible = report_panel == null or not is_instance_valid(report_panel)
 	var boss := _boss()
 	_boss_bar.visible = boss != null
 	_boss_label.visible = boss != null

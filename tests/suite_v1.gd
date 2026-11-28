@@ -32,6 +32,7 @@ func run(runner: Node) -> void:
 	await test_u7r2_second_pass()
 	await test_u9_collisions_unchanged()
 	await test_u9_sprite_sheets()
+	await test_bilan_expedition()
 
 
 func _button_texts(node: Node, out: Array[String]) -> void:
@@ -1331,3 +1332,73 @@ func test_u9_sprite_sheets() -> void:
 	t.check(h.global_position == pos_before and h.state == Hero.State.NORMAL, "U9 le choix d'animation ne modifie pas le héros")
 	h.queue_free()
 	await t.get_tree().process_frame
+
+
+# --- Bilan d'expédition (clarté : issue / gardé / perdu / monde) -------------------------------
+
+## Arène au refuge avec le bilan de fin d'expédition affiché (victoire = chef vaincu, sinon échec).
+func _arena_with_report(victory: bool) -> TestArena:
+	var arena := await _arena("", SectorDefs.START)
+	await _go(arena, &"exit_a")
+	arena.conflict.alignment = WorldState.CRETES
+	if victory:
+		arena.run["chief_defeated"] = String(WorldState.PUITS)
+		arena._arrival_reason = "fin_contenu"
+	else:
+		arena._arrival_reason = "echec"
+	arena.load_sector(SectorDefs.START, "")
+	await _frames(4)
+	return arena
+
+
+func test_bilan_expedition() -> void:
+	var saved_large: bool = GameSettings.large_text
+	for victory: bool in [true, false]:
+		for large: bool in [false, true]:
+			GameSettings.large_text = large
+			var arena := await _arena_with_report(victory)
+			var tag: String = "%s / %s" % ["victoire" if victory else "defaite", "texte agrandi" if large else "texte normal"]
+			var rp: ExpeditionReport = arena.hud.report_panel
+			t.check(rp != null and is_instance_valid(rp) and rp.visible, "Bilan (%s) : panneau affiche au refuge" % tag)
+			if rp == null:
+				await _free(arena)
+				continue
+			var all: String = "\n".join(rp.labels.map(func(l: Label) -> String: return l.text))
+			t.check(all.contains("GARDÉ") and all.contains("PERDU") and all.contains("MONDE") and all.contains("découverte") and all.contains("technique"),
+				"Bilan (%s) : sections gardé / perdu / monde presentes" % tag)
+			t.check(all.contains("Reliques et équipement d'expédition") and all.contains("Réserves d'eau") and all.to_lower().contains("camp soutenu"),
+				"Bilan (%s) : perdu = reliques/equipement, monde = camp et reserves" % tag)
+			var title: String = rp.labels[0].text
+			if victory:
+				t.check(title == "PALIER 1 FRANCHI" and all.contains("pas achevée") and all.contains("Chef du Puits vaincu") and not all.to_lower().contains("victoire finale") and not all.contains("réussie"),
+					"Bilan (%s) : palier franchi, expedition non achevee, jamais de fausse victoire finale" % tag)
+			else:
+				t.check(title == "EXPÉDITION ÉCHOUÉE" and all.contains("aucun chef vaincu") and not all.to_lower().contains("palier 1 franchi"),
+					"Bilan (%s) : echec clair, aucun palier annonce" % tag)
+			t.check(arena.hud.banner != "" and not arena.hud._banner.visible, "Bilan (%s) : la banniere est masquee sous le panneau (pas de superposition)" % tag)
+			# Aucun chevauchement de textes, tout est dans le panneau et dans l'écran 640x360, polices >= 12.
+			var rects: Array[Rect2] = []
+			var min_font: int = 99
+			for l: Label in rp.labels:
+				rects.append(l.get_global_rect())
+				min_font = mini(min_font, l.get_theme_font_size("font_size"))
+			min_font = mini(min_font, rp.button.get_theme_font_size("font_size"))
+			rects.append(rp.button.get_global_rect())
+			var overlap: bool = false
+			var outside: bool = false
+			var prect: Rect2 = rp.panel.get_global_rect()
+			for i in rects.size():
+				if not prect.grow(0.5).encloses(rects[i]):
+					outside = true
+				for j in range(i + 1, rects.size()):
+					if rects[i].intersects(rects[j]):
+						overlap = true
+			t.check(not overlap and not outside and Rect2(0, 0, 640, 360).encloses(prect) and min_font >= 12,
+				"Bilan (%s) : aucun chevauchement, tout dans le panneau et l'ecran, police min %d" % [tag, min_font])
+			t.check(rp.button.has_focus() or rp.button.focus_mode == Control.FOCUS_ALL, "Bilan (%s) : bouton focalisable (clavier/manette)" % tag)
+			rp.button.pressed.emit()
+			await _frames(2)
+			t.check(arena.hud.report_panel == null or not is_instance_valid(arena.hud.report_panel) or arena.hud.report_panel.is_queued_for_deletion(),
+				"Bilan (%s) : validation ferme le panneau" % tag)
+			await _free(arena)
+	GameSettings.large_text = saved_large

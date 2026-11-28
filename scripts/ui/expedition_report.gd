@@ -1,0 +1,123 @@
+class_name ExpeditionReport
+extends Control
+## Bilan d'expédition affiché au refuge (victoire comme défaite). Présentation seule : aucune règle.
+## Quatre blocs toujours dans le même ordre : ISSUE · GARDÉ · PERDU · MONDE.
+## Polices internes >= 12 px, suivent « texte agrandi » ; validation clavier/manette (Entrée, Espace, A).
+
+signal closed
+
+const PANEL_POS: Vector2 = Vector2(20, 8)
+const PANEL_SIZE: Vector2 = Vector2(600, 344)
+const MARGIN: int = 8
+const C_WIN: Color = Color(0.6, 1.0, 0.8)    # même vert que les consignes du HUD
+const C_FAIL: Color = Color(1.0, 0.6, 0.5)   # même rouge doux que les erreurs du menu
+const C_KEEP: Color = Color(0.6, 1.0, 0.8)
+const C_LOST: Color = Color(1.0, 0.75, 0.45) # ambre des avertissements
+const C_WORLD: Color = Color(0.75, 0.85, 1.0)
+const C_TEXT: Color = Color(0.92, 0.92, 0.92)
+
+var data: Dictionary = {}
+var panel: PanelContainer
+var labels: Array[Label] = []
+var button: Button
+
+
+## Construit les données du bilan (pur, testable). info : voir test_arena._expedition_summary.
+static func build(reason: String, info: Dictionary) -> Dictionary:
+	var title: String
+	var sub: String
+	var win: bool = false
+	match reason:
+		"fin_contenu":
+			win = true
+			title = "PALIER 1 FRANCHI"
+			sub = "Fin du contenu disponible : l'expédition n'est pas achevée. Merci d'avoir joué !" if bool(info.get("demo_end", true)) else "Le chef est vaincu. L'expédition n'est pas achevée."
+		"echec":
+			title = "EXPÉDITION ÉCHOUÉE"
+			sub = "L'équipe est tombée : aucun palier franchi cette fois."
+		"abandon":
+			title = "EXPÉDITION ABANDONNÉE"
+			sub = "Fermeture volontaire : comptée comme un échec." if bool(info.get("voluntary", false)) else "Interrompue par une panne : comptée comme un échec."
+		_:
+			title = "RETOUR AU REFUGE"
+			sub = "Le chef n'a pas été vaincu : aucun palier franchi."
+	var disc_new: int = int(info.get("new_discoveries", 0))
+	var kept: String = "Le monde tel qu'il est maintenant · %d découverte(s)%s · %d technique(s) débloquée(s)%s" % [
+		int(info.get("discoveries", 0)), (" (+%d nouvelle(s))" % disc_new) if disc_new > 0 else "",
+		int(info.get("techniques", 0)), " (+1 nouvelle)" if bool(info.get("new_technique", false)) else ""]
+	var lost: String = "Reliques et équipement d'expédition, technique équipée comprise."
+	var camp: String = String(info.get("alignment", ""))
+	var camp_text: String = "Camp soutenu : %s" % WorldState.faction_name(StringName(camp)) if camp != "" and camp != String(ConflictState.UNDECIDED) else "Aucun camp soutenu"
+	var chief: String = String(info.get("chief_defeated", ""))
+	var chief_text: String = "%s vaincu (il bat en retraite)" % _up(WorldState.chief_label(StringName(chief))) if chief != "" else "aucun chef vaincu"
+	var world_text: String = "%s · %s\nRéserves d'eau : Puits %d · Crêtes %d" % [camp_text, chief_text, int(info.get("water_puits", 0)), int(info.get("water_cretes", 0))]
+	return {"win": win, "title": title, "sub": sub, "kept": kept, "lost": lost, "world": world_text}
+
+
+static func _up(s: String) -> String:
+	return s.substr(0, 1).to_upper() + s.substr(1)
+
+
+func setup(report: Dictionary) -> void:
+	data = report
+	name = "ExpeditionReport"
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim := ColorRect.new()
+	dim.color = Color(0.0, 0.0, 0.0, 0.55)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dim)
+	panel = PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.09, 0.08, 0.11, 0.96)  # fond du menu principal
+	style.border_color = C_WIN if bool(data["win"]) else C_FAIL
+	style.set_border_width_all(2)
+	style.set_content_margin_all(MARGIN)
+	panel.add_theme_stylebox_override("panel", style)
+	panel.position = PANEL_POS
+	panel.custom_minimum_size = PANEL_SIZE
+	panel.size = PANEL_SIZE
+	add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	panel.add_child(box)
+	var inner_w: float = PANEL_SIZE.x - 2.0 * MARGIN - 4.0
+	_label(box, data["title"], 18, C_WIN if bool(data["win"]) else C_FAIL, inner_w)
+	_label(box, data["sub"], 12, C_TEXT, inner_w)
+	_label(box, "GARDÉ", 14, C_KEEP, inner_w)
+	_label(box, data["kept"], 12, C_TEXT, inner_w)
+	_label(box, "PERDU", 14, C_LOST, inner_w)
+	_label(box, data["lost"], 12, C_TEXT, inner_w)
+	_label(box, "MONDE", 14, C_WORLD, inner_w)
+	_label(box, data["world"], 12, C_TEXT, inner_w)
+	button = Button.new()
+	button.text = "Continuer (Entrée / Espace / A)"
+	button.add_theme_font_size_override("font_size", GameSettings.font(12))
+	button.pressed.connect(close)
+	box.add_child(button)
+	button.grab_focus.call_deferred()
+
+
+func _label(parent: Control, text: String, size: int, color: Color, width: float) -> void:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", GameSettings.font(size))
+	l.add_theme_color_override("font_color", color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(width, 0)
+	parent.add_child(l)
+	labels.append(l)
+
+
+func close() -> void:
+	visible = false
+	closed.emit()
+	queue_free()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	# Filet : si le bouton a perdu le focus, jump / interact / validation ferment aussi.
+	if event.is_action_pressed("ui_accept") or event.is_action_pressed("jump") or event.is_action_pressed("interact"):
+		get_viewport().set_input_as_handled()
+		close()

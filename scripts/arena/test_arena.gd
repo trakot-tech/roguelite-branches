@@ -121,6 +121,8 @@ var _restoring: bool = false
 var _arrival_reason: String = ""
 ## Bannière à afficher à l'arrivée au refuge (bilan de l'expédition).
 var _arrival_banner: String = ""
+## Données structurées du même bilan (panneau ExpeditionReport).
+var _arrival_report: Dictionary = {}
 ## Diagnostic des sauvegardes (tests, rapport) : dernières écritures et reprise effectuée.
 var save_log: Array[String] = []
 var recovered_from: Dictionary = {}
@@ -489,6 +491,9 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	if id == SectorDefs.START and _arrival_banner != "":
 		hud.banner = _arrival_banner
 		_arrival_banner = ""
+		if not _arrival_report.is_empty() and not _is_remote_view():
+			hud.show_report(_arrival_report)
+		_arrival_report = {}
 	if _save_alert != "":
 		hud.banner = (hud.banner + "\n" if hud.banner != "" else "") + _save_alert
 	sector_entered.emit(id, entry)
@@ -629,6 +634,10 @@ func _end_expedition() -> void:
 			"chief_defeated": run.get("chief_defeated", ""), "phenomena_seen": run.get("phenomena_seen", []).duplicate(),
 			"alignment": conflict.alignment, "volontaire": _voluntary_quit})
 		_arrival_banner = _expedition_report(reason, world.techniques_unlocked.size() > tech_before)
+		_arrival_report = ExpeditionReport.build(reason, {"voluntary": _voluntary_quit, "new_technique": world.techniques_unlocked.size() > tech_before,
+			"new_discoveries": (run.get("new_discoveries", []) as Array).size(), "discoveries": world.discoveries.size(),
+			"techniques": world.techniques_unlocked.size(), "alignment": String(conflict.alignment), "chief_defeated": String(run.get("chief_defeated", "")),
+			"water_puits": world.water(WorldState.PUITS), "water_cretes": world.water(WorldState.CRETES)})
 		session_note("fin d'expédition n°%d : %s — %s" % [world.expeditions_started, reason, _arrival_banner])
 	_arrival_reason = ""
 	conflict = null
