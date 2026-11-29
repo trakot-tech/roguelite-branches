@@ -24,6 +24,9 @@ const GRUNT_SCENE: PackedScene = preload("res://scenes/enemies/grunt.tscn")
 const BOSS_SCENE: PackedScene = preload("res://scenes/enemies/boss_draft.tscn")
 const LANCEUR_SCENE: PackedScene = preload("res://scenes/enemies/lanceur.tscn")
 const MENU_SCENE: String = "res://scenes/ui/main_menu.tscn"
+## Lieu d'habillage du secteur courant (&"" = ancien rendu en rectangles teintés).
+var _decor_place: StringName = &""
+
 const GROUND_COLOR := Color(0.27, 0.29, 0.38)
 const PLATFORM_COLOR := Color(0.4, 0.43, 0.55)
 const RESPAWN_DELAY: float = 1.5
@@ -416,14 +419,14 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		level.add_child(terrain_skin)
 		terrain_skin.build(terrain)
 	else:
-		_add_backdrop(width, height, def["tint"])
+		_add_backdrop(width, height, def["tint"], id)
 	for rect: Rect2 in def["solid"]:
 		_add_block(rect, false, terrain == null)
 	for rect: Rect2 in def["platforms"]:
 		_add_block(rect, true, terrain == null)
 	if terrain == null:
-		_add_block(Rect2(-16, 360 - height - 200, 16, height + 200), false)
-		_add_block(Rect2(width, 360 - height - 200, 16, height + 200), false)
+		_add_block(Rect2(-16, 360 - height - 200, 16, height + 200), false, false)  # murs du cadre : hors champ, invisibles
+		_add_block(Rect2(width, 360 - height - 200, 16, height + 200), false, false)
 	for r: Rect2 in def["hazards"]:
 		var hz := Hazard.new()
 		hz.setup(r, not _is_remote_view())
@@ -1583,6 +1586,11 @@ func _spawn(scene: PackedScene, pos: Vector2) -> Node2D:
 	return node
 
 
+## Lieu d'habillage courant (&"" = ancien rendu) : lu par les éléments de décor (obstacles destructibles).
+func decor_place() -> StringName:
+	return _decor_place
+
+
 func _add_block(rect: Rect2, one_way: bool, visual_rect: bool = true) -> void:
 	var body := StaticBody2D.new()
 	body.collision_layer = Combat.PLATFORM_MASK if one_way else Combat.WORLD_MASK
@@ -1594,7 +1602,10 @@ func _add_block(rect: Rect2, one_way: bool, visual_rect: bool = true) -> void:
 	collision.shape = shape
 	collision.one_way_collision = one_way
 	body.add_child(collision)
-	if visual_rect:
+	var skin: Node2D = SectorDecor.make_block_skin(_decor_place, rect, one_way) if visual_rect and _decor_place != &"" else null
+	if skin != null:
+		body.add_child(skin)
+	elif visual_rect:
 		var visual := ColorRect.new()
 		visual.color = PLATFORM_COLOR if one_way else GROUND_COLOR
 		visual.size = rect.size
@@ -1607,7 +1618,16 @@ func _add_block(rect: Rect2, one_way: bool, visual_rect: bool = true) -> void:
 
 
 ## Fond teinté par secteur : chaque lieu reste reconnaissable (géographie cohérente).
-func _add_backdrop(width: float, height: float, tint: Color) -> void:
+func _add_backdrop(width: float, height: float, tint: Color, sector: StringName = &"") -> void:
+	_decor_place = &""
+	if sector != &"":
+		var place := SectorDecor.place_for(sector)
+		var parallax: Node2D = SectorDecor.make_backdrop(place, camera) if SectorDecor.has_place(place) else null
+		if parallax != null:
+			parallax.name = "Backdrop"
+			_decor_place = place
+			level.add_child(parallax)
+			return
 	var top: float = 360.0 - height
 	var sky := ColorRect.new()
 	sky.color = tint.darkened(0.35)

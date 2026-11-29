@@ -32,8 +32,8 @@ Les touches clavier et manette sont modifiables. Les options permettent aussi de
 ## État du projet
 
 - C'est un **prototype** : le premier palier de la première région. Le retour au refuge marque la fin du contenu disponible, sans fausse « victoire finale ».
-- Les visuels et les sons sont **provisoires**. Le pixel art est original et généré par `tools/gen_sprites.py`, et les sons sont synthétisés par le jeu au démarrage.
-- **Tests** : 747 vérifications automatisées hors ligne, plus 22 scénarios réseau à deux instances (voir `docs/RECETTE_V1.md`). Le ressenti, l'équilibre réel des deux héros et la coop sur de vrais réseaux restent à juger par des joueurs (`docs/TESTS_HUMAINS_RESTANTS.md`).
+- Les visuels et les sons restent **provisoires**. Les héros et ennemis sont générés par `tools/gen_sprites.py`. Les décors, accessoires et l'écran titre sont des illustrations originales créées avec la génération d'images de ChatGPT, puis converties en pixel art par `tools/gen_environment.py` et `tools/gen_props.py` (charte : `art/environment/STYLE.md`). Les sons sont synthétisés par le jeu au démarrage.
+- **Tests** : 875 vérifications automatisées hors ligne, plus 22 scénarios réseau à deux instances (voir `docs/RECETTE_V1.md`). Le ressenti, l'équilibre réel des deux héros et la coop sur de vrais réseaux restent à juger par des joueurs (`docs/TESTS_HUMAINS_RESTANTS.md`).
 
 ## Développement
 

@@ -33,6 +33,7 @@ func run(runner: Node) -> void:
 	await test_u9_collisions_unchanged()
 	await test_u9_sprite_sheets()
 	await test_bilan_expedition()
+	await test_decors_integration()
 
 
 func _button_texts(node: Node, out: Array[String]) -> void:
@@ -1402,3 +1403,66 @@ func test_bilan_expedition() -> void:
 				"Bilan (%s) : validation ferme le panneau" % tag)
 			await _free(arena)
 	GameSettings.large_text = saved_large
+
+
+## Décors : 3 textures par lieu, fond parallaxe construit, collisions du terrain identiques aux données.
+func test_decors_integration() -> void:
+	var prop_sizes: Dictionary = {"puits_defender": Vector2(128, 32), "puits_raider": Vector2(128, 32), "puits_carrier": Vector2(128, 32),
+		"cretes_defender": Vector2(128, 32), "cretes_raider": Vector2(128, 32), "cretes_carrier": Vector2(128, 32),
+		"water_reserve": Vector2(104, 38), "breakable_cracks": Vector2(48, 16), "heal_source": Vector2(22, 9),
+		"heal_icon": Vector2(9, 9), "reward_pedestal": Vector2(18, 8), "lair_decor": Vector2(16, 10), "sector_gate": Vector2(48, 24),
+		"breakable_escarpement": Vector2(16, 16), "breakable_basses_terres": Vector2(16, 16),
+		"breakable_carrefour": Vector2(16, 16), "breakable_repaire": Vector2(16, 16)}
+	for pn: String in prop_sizes:
+		var pt: Texture2D = SectorDecor.prop(pn)
+		t.check(pt != null and pt.get_size() == prop_sizes[pn], "Accessoire %s : chargeable, taille du manifeste" % pn)
+	t.check(SectorDecor.prop("inexistant") == null, "Accessoire absent : null (repli sur l'ancien dessin)")
+	for place: StringName in SectorDecor.PLACES:
+		var ok: bool = true
+		for kind: String in ["far", "mid", "tiles"]:
+			ok = ok and SectorDecor.texture(place, kind) != null
+		t.check(ok, "Décor %s : far, mid et tiles chargeables" % place)
+		var tiles: Texture2D = SectorDecor.texture(place, "tiles")
+		t.check(tiles != null and tiles.get_size() == Vector2(48, 16), "Décor %s : tuiles 48x16" % place)
+	var arena := await _arena("", SectorDefs.START)
+	for id: StringName in [&"refuge", &"a1", &"b1", &"carrefour", &"repaire"]:
+		arena.load_sector(id)
+		await _frames(2)
+		var bd: Node = arena.level.get_node_or_null("Backdrop")
+		t.check(bd is DecorBackdrop, "Décor %s : fond parallaxe construit" % id)
+		var def: Dictionary = SectorDefs.SECTORS[id]
+		var want: Array[String] = []
+		for r: Rect2 in def["solid"]:
+			want.append(str(r))
+		for r: Rect2 in def["platforms"]:
+			want.append(str(r))
+		var w: float = def["width"]
+		var hgt: float = def["height"]
+		want.append(str(Rect2(-16, 360 - hgt - 200, 16, hgt + 200)))
+		want.append(str(Rect2(w, 360 - hgt - 200, 16, hgt + 200)))
+		var got: Array[String] = []
+		var skins: int = 0
+		for n: Node in t.get_tree().get_nodes_in_group(&"terrain_blocks"):
+			var body := n as StaticBody2D
+			if body == null or body.is_queued_for_deletion():
+				continue
+			var rect: Rect2 = body.get_meta(&"rect", Rect2())
+			got.append(str(rect))
+			var cs := body.get_child(0) as CollisionShape2D
+			var shape := cs.shape as RectangleShape2D
+			t.check(shape != null and shape.size == rect.size and body.position == rect.get_center(),
+				"Décor %s : collision %s inchangée" % [id, str(rect)])
+			if body.get_child_count() > 1 and body.get_child(1) is DecorBlockSkin:
+				skins += 1
+		want.sort()
+		got.sort()
+		t.check(got == want, "Décor %s : rectangles terrain_blocks identiques aux données" % id)
+		t.check(skins == def["solid"].size() + def["platforms"].size(), "Décor %s : sol et plateformes habillés" % id)
+	# Décalage du fond : aligné au pixel (entiers), far plus lent que mid.
+	var bd: DecorBackdrop = arena.level.get_node("Backdrop")
+	arena.camera.global_position = Vector2(2000, 180)
+	bd.update_layers()
+	var far0: Vector2 = bd._far[0].position
+	var mid0: Vector2 = bd._mid[0].position
+	t.check(far0 == far0.round() and mid0 == mid0.round(), "Décor : défilement aligné au pixel")
+	await _free(arena)

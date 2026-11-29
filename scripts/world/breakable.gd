@@ -13,6 +13,8 @@ const COLOR := Color(0.5, 0.47, 0.42)
 var rect: Rect2
 var resistance: int = 3
 var _shape := CollisionShape2D.new()
+var _block: Texture2D  # références gardées (sinon textures libérées = blanc)
+var _cracks: Texture2D
 
 
 func _init() -> void:
@@ -51,7 +53,38 @@ func receive_impact(force: int) -> bool:
 	return true
 
 
+## Lieu d'habillage : lu chez l'arène parente (la copie de l'invité n'a pas reçu de lieu par le réseau).
+func _decor_place() -> StringName:
+	var n: Node = get_parent()
+	while n != null and not n.has_method(&"decor_place"):
+		n = n.get_parent()
+	return n.call(&"decor_place") if n != null else &""
+
+
+func _draw_tiled(block: Texture2D, cracks: Texture2D) -> void:
+	var crack_frame: int = 0 if resistance >= 3 else (1 if resistance == 2 else 2)
+	var y: float = rect.position.y
+	while y < rect.end.y:
+		var h: float = minf(16.0, rect.end.y - y)
+		var x: float = rect.position.x
+		while x < rect.end.x:
+			var w: float = minf(16.0, rect.end.x - x)
+			draw_texture_rect_region(block, Rect2(x, y, w, h), Rect2(0, 0, w, h))
+			if cracks != null:
+				draw_texture_rect_region(cracks, Rect2(x, y, w, h), Rect2(16 * crack_frame, 0, w, h))
+			x += 16.0
+		y += 16.0
+	draw_rect(rect, COLOR.darkened(0.6), false, 1.0)  # contour : l'obstacle reste net sur le décor
+
+
 func _draw() -> void:
+	var place: StringName = _decor_place()
+	if place != &"":
+		_block = SectorDecor.prop("breakable_%s" % place)
+		_cracks = SectorDecor.prop("breakable_cracks")
+		if _block != null:
+			_draw_tiled(_block, _cracks)
+			return
 	draw_rect(rect, COLOR)
 	draw_rect(rect, COLOR.darkened(0.5), false, 1.0)
 	# Fissures : lisibles à l'œil comme « ce bloc peut céder » (plus il résiste, moins il est fissuré).

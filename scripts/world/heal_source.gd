@@ -22,6 +22,8 @@ var active: bool = true
 ## Dernier refus (PV pleins) par joueur : pour l'invite du HUD.
 var full_hp_notice: Dictionary = {}
 var _clock: float = 0.0
+var _basin: Texture2D  # références gardées (sinon textures libérées = blanc)
+var _icon: Texture2D
 var _net_applied: bool = false
 
 
@@ -72,13 +74,21 @@ func _draw() -> void:
 	var spent: bool = used_by.has(local_slot)
 	var a: float = 0.35 if spent else 1.0
 	# Vasque de pierre et eau claire.
-	draw_rect(Rect2(-11, -8, 22, 8), Color(0.5, 0.5, 0.55, a))
-	draw_rect(Rect2(-9, -9, 18, 3), Color(0.55, 0.85, 1.0, 0.8 * a))
-	draw_rect(Rect2(-11, -8, 22, 8), Color(0.25, 0.25, 0.3, a), false, 1.0)
+	_basin = SectorDecor.prop("heal_source")
+	_icon = SectorDecor.prop("heal_icon")
+	if _basin != null:
+		draw_texture(_basin, Vector2(-11, -9), Color(1, 1, 1, a))
+	else:
+		draw_rect(Rect2(-11, -8, 22, 8), Color(0.5, 0.5, 0.55, a))
+		draw_rect(Rect2(-9, -9, 18, 3), Color(0.55, 0.85, 1.0, 0.8 * a))
+		draw_rect(Rect2(-11, -8, 22, 8), Color(0.25, 0.25, 0.3, a), false, 1.0)
 	if not spent:
 		# Symbole « + » vert au-dessus (identifiable sans texte, forme distincte des dangers).
-		draw_rect(Rect2(-1.5, -33, 3, 9), Color(COLOR, 0.95))
-		draw_rect(Rect2(-4.5, -30, 9, 3), Color(COLOR, 0.95))
+		if _icon != null:
+			draw_texture(_icon, Vector2(-4.5, -33))
+		else:
+			draw_rect(Rect2(-1.5, -33, 3, 9), Color(COLOR, 0.95))
+			draw_rect(Rect2(-4.5, -30, 9, 3), Color(COLOR, 0.95))
 		# Lueur verte qui monte (forme distincte des braises et des télégraphes).
 		for i: int in 3:
 			var y: float = -12.0 - fmod(_clock * 14.0 + i * 7.0, 20.0)

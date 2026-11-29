@@ -13,6 +13,7 @@ var data: Dictionary
 var is_open: bool = true
 ## Progression du passage (0..1) : remplie quand toute l'équipe est dans la sortie.
 var hold: float = 0.0
+var _sheet: Texture2D  # référence gardée (sinon texture libérée = blanc)
 
 
 func setup(p_data: Dictionary) -> void:
@@ -42,10 +43,19 @@ func _ready() -> void:
 func _draw() -> void:
 	var r: Rect2 = rect()
 	var col: Color = OPEN_COLOR if is_open else CLOSED_COLOR
-	draw_rect(r, Color(col, 0.12 if is_open else 0.25))
-	draw_rect(Rect2(r.position.x - 3, r.position.y - 3, 3, r.size.y + 3), col)
-	draw_rect(Rect2(r.end.x, r.position.y - 3, 3, r.size.y + 3), col)
-	draw_rect(Rect2(r.position.x - 3, r.position.y - 4, r.size.x + 6, 3), col)
+	_sheet = SectorDecor.prop("sector_gate")
+	if _sheet != null:
+		# Neuf-patch (marges fixes de 6 px) : cadre fermé / ouvert ; libellé et jauge restent dessinés par le jeu.
+		var sb := StyleBoxTexture.new()
+		sb.texture = _sheet
+		sb.region_rect = Rect2(24 if is_open else 0, 0, 24, 24)
+		sb.set_texture_margin_all(6)
+		draw_style_box(sb, Rect2(r.position - Vector2(3, 4), r.size + Vector2(6, 4)))
+	else:
+		draw_rect(r, Color(col, 0.12 if is_open else 0.25))
+		draw_rect(Rect2(r.position.x - 3, r.position.y - 3, 3, r.size.y + 3), col)
+		draw_rect(Rect2(r.end.x, r.position.y - 3, 3, r.size.y + 3), col)
+		draw_rect(Rect2(r.position.x - 3, r.position.y - 4, r.size.x + 6, 3), col)
 	var font: Font = ThemeDB.fallback_font
 	var label: String = data["label"] if is_open else "fermé"
 	var w: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x

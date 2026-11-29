@@ -124,10 +124,17 @@ func offer_desc() -> String:
 	return src.get(offer_id, {}).get("desc", "")
 
 
+var _base: Texture2D  # référence gardée (sinon texture libérée = blanc)
+
+
 func _draw() -> void:
 	var mine: bool = owner_slot == local_slot
 	var a: float = 1.0 if mine else 0.35
-	draw_rect(Rect2(-9, -8, 18, 8), Color(0.45, 0.42, 0.5, a))
+	_base = SectorDecor.prop("reward_pedestal")
+	if _base != null:
+		draw_texture(_base, Vector2(-9, -8), Color(1, 1, 1, a))
+	else:
+		draw_rect(Rect2(-9, -8, 18, 8), Color(0.45, 0.42, 0.5, a))
 	var gem := Color(0.95, 0.75, 0.3, a) if offer_kind == &"relic" else Color(0.5, 0.95, 0.75, a)
 	var bob: float = roundf(sin(_clock * 3.0) * 2.0)
 	var c := Vector2(0, -16 + bob)

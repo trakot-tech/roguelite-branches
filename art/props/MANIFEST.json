@@ -1,0 +1,871 @@
+{
+  "puits_defender.png": {
+    "emprise": [
+      18,
+      26
+    ],
+    "ancre": [
+      16,
+      32
+    ],
+    "taille_png": [
+      128,
+      32
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        32,
+        32
+      ],
+      [
+        32,
+        0,
+        32,
+        32
+      ],
+      [
+        64,
+        0,
+        32,
+        32
+      ],
+      [
+        96,
+        0,
+        32,
+        32
+      ]
+    ],
+    "états": [
+      "repos",
+      "marche_A",
+      "marche_B",
+      "attaque"
+    ],
+    "usage": "Profil vers la droite. Inverser horizontalement autour de l’ancre selon facing.",
+    "source": "scripts/world/faction_unit.gd",
+    "faction": "puits",
+    "rôle": "defender"
+  },
+  "puits_raider.png": {
+    "emprise": [
+      15,
+      22
+    ],
+    "ancre": [
+      16,
+      32
+    ],
+    "taille_png": [
+      128,
+      32
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        32,
+        32
+      ],
+      [
+        32,
+        0,
+        32,
+        32
+      ],
+      [
+        64,
+        0,
+        32,
+        32
+      ],
+      [
+        96,
+        0,
+        32,
+        32
+      ]
+    ],
+    "états": [
+      "repos",
+      "marche_A",
+      "marche_B",
+      "attaque"
+    ],
+    "usage": "Profil vers la droite. Inverser horizontalement autour de l’ancre selon facing.",
+    "source": "scripts/world/faction_unit.gd",
+    "faction": "puits",
+    "rôle": "raider"
+  },
+  "puits_carrier.png": {
+    "emprise": [
+      14,
+      20
+    ],
+    "ancre": [
+      16,
+      32
+    ],
+    "taille_png": [
+      128,
+      32
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        32,
+        32
+      ],
+      [
+        32,
+        0,
+        32,
+        32
+      ],
+      [
+        64,
+        0,
+        32,
+        32
+      ],
+      [
+        96,
+        0,
+        32,
+        32
+      ]
+    ],
+    "états": [
+      "repos",
+      "marche_A",
+      "marche_B",
+      "eau_transportée"
+    ],
+    "usage": "Profil vers la droite. Inverser horizontalement autour de l’ancre selon facing.",
+    "source": "scripts/world/faction_unit.gd",
+    "faction": "puits",
+    "rôle": "carrier"
+  },
+  "cretes_defender.png": {
+    "emprise": [
+      18,
+      26
+    ],
+    "ancre": [
+      16,
+      32
+    ],
+    "taille_png": [
+      128,
+      32
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        32,
+        32
+      ],
+      [
+        32,
+        0,
+        32,
+        32
+      ],
+      [
+        64,
+        0,
+        32,
+        32
+      ],
+      [
+        96,
+        0,
+        32,
+        32
+      ]
+    ],
+    "états": [
+      "repos",
+      "marche_A",
+      "marche_B",
+      "attaque"
+    ],
+    "usage": "Profil vers la droite. Inverser horizontalement autour de l’ancre selon facing.",
+    "source": "scripts/world/faction_unit.gd",
+    "faction": "cretes",
+    "rôle": "defender"
+  },
+  "cretes_raider.png": {
+    "emprise": [
+      15,
+      22
+    ],
+    "ancre": [
+      16,
+      32
+    ],
+    "taille_png": [
+      128,
+      32
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        32,
+        32
+      ],
+      [
+        32,
+        0,
+        32,
+        32
+      ],
+      [
+        64,
+        0,
+        32,
+        32
+      ],
+      [
+        96,
+        0,
+        32,
+        32
+      ]
+    ],
+    "états": [
+      "repos",
+      "marche_A",
+      "marche_B",
+      "attaque"
+    ],
+    "usage": "Profil vers la droite. Inverser horizontalement autour de l’ancre selon facing.",
+    "source": "scripts/world/faction_unit.gd",
+    "faction": "cretes",
+    "rôle": "raider"
+  },
+  "cretes_carrier.png": {
+    "emprise": [
+      14,
+      20
+    ],
+    "ancre": [
+      16,
+      32
+    ],
+    "taille_png": [
+      128,
+      32
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        32,
+        32
+      ],
+      [
+        32,
+        0,
+        32,
+        32
+      ],
+      [
+        64,
+        0,
+        32,
+        32
+      ],
+      [
+        96,
+        0,
+        32,
+        32
+      ]
+    ],
+    "états": [
+      "repos",
+      "marche_A",
+      "marche_B",
+      "eau_transportée"
+    ],
+    "usage": "Profil vers la droite. Inverser horizontalement autour de l’ancre selon facing.",
+    "source": "scripts/world/faction_unit.gd",
+    "faction": "cretes",
+    "rôle": "carrier"
+  },
+  "water_reserve.png": {
+    "emprise": [
+      46,
+      34
+    ],
+    "ancre": [
+      26,
+      38
+    ],
+    "taille_png": [
+      104,
+      38
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        52,
+        38
+      ],
+      [
+        52,
+        0,
+        52,
+        38
+      ]
+    ],
+    "états": [
+      "cadre_vide",
+      "masque_eau"
+    ],
+    "usage": "Afficher le cadre, puis rogner le masque par le haut entre y=7 et y=35 selon water/capacity. Le corps commence en (3,4), la lèvre déborde de 3 px de chaque côté.",
+    "source": "scripts/world/water_reserve.gd"
+  },
+  "breakable_escarpement.png": {
+    "emprise": [
+      16,
+      16
+    ],
+    "ancre": [
+      0,
+      0
+    ],
+    "taille_png": [
+      16,
+      16
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        16,
+        16
+      ]
+    ],
+    "états": [
+      "bloc"
+    ],
+    "usage": "Répéter selon les deux axes depuis rect.position et rogner à rect.end.",
+    "source": "scripts/world/breakable.gd"
+  },
+  "breakable_basses_terres.png": {
+    "emprise": [
+      16,
+      16
+    ],
+    "ancre": [
+      0,
+      0
+    ],
+    "taille_png": [
+      16,
+      16
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        16,
+        16
+      ]
+    ],
+    "états": [
+      "bloc"
+    ],
+    "usage": "Répéter selon les deux axes depuis rect.position et rogner à rect.end.",
+    "source": "scripts/world/breakable.gd"
+  },
+  "breakable_carrefour.png": {
+    "emprise": [
+      16,
+      16
+    ],
+    "ancre": [
+      0,
+      0
+    ],
+    "taille_png": [
+      16,
+      16
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        16,
+        16
+      ]
+    ],
+    "états": [
+      "bloc"
+    ],
+    "usage": "Répéter selon les deux axes depuis rect.position et rogner à rect.end.",
+    "source": "scripts/world/breakable.gd"
+  },
+  "breakable_repaire.png": {
+    "emprise": [
+      16,
+      16
+    ],
+    "ancre": [
+      0,
+      0
+    ],
+    "taille_png": [
+      16,
+      16
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        16,
+        16
+      ]
+    ],
+    "états": [
+      "bloc"
+    ],
+    "usage": "Répéter selon les deux axes depuis rect.position et rogner à rect.end.",
+    "source": "scripts/world/breakable.gd"
+  },
+  "breakable_cracks.png": {
+    "emprise": [
+      16,
+      16
+    ],
+    "ancre": [
+      0,
+      0
+    ],
+    "taille_png": [
+      48,
+      16
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        16,
+        16
+      ],
+      [
+        16,
+        0,
+        16,
+        16
+      ],
+      [
+        32,
+        0,
+        16,
+        16
+      ]
+    ],
+    "états": [
+      "légère",
+      "moyenne",
+      "forte"
+    ],
+    "usage": "Superposer au bloc. Propositions de seuils de résistance : ≥ 3, 2, ≤ 1.",
+    "source": "scripts/world/breakable.gd"
+  },
+  "heal_source.png": {
+    "emprise": [
+      22,
+      8
+    ],
+    "ancre": [
+      11,
+      9
+    ],
+    "taille_png": [
+      22,
+      9
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        22,
+        9
+      ]
+    ],
+    "états": [
+      "vasque"
+    ],
+    "usage": "Dessus d’eau à y=-9. Appliquer un alpha de 0,35 si déjà utilisée.",
+    "source": "scripts/world/heal_source.gd"
+  },
+  "heal_icon.png": {
+    "emprise": [
+      9,
+      9
+    ],
+    "ancre": [
+      4.5,
+      9
+    ],
+    "taille_png": [
+      9,
+      9
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        9,
+        9
+      ]
+    ],
+    "états": [
+      "disponible"
+    ],
+    "usage": "Afficher uniquement si disponible, ancre à y=-24 par rapport à celle de la vasque.",
+    "source": "scripts/world/heal_source.gd"
+  },
+  "reward_pedestal.png": {
+    "emprise": [
+      18,
+      8
+    ],
+    "ancre": [
+      9,
+      8
+    ],
+    "taille_png": [
+      18,
+      8
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        18,
+        8
+      ]
+    ],
+    "états": [
+      "socle"
+    ],
+    "usage": "Le cristal, le numéro de joueur et la progression sont des éléments dynamiques.",
+    "source": "scripts/world/reward_pedestal.gd"
+  },
+  "lair_decor.png": {
+    "emprise": [
+      8,
+      10
+    ],
+    "ancre": [
+      4,
+      10
+    ],
+    "taille_png": [
+      16,
+      10
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        8,
+        10
+      ],
+      [
+        8,
+        0,
+        8,
+        10
+      ]
+    ],
+    "états": [
+      "vide",
+      "pleine"
+    ],
+    "usage": "Jarre sur l’encoche de stockage, une case pleine par charge d’eau.",
+    "source": "scripts/world/lair_decor.gd"
+  },
+  "lair_notch.png": {
+    "emprise": [
+      8,
+      10
+    ],
+    "ancre": [
+      4,
+      10
+    ],
+    "taille_png": [
+      8,
+      10
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        8,
+        10
+      ]
+    ],
+    "états": [
+      "encoche"
+    ],
+    "usage": "Variante décorative de pierre pour un emplacement libre, sur la même grille que les jarres.",
+    "source": "scripts/world/lair_decor.gd"
+  },
+  "sector_gate.png": {
+    "emprise": [
+      24,
+      24
+    ],
+    "ancre": [
+      12,
+      24
+    ],
+    "taille_png": [
+      48,
+      24
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        24,
+        24
+      ],
+      [
+        24,
+        0,
+        24,
+        24
+      ]
+    ],
+    "états": [
+      "fermée",
+      "ouverte"
+    ],
+    "usage": "Neuf-patch à marges fixes de 6 px. Destination à rect.position − (3,4), de taille rect.size + (6,4). Le cadre déborde sur les côtés et au-dessus. Conserver le libellé et la jauge hors du sprite.",
+    "source": "scripts/world/sector_gate.gd",
+    "marges": [
+      6,
+      6,
+      6,
+      6
+    ]
+  },
+  "_sources/atlas.png": {
+    "emprise": null,
+    "ancre": null,
+    "taille_png": [
+      887,
+      1774
+    ],
+    "découpage": [
+      [
+        0,
+        0,
+        221,
+        221
+      ],
+      [
+        221,
+        0,
+        222,
+        221
+      ],
+      [
+        443,
+        0,
+        222,
+        221
+      ],
+      [
+        665,
+        0,
+        222,
+        221
+      ],
+      [
+        0,
+        221,
+        221,
+        222
+      ],
+      [
+        221,
+        221,
+        222,
+        222
+      ],
+      [
+        443,
+        221,
+        222,
+        222
+      ],
+      [
+        665,
+        221,
+        222,
+        222
+      ],
+      [
+        0,
+        443,
+        221,
+        222
+      ],
+      [
+        221,
+        443,
+        222,
+        222
+      ],
+      [
+        443,
+        443,
+        222,
+        222
+      ],
+      [
+        665,
+        443,
+        222,
+        222
+      ],
+      [
+        0,
+        665,
+        221,
+        222
+      ],
+      [
+        221,
+        665,
+        222,
+        222
+      ],
+      [
+        443,
+        665,
+        222,
+        222
+      ],
+      [
+        665,
+        665,
+        222,
+        222
+      ],
+      [
+        0,
+        887,
+        221,
+        221
+      ],
+      [
+        221,
+        887,
+        222,
+        221
+      ],
+      [
+        443,
+        887,
+        222,
+        221
+      ],
+      [
+        665,
+        887,
+        222,
+        221
+      ],
+      [
+        0,
+        1108,
+        221,
+        222
+      ],
+      [
+        221,
+        1108,
+        222,
+        222
+      ],
+      [
+        443,
+        1108,
+        222,
+        222
+      ],
+      [
+        665,
+        1108,
+        222,
+        222
+      ],
+      [
+        0,
+        1330,
+        221,
+        222
+      ],
+      [
+        221,
+        1330,
+        222,
+        222
+      ],
+      [
+        443,
+        1330,
+        222,
+        222
+      ],
+      [
+        665,
+        1330,
+        222,
+        222
+      ],
+      [
+        0,
+        1552,
+        221,
+        222
+      ],
+      [
+        221,
+        1552,
+        222,
+        222
+      ],
+      [
+        443,
+        1552,
+        222,
+        222
+      ],
+      [
+        665,
+        1552,
+        222,
+        222
+      ]
+    ],
+    "états": [],
+    "usage": "Planche ImageGen pour le générateur. Source de travail hors jeu."
+  }
+}

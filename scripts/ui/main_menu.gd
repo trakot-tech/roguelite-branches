@@ -41,6 +41,7 @@ var _first_focus: Dictionary = {}
 var _howto_text: Label
 var _join_error: Label
 var _silent_focus: bool = false
+var _veil: ColorRect
 const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 
 
@@ -65,6 +66,23 @@ func _build_ui() -> void:
 	bg.color = Color(0.09, 0.08, 0.11)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
+	var title_tex: Texture2D = load("res://art/environment/title.png") if ResourceLoader.exists("res://art/environment/title.png") else null
+	if title_tex != null:
+		var art := TextureRect.new()
+		art.texture = title_tex
+		art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_SCALE
+		art.set_anchors_preset(Control.PRESET_FULL_RECT)
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(art)
+		# Voile sous les boutons : lisibilité du texte sur l'illustration.
+		_veil = ColorRect.new()
+		_veil.color = Color(0.05, 0.04, 0.07, 0.62)
+		_veil.position = Vector2(126, 6)
+		_veil.size = Vector2(388, 348)
+		_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_veil)
 	_build_main()
 	_build_join()
 	_build_options()
@@ -262,6 +280,10 @@ func show_screen(id: StringName) -> void:
 		_howto_text.text = HowToPlay.text()
 	for k: StringName in _screens:
 		(_screens[k] as Control).visible = k == id
+	if _veil != null and _screens.has(id):
+		# Voile resserré sur le contenu de l'écran affiché (le bas de l'illustration reste dégagé).
+		var box := (_screens[id] as ScrollContainer).get_child(0) as Control
+		_veil.size.y = clampf(box.get_combined_minimum_size().y + 14.0, 40.0, 348.0)
 	var f: Variant = _first_focus.get(id)
 	_silent_focus = true  # focus donné par le programme : pas de son de déplacement
 	if f is OptionsPanel:

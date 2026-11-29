@@ -476,10 +476,63 @@ func apply_net_state(s: Dictionary) -> void:
 	queue_redraw()
 
 
+const ROLE_NAMES: Dictionary = {Role.DEFENDER: "defender", Role.RAIDER: "raider", Role.CARRIER: "carrier"}
+## Liseré clair d'1 px par camp (les silhouettes sont sombres) : distingue aussi les camps entre eux.
+const OUTLINE: Dictionary = {&"puits": Color(0.6, 0.95, 0.95, 0.8), &"cretes": Color(0.9, 0.7, 1.0, 0.8)}
+
+var _sprite_drawn: bool = false
+var _sheet: Texture2D  # référence gardée (sinon texture libérée = blanc)
+var _sheet_key: String = "?"  # clé chargée (faction_rôle) : recherche une seule fois, absence mémorisée
+
+
+## Planche 4 cases 32×32 (repos, marche A, marche B, attaque ; porteur : 4e case = eau transportée), profil vers
+## la droite, ancre (16, 32) = pieds. Visuel seul : télégraphes, barres et statuts restent dessinés par Enemy._draw.
+func draw_body_art() -> bool:
+	_sprite_drawn = false
+	var key: String = "%s_%s" % [faction, ROLE_NAMES.get(role, "")]
+	if key != _sheet_key:
+		_sheet_key = key
+		_sheet = SectorDecor.prop(key)
+	var tex: Texture2D = _sheet
+	if tex == null:
+		return false
+	var frame: int = 0
+	# Horloge de RENDU (l'invité ne simule pas : _clock y reste à zéro).
+	var walk: int = 1 + int(Time.get_ticks_msec() / 160) % 2
+	if role == Role.CARRIER:
+		if carrying:
+			frame = 3
+		elif absf(velocity.x) > 5.0:
+			frame = walk
+	elif current != null and (phase == Phase.ACTIVE or phase == Phase.RECOVERY):
+		frame = 3
+	elif absf(velocity.x) > 5.0:
+		frame = walk
+	var tint := Color.WHITE
+	if _flash > 0.0:
+		tint = Color(2, 2, 2) if GameSettings.effects_mode == 0 else Color(1.5, 1.5, 1.5)
+	elif phase == Phase.STAGGER:
+		tint = Color(1.4, 1.4, 1.4)
+	elif phase == Phase.WINDUP:
+		tint = Color.WHITE.lerp(WINDUP_TINT, clampf(0.35 + 0.3 * GameSettings.effects_scale() * sin(_clock * 30.0), 0.0, 1.0))
+	var src := Rect2(32 * frame, 0, 32, 32)
+	var dst := Rect2(-16, -32, 32, 32)
+	if facing < 0:
+		dst = Rect2(16, -32, -32, 32)  # retournement autour de l'ancre
+	var edge: Color = OUTLINE.get(faction, Color(1, 1, 1, 0.7))
+	for off: Vector2 in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, -1)]:
+		draw_texture_rect_region(tex, Rect2(dst.position + off, dst.size), src, Color(edge, edge.a * tint.a), false)
+	draw_texture_rect_region(tex, dst, src, tint)
+	_sprite_drawn = true
+	return true
+
+
 func _draw() -> void:
 	super()
 	var top: float = -body_size.y
-	match role:
+	if _sprite_drawn and role == Role.DEFENDER and lookout:  # guetteur : longue-vue levée, information de jeu
+		draw_line(Vector2(0, top + 6.0), Vector2(-9.0 * facing, top - 2.0), Color(0.8, 0.75, 0.55), 2.0)
+	match (role if not _sprite_drawn else Role.size()):
 		Role.DEFENDER:  # bouclier devant
 			var sx: float = body_size.x / 2.0 - 1.0 if facing > 0 else -body_size.x / 2.0 - 4.0
 			draw_rect(Rect2(sx, top + 6.0, 5.0, 14.0), body_color.darkened(0.45))
