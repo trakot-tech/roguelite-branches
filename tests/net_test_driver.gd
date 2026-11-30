@@ -59,7 +59,8 @@ func _ready() -> void:
 	if _arg("--load-timeout", "") != "":
 		arena.client_load_timeout_s = float(_arg("--load-timeout", "10"))
 	if scenario == "client_version":
-		net.test_protocol = 99
+		# --protocol=3 : invité de la version précédente (sans PNJ) ; par défaut un protocole inconnu.
+		net.test_protocol = int(_arg("--protocol", "99"))
 	match scenario:
 		"core":
 			_host_core.call_deferred()
@@ -123,6 +124,8 @@ func _ready() -> void:
 			_host_j8map.call_deferred()
 		"j8site":
 			_host_j8site.call_deferred()
+		"pnj":
+			_host_pnj.call_deferred()
 		"j8_resume_1":
 			_host_j8_resume_1.call_deferred()
 		"j8_resume_2":
@@ -239,7 +242,7 @@ func client_view() -> Dictionary:
 		"outcomes": arena.outcomes.duplicate(true), "snaps": net.snapshots_received,
 		"cam": arena.camera.global_position, "local_pos": lh.global_position if lh != null else Vector2.INF,
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
-		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp())}
+		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp())}
 
 
 func report() -> Dictionary:
@@ -1840,6 +1843,129 @@ func _host_j8_resume_2() -> void:
 	var v := await _guest_map_ready(30.0)
 	check(int(v.get("map", {}).get("req", 0)) >= 1 or not _has_arg("--diverge"), "Reprise J8 (2) : l'invite revenu valide la carte (grille de l'hote demandee : %d)" % int(v.get("map", {}).get("req", 0)))
 	same_map("Reprise J8 (2)", v)
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- PNJ : vus par l'invité, conversation locale chez lui ---------------------------------------
+
+## PNJ affichés ici : {id: [pieds, animation, réplique principale, reprises]}.
+func _npc_view() -> Dictionary:
+	var out: Dictionary = {}
+	for n: Node in arena.actors.get_children():
+		if n is NpcActor and not n.is_queued_for_deletion():
+			var a := n as NpcActor
+			out[String(a.npc_id)] = [a.global_position, String(a.current_anim()), a.main_line, Array(a.repeat_lines)]
+	return out
+
+
+func _talk_view() -> Dictionary:
+	var tk: NpcTalk = arena.npc_talk
+	if tk == null:
+		return {}
+	return {"open": tk.is_open(), "speaker": tk.box.speaker, "line": tk.line_id, "lines": tk.box.current_lines().size(),
+		"device": net.use_device_input, "intent": Array(net.local_intent.pack()),
+		"prompt": (tk.target.prompt_text() if tk.target != null and is_instance_valid(tk.target) else "")}
+
+
+## Commande de l'invité : appui court sur interact (simulé dans SON contrôleur de conversation), ou boîte suivante.
+@rpc("authority", "call_remote", "reliable")
+func c_talk(action: String) -> void:
+	var tk: NpcTalk = arena.npc_talk
+	tk.read_device = false
+	net.use_device_input = true  # comme un vrai joueur : la conversation doit couper elle-même les commandes
+	if action == "pad_b":
+		# Rond de la manette, vrai événement : ui_cancel (ferme) ET esquive (ne doit rien déclencher).
+		tk.read_device = true
+		var ev := InputEventJoypadButton.new()
+		ev.device = 0
+		ev.button_index = JOY_BUTTON_B
+		ev.pressed = true
+		Input.parse_input_event(ev)
+		for i: int in 6:
+			await get_tree().physics_frame
+		var up := InputEventJoypadButton.new()
+		up.device = 0
+		up.button_index = JOY_BUTTON_B
+		up.pressed = false
+		Input.parse_input_event(up)
+		return
+	tk.press(StringName(action))
+	for i: int in 3:
+		await get_tree().physics_frame
+	tk.release(StringName(action))
+
+
+func _host_pnj() -> void:
+	host_hero().use_device_input = false
+	var label: String = "PNJ (%s)" % ("J8" if arena.map_mode_j8() else "J7")
+	check(await wait_until(net.guest_connected, 20.0), "%s : invite connecte" % label)
+	await wait_s(1.0)
+	var host_npcs: Dictionary = _npc_view()
+	var v: Dictionary = await report()
+	var seen: Dictionary = v.get("npcs", {})
+	var same: bool = seen.size() == 3 and host_npcs.size() == 3
+	for id: String in host_npcs:
+		var a: Array = host_npcs[id]
+		var b: Array = seen.get(id, [])
+		same = same and b.size() == 4 and (a[0] as Vector2).distance_to(b[0]) < 1.0 and a[2] == b[2] and a[3] == b[3]
+	check(same, "%s : l'invite voit les 3 PNJ du refuge aux memes places, memes repliques choisies par l'hote %s" % [label, seen.keys()])
+	check(int((v.get("types", {}) as Dictionary).get(&"npc", 0)) == 3 or int((v.get("types", {}) as Dictionary).get("npc", 0)) == 3,
+		"%s : entites « npc » repliquees chez l'invite" % label)
+	# L'invité s'approche de Vernelle (position imposée par l'hôte) et lui parle avec SA commande.
+	var vern: NpcActor = null
+	for n: Node in arena.actors.get_children():
+		if n is NpcActor and (n as NpcActor).npc_id == &"vernelle":
+			vern = n
+	var gh := guest_hero()
+	gh.global_position = vern.global_position + Vector2(-16, 0)
+	gh.velocity = Vector2.ZERO
+	await wait_s(0.8 + net.sim_latency_ms / 400.0)
+	v = await report()
+	check(String((v.get("talk", {}) as Dictionary).get("prompt", "")).ends_with(": parler"), "%s : invite « %s » chez l'invite" % [label, (v.get("talk", {}) as Dictionary).get("prompt", "")])
+	c_talk.rpc_id(net._guest_peer, "interact")
+	await wait_s(0.6)
+	v = await report()
+	var tv: Dictionary = v.get("talk", {})
+	check(tv.get("open", false) and tv.get("speaker", "") == "Vernelle" and String(tv.get("line", "")) == "vernelle.premiere.accueil" and int(tv.get("lines", 0)) == 2,
+		"%s : l'invite ouvre SA boite (Vernelle, %s)" % [label, tv.get("line", "")])
+	check(not tv.get("device", true), "%s : pendant la boite, l'invite n'envoie plus de commandes (heros immobile)" % label)
+	check(not arena.npc_talk.is_open() and vern.current_anim() != &"talk", "%s : rien ne s'ouvre chez l'hote, la partie continue" % label)
+	var gx: float = gh.global_position.x
+	var hx: float = host_hero().global_position.x
+	var talking_seen: bool = false
+	for i: int in 40:
+		host_hero().intent.move = 1.0
+		if i == 10:
+			gh.velocity.x = 180.0  # poussée forcée : l'immobilisation est appliquée par la simulation de l'hôte
+		talking_seen = talking_seen or gh.intent.talking
+		await get_tree().physics_frame
+	host_hero().intent.move = 0.0
+	check(talking_seen and absf(gh.global_position.x - gx) < 1.0 and host_hero().global_position.x > hx + 5.0,
+		"%s : l'hote recoit le drapeau de conversation et immobilise le heros de l'invite (meme pousse) pendant qu'il se deplace" % label)
+	c_talk.rpc_id(net._guest_peer, "jump")
+	await wait_s(0.5)
+	c_talk.rpc_id(net._guest_peer, "jump")
+	await wait_s(0.6)
+	v = await report()
+	tv = v.get("talk", {})
+	check(not tv.get("open", true) and tv.get("device", false), "%s : boite fermee chez l'invite, commandes rendues" % label)
+	# Fermeture par Rond (ui_cancel = esquive sur manette) : aucune esquive chez l'hôte.
+	c_talk.rpc_id(net._guest_peer, "interact")
+	await wait_s(0.6)
+	v = await report()
+	var reopened: bool = (v.get("talk", {}) as Dictionary).get("open", false)
+	gx = gh.global_position.x
+	c_talk.rpc_id(net._guest_peer, "pad_b")
+	var dodged: bool = false
+	for i: int in 70:
+		dodged = dodged or gh.is_dodging()
+		await get_tree().physics_frame
+	v = await report()
+	tv = v.get("talk", {})
+	check(reopened and not tv.get("open", true) and not dodged and absf(gh.global_position.x - gx) < 1.0 and tv.get("device", false),
+		"%s : Rond ferme la boite de l'invite sans esquive chez l'hote (commandes rendues au relachement)" % label)
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)

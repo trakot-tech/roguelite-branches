@@ -1,0 +1,49 @@
+name: Tests (hors ligne + réseau)
+
+# Dépôt de travail privé uniquement : les suites complètes tournent ici plutôt que sur la petite VM du studio.
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  suites:
+    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer Godot
+        run: |
+          set -e
+          V=${GODOT_VERSION}
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_linux.x86_64.zip"
+          unzip -q godot.zip && sudo mv Godot_v${V}-stable_linux.x86_64 /usr/local/bin/godot
+      - name: Importer les ressources
+        run: timeout 900 godot --headless --path . --import || true
+      - name: Suite hors ligne
+        run: |
+          set -o pipefail
+          mkdir -p out
+          XDG_DATA_HOME=$PWD/out/data timeout 2400 godot --headless --path . --fixed-fps 60 res://tests/test_runner.tscn 2>&1 | tee out/hors_ligne.log | grep -aE "RESULTAT|ECHEC" || true
+          grep -aq "RESULTAT : [0-9]* ok, 0 echec" out/hors_ligne.log
+      - name: Suite réseau
+        if: always()
+        run: |
+          set -o pipefail
+          OUT=$PWD/out/net XDG_DATA_HOME=$PWD/out/data bash tools/run_net_tests.sh 2>&1 | tee out/reseau.log | grep -aE "ECHEC|RÉSULTAT RÉSEAU" || true
+          grep -aq "RÉSULTAT RÉSEAU : TOUT PASSE" out/reseau.log
+      - name: Journaux
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journaux-tests
+          path: out/
+          retention-days: 7

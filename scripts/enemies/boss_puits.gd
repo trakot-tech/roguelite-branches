@@ -270,7 +270,7 @@ func _draw() -> void:
 	draw_line(Vector2(facing * SIZE.x * 0.3, -SIZE.y * 0.55), Vector2(hx, hy), Color(0.75, 0.72, 0.65), 3.0)
 	draw_rect(Rect2(hx - 6.0, hy - 5.0, 12.0, 10.0), Color(0.45, 0.42, 0.4))
 	if _wall_stun and phase == Phase.STAGGER:
-		draw_string(ThemeDB.fallback_font, Vector2(-10, -SIZE.y - 18.0), "* *", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 0.95, 0.5))
+		draw_string(GameSettings.BODY_FONT, Vector2(-10, -SIZE.y - 18.0), "* *", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettings.FONT_NATIVE, Color(1, 0.95, 0.5))
 
 
 func net_state() -> Dictionary:

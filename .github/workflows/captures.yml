@@ -1,0 +1,44 @@
+name: Captures en jeu
+
+# Dépôt de travail privé : captures d'écran rendues sur GitHub (écran virtuel + OpenGL logiciel) au lieu de la VM.
+on:
+  workflow_dispatch:
+    inputs:
+      scene:
+        description: "Scène de capture (ex. res://tests/decor_shots.tscn)"
+        required: true
+        default: "res://tests/decor_shots.tscn"
+      args:
+        description: "Arguments après -- (le dossier --out=out/shots est ajouté)"
+        required: false
+        default: ""
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  shots:
+    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer Godot et l'écran virtuel
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 >/dev/null
+          V=${GODOT_VERSION}
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_linux.x86_64.zip"
+          unzip -q godot.zip && sudo mv Godot_v${V}-stable_linux.x86_64 /usr/local/bin/godot
+      - name: Importer les ressources
+        run: timeout 900 godot --headless --path . --import || true
+      - name: Captures
+        run: |
+          mkdir -p out/shots
+          XDG_DATA_HOME=$PWD/out/data timeout 1500 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --display-driver x11 --rendering-driver opengl3 --audio-driver Dummy --fixed-fps 60 "${{ inputs.scene }}" -- --out=$PWD/out/shots ${{ inputs.args }} 2>&1 | tail -40
+          ls out/shots | head -50
+      - uses: actions/upload-artifact@v4
+        with:
+          name: captures
+          path: out/shots/
+          retention-days: 14

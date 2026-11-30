@@ -16,25 +16,46 @@ enum Row { ROCK = 0, MASONRY = 1, BACK = 2, PLANK = 3, PILLAR = 4, POST = 5, ROC
 const ATLAS_COLS: int = 31
 const ATLAS_ROWS: int = 11
 const LEVELS: int = 5
+const ROCK_SHADER: Shader = preload("res://scripts/terrain/rock_mass.gdshader")
+const ROCK_FORMATIONS := {&"escarpement": 0, &"basses_terres": 1, &"repaire": 2}
 ## J8-b u11 : atlas PEINT par lieu (RGBA 248x88 = 31x11 cases de 8 px, même disposition que l'atlas procédural).
 ## Absent ou aux mauvaises dimensions : l'atlas procédural reste le secours.
 const PAINTED_PATH: String = "res://art/environment/%s/terrain_j8.png"
-## J8-b u11 : fond de caverne peint (640x360, sombre) vu à travers les parois BACK_CAVE (carrefour, repaire).
+## Fonds de caverne (640x360) échantillonnés uniquement dans le masque des tuiles de paroi.
 const CAVE_PATH: String = "res://art/environment/%s/cave_far.png"
+const CAVE_MID_PATH: String = "res://art/environment/%s/cave_mid.png"
 const CAVE_SHADER: String = """shader_type canvas_item;
-uniform sampler2D cave : filter_nearest, repeat_disable;
-uniform vec2 shift = vec2(0.0);
-uniform float amount : hint_range(0.0, 1.0) = 0.6;
+uniform sampler2D cave : filter_nearest, repeat_enable;
+uniform sampler2D cave_mid : filter_nearest, repeat_enable;
+uniform bool has_mid = false;
+uniform float shift = 0.0;
+uniform float mid_shift = 0.0;
+uniform float amount : hint_range(0.0, 1.0) = 0.8;
+varying vec2 rock_position;
+
+void vertex() {
+	rock_position = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
+}
+
 void fragment() {
-	vec4 t = COLOR;
-	vec3 c = texture(cave, clamp(SCREEN_UV + shift, vec2(0.0), vec2(1.0))).rgb;
-	COLOR = vec4(mix(t.rgb, c, amount), t.a);
+	vec4 tile = COLOR;
+	vec2 uv = vec2(SCREEN_UV.x, clamp(SCREEN_UV.y, 0.0, 359.5 / 360.0));
+	vec3 distant = texture(cave, uv + vec2(shift, 0.0)).rgb;
+	if (has_mid) {
+		vec4 middle = texture(cave_mid, uv + vec2(mid_shift, 0.0));
+		distant = mix(distant, middle.rgb, middle.a);
+	}
+	// Strates et coulures fixées à la paroi, indépendantes du défilement peint.
+	vec2 p = floor(rock_position);
+	float bend = 5.0 * sin(p.x / 34.0) + 3.0 * sin(p.x / 17.0);
+	float bed = mod(p.y + p.x * 0.17 + bend, 43.0);
+	float strata = smoothstep(0.0, 3.0, bed) * (1.0 - smoothstep(9.0, 21.0, bed));
+	float seep = pow(0.5 + 0.5 * sin(p.x / 11.0 + sin(p.y / 39.0)), 7.0);
+	float shade = 1.0 - 0.11 * strata - 0.07 * seep;
+	COLOR = vec4(mix(tile.rgb, distant, amount) * shade, tile.a);
 }
 """
-## Part du fond de caverne dans la paroi (le reste : tuile BACK, qui garde l'ombre près de la roche).
-const CAVE_AMOUNT: float = 0.6
-## Décalage maximal (px) du fond selon la position de la caméra dans le secteur.
-const CAVE_PARALLAX: float = 24.0
+static var _cave_shader: Shader
 ## Désactive l'atlas peint (tests du secours, comparaisons avant/après).
 static var painted_enabled: bool = true
 
@@ -128,11 +149,15 @@ func build_begin(p_grid: TerrainGrid) -> void:
 	var cave_tex: Texture2D = cave_texture(grid.style) if painted_enabled else null
 	if cave_tex != null:
 		cave_material = ShaderMaterial.new()
-		var sh := Shader.new()
-		sh.code = CAVE_SHADER
-		cave_material.shader = sh
+		if _cave_shader == null:
+			_cave_shader = Shader.new()
+			_cave_shader.code = CAVE_SHADER
+		cave_material.shader = _cave_shader
 		cave_material.set_shader_parameter("cave", cave_tex)
-		cave_material.set_shader_parameter("amount", CAVE_AMOUNT)
+		var mid: Texture2D = cave_texture(grid.style, true)
+		if mid != null:
+			cave_material.set_shader_parameter("has_mid", true)
+			cave_material.set_shader_parameter("cave_mid", mid)
 		cave_layer.material = cave_material
 	add_child(cave_layer)
 	set_process(cave_material != null)
@@ -158,14 +183,14 @@ func _process(_delta: float) -> void:
 	var cam: Camera2D = get_viewport().get_camera_2d()
 	if cam == null:
 		return
-	var half: float = maxf(grid.size_px().x * 0.5, 1.0)
-	var k: float = clampf((cam.get_screen_center_position().x - (grid.origin.x + half)) / half, -1.0, 1.0)
-	cave_material.set_shader_parameter("shift", Vector2(roundf(k * CAVE_PARALLAX) / 640.0, 0.0))
+	var travel: float = cam.get_screen_center_position().x - grid.origin.x
+	cave_material.set_shader_parameter("shift", fposmod(roundf(travel * 0.15), 640.0) / 640.0)
+	cave_material.set_shader_parameter("mid_shift", fposmod(roundf(travel * 0.30), 640.0) / 640.0)
 
 
-## Fond de caverne peint du lieu (640x360), ou null.
-static func cave_texture(style: StringName) -> Texture2D:
-	var path: String = CAVE_PATH % style
+## Fonds peints du lieu (640x360), ou null.
+static func cave_texture(style: StringName, middle: bool = false) -> Texture2D:
+	var path: String = (CAVE_MID_PATH if middle else CAVE_PATH) % style
 	if not ResourceLoader.exists(path):
 		return null
 	var tex := load(path) as Texture2D
@@ -219,7 +244,7 @@ func use_painted_backdrop(node: Node2D) -> void:
 
 ## Mise à jour localisée (événement qui modifie le terrain) : seules les cellules voisines changent.
 func refresh_area(cells: Rect2i) -> void:
-	var r := cells.grow(3)
+	var r := cells.grow(9)  # distance plafonnée à 9 dans _distances()
 	_distances()
 	for y: int in range(r.position.y, r.end.y):
 		for x: int in range(r.position.x, r.end.x):
@@ -271,7 +296,8 @@ func _paint_cell(x: int, y: int, erase: bool = true) -> void:
 	if mask == 0:
 		# Profondeur légèrement brouillée (pas de bande nette) ; veines par strates inclinées.
 		var wob: float = sin(x * 0.37 + y * 0.21) + sin(x * 0.13 - y * 0.41)
-		var level: int = clampi(roundi(float(_dist[y * grid.width + x]) - 2.0 + wob * 0.8), 0, LEVELS - 1)
+		var depth: float = float(_dist[y * grid.width + x]) - 2.0
+		var level: int = clampi(roundi(depth * 0.65 + wob * 0.38), 0, LEVELS - 1)
 		var band: float = sin((y + 0.28 * x + 3.0 * sin(x * 0.11)) * 0.55)
 		col = 16 + level * 3 + (2 if band > 0.86 else 1 if band < -0.75 else 0)
 	solid_layer.set_cell(c, _source_id, Vector2i(col, row))
@@ -557,11 +583,33 @@ func _tileset_from(tex: Texture2D) -> TileSet:
 	var src := TileSetAtlasSource.new()
 	src.texture = tex
 	src.texture_region_size = Vector2i(T, T)
+	var rock := _rock_material(false, false)
+	var masonry := _rock_material(true, false)
+	var crag := _rock_material(false, true)
 	for r: int in ATLAS_ROWS:
 		for cx: int in ATLAS_COLS:
-			src.create_tile(Vector2i(cx, r))
+			var coords := Vector2i(cx, r)
+			src.create_tile(coords)
+			# Seul l'intérieur est modulé. Les arêtes gardent le liseré de l'atlas.
+			if r == Row.CRAG and cx < 16:
+				src.get_tile_data(coords, 0).material = crag
+			elif cx >= 16:
+				match r:
+					Row.ROCK, Row.ROCK_B, Row.ROCK_C:
+						src.get_tile_data(coords, 0).material = rock
+					Row.MASONRY:
+						src.get_tile_data(coords, 0).material = masonry
 	_source_id = ts.add_source(src)
 	return ts
+
+
+func _rock_material(masonry: bool, distant: bool) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = ROCK_SHADER
+	material.set_shader_parameter("formation", ROCK_FORMATIONS.get(grid.style, 3))
+	material.set_shader_parameter("masonry", masonry)
+	material.set_shader_parameter("distant", distant)
+	return material
 
 
 func _px(img: Image, tx: int, ty: int, x: int, y: int, c: Color) -> void:

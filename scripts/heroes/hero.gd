@@ -41,6 +41,9 @@ const BODY_SIZE := Vector2(14, 30)
 var revive_progress: float = 0.0
 ## Invité déconnecté : héros conservé hors jeu (ni ciblé, ni simulé) en attendant son retour.
 var absent: bool = false
+static var _NO_INTENT: HeroIntent = HeroIntent.new()
+## Conversation avec un PNJ en cours (NpcTalk) : le héros ne bouge pas, ses commandes sont neutralisées.
+var dialogue_lock: bool = false
 ## Étiquette « J1 / J2 » au-dessus de la tête (activée en coop).
 var show_player_tag: bool = false
 var _last_auth_state: State = State.NORMAL
@@ -308,6 +311,8 @@ func _process(delta: float) -> void:
 func step(delta: float) -> void:
 	if data == null:
 		return
+	if dialogue_lock or intent.talking:
+		_freeze_for_dialogue()
 	# Invulnérabilité au temps de l'hôte (héros invité : NetSync la décompte à chaque image) ;
 	# en rejeu, PV et invulnérabilité viennent de l'hôte.
 	if not input_driven and not replaying:
@@ -352,6 +357,18 @@ func step(delta: float) -> void:
 			_process_move(delta)
 	move_and_slide()
 	queue_redraw()
+
+
+## Conversation avec un PNJ : aucune commande ne passe (sauf le drapeau de conversation lui-même), tampons de saut et
+## d'attaque vidés, arrêt net à l'horizontale (la gravité s'applique toujours). Même règle chez l'hôte, pour le héros
+## de l'invité (drapeau reçu dans son intention), et dans la prédiction de l'invité.
+func _freeze_for_dialogue() -> void:
+	var flag: bool = intent.talking  # le drapeau reçu reste tel quel (jamais posé ici : il ne collerait plus)
+	intent.copy_from(_NO_INTENT)
+	intent.talking = flag
+	_jump_buffer = 0.0
+	_attack_buffer = 0.0
+	velocity.x = 0.0
 
 
 # --- Réanimation -----------------------------------------------------------
@@ -540,6 +557,11 @@ func is_dodging() -> bool:
 	return state == State.DODGE
 
 
+## Descente « bas + saut » à travers une plateforme traversable en cours (début guidé : étape « descendre »).
+func is_dropping() -> bool:
+	return _drop_time > 0.0
+
+
 # --- Mouvement -----------------------------------------------------------
 
 func _tick_timers(delta: float) -> void:
@@ -641,7 +663,7 @@ func _draw() -> void:
 		if revive_progress > 0.0:
 			draw_rect(Rect2(-15, -21, 30.0 * clampf(revive_progress / REVIVE_TIME, 0.0, 1.0), 4), Color(0.5, 1.0, 0.6))
 		if show_player_tag:
-			draw_string(ThemeDB.fallback_font, Vector2(-6, -26), "J%d" % player_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
+			draw_string(GameSettings.BODY_FONT, Vector2(-6, -26), "J%d" % player_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
 		return
 	if state == State.HURT:
 		col = Color.WHITE  # jamais la couleur des télégraphes
@@ -655,7 +677,7 @@ func _draw() -> void:
 		draw_rect(Rect2(-1 if facing > 0 else -6, -26, 7, 2), Color(0.1, 0.1, 0.12))
 	# Numéro du joueur au-dessus de la tête (lisible en coop).
 	if show_player_tag:
-		draw_string(ThemeDB.fallback_font, Vector2(-4, -34), "J%d" % player_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
+		draw_string(GameSettings.BODY_FONT, Vector2(-4, -34), "J%d" % player_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
 	if state == State.REVIVING and _revive_target != null and is_instance_valid(_revive_target):
 		# Le releveur voit aussi la progression (il ne regarde pas forcément le corps).
 		var p: float = clampf(_revive_target.revive_progress / REVIVE_TIME, 0.0, 1.0)

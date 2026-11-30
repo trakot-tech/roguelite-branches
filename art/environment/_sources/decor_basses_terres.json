@@ -1,0 +1,42 @@
+{
+  "elements": [
+    ["cailloux", 12, "sol", "avant", 14, 10],
+    ["roseaux", 17, "sol", "arriere", 12, 9],
+    ["champignons", 12, "sol", "avant", 14, 9],
+    ["flaque", 17, "sol", "arriere", 20, 9],
+    ["ossements", 14, "sol", "arriere", 16, 6],
+    ["poterie", 12, "sol", "arriere", 14, 7],
+    ["racines", 22, "plafond", "arriere", 15, 8],
+    ["coulure", 21, "fond", "arriere", 0, 8],
+    ["seau", 15, "sol", "arriere", 12, 5],
+    ["jarre", 17, "sol", "arriere", 14, 6],
+    ["panier", 18, "sol", "arriere", 18, 5],
+    ["crible", 22, "sol", "arriere", 20, 4],
+    ["conduite", 23, "sol", "arriere", 19, 6],
+    ["roue_ecluse", 28, "sol", "arriere", 27, 3],
+    ["baluchon", 12, "sol", "arriere", 11, 6],
+    ["gravure", 23, "fond", "arriere", 0, 4],
+    ["citerne_fendue", 48, "sol", "arriere", 50, 1],
+    ["filtre_etage", 47, "sol", "arriere", 35, 1]
+  ],
+  "crops": [
+    [35, 169, 191, 98],
+    [287, 50, 188, 234],
+    [552, 168, 170, 108],
+    [783, 172, 217, 112],
+    [1048, 162, 197, 108],
+    [1303, 147, 206, 133],
+    [32, 391, 191, 270],
+    [286, 406, 189, 239],
+    [559, 419, 145, 206],
+    [811, 419, 163, 211],
+    [1043, 448, 208, 177],
+    [1316, 423, 183, 202],
+    [31, 760, 205, 199],
+    [265, 721, 242, 256],
+    [559, 783, 209, 169],
+    [768, 738, 212, 232],
+    [1006, 716, 275, 260],
+    [1303, 689, 210, 304]
+  ]
+}

@@ -1,0 +1,39 @@
+{
+ "_note": "Textes du début guidé (docs/narration/DEBUT_GUIDE.md). Clés stables lues par scripts/guide/guide_texts.gd. Jetons remplacés à l'affichage selon l'appareil : {move} {down} {jump} {attack} {zone} {dodge} {interact} {pause}. Format : bulles 1 à 2 lignes, boîtes 3 lignes de 60 caractères au plus ; \\n = retour à la ligne. Variantes _j8 : refuge creusé (gradins, aucune planche). Variantes .coop : deux joueurs.",
+ "textes": {
+  "guide.carton.1": "Ici, même la montagne a pris la forme de l'eau.\nOn appelle ça le Hautcreux.",
+  "guide.carton.2": "Aux Crêtes, on essore des filets pour boire.\nAu Puits, on dort à portée des cuves.",
+  "guide.carton.3": "Entre les deux, je tiens le feu. Moi, c'est Vernelle.\nAu Refuge, les lames restent au fourreau.",
+  "guide.carton.passer": "{pause} : passer les cartons",
+  "guide.invite.bouger": "{move} : marcher",
+  "guide.invite.sauter": "{jump} : sauter",
+  "guide.invite.descendre": "{down} + {jump} : passer sous la planche",
+  "guide.invite.descendre_j8": "{move} : descendre du gradin",
+  "guide.invite.parler": "{interact} : parler à Vernelle",
+  "guide.invite.attaquer": "{attack} : frapper le pantin",
+  "guide.invite.attaquer.mage": "Maintenir {attack} : tirer en continu",
+  "guide.invite.zone": "{zone} : frapper en zone (recharge)",
+  "guide.invite.esquiver": "{dodge} : esquiver, ou sortir de la zone",
+  "guide.invite.vasque.plein": "Garde ta gorgée. Une seule par route.",
+  "guide.bulle.bouger": "Approche, semelle neuve.\nJe viens de laver. Marche quand même.",
+  "guide.bulle.bouger.coop": "Approchez, semelles neuves.\nJe viens de laver. Marchez quand même.",
+  "guide.bulle.sauter": "Saute sur la planche.\nCelle qui grince tient mieux que les autres.",
+  "guide.bulle.sauter_j8": "Saute sur le gradin.\nLe balai y monte, tes bottes aussi.",
+  "guide.bulle.descendre": "Bas et saut, et tu passes sous la planche.\nJ'ai déjà assez de bosses dans mon plafond.",
+  "guide.bulle.descendre_j8": "Marche au-delà du bord du gradin.\nPlie les genoux, j'aime mes dalles entières.",
+  "guide.bulle.attaquer": "Trois coups au pantin, semelle.\nLa paille met du temps à comprendre.",
+  "guide.bulle.zone": "Frappe large. Puis laisse revenir le coup.\nMême un soufflet se remplit entre deux pressions.",
+  "guide.bulle.esquiver": "Je tire la corde. Le sol prévient. Dégage !",
+  "guide.bulle.esquiver.rate": "Le sac a balayé tes bottes.\nRegarde la marque au sol. On recommence.",
+  "guide.bulle.esquiver.assez": "Je range le sac.\nDehors, méfie-toi quand le sol te prévient.",
+  "guide.bulle.vasque": "Une gorgée chacun à la vasque verte.\nEt ramasse ce qui luit. Ça paiera peut-être le fil.",
+  "guide.bulle.depart": "À gauche, prends soin de tes mollets. À droite, du tissu.\nLes deux débouchent aux cuves. Bon, j'ai du fil.",
+  "guide.bulle.depart.coop": "À gauche, gare aux mollets. À droite, gare au tissu.\nLes deux débouchent aux cuves. J'ai du fil pour deux.",
+  "guide.invite.relever": "Maintenir {interact} : aider à se relever"
+ },
+ "vernelle_parler": [
+  "Le dernier qui a sorti sa lame ici a frotté le sang.\nLe pantin, lui, n'emprunte jamais de savon.",
+  "Quand je tire la corde, regarde le sol.\nSi la marque gagne tes bottes, dégage.",
+  "Une gorgée chacun à la vasque verte.\nEt ramasse ce qui luit. Ça paiera peut-être le fil."
+ ]
+}

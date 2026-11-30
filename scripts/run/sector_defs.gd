@@ -21,8 +21,8 @@ const SECTORS: Dictionary = {
 		"entries": {"home": Vector2(480, 320)},
 		# Deux vraies sorties physiques : A en hauteur à gauche (on grimpe), B au sol à droite.
 		"gates": [
-			{"id": &"exit_a", "rect": Rect2(30, 92, 40, 60), "to": &"a1", "entry": "from_refuge", "label": "A ↑ Escarpement", "requires_clear": false},
-			{"id": &"exit_b", "rect": Rect2(905, 260, 40, 60), "to": &"b1", "entry": "from_refuge", "label": "B → Basses terres", "requires_clear": false},
+			{"id": &"exit_a", "rect": Rect2(30, 92, 40, 60), "to": &"a1", "entry": "from_refuge", "label": "A : Escarpement ↑", "requires_clear": false},
+			{"id": &"exit_b", "rect": Rect2(905, 260, 40, 60), "to": &"b1", "entry": "from_refuge", "label": "B : Basses terres →", "requires_clear": false},
 		],
 		"solid": [Rect2(0, 320, 960, 40)],
 		"platforms": [Rect2(300, 264, 100, 8), Rect2(180, 208, 100, 8), Rect2(20, 152, 150, 8)],
@@ -88,7 +88,7 @@ const SECTORS: Dictionary = {
 		# est dans le champ de la caméra dès l'arrivée, J4), B au sol à l'est.
 		# Le repaire est au nord : on y monte par la structure centrale.
 		"entries": {"from_a": Vector2(170, 208), "from_b": Vector2(1040, 320)},
-		"gates": [{"id": &"to_lair", "rect": Rect2(530, -20, 40, 60), "to": &"repaire", "entry": "from_carrefour", "label": "↑ Repaire", "requires_clear": false}],
+		"gates": [{"id": &"to_lair", "rect": Rect2(530, -20, 40, 60), "to": &"repaire", "entry": "from_carrefour", "label": "Repaire", "requires_clear": false}],
 		"solid": [Rect2(0, 320, 1100, 40)],
 		"platforms": [
 			Rect2(0, 96, 220, 8), Rect2(240, 152, 120, 8), Rect2(120, 208, 120, 8), Rect2(260, 264, 120, 8),

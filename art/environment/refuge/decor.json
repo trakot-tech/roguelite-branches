@@ -1,0 +1,346 @@
+{
+  "largeur": 320,
+  "hauteur": 256,
+  "elements": [
+    {
+      "id": "cailloux",
+      "rect": [
+        2,
+        2,
+        19,
+        6
+      ],
+      "ancrage": "sol",
+      "couche": "avant",
+      "pivot": [
+        9,
+        6
+      ],
+      "surface_min": 20,
+      "poids": 12
+    },
+    {
+      "id": "mousse",
+      "rect": [
+        66,
+        2,
+        21,
+        11
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        10,
+        11
+      ],
+      "surface_min": 22,
+      "poids": 10
+    },
+    {
+      "id": "champignons",
+      "rect": [
+        130,
+        2,
+        13,
+        10
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        6,
+        10
+      ],
+      "surface_min": 14,
+      "poids": 8
+    },
+    {
+      "id": "tessons",
+      "rect": [
+        194,
+        2,
+        15,
+        8
+      ],
+      "ancrage": "sol",
+      "couche": "avant",
+      "pivot": [
+        7,
+        8
+      ],
+      "surface_min": 16,
+      "poids": 10
+    },
+    {
+      "id": "flaque",
+      "rect": [
+        258,
+        2,
+        19,
+        7
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        9,
+        7
+      ],
+      "surface_min": 20,
+      "poids": 8
+    },
+    {
+      "id": "os",
+      "rect": [
+        2,
+        66,
+        15,
+        8
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        7,
+        8
+      ],
+      "surface_min": 16,
+      "poids": 5
+    },
+    {
+      "id": "chaine",
+      "rect": [
+        66,
+        66,
+        8,
+        22
+      ],
+      "ancrage": "plafond",
+      "couche": "arriere",
+      "pivot": [
+        4,
+        0
+      ],
+      "surface_min": 8,
+      "poids": 5
+    },
+    {
+      "id": "racines",
+      "rect": [
+        130,
+        66,
+        20,
+        27
+      ],
+      "ancrage": "plafond",
+      "couche": "arriere",
+      "pivot": [
+        10,
+        0
+      ],
+      "surface_min": 21,
+      "poids": 7
+    },
+    {
+      "id": "seau",
+      "rect": [
+        194,
+        66,
+        14,
+        17
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        7,
+        17
+      ],
+      "surface_min": 15,
+      "poids": 5
+    },
+    {
+      "id": "sacs",
+      "rect": [
+        258,
+        66,
+        24,
+        18
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        12,
+        18
+      ],
+      "surface_min": 25,
+      "poids": 5
+    },
+    {
+      "id": "jarre",
+      "rect": [
+        2,
+        130,
+        18,
+        22
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        9,
+        22
+      ],
+      "surface_min": 20,
+      "poids": 6
+    },
+    {
+      "id": "outils",
+      "rect": [
+        66,
+        130,
+        22,
+        18
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        11,
+        18
+      ],
+      "surface_min": 24,
+      "poids": 5
+    },
+    {
+      "id": "lanterne",
+      "rect": [
+        130,
+        130,
+        8,
+        14
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        4,
+        14
+      ],
+      "surface_min": 10,
+      "poids": 5
+    },
+    {
+      "id": "linge",
+      "rect": [
+        194,
+        130,
+        39,
+        26
+      ],
+      "ancrage": "plafond",
+      "couche": "arriere",
+      "pivot": [
+        19,
+        0
+      ],
+      "surface_min": 40,
+      "poids": 3
+    },
+    {
+      "id": "luge",
+      "rect": [
+        258,
+        130,
+        41,
+        20
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        20,
+        20
+      ],
+      "surface_min": 42,
+      "poids": 3
+    },
+    {
+      "id": "etai",
+      "rect": [
+        2,
+        194,
+        21,
+        35
+      ],
+      "ancrage": "mur_gauche",
+      "couche": "arriere",
+      "pivot": [
+        0,
+        17
+      ],
+      "surface_min": 18,
+      "poids": 3
+    },
+    {
+      "id": "gravure",
+      "rect": [
+        66,
+        194,
+        27,
+        23
+      ],
+      "ancrage": "fond",
+      "couche": "arriere",
+      "pivot": [
+        13,
+        11
+      ],
+      "surface_min": 0,
+      "poids": 4
+    },
+    {
+      "id": "foyer",
+      "rect": [
+        130,
+        194,
+        58,
+        47
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        29,
+        47
+      ],
+      "surface_min": 59,
+      "poids": 1
+    },
+    {
+      "id": "reserves",
+      "rect": [
+        194,
+        194,
+        35,
+        50
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        17,
+        50
+      ],
+      "surface_min": 33,
+      "poids": 1
+    },
+    {
+      "id": "stele",
+      "rect": [
+        258,
+        194,
+        37,
+        51
+      ],
+      "ancrage": "sol",
+      "couche": "arriere",
+      "pivot": [
+        18,
+        51
+      ],
+      "surface_min": 41,
+      "poids": 1
+    }
+  ]
+}

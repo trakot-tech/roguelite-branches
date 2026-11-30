@@ -2,10 +2,10 @@ extends RefCounted
 ## J8-b unité 11 : atlas PEINT du terrain (art/environment/<lieu>/terrain_j8.png) et fond de caverne (cave_far.png).
 ## (A) atlas chargé pour chaque lieu, aux dimensions du contrat, disposition vérifiée case par case ;
 ## (B) secours procédural sans fichier ; (C) mêmes cases d'atlas, mêmes collisions avant/après ;
-## (D) fond de caverne sur carrefour et repaire ; (E) lieu de chaque secteur.
+## (D) fonds de caverne sur les routes et dans les sites creusés ; (E) lieu de chaque secteur.
 
 const PLACES: Array[StringName] = [&"escarpement", &"basses_terres", &"refuge", &"carrefour", &"repaire"]
-const CAVES: Array[StringName] = [&"carrefour", &"repaire"]
+const CAVES: Array[StringName] = [&"escarpement", &"basses_terres", &"carrefour", &"repaire"]
 const SECTORS: Array[StringName] = [&"refuge", &"carrefour", &"repaire", &"chef_puits", &"chef_cretes", &"a1", &"b1"]
 
 var t: Node
@@ -18,6 +18,7 @@ func run(runner: Node) -> void:
 	test_layout()
 	test_fallback()
 	test_cave_textures()
+	test_rock_mass()
 	await test_same_cells_and_collisions()
 	test_places()
 	TerrainSkin.painted_enabled = true
@@ -195,17 +196,80 @@ func test_cave_textures() -> void:
 			im.decompress()
 		var s: float = 0.0
 		var mx: float = 0.0
-		for y: int in range(0, 360, 6):
-			for x: int in range(0, 640, 6):
+		for y: int in im.get_height():
+			for x: int in im.get_width():
 				var l: float = im.get_pixel(x, y).get_luminance()
 				s += l
 				mx = maxf(mx, l)
-		var mean: float = s / (60.0 * 107.0)
-		t.check(mean < 0.16 and mx < 0.45, "u11 %s : fond de caverne sombre (luminance moyenne %.3f, max %.3f)" % [p, mean, mx])
+		var mean: float = s / float(im.get_width() * im.get_height())
+		t.check(mean >= 0.10 and mean <= 0.16 and mx <= 0.22, "fonds %s : luminance moyenne %.3f, max %.3f" % [p, mean, mx])
+		t.check(im.detect_alpha() == Image.ALPHA_NONE, "fonds %s : panorama opaque" % p)
+		var seam: float = 0.0
+		for y: int in im.get_height():
+			seam += absf(im.get_pixel(0, y).get_luminance() - im.get_pixel(im.get_width() - 1, y).get_luminance())
+		t.check(seam / float(im.get_height()) <= 0.015, "fonds %s : raccord horizontal" % p)
 		var imp: String = FileAccess.get_file_as_string("res://art/environment/%s/cave_far.png.import" % p)
-		t.check(imp.contains("mipmaps/generate=false"), "u11 %s : fond de caverne importé sans mipmaps" % p)
-	for p: StringName in [&"escarpement", &"basses_terres", &"refuge"]:
-		t.check(TerrainSkin.cave_texture(p) == null, "u11 %s : pas de fond de caverne (parois sombres du décor)" % p)
+		t.check(imp.contains("mipmaps/generate=false") and imp.contains("compress/mode=0"), "fonds %s : import sans perte et sans mipmaps" % p)
+	t.check(TerrainSkin.cave_texture(&"refuge") == null, "fonds : refuge sans panorama de caverne")
+
+
+func _test_cave_layer(skin: TerrainSkin, id: StringName) -> void:
+	var expected := TerrainSkin.cave_texture(skin.grid.style)
+	if id == &"refuge":
+		t.check(skin.cave_material == null, "fonds refuge : paroi sans panorama")
+		return
+	var layer: TileMapLayer = skin.cave_layer
+	var material: ShaderMaterial = skin.cave_material
+	t.check(material != null and layer.material == material and not layer.collision_enabled
+		and material.get_shader_parameter("cave") == expected and expected != null, "fonds %s : panorama sur le calque de paroi sans collision" % id)
+	var mask_ok := true
+	var cave_cells := 0
+	for y: int in skin.grid.height:
+		for x: int in skin.grid.width:
+			if skin.grid.is_solid(x, y):
+				continue
+			var painted: bool = layer.get_cell_source_id(Vector2i(x, y)) != -1
+			if painted:
+				cave_cells += 1
+			if skin.grid.get_back(x, y) == TerrainGrid.BACK_SKY and painted:
+				mask_ok = false
+	t.check(mask_ok and cave_cells > 0, "fonds %s : paroi présente et ouvertures sur le ciel libres" % id)
+
+
+func test_rock_mass() -> void:
+	for place: StringName in PLACES:
+		var grid := TerrainGrid.new(20, 20)
+		grid.style = place
+		for x: int in grid.width:
+			grid.set_cell(x, 0, TerrainGrid.AIR)
+		var before := grid.merged_rects(TerrainGrid.SOLID)
+		var checksum := grid.checksum()
+		var skin := TerrainSkin.new()
+		skin.build(grid)
+		var src := skin._tileset.get_source(skin._source_id) as TileSetAtlasSource
+		var rock := src.get_tile_data(Vector2i(16, TerrainSkin.Row.ROCK), 0).material as ShaderMaterial
+		var masonry := src.get_tile_data(Vector2i(16, TerrainSkin.Row.MASONRY), 0).material as ShaderMaterial
+		var crag := src.get_tile_data(Vector2i(0, TerrainSkin.Row.CRAG), 0).material as ShaderMaterial
+		t.check(rock != null and rock.shader == TerrainSkin.ROCK_SHADER
+			and masonry != null and bool(masonry.get_shader_parameter("masonry"))
+			and crag != null and bool(crag.get_shader_parameter("distant")), "%s : matériaux de roche et maçonnerie" % place)
+		t.check(src.get_tile_data(Vector2i(1, TerrainSkin.Row.ROCK), 0).material == null
+			and skin.solid_layer.get_cell_atlas_coords(Vector2i(8, 1)).x == 1,
+			"%s : liseré hors shader" % place)
+		t.check(skin.solid_layer.get_cell_atlas_coords(Vector2i(8, 2)).x in range(16, 22)
+			and skin.solid_layer.get_cell_atlas_coords(Vector2i(8, 12)).x in range(28, 31),
+			"%s : atlas plus sombre au cœur de la roche" % place)
+		var rebuilt := TerrainSkin.new()
+		rebuilt.build_begin(grid)
+		while not rebuilt.build_step(0):
+			pass
+		t.check(_cells(skin) == _cells(rebuilt) and skin._tileset == rebuilt._tileset,
+			"%s : mêmes cases et matériaux après construction par tranches" % place)
+		t.check(before == grid.merged_rects(TerrainGrid.SOLID) and checksum == grid.checksum()
+			and not skin.solid_layer.collision_enabled and not skin.back_layer.collision_enabled
+			and not skin.cave_layer.collision_enabled, "%s : grille et collisions inchangées après habillage" % place)
+		rebuilt.free()
+		skin.free()
 
 
 func _cells(skin: TerrainSkin) -> Array[String]:
@@ -247,7 +311,9 @@ func test_same_cells_and_collisions() -> void:
 			if not after.has(s):
 				diff += 1
 		t.check(diff == 0 and after.size() == ref.size(), "u11 %s : collisions, zones, sorties, bornes et apparitions identiques avec l'atlas peint (%d éléments, %d écarts)" % [id, ref.size(), diff])
+		t.check(b.terrain_skin != null, "fonds %s : TerrainSkin chargé" % id)
 		if b.terrain_skin != null:
+			_test_cave_layer(b.terrain_skin, id)
 			t.check(b.terrain_skin.atlas_is_painted, "u11 %s : habillage avec l'atlas peint" % id)
 			t.check(b.terrain_skin.grid.style == SectorDecor.place_for(id), "u11 %s : style de la grille (%s) = lieu du décor (%s)" % [id, b.terrain_skin.grid.style, SectorDecor.place_for(id)])
 			t.check(_cells(b.terrain_skin) == cells_before[id], "u11 %s : mêmes cases d'atlas posées aux mêmes cellules (modelé accordé à la grille)" % id)

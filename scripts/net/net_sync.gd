@@ -31,7 +31,7 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 3  # 3 : requête/réponse de grille liées à la visite, confirmation de carte prête
+const PROTOCOL: int = 4  # 4 : entité « npc » (PNJ) ; 3 : requête/réponse de grille liées à la visite, confirmation de carte prête
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -405,6 +405,11 @@ func _guest_gated() -> bool:
 func _rpc_map_ready(visit: int) -> void:
 	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer:
 		_guest_ready_visit = visit
+
+
+## Hôte : l'invité signale que son début guidé est actif (bit BIT_GUIDED de ses intentions, sans RPC nouveau).
+func guest_guided() -> bool:
+	return is_host() and guest_connected() and _remote_intent.guided
 
 
 ## Invité : la carte de cette visite est validée et posée.
@@ -929,6 +934,7 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"fx_flash": "res://scripts/world/fx_flash.gd",
 	&"imprint": "res://scripts/world/imprint.gd",
 	&"heal_source": "res://scripts/world/heal_source.gd",
+	&"npc": "res://scripts/npc/npc_actor.gd",
 }
 
 

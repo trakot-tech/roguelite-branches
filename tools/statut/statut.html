@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suivi du chantier · Roguelite Branches</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --fond: #171916;
+    --carte: #222520;
+    --trait: #62675c;
+    --texte: #f1efe5;
+    --secondaire: #c0c4b7;
+    --actif: #8bc9bd;
+    --attente: #e0bc80;
+    --echec: #ff9f96;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--fond);
+    color: var(--texte);
+    font: 1rem/1.5 system-ui, sans-serif;
+  }
+  main {
+    max-width: 44rem;
+    margin: auto;
+    padding: 1.25rem max(1rem, env(safe-area-inset-right)) 3rem max(1rem, env(safe-area-inset-left));
+  }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 1.65rem; }
+  h2 { font-size: 1.25rem; margin-bottom: .65rem; }
+  h3 { font-size: 1.05rem; }
+  section, details { margin-top: 1.5rem; }
+  .surface {
+    border: 1px solid var(--trait);
+    border-radius: .75rem;
+    background: var(--carte);
+    padding: 1rem;
+    overflow-wrap: anywhere;
+  }
+  .resume { margin-top: 1rem; }
+  .chiffre {
+    display: block;
+    font-size: clamp(2rem, 9vw, 3rem);
+    font-weight: 700;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+  }
+  .secondaire { color: var(--secondaire); }
+  .actif { color: var(--actif); }
+  .attente { color: var(--attente); }
+  .echec, .depasse { color: var(--echec); }
+  #fraicheur { margin-top: .5rem; font-size: .9rem; }
+  .pile { display: grid; gap: .65rem; }
+  .meta, .compteur { margin-top: .5rem; }
+  .badge { display: block; font-weight: 650; }
+  progress {
+    display: block;
+    width: 100%;
+    height: .7rem;
+    margin: .75rem 0 .35rem;
+    accent-color: var(--actif);
+  }
+  progress.depasse { accent-color: var(--echec); }
+  ol, ul { margin: 0; padding-left: 1.4rem; }
+  li + li { margin-top: .65rem; }
+  summary { cursor: pointer; min-height: 44px; font-size: 1.25rem; font-weight: 650; }
+  summary:focus-visible { outline: 2px solid var(--actif); outline-offset: 4px; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Roguelite Branches</h1>
+    <div class="surface resume">
+      <p>Reste total estimé</p>
+      <strong class="chiffre" id="total">—</strong>
+      <p class="secondaire" id="fin-probable"></p>
+    </div>
+    <p class="secondaire" id="fraicheur"></p>
+  </header>
+  <section class="surface" id="bandeau" aria-labelledby="titre-alertes" hidden>
+    <h2 id="titre-alertes">Alertes</h2>
+    <ul id="alertes"></ul>
+  </section>
+  <section aria-labelledby="titre-taches">
+    <h2 id="titre-taches">Tâches en cours et en attente</h2>
+    <div class="pile" id="taches"></div>
+  </section>
+  <section aria-labelledby="titre-suite">
+    <h2 id="titre-suite">À venir</h2>
+    <div class="surface" id="suite"></div>
+  </section>
+  <details class="surface">
+    <summary>Fini récemment</summary>
+    <div id="faits"></div>
+  </details>
+</main>
+<script type="application/json" id="statut-initial">
+{ "maj": 0, "taches": [], "a_venir": [], "faits": [], "alertes": [] }
+</script>
+<script>
+'use strict';
+
+const lieux = {
+  chatgpt: 'ChatGPT', github: 'Tests GitHub', serveur: 'Serveur',
+  claude: 'Claude', attente: 'En attente'
+};
+const etats = { en_cours: 'En cours', attente: 'En attente', echec: 'Échec' };
+const niveaux = { info: 'Info', attention: 'Attention', grave: 'Grave' };
+const dateLocale = new Intl.DateTimeFormat('fr-FR', {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+});
+const minute = 60000;
+const parId = id => document.getElementById(id);
+const objet = valeur => valeur !== null && typeof valeur === 'object' && !Array.isArray(valeur);
+const liste = valeur => Array.isArray(valeur) ? valeur.filter(objet) : [];
+const chaine = (valeur, repli = '') => typeof valeur === 'string' && valeur.trim() ? valeur : repli;
+const dateValide = valeur => Number.isFinite(valeur) && valeur > 0 && valeur <= 8.64e15;
+const estimation = item => Number.isFinite(item.estimation_min) && item.estimation_min >= 0
+  && item.estimation_min <= 8.64e15 / minute ? item.estimation_min * minute : null;
+const libelle = item => chaine(item.libelle, 'Sans intitulé');
+
+function noeud(parent, balise, contenu = '', classe = '') {
+  const element = document.createElement(balise);
+  element.textContent = contenu;
+  element.className = classe;
+  parent.append(element);
+  return element;
+}
+
+function duree(ms, secondes = false) {
+  const total = Math.ceil(ms / (secondes ? 1000 : minute));
+  const minutes = secondes ? Math.floor(total / 60) : total;
+  const heures = Math.floor(minutes / 60);
+  const reste = minutes % 60;
+  if (secondes) {
+    const mm = String(reste).padStart(2, '0');
+    const ss = String(total % 60).padStart(2, '0');
+    return heures ? heures + ' h ' + mm + ':' + ss : mm + ':' + ss;
+  }
+  return heures ? heures + ' h ' + String(reste).padStart(2, '0') : reste + ' min';
+}
+
+function decoder(valeur) {
+  try {
+    if (typeof valeur?.data === 'function') valeur = valeur.data();
+    else if (objet(valeur?.data)) valeur = valeur.data;
+    if (typeof valeur === 'string') valeur = JSON.parse(valeur);
+    if (objet(valeur) && ['taches', 'a_venir', 'faits', 'alertes'].some(cle => Array.isArray(valeur[cle]))) {
+      return valeur;
+    }
+  } catch {
+    // Une donnée illisible ne remplace pas le dernier état affiché.
+  }
+  return null;
+}
+
+let statut;
+let source = 'Données intégrées';
+let compteurs = [];
+let estimationsSuite = [];
+let alertesAffichees = null;
+
+function afficherListe(id, items, balise, vide, remplir) {
+  const cible = parId(id);
+  cible.replaceChildren();
+  if (!items.length) {
+    noeud(cible, 'p', vide, 'secondaire');
+    return;
+  }
+  const listeHtml = noeud(cible, balise);
+  for (const item of items) remplir(noeud(listeHtml, 'li'), item);
+}
+
+function afficher(donnees, origine) {
+  statut = donnees;
+  source = origine;
+  alertesAffichees = null;
+  compteurs = [];
+  const cible = parId('taches');
+  cible.replaceChildren();
+  for (const tache of liste(statut.taches)) {
+    if (!Object.hasOwn(etats, chaine(tache.etat))) continue;
+    const carte = noeud(cible, 'article', '', 'surface');
+    noeud(carte, 'h3', libelle(tache));
+    const classe = tache.etat === 'en_cours' ? 'actif' : tache.etat;
+    const lieu = Object.hasOwn(lieux, chaine(tache.ou)) ? lieux[tache.ou] : 'Lieu non renseigné';
+    noeud(carte, 'p', etats[tache.etat] + ' · ' + lieu, classe);
+    if (chaine(tache.detail)) noeud(carte, 'p', tache.detail, 'meta secondaire');
+    if (tache.etat !== 'en_cours') continue;
+
+    const bloc = noeud(carte, 'div', '', 'compteur');
+    noeud(bloc, 'p', 'Temps restant');
+    const restant = noeud(bloc, 'strong', '—', 'chiffre actif');
+    const progress = noeud(bloc, 'progress');
+    progress.max = 1;
+    progress.value = 0;
+    progress.setAttribute('aria-label', 'Progression estimée');
+    const ecoule = noeud(bloc, 'p', '', 'secondaire');
+    const badge = noeud(bloc, 'p', '', 'badge depasse');
+    compteurs.push({ restant, progress, ecoule, badge, debut: tache.debut, budget: estimation(tache) });
+  }
+  if (!cible.childElementCount) noeud(cible, 'p', 'Aucune tâche active.', 'surface secondaire');
+
+  const suite = liste(statut.a_venir);
+  estimationsSuite = suite.map(estimation);
+  afficherListe('suite', suite, 'ol', 'Aucune tâche planifiée.', (li, item) => {
+    noeud(li, 'strong', libelle(item));
+    const budget = estimation(item);
+    const qui = chaine(item.qui);
+    noeud(li, 'p', (budget === null ? 'Estimation non renseignée' : duree(budget))
+      + (qui ? ' · ' + qui : ''), 'secondaire');
+  });
+
+  const faits = liste(statut.faits).sort((a, b) =>
+    (dateValide(b.fin) ? b.fin : 0) - (dateValide(a.fin) ? a.fin : 0));
+  afficherListe('faits', faits, 'ul', 'Aucun résultat récent.', (li, item) => {
+    noeud(li, 'strong', libelle(item));
+    if (dateValide(item.fin)) noeud(li, 'p', dateLocale.format(item.fin), 'secondaire');
+    if (chaine(item.resultat)) noeud(li, 'p', item.resultat);
+  });
+  actualiser();
+}
+
+function actualiser() {
+  const maintenant = Date.now();
+  let total = 0;
+  let incomplet = false;
+  for (const budget of estimationsSuite) {
+    if (budget === null) incomplet = true;
+    else total += budget;
+  }
+
+  for (const { restant, progress, ecoule, badge, debut, budget } of compteurs) {
+    const temps = dateValide(debut) ? Math.max(0, maintenant - debut) : null;
+    const calculable = temps !== null && budget !== null;
+    const depasse = calculable && temps > budget;
+    progress.hidden = !calculable;
+    if (calculable) {
+      const reste = Math.max(0, budget - temps);
+      total += reste;
+      restant.textContent = duree(reste, true);
+      progress.value = budget === 0 ? 1 : Math.min(1, temps / budget);
+    } else {
+      incomplet = true;
+      restant.textContent = '—';
+    }
+    restant.classList.toggle('depasse', depasse);
+    progress.classList.toggle('depasse', depasse);
+    ecoule.textContent = (temps === null ? 'Début non renseigné' : duree(temps, true) + ' écoulé')
+      + ' · ' + (budget === null ? 'estimation non renseignée' : duree(budget) + ' estimées');
+    badge.hidden = !depasse;
+    badge.textContent = depasse ? 'Dépassé de ' + Math.ceil((temps - budget) / minute) + ' min' : '';
+  }
+
+  const age = dateValide(statut.maj) ? Math.max(0, maintenant - statut.maj) : null;
+  const sansEstimation = age === null && !compteurs.length && !estimationsSuite.length;
+  parId('total').textContent = sansEstimation ? '—' : (incomplet ? '≥ ' : '') + duree(total);
+  const fin = maintenant + total;
+  parId('fin-probable').textContent = sansEstimation || incomplet || !dateValide(fin)
+    ? 'Fin probable indéterminée' : 'Fin probable · ' + dateLocale.format(fin);
+
+  const ancien = age !== null && age > 75 * minute;
+  const fraicheur = parId('fraicheur');
+  fraicheur.classList.toggle('attente', ancien);
+  fraicheur.textContent = (age === null ? 'Mise à jour non renseignée'
+    : 'Mis à jour il y a ' + Math.floor(age / minute) + ' min')
+    + (ancien ? ' · État à actualiser' : '') + ' · ' + source;
+
+  const alertes = liste(statut.alertes).filter(alerte => chaine(alerte.texte)
+    && (!dateValide(alerte.jusqu_a) || alerte.jusqu_a > maintenant));
+  if (alertesAffichees?.length === alertes.length
+    && alertes.every((alerte, index) => alerte === alertesAffichees[index])) return;
+  alertesAffichees = alertes;
+  parId('bandeau').hidden = !alertes.length;
+  const cible = parId('alertes');
+  cible.replaceChildren();
+  for (const alerte of alertes) {
+    const niveau = Object.hasOwn(niveaux, chaine(alerte.niveau)) ? niveaux[alerte.niveau] : niveaux.info;
+    const classe = alerte.niveau === 'attention' ? 'attente' : '';
+    const item = noeud(cible, 'li');
+    noeud(item, 'strong', niveau + ' · ', classe);
+    noeud(item, 'span', alerte.texte);
+  }
+}
+
+const initial = decoder(parId('statut-initial').textContent) ?? {};
+afficher(initial, 'Données intégrées');
+setInterval(actualiser, 1000);
+
+async function connecter() {
+  let delai;
+  try {
+    const db = await Promise.race([
+      window.claude?.use?.('db'),
+      new Promise(resolve => { delai = setTimeout(() => resolve(null), 10000); })
+    ]);
+    db?.doc?.('statut/courant')?.onSnapshot?.(snapshot => {
+      const donnees = decoder(snapshot);
+      if (donnees) afficher(donnees, 'Direct');
+    }, () => {
+      source = source === 'Données intégrées' ? source : 'Dernier état reçu';
+      actualiser();
+    });
+  } catch {
+    // Le JSON intégré est déjà affiché.
+  } finally {
+    clearTimeout(delai);
+  }
+}
+
+connecter();
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+{
+  "guide_bag.png": {
+    "source": "scripts/guide/guide_bag.gd",
+    "taille_png": [288, 160],
+    "ancre": [48, 80],
+    "pivot_poulie": [48, 12],
+    "emprise_sac_repos": [14, 24],
+    "longueur_corde": 30,
+    "usage": "Coordonnées de bord de pixels. À l’échelle native, aligner l’ancre de chaque case sur l’origine au sol du nœud. Superposer la corde et le sac à la potence fixe. Le signe donne le côté du nœud de corde par rapport à la poulie. En phase REST, réutiliser le repos. Le télégraphe reste dessiné par le jeu.",
+    "cases": [
+      {"id": "potence", "rectangle": [0, 0, 96, 80]},
+      {"id": "repos", "rectangle": [96, 0, 96, 80], "angle": 0},
+      {"id": "recul_gauche", "rectangle": [192, 0, 96, 80], "angle": -0.55},
+      {"id": "recul_droit", "rectangle": [0, 80, 96, 80], "angle": 0.55},
+      {"id": "balayage_droit", "rectangle": [96, 80, 96, 80], "angle": 0.9},
+      {"id": "balayage_gauche", "rectangle": [192, 80, 96, 80], "angle": -0.9}
+    ],
+    "phases": {
+      "IDLE": ["repos"],
+      "WINDUP": {"1": ["repos", "recul_gauche"], "-1": ["repos", "recul_droit"]},
+      "ACTIVE": {"1": ["recul_gauche", "repos", "balayage_droit"], "-1": ["recul_droit", "repos", "balayage_gauche"]},
+      "REST": ["repos"]
+    }
+  },
+  "training_dummy.png": {
+    "source": "scripts/enemies/training_dummy.gd",
+    "taille_png": [128, 44],
+    "ancre": [16, 44],
+    "usage": "Poser l’ancre de chaque case à l’origine au sol du nœud. Utiliser touché sur le flash, puis alterner les deux cases de vacillement jusqu’au retour au repos. Les valeurs de DPS et les dégâts flottants restent dessinés par le jeu.",
+    "cases": [
+      {"id": "repos", "rectangle": [0, 0, 32, 44]},
+      {"id": "touche", "rectangle": [32, 0, 32, 44]},
+      {"id": "vacillement_gauche", "rectangle": [64, 0, 32, 44]},
+      {"id": "vacillement_droit", "rectangle": [96, 0, 32, 44]}
+    ]
+  }
+}

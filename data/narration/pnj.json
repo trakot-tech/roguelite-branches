@@ -1,0 +1,1021 @@
+{
+ "source": "docs/narration/PNJ.md",
+ "version": 1,
+ "repliques": [
+  {
+   "id": "vernelle.premiere.accueil",
+   "pnj": "vernelle",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 100,
+   "une_fois": true,
+   "texte": [
+    "Essuie tes bottes, semelle neuve. J'ai lavé la dalle.\nLes lames restent au fourreau sur mes dalles.",
+    "Le dernier qui a tiré la sienne a frotté le sang.\nIl est revenu le lendemain pour emprunter du savon."
+   ]
+  },
+  {
+   "id": "vernelle.premiere.repete",
+   "pnj": "vernelle",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "À gauche, ménage tes mollets. À droite, tes chausses.\nJ'ai du fil pour les chausses."
+   ],
+   "reaction": "cane_tap"
+  },
+  {
+   "id": "vernelle.echec.premier",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_retour": "echec",
+    "echecs": 1
+   },
+   "priorite": 91,
+   "une_fois": true,
+   "texte": [
+    "Ton bol était retourné. Je l'ai remis à l'endroit.\nChez moi, le fond reste chaud tant que Cabre est dehors."
+   ]
+  },
+  {
+   "id": "vernelle.echec",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_retour": "echec"
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "Approche le bol de tes deux mains, semelle.\nQuand elles cesseront de cogner, tu pourras boire."
+   ]
+  },
+  {
+   "id": "vernelle.abandon",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_retour": "abandon"
+   },
+   "priorite": 82,
+   "une_fois": false,
+   "texte": [
+    "Tu rentres sur tes pieds. Bon. Pends ton manteau.\nUn manteau mouillé pèse assez sans le reste."
+   ]
+  },
+  {
+   "id": "vernelle.victoire.premiere",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_retour": "victoire",
+    "paliers": 1
+   },
+   "priorite": 91,
+   "une_fois": true,
+   "texte": [
+    "Un chef est revenu couché, toi debout. Assieds-toi.\nJ'ai sorti deux bols par habitude. Laisse le deuxième."
+   ]
+  },
+  {
+   "id": "vernelle.victoire",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_retour": "victoire",
+    "paliers_min": 2
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "Encore un chef sur une civière. Pose tes bottes.\nJ'ai usé un balai à force d'attendre vos retours."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.fumee.puits",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_vainqueur": "puits"
+   },
+   "priorite": 65,
+   "une_fois": false,
+   "texte": [
+    "On dit que le Puits a gardé ses cuves.\nVa dire ça à une marmite des Crêtes. Elle sonne creux."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.fumee.cretes.aide_perdue",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_vainqueur": "cretes",
+    "dernier_camp": "puits",
+    "dernier_cause": "engagement"
+   },
+   "priorite": 75,
+   "une_fois": false,
+   "texte": [
+    "On m'a dit que tu tenais avec les gardes.\nLes Crêtes ont pris l'eau quand même. Ton bol est là."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.fumee.cretes",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_vainqueur": "cretes"
+   },
+   "priorite": 65,
+   "une_fois": false,
+   "texte": [
+    "On dit que les Crêtes ont pris l'eau. Bon.\nAu Puits, on raclera le fond avec la même louche."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.inaction",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_cause": "inaction"
+   },
+   "priorite": 74,
+   "une_fois": false,
+   "texte": [
+    "Les gens de là-bas jurent que tu as gardé les mains basses.\nLes mains basses laissent de la place aux porteurs."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.soif_cretes",
+   "pnj": "vernelle",
+   "quand": {
+    "eau_cretes_max": 14,
+    "premiere": false
+   },
+   "priorite": 64,
+   "une_fois": false,
+   "texte": [
+    "Nève tord son filet jusque dans les nœuds.\nÀ force, on en tire surtout des ampoules."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.soif_puits",
+   "pnj": "vernelle",
+   "quand": {
+    "eau_puits_max": 14
+   },
+   "priorite": 64,
+   "une_fois": false,
+   "texte": [
+    "Lisandre m'a rendu le seau sans mouiller l'anse.\nJe n'avais encore jamais vu ça."
+   ]
+  },
+  {
+   "id": "vernelle.surnaturel",
+   "pnj": "vernelle",
+   "quand": {
+    "surnaturel_vu": true
+   },
+   "priorite": 97,
+   "une_fois": true,
+   "texte": [
+    "Des marches sous tes pieds, tu dis ? Assieds-toi.\nMême quand on a de la pierre, on peut manquer de sol."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.pierre",
+   "pnj": "vernelle",
+   "quand": {
+    "exp_min": 3
+   },
+   "priorite": 15,
+   "une_fois": false,
+   "texte": [
+    "Sous la mousse, une rainure prend l'ongle.\nVERNELLE. Ce nom-là, on me l'a donné en arrivant.\nQui l'a taillé avant moi ? Frotte moins fort."
+   ],
+   "reaction": "cane_tap"
+  },
+  {
+   "id": "vernelle.ambiance.manteau",
+   "pnj": "vernelle",
+   "quand": {
+    "exp_min": 1
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Ton manteau dégoutte jusque sous mon banc.\nRetourne-le. Le côté sec aussi a droit au feu."
+   ],
+   "reaction": "cane_tap"
+  },
+  {
+   "id": "vernelle.ambiance.vasque",
+   "pnj": "vernelle",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Une gorgée chacun à la vasque verte, semelle.\nGarde-la pour quand ta chemise collera."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.neutre",
+   "pnj": "vernelle",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "J'ai prêté la louche aux deux maisons.\nDepuis, chacune jure que l'autre me l'a volée."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.coop",
+   "pnj": "vernelle",
+   "quand": {
+    "coop": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Deux paires de semelles, quatre traces de boue.\nApprochez du feu. J'ai encore de quoi éponger."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.camp.puits",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_camp": "puits"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Les gardes parlent de toi sans serrer les dents.\nLeur soupe et celle des Crêtes tachent pareil."
+   ]
+  },
+  {
+   "id": "vernelle.ambiance.camp.cretes",
+   "pnj": "vernelle",
+   "quand": {
+    "dernier_camp": "cretes"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Ton nom court avec les outres des Crêtes.\nIci tu poses l'outre avant de t'asseoir, comme eux."
+   ]
+  },
+  {
+   "id": "cabre.premiere.accueil",
+   "pnj": "cabre",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 100,
+   "une_fois": true,
+   "texte": [
+    "Main sous la sangle, voyage. Tu sens le poids ?\nMa sœur pesait moins qu'un brancard vide, au retour.",
+    "Sur le bâton, les coches courtes, c'est pour le souffle.\nLes longues, je les fais assis."
+   ]
+  },
+  {
+   "id": "cabre.premiere.repete",
+   "pnj": "cabre",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Une gourde le trajet. Je le dis avant.\nAprès, les gens dorment."
+   ]
+  },
+  {
+   "id": "cabre.echec.premier",
+   "pnj": "cabre",
+   "quand": {
+    "dernier_retour": "echec",
+    "echecs": 1,
+    "coop": false
+   },
+   "priorite": 91,
+   "une_fois": true,
+   "texte": [
+    "Chargement léger. C'est une mauvaise nouvelle.\nTu tremblais. J'ai mis ma laine sous ta nuque."
+   ],
+   "reaction": "notch"
+  },
+  {
+   "id": "cabre.echec.coop",
+   "pnj": "cabre",
+   "quand": {
+    "dernier_retour": "echec",
+    "coop": true
+   },
+   "priorite": 91,
+   "une_fois": false,
+   "texte": [
+    "J'ai sorti toute la laine de la luge, ce coup-ci.\nÀ deux, gardez une main libre pour l'autre."
+   ],
+   "reaction": "notch"
+  },
+  {
+   "id": "cabre.echec",
+   "pnj": "cabre",
+   "quand": {
+    "dernier_retour": "echec"
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "{echecs} fois sur ma luge. Ton poids n'a pas changé.\nMais je sais où mettre la laine, maintenant."
+   ],
+   "reaction": "notch"
+  },
+  {
+   "id": "cabre.abandon",
+   "pnj": "cabre",
+   "quand": {
+    "dernier_retour": "abandon"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Bottes debout. Pas de trait sur le bâton.\nJe peux m'asseoir aussi, pour une fois."
+   ]
+  },
+  {
+   "id": "cabre.victoire",
+   "pnj": "cabre",
+   "quand": {
+    "dernier_retour": "victoire"
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "Un chef couché, qu'ils disent. Ça pèse un chef.\nQuand ça respire, je tire. Le reste, je le laisse."
+   ]
+  },
+  {
+   "id": "cabre.morts",
+   "pnj": "cabre",
+   "quand": {
+    "exp_min": 2
+   },
+   "priorite": 35,
+   "une_fois": true,
+   "texte": [
+    "Court, un souffle. Long, le silence.\nTu vois ? Le bois prend les deux sans fendre."
+   ],
+   "reaction": "notch"
+  },
+  {
+   "id": "cabre.surnaturel",
+   "pnj": "cabre",
+   "quand": {
+    "surnaturel_vu": true
+   },
+   "priorite": 97,
+   "une_fois": true,
+   "texte": [
+    "Tu dis que l'appui a lâché sous ton pied.\nRefais le geste. Doucement. Je veux voir où ça plie."
+   ]
+  },
+  {
+   "id": "cabre.ambiance.ronces",
+   "pnj": "cabre",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Ronces dans la laine. Tire par le bout coupé.\nSi tu tires par l'autre, tu recouds la jambe avec."
+   ]
+  },
+  {
+   "id": "cabre.ambiance.vasque",
+   "pnj": "cabre",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Vasque verte. Une gorgée chacun. Si tu saignes,\nassieds-toi d'abord. Une gorgée perdue, ça coûte."
+   ]
+  },
+  {
+   "id": "cabre.ambiance.signes",
+   "pnj": "cabre",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Une arme levée, ça fait une ombre avant le coup.\nAu retour, c'est plus dur à expliquer à ton genou."
+   ]
+  },
+  {
+   "id": "cabre.ambiance.camp.puits",
+   "pnj": "cabre",
+   "quand": {
+    "dernier_camp": "puits"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Les gardes disent que tu étais des leurs.\nSur ma luge, leur cuir mouillé pèse plus lourd."
+   ]
+  },
+  {
+   "id": "cabre.ambiance.camp.cretes",
+   "pnj": "cabre",
+   "quand": {
+    "dernier_camp": "cretes"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Les gens des filets te comptent de leur côté.\nJe compte en couvertures. Ils en rendent peu."
+   ]
+  },
+  {
+   "id": "lisandre.premiere.accueil",
+   "pnj": "lisandre",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 100,
+   "une_fois": true,
+   "texte": [
+    "Reculez d'un empan. Votre semelle couvre mon trait.\nLisandre. Je taille les cribles du Puits.",
+    "Il faut deux passes pour que la boue se dépose.\nLes outres des Crêtes arrivent toujours à la première."
+   ],
+   "reaction": "arms_crossed"
+  },
+  {
+   "id": "lisandre.premiere.repete",
+   "pnj": "lisandre",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Ce dépôt gris sur la conduite, c'est du limon.\nGrattez-le et vous boirez ce que j'en retire."
+   ]
+  },
+  {
+   "id": "lisandre.aide_cretes",
+   "pnj": "lisandre",
+   "quand": {
+    "dernier_camp": "cretes",
+    "dernier_cause": "engagement"
+   },
+   "priorite": 75,
+   "une_fois": false,
+   "texte": [
+    "Un garde a donné votre signalement, au crible.\nJ'ai passé sa ration deux fois. Il tremblait."
+   ],
+   "reaction": "arms_crossed"
+  },
+  {
+   "id": "lisandre.inaction",
+   "pnj": "lisandre",
+   "quand": {
+    "dernier_cause": "inaction",
+    "dernier_attaquant": "cretes"
+   },
+   "priorite": 75,
+   "une_fois": false,
+   "texte": [
+    "D'après les gardes, vous étiez là quand ça a cédé.\nUne cale qu'on n'enfonce pas laisse passer la charge."
+   ],
+   "reaction": "arms_crossed"
+  },
+  {
+   "id": "lisandre.aide_puits",
+   "pnj": "lisandre",
+   "quand": {
+    "dernier_camp": "puits",
+    "dernier_cause": "engagement"
+   },
+   "priorite": 75,
+   "une_fois": false,
+   "texte": [
+    "Les gardes vous ont vu frapper les Crêtes.\nLeur compte est juste. Le mien commence au crible."
+   ]
+  },
+  {
+   "id": "lisandre.ambiance.rancoeur",
+   "pnj": "lisandre",
+   "quand": {
+    "rancoeur_puits_min": 3
+   },
+   "priorite": 62,
+   "une_fois": false,
+   "texte": [
+    "Votre nom circule jusque dans l'atelier.\nJ'ai rectifié trois joints depuis. Je préfère ça."
+   ],
+   "reaction": "arms_crossed"
+  },
+  {
+   "id": "lisandre.chef_puits",
+   "pnj": "lisandre",
+   "quand": {
+    "chef_puits_vaincu_min": 1
+   },
+   "priorite": 90,
+   "une_fois": true,
+   "texte": [
+    "Bastre boit par petites prises, d'après les gardes.\nSon gobelet fait le même volume que le leur."
+   ]
+  },
+  {
+   "id": "lisandre.chef_cretes",
+   "pnj": "lisandre",
+   "quand": {
+    "chef_cretes_vaincu_min": 1
+   },
+   "priorite": 90,
+   "une_fois": true,
+   "texte": [
+    "Ivrène à terre, dit la garde. Très bien.\nLa fissure a pris deux doigts depuis ce matin."
+   ]
+  },
+  {
+   "id": "lisandre.ambiance.eau_basse",
+   "pnj": "lisandre",
+   "quand": {
+    "eau_puits_max": 30
+   },
+   "priorite": 64,
+   "une_fois": false,
+   "texte": [
+    "Trente mesures, si le fond est propre.\nQuand il faudra racler, qui voudra encore du compte ?"
+   ]
+  },
+  {
+   "id": "lisandre.ambiance.baisse",
+   "pnj": "lisandre",
+   "quand": {
+    "exp_min": 2
+   },
+   "priorite": 15,
+   "une_fois": false,
+   "texte": [
+    "Ma mère disait : nous avons partagé jusqu'au fond.\nJ'ai relu son registre. Un été entier sans sortie."
+   ]
+  },
+  {
+   "id": "lisandre.ambiance.ambre",
+   "pnj": "lisandre",
+   "quand": {
+    "exp_min": 1
+   },
+   "priorite": 15,
+   "une_fois": false,
+   "texte": [
+    "Le trait d'ambre sur l'eau des cuves ?\nLa veilleuse dit l'avoir vu sans que le bord oscille."
+   ]
+  },
+  {
+   "id": "lisandre.surnaturel",
+   "pnj": "lisandre",
+   "quand": {
+    "surnaturel_vu": true
+   },
+   "priorite": 97,
+   "une_fois": true,
+   "texte": [
+    "L'appui a tenu, puis cédé, selon votre récit.\nCombien de temps entre les deux ? Même à peu près."
+   ]
+  },
+  {
+   "id": "lisandre.ambiance.maraudeurs",
+   "pnj": "lisandre",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "On m'a dit que les Maraudeurs venaient des Crêtes.\nJ'ai reconnu un poinçon du Puits sur une lame."
+   ]
+  },
+  {
+   "id": "lisandre.ambiance.travail",
+   "pnj": "lisandre",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Passez l'ongle sur la tranche. Ça accroche ?\nChez nous, on appelle ça une fuite en réserve."
+   ]
+  },
+  {
+   "id": "lisandre.echec",
+   "pnj": "lisandre",
+   "quand": {
+    "dernier_retour": "echec"
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "Cabre m'a parlé de votre chute. Vous boitez encore ?\nUne charge de travers ouvre toujours le même joint."
+   ]
+  },
+  {
+   "id": "lisandre.victoire",
+   "pnj": "lisandre",
+   "quand": {
+    "dernier_retour": "victoire"
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "On parle de votre victoire jusque sur les cuves.\nJ'ai vidé le dépôt. Même poids de boue qu'hier."
+   ]
+  },
+  {
+   "id": "lisandre.ambiance.camp.cretes",
+   "pnj": "lisandre",
+   "quand": {
+    "dernier_camp": "cretes"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Votre nom court avec celui des porteurs des Crêtes.\nJe consigne les sorties d'eau, même sans signature."
+   ]
+  },
+  {
+   "id": "neve.premiere.accueil",
+   "pnj": "neve",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 100,
+   "une_fois": true,
+   "texte": [
+    "Minute, grosse botte. Ton talon est dans mon filet.\nNève. Je ravaude, vu que ma cheville a démissionné.",
+    "Aux cuves, ils prennent juste de quoi remplir les bols.\nJ'ai dit ça à mon frère. Il a sorti le grand."
+   ]
+  },
+  {
+   "id": "neve.premiere.repete",
+   "pnj": "neve",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "La cheville ? Un caillou. Il a eu de la chance.\nTiens, le nœud du filet a mieux tenu que moi."
+   ],
+   "reaction": "scoff"
+  },
+  {
+   "id": "neve.aide_cretes",
+   "pnj": "neve",
+   "quand": {
+    "dernier_camp": "cretes",
+    "dernier_cause": "engagement"
+   },
+   "priorite": 75,
+   "une_fois": false,
+   "texte": [
+    "Les porteurs disent que t'as tapé dans les boucliers.\nMon frère a sorti son bol. On attend de voir."
+   ]
+  },
+  {
+   "id": "neve.aide_puits",
+   "pnj": "neve",
+   "quand": {
+    "dernier_camp": "puits",
+    "dernier_cause": "engagement"
+   },
+   "priorite": 75,
+   "une_fois": false,
+   "texte": [
+    "Les miens t'ont vu taper dans nos fourches.\nT'as pris mon frère pour un trou dans le filet ?"
+   ],
+   "reaction": "scoff"
+  },
+  {
+   "id": "neve.inaction",
+   "pnj": "neve",
+   "quand": {
+    "dernier_cause": "inaction",
+    "dernier_attaquant": "cretes"
+   },
+   "priorite": 75,
+   "une_fois": false,
+   "texte": [
+    "Ils disent que t'as gardé les bras ballants.\nEssaie de ravauder comme ça. Tu feras rire mon frère."
+   ],
+   "reaction": "scoff"
+  },
+  {
+   "id": "neve.ambiance.rancoeur",
+   "pnj": "neve",
+   "quand": {
+    "rancoeur_cretes_min": 3
+   },
+   "priorite": 62,
+   "une_fois": false,
+   "texte": [
+    "On noue un brin noir quand un porteur rentre à vide.\nTon nom circule. Le noir, lui, commence à manquer."
+   ]
+  },
+  {
+   "id": "neve.chef_cretes",
+   "pnj": "neve",
+   "quand": {
+    "chef_cretes_vaincu_min": 1
+   },
+   "priorite": 90,
+   "une_fois": true,
+   "texte": [
+    "Ivrène est rentrée, paraît-il, sans sa lance.\nFais voir, ma navette. Elle marche sans pointe, elle."
+   ]
+  },
+  {
+   "id": "neve.chef_puits",
+   "pnj": "neve",
+   "quand": {
+    "chef_puits_vaincu_min": 1
+   },
+   "priorite": 90,
+   "une_fois": true,
+   "texte": [
+    "Ils disent que Bastre est tombé. Boum, tout ce cuir.\nÇa fait combien de bols, un bruit pareil ?"
+   ],
+   "reaction": "scoff"
+  },
+  {
+   "id": "neve.ambiance.soif",
+   "pnj": "neve",
+   "quand": {
+    "eau_cretes_max": 14,
+    "premiere": false
+   },
+   "priorite": 64,
+   "une_fois": false,
+   "texte": [
+    "Mon frère a raclé le bol à la langue.\nJ'ai repris une maille. Ça fait pas une goutte de plus."
+   ]
+  },
+  {
+   "id": "neve.ambiance.abondance",
+   "pnj": "neve",
+   "quand": {
+    "eau_cretes_min": 40
+   },
+   "priorite": 64,
+   "une_fois": false,
+   "texte": [
+    "Mon frère a laissé deux doigts d'eau dans son bol.\nJ'ai failli le gronder. J'ai bu le reste."
+   ]
+  },
+  {
+   "id": "neve.ambiance.baisse",
+   "pnj": "neve",
+   "quand": {
+    "exp_min": 2
+   },
+   "priorite": 15,
+   "une_fois": false,
+   "texte": [
+    "Le Puits a fermé la porte un été. Ma mère y était.\nQuand j'accuse leurs pioches, ça, c'est moi qui brode."
+   ]
+  },
+  {
+   "id": "neve.surnaturel",
+   "pnj": "neve",
+   "quand": {
+    "surnaturel_vu": true
+   },
+   "priorite": 97,
+   "une_fois": true,
+   "texte": [
+    "Tu l'as vu, le revers ? Le pied a vraiment tenu ?\nUne maille qui reprend toute seule, ça me plairait."
+   ]
+  },
+  {
+   "id": "neve.ambiance.maraudeurs",
+   "pnj": "neve",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Des gardes du Puits sans chapeau, les Maraudeurs.\nEnfin, y en a un qui fait le même nœud que moi."
+   ],
+   "reaction": "scoff"
+  },
+  {
+   "id": "neve.ambiance.filets",
+   "pnj": "neve",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Nœud plat. Brume dedans, vent dehors. En principe.\nPar gros temps, c'est ta manche qui récolte tout."
+   ]
+  },
+  {
+   "id": "neve.echec",
+   "pnj": "neve",
+   "quand": {
+    "dernier_retour": "echec"
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "Cabre dit que t'as fait un tour dans sa luge.\nRegarde nos deux bandages. On peut monter une foire."
+   ]
+  },
+  {
+   "id": "neve.victoire",
+   "pnj": "neve",
+   "quand": {
+    "dernier_retour": "victoire"
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "Ils disent que t'as couché un chef. Ben, dis donc.\nMon frère veut savoir si ça se mange, la gloire."
+   ]
+  },
+  {
+   "id": "neve.ambiance.camp.cretes",
+   "pnj": "neve",
+   "quand": {
+    "dernier_camp": "cretes"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Les miens disent que t'étais de leur côté.\nMontre voir tes mains. T'as pas des mains de porteur."
+   ]
+  },
+  {
+   "id": "tracelin.premiere.accueil",
+   "pnj": "tracelin",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 100,
+   "une_fois": true,
+   "texte": [
+    "Décalez-vous d'un demi-pied, témoin. Merci.\nJe mesure le seuil. Mon maître le disait plus large.",
+    "Il parlait aussi de marches pâles. Souvenir rapporté.\nJe mets un point de craie pour ce genre de mesure."
+   ],
+   "reaction": "freeze"
+  },
+  {
+   "id": "tracelin.premiere.repete",
+   "pnj": "tracelin",
+   "quand": {
+    "premiere": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Un point, c'est un doute. Un trait, c'est mesuré.\nLa craie revient moins cher que des excuses."
+   ]
+  },
+  {
+   "id": "tracelin.avant",
+   "pnj": "tracelin",
+   "quand": {
+    "exp_min": 1,
+    "surnaturel_vu": false
+   },
+   "priorite": 35,
+   "une_fois": false,
+   "texte": [
+    "J'ai relevé le seuil deux fois. Même mesure.\nMa main, en revanche, a pris un demi-doigt de jeu."
+   ]
+  },
+  {
+   "id": "tracelin.surnaturel",
+   "pnj": "tracelin",
+   "quand": {
+    "surnaturel_vu": true
+   },
+   "priorite": 97,
+   "une_fois": true,
+   "texte": [
+    "Vous dites qu'un contour vous a porté. Où, au juste ?\nMontrez avec le pied. J'avais laissé cette case vide."
+   ],
+   "reaction": "freeze"
+  },
+  {
+   "id": "tracelin.trace",
+   "pnj": "tracelin",
+   "quand": {
+    "surnaturel_vu": true
+   },
+   "priorite": 68,
+   "une_fois": false,
+   "texte": [
+    "Si le bord a tenu, une prise a pu rester dessus.\nJe marque la possibilité d'un point. À vérifier."
+   ]
+  },
+  {
+   "id": "tracelin.ambiance.camp.cretes",
+   "pnj": "tracelin",
+   "quand": {
+    "dernier_camp": "cretes"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Les porteurs donnent votre nom avec celui des Crêtes.\nJe note la provenance. C'est tout ce que je mesure."
+   ]
+  },
+  {
+   "id": "tracelin.ambiance.pierre",
+   "pnj": "tracelin",
+   "quand": {
+    "exp_min": 3
+   },
+   "priorite": 15,
+   "une_fois": false,
+   "texte": [
+    "Le V de VERNELLE est usé jusque tout au fond.\nUn trait frais aurait des angles. Mesurez à l'ongle."
+   ]
+  },
+  {
+   "id": "tracelin.ambiance.bruit",
+   "pnj": "tracelin",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Une goutte, puis deux. Je recommence.\nLe bruit seul ne donne pas la largeur du seuil."
+   ],
+   "reaction": "freeze"
+  },
+  {
+   "id": "tracelin.ambiance.coop",
+   "pnj": "tracelin",
+   "quand": {
+    "coop": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Deux témoins. Chacun me montre son propre pas.\nDeux mesures égales, ça arrive, même de bonne foi."
+   ]
+  },
+  {
+   "id": "tracelin.ambiance.craie",
+   "pnj": "tracelin",
+   "quand": {},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Pardon, témoin. Laissez-moi la largeur du trait.\nQuand je souffle, le bord s'écarte d'un grain."
+   ]
+  },
+  {
+   "id": "tracelin.ambiance.camp.puits",
+   "pnj": "tracelin",
+   "quand": {
+    "dernier_camp": "puits"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Les gardes du Puits vous mettent dans leur colonne.\nJe laisse une marge. Les témoins parlent de leur rive."
+   ]
+  },
+  {
+   "id": "tracelin.echec",
+   "pnj": "tracelin",
+   "quand": {
+    "dernier_retour": "echec"
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "Cabre dit que vous êtes rentré à l'horizontale.\nRayez mon estimation. Je vous croyais plus loin."
+   ]
+  },
+  {
+   "id": "tracelin.victoire",
+   "pnj": "tracelin",
+   "quand": {
+    "dernier_retour": "victoire"
+   },
+   "priorite": 80,
+   "une_fois": false,
+   "texte": [
+    "On me donne le chef à terre, et vous de retour.\nDeux relevés. Entre les deux, je laisse du blanc."
+   ]
+  },
+  {
+   "id": "neve.ambiance.camp.puits",
+   "pnj": "neve",
+   "quand": {
+    "dernier_camp": "puits"
+   },
+   "priorite": 60,
+   "une_fois": false,
+   "texte": [
+    "Les nôtres te rangent du côté des boucliers.\nUn bouclier, ça prend combien de brume ?"
+   ]
+  }
+ ]
+}

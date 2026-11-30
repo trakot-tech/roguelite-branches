@@ -213,6 +213,12 @@ run_pair 33_j8_sites 24731 j8site --generated --mode=normal
 echo "== Scénario 34 (J8-b u8-10) : invité d'une autre version des sites : refus clair, aucun terrain jouable, héros figé"
 run_pair 34_j8_sites_version 24732 j8site --generated --mode=shift --site-shift
 
+echo "== Scénario 35 (PNJ) : l'invité voit les PNJ du refuge (mêmes places, mêmes répliques) et leur parle dans SA boîte, héros immobile"
+run_pair 35_pnj 24733 pnj
+
+echo "== Scénario 36 (PNJ) : idem au refuge creusé (J8)"
+run_pair 36_pnj_j8 24734 pnj --generated
+
 echo "== Scénario 32 (J8-b u5) : invité d'un autre protocole refusé proprement"
 run --host --bind=127.0.0.1 --port=24730 --hero=sabreur --net-test=j8_version > "$OUT/32_hote.log" 2>&1 & H=$!
 sleep 1.5
@@ -220,6 +226,13 @@ run --join=127.0.0.1 --port=24730 --hero=mage --token=jeton-version32 --net-test
 wait $H; HC=$?; wait $C; CC=$?
 grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/32_hote.log"; grep -E "NET refus" "$OUT/32_invite.log"
 verdict "processus hôte" $HC; verdict "invité (version refusée)" $CC
+echo "== Scénario 37 (PNJ) : invité de la version précédente (protocole 3, sans PNJ) refusé proprement par l'hôte (protocole 4)"
+run --host --bind=127.0.0.1 --port=24735 --hero=sabreur --net-test=j8_version > "$OUT/37_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24735 --hero=mage --token=jeton-version37 --net-test=client_version --protocol=3 > "$OUT/37_invite.log" 2>&1 & C=$!
+wait $H; HC=$?; wait $C; CC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/37_hote.log"; grep -E "NET refus" "$OUT/37_invite.log"
+verdict "processus hôte" $HC; verdict "invité protocole 3 (refusé)" $CC
 echo "== Erreurs moteur éventuelles"
 grep -hE "SCRIPT ERROR|Parse Error" "$OUT"/*.log | sort | uniq -c | head -20
 if [ $FAIL -eq 0 ]; then echo "RÉSULTAT RÉSEAU : TOUT PASSE"; else echo "RÉSULTAT RÉSEAU : ÉCHECS"; fi

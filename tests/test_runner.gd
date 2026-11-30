@@ -90,6 +90,14 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_j8b_u12.gd")
 	print("--- Manette PS5 (noms PlayStation) ---")
 	await _suite("res://tests/suite_manette_ps.gd")
+	print("--- PNJ (sprites, placement, repliques, conversation) ---")
+	await _suite("res://tests/suite_pnj.gd")
+	print("--- Debut guide (etapes au vrai geste, J7 et J8, coop, passage) ---")
+	await _suite("res://tests/suite_debut_guide.gd")
+	print("--- Decors places automatiquement (J7 et J8) ---")
+	await _suite("res://tests/suite_decor.gd")
+	print("--- Polices pixel (glyphes, tailles entieres, dialogues) ---")
+	await _suite("res://tests/suite_polices.gd")
 
 
 # --- Aides ----------------------------------------------------------------

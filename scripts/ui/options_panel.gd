@@ -11,6 +11,7 @@ var _mute: CheckButton
 var _fullscreen: CheckButton
 var _large: CheckButton
 var _help: CheckButton
+var _guide: CheckButton
 var _back: Button
 var _effects: Button
 var _colorblind: Button
@@ -39,6 +40,9 @@ func _ready() -> void:
 	_fullscreen = _check("Plein écran (aussi F11)", GameSettings.fullscreen, func(on: bool) -> void: GameSettings.fullscreen = on)
 	_large = _check("Texte agrandi (prend effet à la prochaine partie)", GameSettings.large_text, func(on: bool) -> void: GameSettings.large_text = on)
 	_help = _check("Afficher l'aide des commandes au début de chaque partie", GameSettings.help_at_start, func(on: bool) -> void: GameSettings.help_at_start = on)
+	# Début guidé (DEBUT_GUIDE.md §5) : réactivable pour un nouveau joueur sur cet appareil ; le désactiver pendant le
+	# guide le termine aussitôt.
+	_guide = _check("Début guidé (nouveau joueur sur cet appareil)", not GameSettings.guide_done, func(on: bool) -> void: GameSettings.guide_done = not on)
 	_effects = _cycler("Secousses et flashs", GameSettings.EFFECTS_LABELS, GameSettings.effects_mode, func(i: int) -> void: GameSettings.effects_mode = i)
 	_colorblind = _cycler("Aide daltonisme", GameSettings.COLORBLIND_LABELS, GameSettings.colorblind_mode, func(i: int) -> void: GameSettings.colorblind_mode = i)
 	_cycler("Noms des boutons de manette", GameSettings.PAD_STYLE_LABELS, GameSettings.pad_style_mode, func(i: int) -> void: GameSettings.pad_style_mode = i)
@@ -58,7 +62,20 @@ func _ready() -> void:
 	_refresh_label()
 
 
+## Cases resynchronisées avec les réglages à chaque ouverture (sans déclencher leur action) : ex. « Début guidé »
+## décochée si le guide s'est terminé depuis la création du panneau.
+func refresh_from_settings() -> void:
+	if _guide != null:
+		_guide.set_pressed_no_signal(not GameSettings.guide_done)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
+		refresh_from_settings()
+
+
 func focus_first() -> void:
+	refresh_from_settings()
 	if _remap != null and _remap.visible:
 		_remap.focus_first()
 	else:
@@ -70,8 +87,10 @@ func _cycler(title: String, labels: Array[String], index: int, setter: Callable)
 	var b := Button.new()
 	b.add_theme_font_size_override("font_size", GameSettings.font(12))
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var state: Array[int] = [index]
-	var refresh := func() -> void: b.text = "%s : %s  (valider pour changer)" % [title, labels[state[0]]]
+	var refresh := func() -> void: b.text = "%s : %s" % [title, labels[state[0]]]
+	b.tooltip_text = "Valider pour changer"
 	refresh.call()
 	b.pressed.connect(func() -> void:
 		state[0] = (state[0] + 1) % labels.size()
@@ -108,6 +127,7 @@ func _close_remap() -> void:
 func _check(text: String, value: bool, setter: Callable) -> CheckButton:
 	var c := CheckButton.new()
 	c.text = text
+	c.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	c.button_pressed = value
 	c.add_theme_font_size_override("font_size", GameSettings.font(12))
 	c.toggled.connect(func(on: bool) -> void:
@@ -131,13 +151,15 @@ func _refresh_label() -> void:
 
 func _title(text: String) -> Label:
 	var l := _label(text)
-	l.add_theme_font_size_override("font_size", GameSettings.font(16))
+	l.add_theme_font_override("font", GameSettings.TITLE_FONT)
+	l.add_theme_font_size_override("font_size", GameSettings.FONT_ENLARGED)
 	return l
 
 
 func _label(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_font_size_override("font_size", GameSettings.font(12))
 	return l
 

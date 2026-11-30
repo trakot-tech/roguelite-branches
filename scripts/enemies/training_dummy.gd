@@ -15,8 +15,16 @@ var _hits: Array[Vector2] = []  # x = instant, y = dégâts
 var _popups: Array[Dictionary] = []
 var _flash: float = 0.0
 var _shake: float = 0.0
+var _sheet: Texture2D
 ## Chez l'invité : DPS reçu de l'hôte (-1 = calcul local).
 var _net_dps: float = -1.0
+## Début guidé (DEBUT_GUIDE.md E5/E6) : pantin du Refuge. Coups reçus PAR JOUEUR (attaque de base / zone), décomptés
+## par l'hôte et répliqués avec l'état du mannequin (clés facultatives : rien ne change pour les autres mannequins).
+var guide_pantin: bool = false
+var hits_by_slot: Dictionary = {}
+var zone_hits_by_slot: Dictionary = {}
+## Sac lesté rattaché au pantin (même entité réseau « dummy » : aucun type d'entité ni protocole nouveau), ou null.
+var guide_bag: GuideBag
 
 @onready var health: Health = $Health
 
@@ -25,6 +33,9 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 	if not health.apply_damage(info):
 		return false
 	total_damage += info.amount
+	if guide_pantin and info.source_slot > 0:
+		var tally: Dictionary = zone_hits_by_slot if GuideBag.is_zone_ability(info.ability_id) else hits_by_slot
+		tally[info.source_slot] = int(tally.get(info.source_slot, 0)) + 1
 	_hits.append(Vector2(_clock, info.amount))
 	# Chaque nouveau chiffre prend une « case » libre (décalage vertical + alternance gauche/droite)
 	# pour ne pas recouvrir les précédents.
@@ -78,12 +89,18 @@ func _physics_process(delta: float) -> void:
 
 
 func _draw() -> void:
-	var off := Vector2(roundf(sin(_clock * 90.0) * 2.0 * GameSettings.effects_scale()) if _shake > 0.0 else 0.0, 0.0)
-	draw_rect(Rect2(Vector2(-2, -12) + off, Vector2(4, 12)), Color(0.42, 0.3, 0.2))
-	var body_col: Color = GameSettings.flash_color(Color(0.85, 0.75, 0.55)) if _flash > 0.0 else Color(0.85, 0.75, 0.55)
-	draw_rect(Rect2(Vector2(-8, -36) + off, Vector2(16, 26)), body_col)
-	draw_rect(Rect2(Vector2(-8, -36) + off, Vector2(16, 26)), Color(0.35, 0.28, 0.2), false, 1.0)
-	var font: Font = ThemeDB.fallback_font
+	# Cases et ancre au sol définies dans art/props/GUIDE_MANIFEST.json.
+	if _sheet != null:
+		var frame: int = 0
+		if GameSettings.effects_scale() > 0.0:
+			if _flash > 0.0:
+				frame = 1
+			elif _shake > 0.0:
+				frame = 2 + posmod(floori(_shake * 60.0), 2)
+		var size := Vector2(32, 44)
+		draw_texture_rect_region(_sheet, Rect2(Vector2(-16, -44), size),
+			Rect2(Vector2(frame * 32, 0), size))
+	var font: Font = GameSettings.BODY_FONT
 	if dps() > 0.0:
 		var label := "DPS %d" % roundi(dps())
 		draw_string_outline(font, Vector2(-22, -44), label, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, 3, Color.BLACK)
@@ -96,6 +113,7 @@ func _draw() -> void:
 
 
 func _ready() -> void:
+	_sheet = SectorDecor.prop("training_dummy")
 	add_to_group(Combat.NET_ENTITY_GROUP)
 
 
@@ -104,8 +122,31 @@ func net_type() -> StringName:
 
 
 func net_state() -> Dictionary:
-	return {"p": global_position, "t": total_damage, "c": _clock, "dps": dps(),
+	var s: Dictionary = {"p": global_position, "t": total_damage, "c": _clock, "dps": dps(),
 		"pp": _popups.duplicate(true), "fl": _flash, "sh": _shake, "hp": health.hp}
+	if guide_pantin:
+		s["g"] = {"hs": hits_by_slot.duplicate(), "zs": zone_hits_by_slot.duplicate(),
+			"bag": guide_bag.net_state() if guide_bag != null else {}}
+	return s
+
+
+## Place réattribuée (nouvel invité) : coups de ce joueur et résultats du sac effacés.
+func forget_slot(slot: int) -> void:
+	hits_by_slot.erase(slot)
+	zone_hits_by_slot.erase(slot)
+	if guide_bag != null:
+		guide_bag.forget_slot(slot)
+
+
+## Hôte : fait de ce mannequin le pantin du début guidé, avec son sac lesté à `bag_offset` (pieds, même sol).
+func make_guide_pantin(bag_offset: Vector2) -> GuideBag:
+	guide_pantin = true
+	add_to_group(GuideBag.PANTIN_GROUP)
+	if guide_bag == null:
+		guide_bag = GuideBag.new()
+		guide_bag.position = bag_offset
+		add_child(guide_bag)
+	return guide_bag
 
 
 func apply_net_state(s: Dictionary) -> void:
@@ -117,4 +158,18 @@ func apply_net_state(s: Dictionary) -> void:
 	_flash = s["fl"]
 	_shake = s["sh"]
 	health.hp = s["hp"]
+	var g: Dictionary = s.get("g", {})
+	if not g.is_empty():
+		if not guide_pantin:
+			guide_pantin = true
+			add_to_group(GuideBag.PANTIN_GROUP)
+		hits_by_slot = (g.get("hs", {}) as Dictionary).duplicate()
+		zone_hits_by_slot = (g.get("zs", {}) as Dictionary).duplicate()
+		var b: Dictionary = g.get("bag", {})
+		if not b.is_empty():
+			if guide_bag == null:
+				guide_bag = GuideBag.new()
+				guide_bag.remote = true
+				add_child(guide_bag)
+			guide_bag.apply_net_state(b)
 	queue_redraw()

@@ -11,14 +11,18 @@ static var _sony_known: bool = false
 const KEY_NAMES: Dictionary = {
 	&"interact": "E", &"jump": "Espace", &"attack": "J", &"zone": "K", &"dodge": "L",
 	&"pause": "Échap", &"swap_hero": "Tab", &"up_down": "Haut/Bas", &"accept": "Entrée",
+	&"move": "Flèches/ZQSD", &"down": "Bas",
 }
 const PAD_NAMES: Dictionary = {
 	&"interact": "LB", &"jump": "A", &"attack": "X", &"zone": "Y", &"dodge": "B",
 	&"pause": "Start", &"swap_hero": "Select", &"up_down": "Croix haut/bas", &"accept": "A",
+	&"move": "Stick/croix", &"down": "Bas",
 }
 const PAD_NAMES_PS: Dictionary = {
 	&"interact": "L1", &"jump": "Croix", &"attack": "Carré", &"zone": "Triangle", &"dodge": "Rond",
 	&"pause": "Options", &"swap_hero": "Create", &"up_down": "Flèches haut/bas", &"accept": "Croix",
+	# « croix » désigne ici le bouton Croix : la croix directionnelle s'appelle « flèches » (comme l'aide F1).
+	&"move": "Stick/flèches", &"down": "Bas",
 }
 
 
@@ -65,6 +69,11 @@ static func playstation() -> bool:
 static func key(action: StringName) -> String:
 	# Commandes remappées (unité 6) : on affiche la première commande réellement attribuée.
 	if InputRemap.is_custom():
+		# {move} / {down} (début guidé) : déplacements remappés au clavier, comme l'aide F1 (Hud.help_text()).
+		if not using_pad and action == &"move":
+			return "/".join([InputRemap.keys_text(&"move_left"), InputRemap.keys_text(&"move_right")])
+		if not using_pad and action == &"down" and not InputRemap.keys_of_safe(&"move_down").is_empty():
+			return InputRemap.key_name(InputRemap.keys_of_safe(&"move_down")[0])
 		if using_pad and InputRemap.pad_remappable(action) and not InputRemap.pad_of(action).is_empty():
 			return InputRemap.pad_name(InputRemap.pad_of(action)[0])
 		if not using_pad and not InputRemap.keys_of_safe(action).is_empty():
@@ -72,6 +81,17 @@ static func key(action: StringName) -> String:
 	if using_pad and playstation():
 		return String(PAD_NAMES_PS.get(action, String(action)))
 	return String((PAD_NAMES if using_pad else KEY_NAMES).get(action, String(action)))
+
+
+## Remplace les jetons {move}, {down}, {jump}, {attack}, {zone}, {dodge}, {interact}, {pause} par les commandes
+## de l'appareil courant (début guidé, DEBUT_GUIDE.md §2).
+static func fill(text: String) -> String:
+	var out: String = text
+	for tok: String in ["move", "down", "jump", "attack", "zone", "dodge", "interact", "pause"]:
+		var t: String = "{%s}" % tok
+		if out.contains(t):
+			out = out.replace(t, key(StringName(tok)))
+	return out
 
 
 static func hold(action: StringName, what: String) -> String:

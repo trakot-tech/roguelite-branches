@@ -10,6 +10,12 @@ const BIT_ATTACK_HELD: int = 8
 const BIT_ZONE_PRESSED: int = 16
 const BIT_DODGE_PRESSED: int = 32
 const BIT_INTERACT_HELD: int = 64
+## En conversation avec un PNJ (maintenu tant que la boîte est ouverte) : la simulation, chez l'hôte comme dans la
+## prédiction de l'invité, immobilise le héros (Hero.step). Protocole 4.
+const BIT_TALKING: int = 128
+## Début guidé actif pour ce joueur (DEBUT_GUIDE.md §6) : l'hôte arme le sac lesté du Refuge aussi pour l'invité
+## débutant. Aucun effet sur la simulation ; un hôte d'une version sans guide ignore ce bit (protocole inchangé).
+const BIT_GUIDED: int = 256
 ## Fronts (« pressed ») : à ne consommer qu'une fois côté hôte.
 const EDGE_BITS: int = BIT_JUMP_PRESSED | BIT_ATTACK_PRESSED | BIT_ZONE_PRESSED | BIT_DODGE_PRESSED
 
@@ -23,6 +29,8 @@ var zone_pressed: bool = false
 var dodge_pressed: bool = false
 ## Maintenir « interagir » près d'un allié à terre pour le relever.
 var interact_held: bool = false
+var talking: bool = false
+var guided: bool = false
 
 
 func read_device() -> void:
@@ -54,6 +62,8 @@ func flags() -> int:
 	if zone_pressed: f |= BIT_ZONE_PRESSED
 	if dodge_pressed: f |= BIT_DODGE_PRESSED
 	if interact_held: f |= BIT_INTERACT_HELD
+	if talking: f |= BIT_TALKING
+	if guided: f |= BIT_GUIDED
 	return f
 
 
@@ -74,6 +84,8 @@ func merge_packed(data: PackedFloat32Array) -> void:
 	jump_held = (f & BIT_JUMP_HELD) != 0
 	attack_held = (f & BIT_ATTACK_HELD) != 0
 	interact_held = (f & BIT_INTERACT_HELD) != 0
+	talking = (f & BIT_TALKING) != 0
+	guided = (f & BIT_GUIDED) != 0
 	jump_pressed = jump_pressed or (f & BIT_JUMP_PRESSED) != 0
 	attack_pressed = attack_pressed or (f & BIT_ATTACK_PRESSED) != 0
 	zone_pressed = zone_pressed or (f & BIT_ZONE_PRESSED) != 0
@@ -94,3 +106,5 @@ func copy_from(other: HeroIntent) -> void:
 	zone_pressed = other.zone_pressed
 	dodge_pressed = other.dodge_pressed
 	interact_held = other.interact_held
+	talking = other.talking
+	guided = other.guided

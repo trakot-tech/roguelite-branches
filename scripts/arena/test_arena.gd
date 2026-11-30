@@ -174,6 +174,14 @@ var recovered_from: Dictionary = {}
 
 ## Menu de pause / confirmation de fermeture (stabilisation J6).
 var pause_menu: PauseMenu
+## PNJ : conversations du joueur local (boîte de dialogue locale, chaque machine la sienne).
+var npc_talk: NpcTalk
+## Début guidé (DEBUT_GUIDE.md) : seulement en jeu réel (net_config["guide"], posé par le menu) ; null sinon (tests,
+## scénarios réseau, bots).
+var guide: DebutGuide
+## Cause du camp de la dernière expédition (« engagement » / « inaction »), gardée en mémoire seulement (jamais
+## sauvegardée) pour les répliques des PNJ ; après relance du jeu, NpcLines la déduit du monde.
+var _last_conflict_cause: String = ""
 ## Tests : ne pas fermer réellement le jeu après un abandon volontaire confirmé.
 var quit_after_abandon: bool = true
 
@@ -211,6 +219,17 @@ func _ready() -> void:
 	pause_menu.resume_requested.connect(_on_pause_closed)
 	pause_menu.quit_confirmed.connect(confirm_voluntary_quit)
 	pause_menu.menu_confirmed.connect(confirm_return_to_menu)
+	npc_talk = NpcTalk.new()
+	npc_talk.arena = self
+	add_child(npc_talk)
+	# Jeu réel (clé posée par le menu) : le guide local suit net_config["guide"] ; même désactivé (--no-guide), l'hôte
+	# garde l'arbitrage du pantin et du sac pour un invité débutant.
+	if net_config.has("guide"):
+		guide = DebutGuide.new()
+		guide.arena = self
+		guide.local_enabled = bool(net_config["guide"])
+		add_child(guide)
+		npc_talk.guide = guide
 	# La fermeture de la fenêtre passe par la confirmation (sauf instance de test sans fenêtre).
 	if not net_config.has("net_test"):
 		get_tree().auto_accept_quit = false
@@ -814,6 +833,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		gate.setup(g)
 		level.add_child(gate)
 		gates.append(gate)
+	if SectorDecor.SECTOR_PLACE.has(id):
+		level.add_child(DecorDresser.build(id, def, map_identity()))
 	camera.limit_left = 0
 	camera.limit_top = int(top)
 	camera.limit_right = int(width)
@@ -867,6 +888,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	if def["kind"] == "lair":
 		hud.encounter_name = _lair_title(def["title"])
 	_spawn_phenomenon(id)
+	_spawn_npcs(id, def)
 	_place_team(def["entries"][entry])
 	camera.reset_smoothing()
 	hud.banner = ""
@@ -881,6 +903,48 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	if id == SectorDefs.START:
 		prefetch_routes()
 	sector_entered.emit(id, entry)
+
+
+## PNJ du secteur (PNJ.md) : Vernelle, Cabre (et Tracelin avant le surnaturel) au refuge, Nève à l'entrée de la route A,
+## Lisandre à l'entrée de la route B ; Tracelin, une fois le surnaturel vu, à l'entrée de la route qui porte une
+## manifestation. Pieds sur un sol réel (NpcPlacer), répliques de la visite choisies ici (hôte/solo) d'après le monde.
+func _spawn_npcs(id: StringName, def: Dictionary) -> void:
+	if def["kind"] == "test":
+		return
+	var places: Dictionary = NpcPlacer.placements(id, def, _tracelin_route())
+	if places.is_empty():
+		return
+	var ctx: Dictionary = NpcLines.context(world, {"coop": heroes.size() >= 2, "cause": _last_conflict_cause})
+	var look_x: float = (def["entries"] as Dictionary).values()[0].x
+	for npc: StringName in places:
+		var feet: Vector2 = places[npc]
+		var main: String = NpcLines.pick_main(npc, ctx)
+		var reps: Array[String] = NpcLines.pick_repeats(npc, ctx, main,
+			hash([world.world_seed, int(run.get("expedition", world.expeditions_started)), String(npc)]))
+		var a := NpcActor.new()
+		a.setup(npc, feet, 1 if look_x > feet.x else -1, main, reps, int(ctx["echecs"]))
+		if NpcDefs.DEFS[npc].has("wander"):
+			var span: Vector2 = NpcPlacer.walk_span(def, feet, float(NpcDefs.DEFS[npc]["wander"]), places.values())
+			a.wander_min = span.x
+			a.wander_max = span.y
+		actors.add_child(a)
+
+
+## Où se tient Tracelin (&"" = refuge) : au refuge tant que le surnaturel n'a pas été vu ; ensuite à l'entrée de la
+## route qui porte une manifestation pour l'expédition (les deux à l'introduction : choix par la parité de l'expédition).
+func _tracelin_route() -> StringName:
+	if not world.supernatural_intro_seen:
+		return &""
+	var plan: Dictionary = run.get("phenomena", {})
+	var has_a: bool = plan.has(&"a1") or plan.has("a1")
+	var has_b: bool = plan.has(&"b1") or plan.has("b1")
+	if has_a and has_b:
+		return &"a1" if int(run.get("expedition", 0)) % 2 == 0 else &"b1"
+	if has_a:
+		return &"a1"
+	if has_b:
+		return &"b1"
+	return &""
 
 
 ## Phénomène surnaturel prévu pour ce secteur par le plan de l'expédition (jamais à la première
@@ -1010,6 +1074,7 @@ func _end_expedition() -> void:
 		ConflictDirector.resolve_unwitnessed(conflict)
 		_on_conflict_resolved(conflict)
 	if not conflict.detached:
+		_last_conflict_cause = conflict.alignment_cause
 		world.end_expedition()
 		if profile != null:
 			profile.count_expedition(PlayerProfile.expedition_key(world.world_seed, int(run.get("expedition", world.expeditions_started))))
@@ -1400,6 +1465,8 @@ func roll_offer(h: Hero) -> Dictionary:
 
 
 func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: StringName) -> void:
+	if guide != null:
+		guide.note_reward_taken(slot)
 	var what: String = ("technique " + TechniqueDefs.display_name(id)) if kind == &"technique" else ("relique " + RelicDefs.display_name(id))
 	hud.banner = "J%d : %s%s" % [slot, what, (" — %s détruite" % RelicDefs.display_name(destroyed)) if destroyed != &"" else ""]
 	session_note("récompense J%d : %s%s" % [slot, what, (" (remplace %s)" % RelicDefs.display_name(destroyed)) if destroyed != &"" else ""])
@@ -1681,6 +1748,8 @@ func spawn_guest(hero_id: StringName) -> Hero:
 	add_child(h)
 	h.died.connect(_on_hero_died)
 	heroes[NetSync.GUEST_SLOT] = h
+	if guide != null:
+		guide.forget_slot(NetSync.GUEST_SLOT)  # nouvel invité : aucun geste hérité de l'ancien J2
 	hero.show_player_tag = true
 	var host_hero := hero_for_slot(NetSync.HOST_SLOT)
 	if host_hero != null or not ENCOUNTERS.has(encounter):
@@ -1711,6 +1780,8 @@ func set_guest_absent(value: bool) -> void:
 func remove_guest() -> void:
 	var h := hero_for_slot(NetSync.GUEST_SLOT)
 	heroes.erase(NetSync.GUEST_SLOT)
+	if guide != null:
+		guide.forget_slot(NetSync.GUEST_SLOT)  # place libérée (réservation expirée)
 	if h != null:
 		h.queue_free()
 

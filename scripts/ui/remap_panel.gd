@@ -21,7 +21,8 @@ var _listen_left: float = 0.0
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 4)
-	var title := _label("Commandes", 16)
+	var title := _label("Commandes", GameSettings.FONT_ENLARGED)
+	title.add_theme_font_override("font", GameSettings.TITLE_FONT)
 	add_child(title)
 	var hint := _label("Choisir une case puis appuyer sur la nouvelle commande (Échap ou %s : annuler)." % InputRemap.pad_name(JOY_BUTTON_START), 12)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -44,7 +45,9 @@ func _ready() -> void:
 	_grid.add_child(_label("Manette", 12))
 	for a: Dictionary in InputRemap.ACTIONS:
 		var id: StringName = a["id"]
-		_grid.add_child(_label(a["label"], 12))
+		var action_label := _label(a["label"], 12)
+		action_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_grid.add_child(action_label)
 		_buttons["%s|k" % id] = _cell(id, false)
 		_buttons["%s|p" % id] = _cell(id, true)
 	_status = _label("", 12)
@@ -79,7 +82,7 @@ func _cell(id: StringName, pad: bool) -> Button:
 	var b := _button("", func() -> void: _start_listening(id, pad))
 	b.custom_minimum_size = Vector2(130, 0)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.clip_text = true
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if pad and not InputRemap.pad_remappable(id):
 		b.disabled = true
 		b.focus_mode = Control.FOCUS_NONE

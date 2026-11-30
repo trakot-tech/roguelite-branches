@@ -17,6 +17,7 @@ env:
 
 jobs:
   builds:
+    if: github.repository == 'trakot-tech/roguelite-branches'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

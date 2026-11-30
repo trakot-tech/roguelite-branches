@@ -433,7 +433,7 @@ func _draw() -> void:
 	if phase == Phase.WINDUP:
 		_draw_exclamation(Vector2(0, -body_size.y - 22.0))
 	elif phase == Phase.STAGGER:
-		draw_string(ThemeDB.fallback_font, Vector2(-6, -body_size.y - 6.0), "~", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
+		draw_string(GameSettings.BODY_FONT, Vector2(-6, -body_size.y - 6.0), "~", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettings.FONT_NATIVE, Color.WHITE)
 	_draw_health_bar()
 	_draw_statuses()
 

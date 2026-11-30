@@ -1,0 +1,42 @@
+{
+  "elements": [
+    ["basalte", 14, "sol", "avant", 16, 10],
+    ["maillons", 18, "plafond", "arriere", 6, 8],
+    ["poterie", 15, "sol", "arriere", 16, 6],
+    ["ossements", 15, "sol", "avant", 17, 8],
+    ["flaque", 15, "sol", "arriere", 19, 7],
+    ["coulure", 22, "fond", "arriere", 0, 8],
+    ["chaine", 21, "fond", "arriere", 0, 7],
+    ["stalactites", 22, "plafond", "arriere", 19, 6],
+    ["lanterne", 18, "plafond", "arriere", 7, 5],
+    ["buste", 23, "sol", "arriere", 23, 3],
+    ["conduite", 25, "sol", "arriere", 17, 6],
+    ["volant", 24, "sol", "arriere", 21, 4],
+    ["cadenas", 12, "fond", "arriere", 0, 5],
+    ["caisse", 17, "sol", "arriere", 17, 5],
+    ["contrepoids", 26, "mur_gauche", "arriere", 25, 3],
+    ["sceau", 23, "fond", "arriere", 0, 4],
+    ["tablier_vanne", 48, "sol", "arriere", 49, 1],
+    ["treuil", 48, "sol", "arriere", 41, 1]
+  ],
+  "crops": [
+    [18, 60, 219, 229],
+    [359, 26, 65, 280],
+    [524, 105, 214, 183],
+    [777, 95, 217, 193],
+    [1037, 168, 230, 119],
+    [1321, 41, 185, 260],
+    [19, 380, 222, 243],
+    [272, 380, 216, 247],
+    [567, 360, 132, 282],
+    [768, 387, 231, 258],
+    [1068, 359, 185, 286],
+    [1311, 399, 184, 240],
+    [43, 737, 163, 229],
+    [266, 760, 218, 218],
+    [540, 696, 161, 296],
+    [749, 730, 238, 248],
+    [987, 690, 283, 301],
+    [1297, 690, 230, 303]
+  ]
+}

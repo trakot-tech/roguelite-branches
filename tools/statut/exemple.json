@@ -1,0 +1,72 @@
+{
+  "maj": 1796050320000,
+  "taches": [
+    {
+      "id": "t1",
+      "libelle": "Revoir les embranchements du premier biome",
+      "ou": "chatgpt",
+      "debut": 1796049780000,
+      "estimation_min": 25,
+      "etat": "en_cours",
+      "detail": "Comparer les sorties proposées par trois cartes de départ."
+    },
+    {
+      "id": "t2",
+      "libelle": "Vérifier le chargement des cartes en intégration",
+      "ou": "github",
+      "debut": 1796048760000,
+      "estimation_min": 15,
+      "etat": "en_cours",
+      "detail": "La dernière étape de la suite est encore en cours."
+    },
+    {
+      "id": "t3",
+      "libelle": "Préparer la version de démonstration",
+      "ou": "serveur",
+      "debut": 0,
+      "estimation_min": 15,
+      "etat": "attente",
+      "detail": "Dépend des vérifications d’intégration."
+    },
+    {
+      "id": "t4",
+      "libelle": "Vérifier la reprise après une défaite",
+      "ou": "github",
+      "debut": 1796049000000,
+      "estimation_min": 10,
+      "etat": "echec",
+      "detail": "La reprise restaure le point de départ au lieu du dernier embranchement."
+    }
+  ],
+  "a_venir": [
+    {
+      "libelle": "Corriger la restauration du dernier embranchement",
+      "estimation_min": 35,
+      "qui": "ChatGPT puis Claude"
+    },
+    {
+      "libelle": "Valider la version de démonstration sur iPhone",
+      "estimation_min": 20,
+      "qui": "Claude puis studio"
+    }
+  ],
+  "faits": [
+    {
+      "libelle": "Réviser les descriptions des récompenses",
+      "fin": 1796048700000,
+      "resultat": "Les descriptions tiennent sur deux lignes dans le menu."
+    }
+  ],
+  "alertes": [
+    {
+      "niveau": "attention",
+      "texte": "Limite d’usage ChatGPT proche pour cette session.",
+      "jusqu_a": 1796053980000
+    },
+    {
+      "niveau": "grave",
+      "texte": "Le test de reprise après une défaite a échoué.",
+      "jusqu_a": 0
+    }
+  ]
+}

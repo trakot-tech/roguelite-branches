@@ -476,7 +476,7 @@ func test_settings_persist_and_apply() -> void:
 	GameSettings.muted = false
 	GameSettings.large_text = false
 	GameSettings.load_settings()
-	t.check(is_equal_approx(GameSettings.volume, 0.35) and GameSettings.muted and GameSettings.large_text and muted_bus and GameSettings.font(12) == 15,
+	t.check(is_equal_approx(GameSettings.volume, 0.35) and GameSettings.muted and GameSettings.large_text and muted_bus and GameSettings.font(12) == GameSettings.FONT_ENLARGED,
 		"Reglages : volume, son coupe, texte agrandi appliques et conserves dans un fichier (relus a l'identique)")
 	GameSettings.muted = false
 	GameSettings.large_text = false

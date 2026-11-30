@@ -27,6 +27,8 @@ var _btn_b: Button
 var _btn_opt: Button
 var _btn_help: Button
 var _btn_menu: Button
+## « Passer le guide » : seulement pendant le début guidé (DEBUT_GUIDE.md §5).
+var _btn_guide: Button
 ## Écran courant : aide affichée ; confirmation de retour au menu (plutôt que de quitter le jeu).
 var helping: bool = false
 var to_menu: bool = false
@@ -51,11 +53,18 @@ func _ready() -> void:
 	_panel.add_theme_stylebox_override("panel", style)
 	_panel.custom_minimum_size = Vector2(360, 0)
 	root.add_child(_panel)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(520, 310)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	_panel.add_child(scroll)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
-	_panel.add_child(box)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(box)
 	_title = Label.new()
-	_title.add_theme_font_size_override("font_size", GameSettings.font(16))
+	_title.add_theme_font_override("font", GameSettings.TITLE_FONT)
+	_title.add_theme_font_size_override("font_size", GameSettings.FONT_ENLARGED)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_title)
 	_text = Label.new()
@@ -67,14 +76,18 @@ func _ready() -> void:
 	_btn_opt = Button.new()
 	_btn_help = Button.new()
 	_btn_menu = Button.new()
+	_btn_guide = Button.new()
 	_btn_b = Button.new()
-	for b: Button in [_btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+	for b: Button in [_btn_a, _btn_guide, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.add_theme_font_size_override("font_size", GameSettings.font(12))
 		b.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
 		box.add_child(b)
 	_btn_opt.text = "Options…"
 	_btn_help.text = "Comment jouer"
 	_btn_menu.text = "Menu principal…"
+	_btn_guide.text = "Passer le guide"
+	_btn_guide.pressed.connect(skip_guide)
 	_btn_a.pressed.connect(_on_a)
 	_btn_b.pressed.connect(_on_b)
 	_btn_opt.pressed.connect(_show_options)
@@ -105,7 +118,20 @@ func close() -> void:
 	resume_requested.emit()
 
 
+## Le début guidé est-il en cours pour le joueur local ?
+func guide_running() -> bool:
+	return arena != null and arena.guide != null and is_instance_valid(arena.guide) and arena.guide.active
+
+
+## Passe le guide (mémorisé sur cet appareil) et reprend la partie.
+func skip_guide() -> void:
+	if guide_running():
+		arena.guide.skip()
+	close()
+
+
 func _show_options() -> void:
+	_btn_guide.visible = false
 	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = false
 	_options.visible = true
@@ -115,6 +141,7 @@ func _show_options() -> void:
 ## Comment jouer (adapté au clavier ou à la manette) ; « Reprendre » ramène à la pause.
 func _show_help() -> void:
 	helping = true
+	_btn_guide.visible = false
 	for c: Control in [_btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = false
 	_title.text = "Comment jouer"
@@ -126,6 +153,7 @@ func _show_help() -> void:
 func _show_pause() -> void:
 	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = true
+	_btn_guide.visible = guide_running()
 	_options.visible = false
 	confirming = false
 	helping = false
@@ -139,6 +167,7 @@ func _show_pause() -> void:
 
 func _show_confirm() -> void:
 	confirming = true
+	_btn_guide.visible = false
 	for c: Control in [_btn_opt, _btn_help, _btn_menu]:
 		c.visible = false
 	_title.text = "Revenir au menu ?" if to_menu else "Quitter ?"

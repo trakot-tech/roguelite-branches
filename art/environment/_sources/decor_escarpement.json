@@ -1,0 +1,42 @@
+{
+  "elements": [
+    ["cailloux", 12, "sol", "avant", 14, 10],
+    ["touffe", 16, "sol", "arriere", 12, 9],
+    ["lichen", 17, "fond", "arriere", 0, 10],
+    ["jarre_brisee", 15, "sol", "arriere", 16, 7],
+    ["maillons", 10, "fond", "arriere", 0, 7],
+    ["racines", 20, "plafond", "arriere", 11, 7],
+    ["stalactites", 23, "plafond", "arriere", 18, 8],
+    ["coulure", 22, "fond", "arriere", 0, 8],
+    ["lanterne", 18, "plafond", "arriere", 7, 4],
+    ["buste", 23, "sol", "arriere", 20, 3],
+    ["conduite", 26, "mur_gauche", "arriere", 24, 5],
+    ["anneau", 14, "fond", "arriere", 0, 6],
+    ["seau", 14, "sol", "arriere", 12, 5],
+    ["outils", 14, "sol", "arriere", 14, 5],
+    ["echafaudage", 33, "sol", "arriere", 26, 2],
+    ["releve_grave", 20, "fond", "arriere", 0, 5],
+    ["roue_eau", 51, "sol", "arriere", 53, 1],
+    ["monolithe", 39, "sol", "arriere", 28, 1]
+  ],
+  "crops": [
+    [25, 169, 204, 109],
+    [287, 66, 192, 221],
+    [542, 121, 208, 160],
+    [800, 112, 202, 175],
+    [1064, 102, 186, 179],
+    [1317, 72, 195, 238],
+    [25, 368, 188, 247],
+    [281, 368, 203, 258],
+    [565, 371, 147, 267],
+    [776, 368, 214, 276],
+    [1037, 366, 233, 259],
+    [1351, 366, 126, 277],
+    [44, 695, 166, 266],
+    [265, 717, 197, 244],
+    [515, 672, 235, 316],
+    [776, 698, 189, 267],
+    [982, 686, 314, 298],
+    [1318, 672, 204, 316]
+  ]
+}

@@ -140,7 +140,7 @@ func _draw() -> void:
 	var c := Vector2(0, -16 + bob)
 	var pts := PackedVector2Array([c + Vector2(0, -6), c + Vector2(5, 0), c + Vector2(0, 6), c + Vector2(-5, 0)])
 	draw_colored_polygon(pts, gem)
-	draw_string(ThemeDB.fallback_font, Vector2(-6, -26 + bob), "J%d" % owner_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 1, 1, 0.7 * a))
+	draw_string(GameSettings.BODY_FONT, Vector2(-6, -26 + bob), "J%d" % owner_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettings.FONT_NATIVE, Color(1, 1, 1, 0.7 * a))
 	if hold > 0.0:
 		var total: float = CONFIRM_TIME if selecting else TAKE_TIME
 		draw_rect(Rect2(-10, 2, 20.0 * clampf(hold / total, 0.0, 1.0), 2), Color(1, 1, 1, 0.9))

@@ -4,7 +4,10 @@ extends RefCounted
 ## Volume général, coupure du son, plein écran, taille du texte, aide au démarrage, présentation vue.
 
 const PATH: String = "user://reglages.cfg"
-const TEXT_SCALES: Array[float] = [1.0, 1.25]
+const FONT_NATIVE: int = 12
+const FONT_ENLARGED: int = FONT_NATIVE * 2
+const BODY_FONT: FontFile = preload("res://art/fonts/taille_deau_texte.ttf")
+const TITLE_FONT: FontFile = preload("res://art/fonts/taille_deau_titres.ttf")
 ## Intensité des secousses et flashs : 0 normal, 1 réduit, 2 désactivé (unité 6).
 const EFFECTS_IDS: Array[String] = ["normal", "reduit", "desactive"]
 const EFFECTS_LABELS: Array[String] = ["Normal", "Réduit", "Désactivé"]
@@ -22,6 +25,8 @@ static var fullscreen: bool = false
 static var large_text: bool = false
 static var help_at_start: bool = true
 static var intro_seen: bool = false
+## Début guidé terminé (ou passé) sur CET appareil : [jeu] guide_termine (jamais dans la sauvegarde du monde).
+static var guide_done: bool = false
 static var effects_mode: int = 0
 static var colorblind_mode: int = 0
 static var pad_style_mode: int = 0
@@ -44,6 +49,7 @@ static func load_settings() -> void:
 		large_text = cfg.get_value("affichage", "grand_texte", false) == true
 		help_at_start = cfg.get_value("jeu", "aide_au_demarrage", true) == true
 		intro_seen = cfg.get_value("jeu", "presentation_vue", false) == true
+		guide_done = cfg.get_value("jeu", "guide_termine", false) == true
 		effects_mode = maxi(EFFECTS_IDS.find(str(cfg.get_value("accessibilite", "effets", "normal"))), 0)
 		colorblind_mode = maxi(COLORBLIND_IDS.find(str(cfg.get_value("accessibilite", "daltonisme", "aucune"))), 0)
 		pad_style_mode = maxi(PAD_STYLE_IDS.find(str(cfg.get_value("manette", "noms_boutons", "auto"))), 0)
@@ -69,6 +75,7 @@ static func save_settings() -> void:
 	cfg.set_value("affichage", "grand_texte", large_text)
 	cfg.set_value("jeu", "aide_au_demarrage", help_at_start)
 	cfg.set_value("jeu", "presentation_vue", intro_seen)
+	cfg.set_value("jeu", "guide_termine", guide_done)
 	cfg.set_value("accessibilite", "effets", EFFECTS_IDS[effects_mode])
 	cfg.set_value("accessibilite", "daltonisme", COLORBLIND_IDS[colorblind_mode])
 	cfg.set_value("manette", "noms_boutons", PAD_STYLE_IDS[pad_style_mode])
@@ -87,11 +94,13 @@ static func apply() -> void:
 
 
 static func text_scale() -> float:
-	return TEXT_SCALES[1] if large_text else TEXT_SCALES[0]
+	return 2.0 if large_text else 1.0
 
 
-static func font(size: int) -> int:
-	return int(round(size * text_scale()))
+static func font(size: int, scalable: bool = true) -> int:
+	# Choisit une taille nette. Les grands titres à 24 px y restent dans les deux modes.
+	var requested: float = size * (text_scale() if scalable else 1.0)
+	return clampi(roundi(requested / FONT_NATIVE), 1, 2) * FONT_NATIVE
 
 
 ## Facteur d'intensité des secousses et flashs : 1.0 normal, 0.4 réduit, 0.0 désactivé.

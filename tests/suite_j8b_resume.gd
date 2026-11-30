@@ -221,8 +221,17 @@ func test_intro_on_path_and_view_trigger() -> void:
 	var zone: Rect2 = imp.layout["zone"]
 	arena.hero.global_position = Vector2(zone.position.x - 520.0, zone.get_center().y)
 	arena.hero.velocity = Vector2.ZERO
+	# Héros figé : posé n'importe où sur une carte tirée au hasard, il pouvait tomber ou être éjecté de la roche
+	# et se rapprocher de la zone (échec intermittent). On ne teste ici que la règle de distance.
+	arena.hero.set_physics_process(false)
+	# Sur certaines cartes, l'arrivée est déjà à moins d'un écran de la zone : le compte à rebours a pu démarrer
+	# avant ce déplacement (comportement voulu). On le remet à zéro pour tester la seule règle de distance.
+	imp._intro_wait = -1.0
+	var placed: Vector2 = arena.hero.global_position
 	await frames(40)
-	t.check(imp.phase == Imprint.Phase.DORMANT, "introduction J8 : équipe à 520 px de la zone (hors écran) : rien ne se déclenche")
+	var held: Vector2 = arena.hero.global_position
+	arena.hero.set_physics_process(true)
+	t.check(imp.phase == Imprint.Phase.DORMANT, "introduction J8 : équipe à 520 px de la zone (hors écran) : rien ne se déclenche (héros %s -> %s)" % [placed, held])
 	arena.hero.global_position = Vector2(zone.position.x - 280.0, zone.get_center().y)
 	arena.hero.velocity = Vector2.ZERO
 	await frames(60)

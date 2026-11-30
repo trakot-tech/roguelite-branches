@@ -348,7 +348,7 @@ func _draw() -> void:
 		if not draw_body_art():
 			draw_rect(r, body_color.darkened(0.25))
 			draw_rect(r, body_color.darkened(0.6), false, 1.0)
-		draw_string(ThemeDB.fallback_font, Vector2(-14, -body_size.y * 0.6 - 6.0), "...", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.8))
+		draw_string(GameSettings.BODY_FONT, Vector2(-14, -body_size.y * 0.6 - 6.0), "...", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.8))
 		return
 	super()
 	_draw_banner()

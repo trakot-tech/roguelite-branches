@@ -7,6 +7,8 @@ extends CanvasLayer
 const STATUS_FONT_SIZE: int = 14
 const HELP_FONT_SIZE: int = 12
 const HELP_AUTO_HIDE: float = 12.0
+## Début guidé, E8 : taille de l'invite « prendre » / « boire » renforcée (au lieu de HELP_FONT_SIZE).
+const GUIDE_EMPHASIS_FONT_SIZE: int = 14
 const HELP_TEXT := "Flèches/ZQSD : bouger · Espace : saut · Bas + Espace : descendre\nJ ou X : attaque · K ou C : zone · L, V ou Maj : esquive · E : prendre / relever\nÉchap : pause (aide, options) · Tab : héros (refuge) · F1 : aide\nManette : A saut · X attaque · Y zone · B esquive · LB interagir · Start pause"
 const BOSS_BAR_WIDTH: float = 190.0
 const BOSS_BAR_X: float = 236.0
@@ -21,6 +23,13 @@ var ping_ms: float = -1.0
 
 var encounter_name: String = ""
 var banner: String = ""
+## Conversation avec un PNJ ouverte (NpcTalk) : les consignes centrales s'effacent sous la boîte de dialogue.
+var dialogue_open: bool = false
+## Début guidé (DebutGuide) : guide du Refuge en cours ; E8 = invites « prendre » / « boire » renforcées (plus grandes)
+## jusqu'au premier geste, pendant la 1re expédition.
+var guide_active: bool = false
+var guide_take_pending: bool = false
+var guide_drink_pending: bool = false
 
 var _status: Label
 var _help_label: Label
@@ -46,6 +55,7 @@ func _ready() -> void:
 	_status = _make_label(STATUS_FONT_SIZE, false)
 	_status.position = Vector2(8, 4)
 	_encounter = _make_label(STATUS_FONT_SIZE, false)
+	_encounter.add_theme_font_override("font", GameSettings.TITLE_FONT)
 	_encounter.position = Vector2(440, 4)
 	_encounter.size = Vector2(192, 20)
 	_encounter.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -65,6 +75,7 @@ func _ready() -> void:
 	_build_help()
 	_build_boss_bar()
 	_banner = _make_label(STATUS_FONT_SIZE)
+	_banner.add_theme_font_override("font", GameSettings.TITLE_FONT)
 	_banner.position = Vector2(0, 150)
 	_banner.position = Vector2(20, 150)
 	_banner.size = Vector2(600, 20)
@@ -84,7 +95,7 @@ func _ready() -> void:
 
 func _make_label(font_size: int, scalable: bool = true) -> Label:
 	var label := Label.new()
-	label.add_theme_font_size_override("font_size", GameSettings.font(font_size) if scalable else font_size)
+	label.add_theme_font_size_override("font_size", GameSettings.font(font_size, scalable))
 	label.add_theme_color_override("font_outline_color", Color.BLACK)
 	label.add_theme_constant_override("outline_size", 3)
 	add_child(label)
@@ -99,6 +110,8 @@ func _build_help() -> void:
 	_help_panel.add_theme_stylebox_override("panel", style)
 	_help_panel.position = Vector2(8, 80)
 	var label := Label.new()
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_help_panel.size.x = 624
 	label.text = help_text()
 	_help_label = label
 	label.add_theme_font_size_override("font_size", GameSettings.font(HELP_FONT_SIZE))
@@ -204,7 +217,14 @@ func _process(delta: float) -> void:
 		_cd_text(hero.zone_cd), _cd_text(hero.dodge_cd)]
 	_coop.text = _coop_text()
 	_loadout.text = _loadout_text()
-	_reward.text = _reward_text()
+	var reward: String = _reward_text()
+	var big: bool = (guide_take_pending and reward.contains(InputHints.hold(&"interact", "prendre"))) \
+		or (guide_drink_pending and reward.begins_with("Source"))
+	if big and guide_drink_pending and reward.contains("PV sont au maximum"):
+		reward += "\n" + GuideTexts.text("guide.invite.vasque.plein")
+	_reward.text = reward
+	_reward.add_theme_font_size_override("font_size", GameSettings.font(GUIDE_EMPHASIS_FONT_SIZE if big else HELP_FONT_SIZE))
+	_reward.visible = not dialogue_open
 
 
 ## Ligne coop : état du partenaire et consigne de réanimation (vide en solo).
@@ -288,6 +308,6 @@ func _reward_text() -> String:
 			return "Source : soin de %d %% des PV — vos PV sont au maximum (rien n'est consommé)" % int(HealSource.HEAL_RATIO * 100.0)
 		return "Source : soin de %d %% des PV, une seule fois\n%s" % [int(HealSource.HEAL_RATIO * 100.0), InputHints.hold(&"interact", "boire")]
 	# J7 : au refuge, rappeler le choix du héros et les deux départs (sans guider vers les secrets).
-	if encounter_name == "Refuge" and gate_hint == "":
+	if encounter_name == "Refuge" and gate_hint == "" and not guide_active:  # le début guidé a ses propres invites
 		return "%s : changer de héros (ici seulement)\nDeux départs : en hauteur à gauche, ou au sol à droite" % InputHints.key(&"swap_hero")
 	return ""

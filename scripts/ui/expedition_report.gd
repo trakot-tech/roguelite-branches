@@ -79,35 +79,47 @@ func setup(report: Dictionary) -> void:
 	panel.custom_minimum_size = PANEL_SIZE
 	panel.size = PANEL_SIZE
 	add_child(panel)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.get_v_scroll_bar().focus_mode = Control.FOCUS_ALL
+	# Le bouton Continuer garde le focus et reste visible sous le contenu.
+	var column := VBoxContainer.new()
+	panel.add_child(column)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(scroll)
 	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 3)
-	panel.add_child(box)
-	var inner_w: float = PANEL_SIZE.x - 2.0 * MARGIN - 4.0
-	_label(box, data["title"], 18, C_WIN if bool(data["win"]) else C_FAIL, inner_w)
+	scroll.add_child(box)
+	var inner_w: float = PANEL_SIZE.x - 2.0 * MARGIN - 20.0
+	var title := _label(box, data["title"], GameSettings.FONT_ENLARGED, C_WIN if bool(data["win"]) else C_FAIL, inner_w)
+	title.add_theme_font_override("font", GameSettings.TITLE_FONT)
 	_label(box, data["sub"], 12, C_TEXT, inner_w)
-	_label(box, "GARDÉ", 14, C_KEEP, inner_w)
+	_label(box, "GARDÉ", 14, C_KEEP, inner_w, false)
 	_label(box, data["kept"], 12, C_TEXT, inner_w)
-	_label(box, "PERDU", 14, C_LOST, inner_w)
+	_label(box, "PERDU", 14, C_LOST, inner_w, false)
 	_label(box, data["lost"], 12, C_TEXT, inner_w)
-	_label(box, "MONDE", 14, C_WORLD, inner_w)
+	_label(box, "MONDE", 14, C_WORLD, inner_w, false)
 	_label(box, data["world"], 12, C_TEXT, inner_w)
 	button = Button.new()
 	button.text = "Continuer (Entrée / Espace / A)"
 	button.add_theme_font_size_override("font_size", GameSettings.font(12))
 	button.pressed.connect(close)
-	box.add_child(button)
+	column.add_child(button)
 	button.grab_focus.call_deferred()
 
 
-func _label(parent: Control, text: String, size: int, color: Color, width: float) -> void:
+## scalable = false : la taille ne double pas en « texte agrandi » (en-têtes de section, déjà distingués par leur couleur).
+func _label(parent: Control, text: String, size: int, color: Color, width: float, scalable: bool = true) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", GameSettings.font(size))
+	l.add_theme_font_size_override("font_size", GameSettings.font(size, scalable))
 	l.add_theme_color_override("font_color", color)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(width, 0)
 	parent.add_child(l)
 	labels.append(l)
+	return l
 
 
 func close() -> void:

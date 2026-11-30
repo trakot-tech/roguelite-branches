@@ -8,6 +8,7 @@ extends Control
 ##   --bind=IP  --encounter=refuge|training|grunts|boss  --net-test=SCENARIO  --stay
 ##   --lag=MS  --loss=0.05   (conditions réseau SIMULÉES, tests uniquement)
 ##   --save-dir=DOSSIER  --resume | --abandon   --dev (arènes de test)  --no-journal
+##   --no-guide (sans début guidé ; il est aussi absent des scénarios --net-test)
 ##   --generated / --legacy-routes (J8 : routes A et B générées ; J7 par défaut tant que J8-b n est pas validé)
 
 signal launch_requested(cfg: Dictionary)
@@ -82,8 +83,6 @@ func _build_ui() -> void:
 		# Voile sous les boutons : lisibilité du texte sur l'illustration.
 		_veil = ColorRect.new()
 		_veil.color = Color(0.05, 0.04, 0.07, 0.62)
-		_veil.position = Vector2(126, 6)
-		_veil.size = Vector2(388, 348)
 		_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(_veil)
 	_build_main()
@@ -96,14 +95,15 @@ func _build_ui() -> void:
 ## Chaque écran défile si son contenu dépasse (texte agrandi) ; le défilement suit le focus.
 func _screen(id: StringName) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
-	scroll.position = Vector2(130, 11)
-	scroll.size = Vector2(380, 344)
+	var width: float = 560.0 if GameSettings.large_text else (500.0 if id == &"options" else 380.0)
+	scroll.position = Vector2((640.0 - width) * 0.5, 11)
+	scroll.size = Vector2(width, 344)
 	scroll.follow_focus = true
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.visible = false
 	add_child(scroll)
 	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(360, 0)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 4)
 	scroll.add_child(box)
 	_screens[id] = scroll
@@ -112,7 +112,8 @@ func _screen(id: StringName) -> VBoxContainer:
 
 func _build_main() -> void:
 	var box := _screen(&"main")
-	box.add_child(_label("Roguelite à embranchements — prototype V1", 15))
+	box.add_child(_title("Roguelite à embranchements"))
+	box.add_child(_label("Prototype V1", 12))
 	_hero_button = _button("Héros : Sabreur   (changer)", _toggle_hero)
 	box.add_child(_hero_button)
 	_first_focus[&"main"] = _hero_button
@@ -156,7 +157,7 @@ func _build_main() -> void:
 
 func _build_join() -> void:
 	var box := _screen(&"join")
-	box.add_child(_label("Rejoindre une partie", 15))
+	box.add_child(_title("Rejoindre une partie"))
 	var same := _button("Rejoindre sur CE PC (deux fenêtres, 127.0.0.1)", func() -> void: _join("127.0.0.1"))
 	box.add_child(same)
 	_first_focus[&"join"] = same
@@ -201,7 +202,7 @@ func _build_options() -> void:
 
 func _build_new_world() -> void:
 	var box := _screen(&"new_world")
-	box.add_child(_label("Commencer un nouveau monde ?", 15))
+	box.add_child(_title("Commencer un nouveau monde ?"))
 	var t := _label("Le monde actuel (communautés, découvertes, expédition interrompue éventuelle) sera ARCHIVÉ — jamais effacé — puis un monde neuf commencera, avec une première expédition sans surnaturel. Votre profil (techniques déjà débloquées, statistiques) est conservé.", 11)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t.custom_minimum_size = Vector2(340, 0)
@@ -226,7 +227,7 @@ func _build_new_world() -> void:
 
 func _build_about() -> void:
 	var box := _screen(&"about")
-	box.add_child(_label("À propos de cette démo", 15))
+	box.add_child(_title("À propos de cette démo"))
 	var log_line := "" if OS.has_feature("web") else "\n\nJournal de session : " + ProjectSettings.globalize_path(SessionLog.DIR)
 	var t := _label(ABOUT_TEXT + log_line, 11)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -237,7 +238,7 @@ func _build_about() -> void:
 	_first_focus[&"about"] = ok
 	# Comment jouer : contenu adapté au dernier appareil utilisé (reconstruit à chaque ouverture).
 	var how := _screen(&"howto")
-	how.add_child(_label("Comment jouer", 15))
+	how.add_child(_title("Comment jouer"))
 	_howto_text = _label("", 11)
 	_howto_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_howto_text.custom_minimum_size = Vector2(350, 0)
@@ -286,9 +287,10 @@ func show_screen(id: StringName) -> void:
 	for k: StringName in _screens:
 		(_screens[k] as Control).visible = k == id
 	if _veil != null and _screens.has(id):
-		# Voile resserré sur le contenu de l'écran affiché (le bas de l'illustration reste dégagé).
-		var box := (_screens[id] as ScrollContainer).get_child(0) as Control
-		_veil.size.y = clampf(box.get_combined_minimum_size().y + 14.0, 40.0, 348.0)
+		# Le voile couvre la zone de lecture de l'écran affiché.
+		var scroll := _screens[id] as ScrollContainer
+		_veil.position = scroll.position - Vector2(4, 5)
+		_veil.size = scroll.size + Vector2(8, 4)
 	var f: Variant = _first_focus.get(id)
 	_silent_focus = true  # focus donné par le programme : pas de son de déplacement
 	if f is OptionsPanel:
@@ -336,9 +338,16 @@ func _join(address: String) -> void:
 	_launch({"mode": "client", "address": address, "port": int(_port.text) if _port.text.is_valid_int() else NetSync.DEFAULT_PORT})
 
 
+func _title(text: String) -> Label:
+	var l := _label(text, GameSettings.FONT_ENLARGED)
+	l.add_theme_font_override("font", GameSettings.TITLE_FONT)
+	return l
+
+
 func _label(text: String, size: int) -> Label:
 	var l := Label.new()
 	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_font_size_override("font_size", GameSettings.font(size))
 	return l
 
@@ -346,6 +355,7 @@ func _label(text: String, size: int) -> Label:
 func _button(text: String, action: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	b.add_theme_font_size_override("font_size", GameSettings.font(13))
 	b.focus_mode = Control.FOCUS_ALL
 	b.pressed.connect(func() -> void:
@@ -418,6 +428,8 @@ func _parse_args() -> Dictionary:
 			cfg["generated"] = false
 		elif arg == "--no-journal":
 			cfg["no_journal"] = true
+		elif arg == "--no-guide":
+			cfg["guide"] = false
 	return cfg
 
 
@@ -437,6 +449,50 @@ func _launch(cfg: Dictionary) -> void:
 	if not cfg.has("save_dir") and not cfg.has("net_test"):
 		cfg["save_dir"] = save_dir
 	if dry_run:
+		launch_requested.emit(cfg)
+		return
+	# Début guidé : jeu réel seulement (jamais dans un scénario de test réseau) ; chaque appareil suit son réglage.
+	# La clé est toujours posée en jeu réel : faux = pas de guide LOCAL, mais l'hôte arbitre quand même pantin et sac
+	# pour un invité débutant.
+	if not cfg.has("guide"):
+		cfg["guide"] = not cfg.has("net_test")
+	# E0 : les cartons passent AVANT l'arrivée au Refuge (entre « Jouer » et l'arène), jamais par-dessus le jeu.
+	if bool(cfg["guide"]) and not GameSettings.guide_done and not cfg.has("net_test") and guide_cards_enabled:
+		_play_cards(cfg)
+		return
+	_start_arena(cfg)
+
+
+## Tests : après les cartons, émettre launch_requested au lieu de créer l'arène.
+var dry_run_after_cards: bool = false
+## Cartons E0 avant l'arrivée au Refuge (désactivables par les tests).
+var guide_cards_enabled: bool = true
+var guide_cards: GuideCards
+## Entrée qui a fermé le dernier carton : neutralisée jusqu'à son relâchement (elle ne passe pas dans le jeu).
+var _cards_release_action: StringName = &""
+
+
+func _play_cards(cfg: Dictionary) -> void:
+	guide_cards = GuideCards.new()
+	add_child(guide_cards)
+	guide_cards.finished.connect(func() -> void: _after_cards(cfg))
+
+
+## Attend le relâchement de la seule entrée qui a fermé les cartons, puis lance (aucun délai fixe : un nouvel appui
+## n'est jamais avalé, une attaque maintenue pour fermer ne tire pas en arrivant).
+func _after_cards(cfg: Dictionary) -> void:
+	_cards_release_action = guide_cards.closing_action if guide_cards != null else &""
+	while _cards_release_action != &"" and InputMap.has_action(_cards_release_action) and Input.is_action_pressed(_cards_release_action) \
+			and is_inside_tree():
+		await get_tree().process_frame
+	_cards_release_action = &""
+	if not is_inside_tree():
+		return
+	_start_arena(cfg)
+
+
+func _start_arena(cfg: Dictionary) -> void:
+	if dry_run_after_cards:
 		launch_requested.emit(cfg)
 		return
 	var arena: TestArena = ARENA_SCENE.instantiate()
