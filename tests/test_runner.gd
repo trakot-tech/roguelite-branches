@@ -88,6 +88,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_j8b_u11.gd")
 	print("--- J8-b unite 12 (interrupteur Terrain du menu, recette humaine) ---")
 	await _suite("res://tests/suite_j8b_u12.gd")
+	print("--- Manette PS5 (noms PlayStation) ---")
+	await _suite("res://tests/suite_manette_ps.gd")
 
 
 # --- Aides ----------------------------------------------------------------

@@ -23,7 +23,7 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 4)
 	var title := _label("Commandes", 16)
 	add_child(title)
-	var hint := _label("Choisir une case puis appuyer sur la nouvelle commande (Échap ou Start : annuler).", 12)
+	var hint := _label("Choisir une case puis appuyer sur la nouvelle commande (Échap ou %s : annuler)." % InputRemap.pad_name(JOY_BUTTON_START), 12)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size = Vector2(430, 0)
 	add_child(hint)
@@ -124,7 +124,7 @@ func _start_listening(id: StringName, pad: bool) -> void:
 	_listen_left = LISTEN_TIMEOUT
 	var b: Button = _buttons["%s|%s" % [id, "p" if pad else "k"]]
 	b.text = "Appuyez sur…"
-	_say("%s : appuyez sur %s (Échap ou Start : annuler)." % [InputRemap.label_of(id), "un bouton de la manette" if pad else "une touche"])
+	_say("%s : appuyez sur %s (Échap ou %s : annuler)." % [InputRemap.label_of(id), "un bouton de la manette" if pad else "une touche", InputRemap.pad_name(JOY_BUTTON_START)])
 
 
 func cancel_listening() -> void:

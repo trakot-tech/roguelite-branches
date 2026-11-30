@@ -41,6 +41,7 @@ func _ready() -> void:
 	_help = _check("Afficher l'aide des commandes au début de chaque partie", GameSettings.help_at_start, func(on: bool) -> void: GameSettings.help_at_start = on)
 	_effects = _cycler("Secousses et flashs", GameSettings.EFFECTS_LABELS, GameSettings.effects_mode, func(i: int) -> void: GameSettings.effects_mode = i)
 	_colorblind = _cycler("Aide daltonisme", GameSettings.COLORBLIND_LABELS, GameSettings.colorblind_mode, func(i: int) -> void: GameSettings.colorblind_mode = i)
+	_cycler("Noms des boutons de manette", GameSettings.PAD_STYLE_LABELS, GameSettings.pad_style_mode, func(i: int) -> void: GameSettings.pad_style_mode = i)
 	_commands = Button.new()
 	_commands.text = "Commandes (clavier et manette)…"
 	_commands.add_theme_font_size_override("font_size", GameSettings.font(12))

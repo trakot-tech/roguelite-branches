@@ -21,7 +21,7 @@ const ABOUT_TEXT: String = """Cette version est une DÉMONSTRATION de test, pas 
 • Contenu : le refuge, deux routes, le conflit des deux communautés et le chef du premier palier seulement. Le retour au refuge après le chef marque la fin du contenu disponible : il n'y a pas encore de véritable boss final ni d'autres régions.
 • Graphismes, sons et textes sont PROVISOIRES (premier pixel art, sons synthétiques).
 • Coop à deux : testée en réseau local simulé ; le jeu par Internet n'a pas encore été vérifié.
-• Une pause (Échap / Start) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
+• Une pause (Échap, Start ou Options) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
 • Un journal de session est écrit sur cet ordinateur seulement (aucun envoi), pour vos retours de test."""
 
 ## Message laissé par l'arène lors d'un retour au menu (déconnexion, refus…).

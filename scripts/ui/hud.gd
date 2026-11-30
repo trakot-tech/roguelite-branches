@@ -132,13 +132,15 @@ func is_help_visible() -> bool:
 ## Aide des commandes : texte d'origine tant que rien n'est remappé, sinon les commandes réelles.
 static func help_text() -> String:
 	if not InputRemap.is_custom():
-		return HELP_TEXT
+		if not InputHints.playstation():
+			return HELP_TEXT
+		return HELP_TEXT.get_slice("\nManette", 0) + "\nManette PS : Croix saut · Carré attaque · Triangle zone · Rond/R1 esquive · L1 interagir · Options pause"
 	var mv: String = "/".join([InputRemap.keys_text(&"move_left"), InputRemap.keys_text(&"move_right")])
-	return "Bouger : %s · Saut : %s · Descendre : %s\nAttaque : %s · Zone : %s · Esquive : %s · Interagir : %s\nÉchap : pause (aide, options) · Héros (refuge) : %s · F1 : aide\nManette : %s saut · %s attaque · %s zone · %s esquive · %s interagir · Start pause" % [
+	return "Bouger : %s · Saut : %s · Descendre : %s\nAttaque : %s · Zone : %s · Esquive : %s · Interagir : %s\nÉchap : pause (aide, options) · Héros (refuge) : %s · F1 : aide\nManette : %s saut · %s attaque · %s zone · %s esquive · %s interagir · %s pause" % [
 		mv, InputRemap.keys_text(&"jump"), InputRemap.keys_text(&"move_down"),
 		InputRemap.keys_text(&"attack"), InputRemap.keys_text(&"zone"), InputRemap.keys_text(&"dodge"), InputRemap.keys_text(&"interact"),
 		InputRemap.keys_text(&"swap_hero"),
-		InputRemap.pad_text(&"jump"), InputRemap.pad_text(&"attack"), InputRemap.pad_text(&"zone"), InputRemap.pad_text(&"dodge"), InputRemap.pad_text(&"interact")]
+		InputRemap.pad_text(&"jump"), InputRemap.pad_text(&"attack"), InputRemap.pad_text(&"zone"), InputRemap.pad_text(&"dodge"), InputRemap.pad_text(&"interact"), InputRemap.pad_name(JOY_BUTTON_START)]
 
 
 func toggle_help() -> void:

@@ -9,9 +9,9 @@ static func text() -> String:
 	lines.append("BUT DE LA DÉMO : quitter le refuge par l'un des deux départs, traverser la route, le carrefour où deux communautés s'affrontent, puis vaincre le chef qui vous attend au repaire. Le retour au refuge marque la fin du contenu disponible.")
 	lines.append("")
 	if InputHints.using_pad:
-		lines.append("MANETTE : stick ou croix pour bouger · %s saut (bas + %s : descendre d'une plateforme) · %s attaque (maintenir avec le Mage : tir continu) · %s attaque de zone (recharge) · %s esquive · %s maintenir : prendre, boire, relever · Start : pause · %s : changer de héros au refuge." % [
+		lines.append("MANETTE : stick ou croix pour bouger · %s saut (bas + %s : descendre d'une plateforme) · %s attaque (maintenir avec le Mage : tir continu) · %s attaque de zone (recharge) · %s esquive · %s maintenir : prendre, boire, relever · %s : pause · %s : changer de héros au refuge." % [
 			InputRemap.pad_text(&"jump"), InputRemap.pad_text(&"jump"), InputRemap.pad_text(&"attack"), InputRemap.pad_text(&"zone"),
-			InputRemap.pad_text(&"dodge"), InputRemap.pad_text(&"interact"), InputRemap.pad_text(&"swap_hero")])
+			InputRemap.pad_text(&"dodge"), InputRemap.pad_text(&"interact"), InputRemap.pad_name(JOY_BUTTON_START), InputRemap.pad_text(&"swap_hero")])
 	elif InputRemap.is_custom():
 		lines.append("CLAVIER (commandes personnalisées) : " + Hud.help_text().replace("\n", " · "))
 	else:

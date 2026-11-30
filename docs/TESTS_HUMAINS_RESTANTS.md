@@ -137,3 +137,9 @@ Le terrain classique reste le réglage par défaut tant que cette recette n'est 
 - [ ] Repaire : difficulté des chefs (les bots y perdent ~2× plus de PV qu'au Repaire classique contre les Crêtes).
 - [ ] Temps de chargement à l'entrée d'un secteur dans le navigateur (gênant ou non ?).
 - [ ] Optionnel (PC, coop) : héberger avec le terrain creusé ; l'invité doit voir la même carte.
+
+## Manette PS5 (30/11/2026)
+Noms PlayStation affichés automatiquement quand une manette Sony est détectée (Options > « Noms des boutons de manette » pour forcer).
+- [ ] PC (USB et Bluetooth) : manette reconnue, tous les boutons répondent, invites « Croix / Carré / L1 / Options ».
+- [ ] Navigateur (Chrome ou Edge, puis Firefox) : manette reconnue après un premier appui, mêmes boutons.
+- [ ] Menus entièrement navigables à la manette (menu, options, commandes, pause, bilan).

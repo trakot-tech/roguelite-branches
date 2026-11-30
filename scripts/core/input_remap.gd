@@ -35,6 +35,14 @@ const PAD_LABELS: Dictionary = {
 	JOY_BUTTON_DPAD_UP: "Croix haut", JOY_BUTTON_DPAD_DOWN: "Croix bas", JOY_BUTTON_DPAD_LEFT: "Croix gauche",
 	JOY_BUTTON_DPAD_RIGHT: "Croix droite",
 }
+## Mêmes boutons, noms PlayStation (DualSense PS5 / DualShock 4) : Godot les numérote comme une manette Xbox.
+const PAD_LABELS_PS: Dictionary = {
+	JOY_BUTTON_A: "Croix", JOY_BUTTON_B: "Rond", JOY_BUTTON_X: "Carré", JOY_BUTTON_Y: "Triangle",
+	JOY_BUTTON_BACK: "Create", JOY_BUTTON_START: "Options", JOY_BUTTON_LEFT_STICK: "L3",
+	JOY_BUTTON_RIGHT_STICK: "R3", JOY_BUTTON_LEFT_SHOULDER: "L1", JOY_BUTTON_RIGHT_SHOULDER: "R1",
+	JOY_BUTTON_DPAD_UP: "Flèche haut", JOY_BUTTON_DPAD_DOWN: "Flèche bas", JOY_BUTTON_DPAD_LEFT: "Flèche gauche",
+	JOY_BUTTON_DPAD_RIGHT: "Flèche droite", JOY_BUTTON_GUIDE: "PS", JOY_BUTTON_TOUCHPAD: "Pavé tactile",
+}
 const KEY_LABELS: Dictionary = {
 	KEY_SPACE: "Espace", KEY_ESCAPE: "Échap", KEY_TAB: "Tab", KEY_SHIFT: "Maj", KEY_CTRL: "Ctrl", KEY_ALT: "Alt",
 	KEY_LEFT: "Gauche", KEY_RIGHT: "Droite", KEY_UP: "Haut", KEY_DOWN: "Bas", KEY_ENTER: "Entrée",
@@ -309,7 +317,7 @@ static func key_name(code: int) -> String:
 
 
 static func pad_name(button: int) -> String:
-	return PAD_LABELS.get(button, "Bouton %d" % button)
+	return (PAD_LABELS_PS if InputHints.playstation() else PAD_LABELS).get(button, "Bouton %d" % button)
 
 
 static func keys_text(id: StringName) -> String:
@@ -321,7 +329,7 @@ static func keys_text(id: StringName) -> String:
 
 static func pad_text(id: StringName) -> String:
 	if not pad_remappable(id):
-		return "Stick / croix"
+		return "Stick / flèches" if InputHints.playstation() else "Stick / croix"
 	var names: Array[String] = []
 	for b: int in pad_of(id):
 		names.append(pad_name(b))

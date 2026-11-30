@@ -12,6 +12,9 @@ const EFFECTS_SCALES: Array[float] = [1.0, 0.4, 0.0]
 ## Aide daltonisme : 0 palette d'origine, 1 danger jaune + hachures (unité 6).
 const COLORBLIND_IDS: Array[String] = ["aucune", "danger_contraste"]
 const COLORBLIND_LABELS: Array[String] = ["Désactivée", "Danger jaune + hachures"]
+## Noms des boutons de manette affichés : 0 automatique (manette Sony détectée -> PlayStation), 1 Xbox, 2 PlayStation.
+const PAD_STYLE_IDS: Array[String] = ["auto", "xbox", "playstation"]
+const PAD_STYLE_LABELS: Array[String] = ["Automatique", "Xbox (A, B, X, Y)", "PlayStation (Croix, Rond, Carré, Triangle)"]
 
 static var volume: float = 0.8
 static var muted: bool = false
@@ -21,6 +24,7 @@ static var help_at_start: bool = true
 static var intro_seen: bool = false
 static var effects_mode: int = 0
 static var colorblind_mode: int = 0
+static var pad_style_mode: int = 0
 static var _loaded: bool = false
 ## Tests : chemin de remplacement (ne touche jamais les réglages réels).
 static var path_override: String = ""
@@ -42,6 +46,7 @@ static func load_settings() -> void:
 		intro_seen = cfg.get_value("jeu", "presentation_vue", false) == true
 		effects_mode = maxi(EFFECTS_IDS.find(str(cfg.get_value("accessibilite", "effets", "normal"))), 0)
 		colorblind_mode = maxi(COLORBLIND_IDS.find(str(cfg.get_value("accessibilite", "daltonisme", "aucune"))), 0)
+		pad_style_mode = maxi(PAD_STYLE_IDS.find(str(cfg.get_value("manette", "noms_boutons", "auto"))), 0)
 		InputRemap.from_cfg(cfg)
 	else:
 		effects_mode = 0
@@ -66,6 +71,7 @@ static func save_settings() -> void:
 	cfg.set_value("jeu", "presentation_vue", intro_seen)
 	cfg.set_value("accessibilite", "effets", EFFECTS_IDS[effects_mode])
 	cfg.set_value("accessibilite", "daltonisme", COLORBLIND_IDS[colorblind_mode])
+	cfg.set_value("manette", "noms_boutons", PAD_STYLE_IDS[pad_style_mode])
 	InputRemap.to_cfg(cfg)
 	cfg.save(path())
 
