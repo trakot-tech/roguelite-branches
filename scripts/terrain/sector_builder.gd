@@ -29,11 +29,44 @@ static func build(id: StringName, seed_value: int) -> Dictionary:
 	var gen := SectorGenerator.new(plan)
 	var res := gen.generate(seed_value)
 	if not res.get("ok", false):
-		push_warning("J8 : génération de %s impossible (graine %d) : repli sur le secteur J7" % [id, seed_value])
-		var fb: Dictionary = base.duplicate(true)
-		fb["gen_fallback"] = true
-		return fb
+		return fallback_def(id, seed_value)
 	return _to_def(id, base, res, plan)
+
+
+## Génération PAR TRANCHES (anticipée) : même résultat que build(), voir GenerationJob.
+static func job(id: StringName, seed_value: int) -> GenerationJob:
+	return GenerationJob.new(id, seed_value)
+
+
+## Définition finale d'une génération réussie (grille, rectangles, tracés du phénomène).
+static func finish(id: StringName, base: Dictionary, res: Dictionary, plan: Dictionary, with_phenomena: bool = true) -> Dictionary:
+	return _to_def(id, base, res, plan, with_phenomena)
+
+
+## Tracés du phénomène par tranches (dernière étape de finish(…, false)) : même résultat que _to_def complet.
+## Renvoie l'état à passer à phenomena_step(), ou {} s'il n'y a pas de validateur.
+static func phenomena_begin(id: StringName, def: Dictionary, res: Dictionary) -> Dictionary:
+	if not res.has("validator"):
+		return {}
+	return PhenomenonPlanner.plan_begin(id, def["terrain"], def["spawns"], res["validator"], int(res["seed"]))
+
+
+## true quand c'est fini ; le résultat est alors écrit dans def["phenomena"].
+static func phenomena_step(def: Dictionary, st: Dictionary) -> bool:
+	if st.is_empty():
+		return true
+	if PhenomenonPlanner.plan_step(st):
+		def["phenomena"] = st["out"]
+		return true
+	return false
+
+
+## Dernier recours (jamais vu sur les graines de référence, le repli prévalidé passe avant) : secteur J7.
+static func fallback_def(id: StringName, seed_value: int = 0) -> Dictionary:
+	push_warning("J8 : génération de %s impossible (graine %d) : repli sur le secteur J7" % [id, seed_value])
+	var fb: Dictionary = (SectorDefs.SECTORS[id] as Dictionary).duplicate(true)
+	fb["gen_fallback"] = true
+	return fb
 
 
 ## Reconstruit une tentative connue (invité, reprise) SANS revalider. Vide si l'empreinte diffère.
@@ -55,42 +88,48 @@ static func complete(id: StringName, def: Dictionary) -> Dictionary:
 	if def.has("nav") or not def.has("terrain"):
 		return def
 	var v := SectorValidator.new(def["terrain"], def["spawns"])
+	v.solid_masses_only = SectorGenerator.SOLID_MASSES and SectorPlans.PLANS[SectorDefs.SECTORS[id]["generated"]].has("sculpt")
 	v.run()
 	def["nav"] = v.sim
 	def["phenomena"] = PhenomenonPlanner.plan(id, def["terrain"], def["spawns"], v, int(def["gen"]["s"]))
 	return def
 
 
-## Définition à partir d'une grille reçue telle quelle (repli coop si l'empreinte diffère).
+## Définition à partir d'un enregistrement reçu de l'hôte (repli coop si la carte locale diverge). Refuse tout ce qui
+## n'est pas borné, au bon schéma et conforme à l'empreinte ANNONCÉE par l'hôte dans l'identité (réservoir : `pool.fp`,
+## hors réservoir : `rf`), qui couvre grille, origine, placements et tracés du phénomène, puis à l'empreinte de grille `c`.
 static func from_grid_bytes(id: StringName, gen_info: Dictionary, data: PackedByteArray) -> Dictionary:
 	var base: Dictionary = SectorDefs.SECTORS[id]
 	var plan: Dictionary = SectorPlans.PLANS[base["generated"]]
-	var raw: Variant = bytes_to_var(data.decompress_dynamic(-1, FileAccess.COMPRESSION_ZSTD))
-	if typeof(raw) != TYPE_DICTIONARY:
+	if data.size() > MapPool.NET_MAX_BLOB or data.size() < 5:
 		return {}
-	var d: Dictionary = raw
-	var grid := TerrainGrid.new(int(d["w"]), int(d["h"]))
-	grid.origin = d["o"]
-	grid.cells = d["cells"]
-	grid.back = d["back"]
-	grid.mat = d["mat"]
-	grid.supports = d["sup"]
-	grid.style = plan["set"]
-	if grid.checksum() != String(gen_info.get("c", "")):
+	var raw: Variant = MapPool.unpack(data, MapPool.NET_MAX_RAW)
+	if not MapPool.valid_record(raw, plan["id"]):
 		return {}
-	var res: Dictionary = {"grid": grid, "spawns": d["spawns"], "seed": int(gen_info["s"]), "attempt": int(gen_info["a"]), "checksum": grid.checksum()}
-	return _to_def(id, base, res, plan)
+	var rec: Dictionary = raw
+	var expected: String = String((gen_info.get("pool", {}) as Dictionary).get("fp", "")) if gen_info.get("pool") is Dictionary else ""
+	if expected == "":
+		expected = String(gen_info.get("rf", ""))
+	if expected == "" or MapPool.fingerprint(rec) != expected:
+		return {}
+	var def := MapPool.def_from_record(id, rec)
+	if def.is_empty() or String((def["gen"] as Dictionary)["c"]) != String(gen_info.get("c", "")):
+		return {}
+	def["gen"] = gen_info.duplicate(true)  # identité complète de l'hôte (réservoir comprise)
+	return def
 
 
-## Grille sérialisée et compressée (quelques Ko) pour l'envoi fiable à l'invité.
+## Enregistrement complet (celui du réservoir) d'une définition, pour l'envoi fiable à l'invité.
 static func grid_bytes(def: Dictionary) -> PackedByteArray:
-	var g: TerrainGrid = def["terrain"]
-	var d: Dictionary = {"w": g.width, "h": g.height, "o": g.origin, "cells": g.cells, "back": g.back,
-		"mat": g.mat, "sup": g.supports, "spawns": def["spawns"]}
-	return var_to_bytes(d).compress(FileAccess.COMPRESSION_ZSTD)
+	return MapPool.pack(MapPool.record_from_def(def))
 
 
-static func _to_def(id: StringName, base: Dictionary, res: Dictionary, plan: Dictionary) -> Dictionary:
+## Empreinte d'enregistrement d'une définition hors réservoir (annoncée dans `gen["rf"]`).
+static func record_fingerprint(def: Dictionary) -> String:
+	return MapPool.fingerprint(MapPool.record_from_def(def))
+
+
+static func _to_def(id: StringName, base: Dictionary, res: Dictionary, plan: Dictionary, with_phenomena: bool = true) -> Dictionary:
 	var grid: TerrainGrid = res["grid"]
 	var sp: Dictionary = res["spawns"]
 	var size := grid.size_px()
@@ -134,5 +173,7 @@ static func _to_def(id: StringName, base: Dictionary, res: Dictionary, plan: Dic
 		var v: SectorValidator = res["validator"]
 		def["nav"] = v.sim
 		# Tracés du phénomène calculés et vérifiés pour cette géométrie (hôte uniquement).
-		def["phenomena"] = PhenomenonPlanner.plan(id, grid, sp, v, int(res["seed"]))
+		if with_phenomena:
+			def["phenomena"] = PhenomenonPlanner.plan(id, grid, sp, v, int(res["seed"]))
 	return def
+

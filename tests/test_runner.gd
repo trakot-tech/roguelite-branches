@@ -28,6 +28,11 @@ func check(condition: bool, label: String) -> void:
 
 
 func _run_all() -> void:
+	# Lancement ciblé d'une seule suite : ... test_runner.tscn -- --only=res://tests/suite_j8b_u7.gd
+	for arg: String in OS.get_cmdline_user_args():
+		if arg.begins_with("--only="):
+			await _suite(arg.substr(7))
+			return
 	test_display_settings()
 	test_input_map()
 	test_cooldown()
@@ -67,6 +72,22 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_j7.gd")
 	print("--- V1 (mandat autonome : version Web, completions T-xx) ---")
 	await _suite("res://tests/suite_v1.gd")
+	print("--- J8-b unite 6 (generation par tranches, plafond d'essais, repli) ---")
+	await _suite("res://tests/suite_j8b_gen.gd")
+	print("--- J8-b unite 6b (reservoir de cartes prevalidees) ---")
+	await _suite("res://tests/suite_j8b_pool.gd")
+	print("--- J8-b unite 4 (mode de carte epingle, reprise reelle) ---")
+	await _suite("res://tests/suite_j8b_resume.gd")
+	print("--- J8-b unite 7 (fond peint J8, sites fixes habilles : avant/apres) ---")
+	await _suite("res://tests/suite_j8b_u7.gd")
+	print("--- J8-b unite 7b (montagne creusee : aucune plateforme flottante, b1 en profondeur) ---")
+	await _suite("res://tests/suite_j8b_u7b.gd")
+	print("--- J8-b unites 8 a 10 (sites creuses : refuge, carrefour, repaire) ---")
+	await _suite("res://tests/suite_j8b_u8_u10.gd")
+	print("--- J8-b unite 11 (atlas peint, fond de caverne) ---")
+	await _suite("res://tests/suite_j8b_u11.gd")
+	print("--- J8-b unite 12 (interrupteur Terrain du menu, recette humaine) ---")
+	await _suite("res://tests/suite_j8b_u12.gd")
 
 
 # --- Aides ----------------------------------------------------------------

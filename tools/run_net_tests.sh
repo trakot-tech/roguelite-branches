@@ -165,6 +165,61 @@ C2=$?
 wait $H; HC=$?
 grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/22_hote.log"
 verdict "processus hôte" $HC; verdict "invité n°1 (part)" $C1; verdict "invité n°2 (revient)" $C2
+echo "== Scénario 23 (J8-b u5) : route A en carte J8 du réservoir, reconstruction normale (même identité, mêmes surfaces et placements des deux côtés)"
+run_pair 23_j8_a_normal 24720 j8map --generated --route=A --mode=normal
+
+echo "== Scénario 24 (J8-b u5) : route B en carte J8, reconstruction normale"
+run_pair 24_j8_b_normal 24721 j8map --generated --route=B --mode=normal
+
+echo "== Scénario 25 (J8-b u5) : divergence FORCÉE route A (l'invité refuse sa carte, attend en chargement sans terrain J7, reçoit la grille de l'hôte)"
+run_pair 25_j8_a_diverge 24722 j8map --generated --route=A --mode=diverge --diverge --grid-delay=2500
+
+echo "== Scénario 26 (J8-b u5) : réponse TARDIVE : l'hôte change de visite du même secteur (route B) pendant l'attente et n'envoie pas la réponse périmée ; l'invité converge sur la nouvelle visite"
+run_pair 26_j8_b_tardive 24723 j8map --generated --route=B --mode=late --diverge --grid-delay=2500
+
+echo "== Scénario 27 (J8-b u5) : réponse d'une AUTRE IDENTITÉ (falsifiée une fois) ignorée, la suivante acceptée (route A)"
+run_pair 27_j8_a_identite 24724 j8map --generated --route=A --mode=tamper --diverge --grid-tamper
+
+echo "== Scénario 28 (J8-b u5) : PANNE de l'hôte en J8 (route B) puis reprise : même carte, l'invité revient et valide la grille de l'hôte"
+SAVE28="$OUT/save28"; rm -rf "$SAVE28"; mkdir -p "$SAVE28"
+SAVE28_GD=$(cygpath -m "$SAVE28" 2>/dev/null || echo "$SAVE28")
+MARK28="$OUT/28_marqueur"; rm -f "$MARK28"
+run --host --bind=127.0.0.1 --port=24725 --hero=sabreur --save-dir="$SAVE28_GD" --generated --route=B --marker="$MARK28" --net-test=j8_resume_1 > "$OUT/28_hote_avant.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24725 --hero=mage --token=jeton-panne28 --stay --net-test=expect_host_loss > "$OUT/28_invite_avant.log" 2>&1 & C=$!
+wait $H; HC=$?; wait $C; CC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT|PLANTAGE" "$OUT/28_hote_avant.log"
+if grep -q "PLANTAGE SIMULE" "$OUT/28_hote_avant.log" && ! grep -q "NET ECHEC" "$OUT/28_hote_avant.log" && [ -f "$SAVE28/reprise.sav" ] && [ -f "$MARK28" ]; then echo "  ok    hôte tué en J8 (point de reprise et marqueur laissés)"; else echo "  ECHEC panne de l hôte J8 non reproduite"; FAIL=1; fi
+verdict "invité : perte de l'hôte gérée" $CC
+run --host --bind=127.0.0.1 --port=24725 --hero=sabreur --save-dir="$SAVE28_GD" --resume --marker="$MARK28" --grid-delay=500 --net-test=j8_resume_2 > "$OUT/28_hote_reprise.log" 2>&1 & H=$!
+sleep 2
+run --join=127.0.0.1 --port=24725 --hero=sabreur --token=jeton-panne28 --diverge --net-test=relay_client > "$OUT/28_invite_retour.log" 2>&1 & C=$!
+wait $H; HC=$?; wait $C; CC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/28_hote_reprise.log"
+verdict "processus hôte (reprise J8)" $HC; verdict "invité revenu" $CC
+echo "== Scénario 29 (J8-b u5) : réponse périmée reçue AVANT le 1er instantané de la nouvelle visite (route A), ignorée car la visite est annoncée en fiable"
+run_pair 29_j8_avant_instantane 24726 j8map --generated --route=A --mode=prefirst --diverge --grid-delay=2000 --stale-reply
+
+echo "== Scénario 30 (J8-b u5) : commandes de l'invité neutralisées pendant le chargement (côté invité, puis côté hôte avec une fuite forcée)"
+run_pair 30_j8_commandes 24727 j8map --generated --route=A --mode=gate --diverge --grid-delay=3000
+run_pair 30b_j8_commandes_fuite 24728 j8map --generated --route=B --mode=gate --diverge --grid-delay=3000 --leak-input
+
+echo "== Scénario 31 (J8-b u5) : délai d'attente dépassé (3 s simulés) : erreur claire, puis « Réessayer » aboutit (route B)"
+run_pair 31_j8_delai 24729 j8map --generated --route=B --mode=timeout --diverge --grid-delay=60000 --load-timeout=3
+
+echo "== Scénario 33 (J8-b u8-10) : sites fixes creusés (refuge, carrefour) : l'invité reconstruit la même grille, mêmes surfaces et placements, aucune grille demandée"
+run_pair 33_j8_sites 24731 j8site --generated --mode=normal
+
+echo "== Scénario 34 (J8-b u8-10) : invité d'une autre version des sites : refus clair, aucun terrain jouable, héros figé"
+run_pair 34_j8_sites_version 24732 j8site --generated --mode=shift --site-shift
+
+echo "== Scénario 32 (J8-b u5) : invité d'un autre protocole refusé proprement"
+run --host --bind=127.0.0.1 --port=24730 --hero=sabreur --net-test=j8_version > "$OUT/32_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24730 --hero=mage --token=jeton-version32 --net-test=client_version > "$OUT/32_invite.log" 2>&1 & C=$!
+wait $H; HC=$?; wait $C; CC=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/32_hote.log"; grep -E "NET refus" "$OUT/32_invite.log"
+verdict "processus hôte" $HC; verdict "invité (version refusée)" $CC
 echo "== Erreurs moteur éventuelles"
 grep -hE "SCRIPT ERROR|Parse Error" "$OUT"/*.log | sort | uniq -c | head -20
 if [ $FAIL -eq 0 ]; then echo "RÉSULTAT RÉSEAU : TOUT PASSE"; else echo "RÉSULTAT RÉSEAU : ÉCHECS"; fi

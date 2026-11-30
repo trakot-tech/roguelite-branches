@@ -20,7 +20,7 @@ const PLANS: Dictionary = {
 	# arche, aqueduc, maison, tour de guet) ; tunnels sous le sol reliés par les puits.
 	# Repères fixes : falaise d'entrée, aqueduc et sa fontaine (au milieu), tour de sortie.
 	&"b1": {
-		"id": &"b1", "sculpt": &"basses_terres", "set": &"basses_terres", "cols": 12, "rows": 1, "ground_row": 30,
+		"id": &"b1", "sculpt": &"basses_terres", "set": &"basses_terres", "cols": 12, "rows": 2, "ground_row": 30,
 		"entry_slot": Vector2i(0, 0), "exit_slot": Vector2i(11, 0),
 		"moves": ["R"], "weights": {"R": 1.0},
 		"pinned": {Vector2i(0, 0): &"b_entree", Vector2i(6, 0): &"b_aqueduc", Vector2i(11, 0): &"b_tour"},

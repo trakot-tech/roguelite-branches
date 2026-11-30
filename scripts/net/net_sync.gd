@@ -31,7 +31,7 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 2
+const PROTOCOL: int = 3  # 3 : requête/réponse de grille liées à la visite, confirmation de carte prête
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -76,6 +76,7 @@ var snapshots_sent: int = 0
 var snapshots_received: int = 0
 var inputs_received: int = 0
 var refusals: int = 0
+var inputs_gated: int = 0
 var last_snapshot_tick: int = -1
 var last_snapshot_bytes: int = 0
 var max_snapshot_bytes: int = 0
@@ -131,6 +132,13 @@ var _last_counts: Array[int] = [0, 0, 0, 0]
 var _tick: int = 0
 var _next_net_id: int = 1
 var _sent_meta_hash: int = 0
+## Hôte : dernière visite dont l'invité a confirmé que SA carte est prête. Sur un secteur généré, ses commandes sont
+## ignorées tant que la confirmation ne vise pas la visite en cours (aucun déplacement pendant son chargement).
+var _guest_ready_visit: int = -1
+## TESTS : version de protocole annoncée par l'invité (0 = la vraie).
+var test_protocol: int = 0
+## TESTS : l'invité envoie ses commandes même en chargement (vérifie le filtre côté hôte).
+var test_leak_input: bool = false
 # Invité
 var _client_entities: Dictionary = {}
 var _join_token: String = ""
@@ -266,7 +274,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
-	_rpc_request_join.rpc_id(1, PROTOCOL, _join_token, _join_hero)
+	_rpc_request_join.rpc_id(1, PROTOCOL if test_protocol == 0 else test_protocol, _join_token, _join_hero)
 
 
 func _on_connection_failed() -> void:
@@ -329,6 +337,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName) -> voi
 		arena.set_guest_absent(false)
 		returning = true
 	_guest_peer = peer
+	_guest_ready_visit = -1  # nouveau pair : sa carte doit être confirmée
 	_reset_input_tracking()
 	if returning:
 		guest_returned.emit(GUEST_SLOT)
@@ -373,11 +382,35 @@ func _rpc_input(data: PackedFloat32Array) -> void:
 	if seq <= _last_seq or (_last_seq > 0 and seq > _last_seq + MAX_SEQ_JUMP):
 		return
 	_last_seq = seq
+	if _guest_gated():
+		# Carte de l'invité pas confirmée pour cette visite : commandes ignorées (compteurs avancés : aucun front en retard).
+		for i: int in 4:
+			if is_finite(data[4 + i]):
+				_last_counts[i] = maxi(_last_counts[i], int(data[4 + i]))
+		inputs_gated += 1
+		return
 	inputs_received += 1
 	_last_input_ms = Time.get_ticks_msec()
 	# File d'attente : l'hôte applique UNE intention par image, comme l'invité qui la prédit
 	# (sinon le rejeu de l'invité diverge dès que les paquets arrivent groupés).
 	_input_queue.append(data)
+
+
+## Hôte : l'invité n'a pas confirmé sa carte pour la visite en cours (secteurs générés seulement ; J7 inchangé).
+func _guest_gated() -> bool:
+	return arena != null and not arena.current_gen.is_empty() and _guest_ready_visit != arena.sector_version
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_map_ready(visit: int) -> void:
+	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer:
+		_guest_ready_visit = visit
+
+
+## Invité : la carte de cette visite est validée et posée.
+func client_map_ready(visit: int) -> void:
+	if is_client() and local_slot != 0:
+		_rpc_map_ready.rpc_id(1, visit)
 
 
 ## Applique une intention reçue (maintiens + fronts déduits des compteurs cumulés).
@@ -454,33 +487,96 @@ func _rpc_meta(m: Dictionary) -> void:
 
 
 # --- J8 : géométrie générée autoritaire ---------------------------------------------
-## L'invité reconstruit le secteur depuis l'identité de génération reçue dans l'instantané
-## {plan, graine, tentative, empreinte, version}. Si son empreinte diffère (autre version, calcul
-## divergent), il demande la GRILLE de l'hôte (quelques Ko, fiable) et recharge le secteur.
+## L'hôte fait autorité. L'invité charge la carte désignée par l'identité reçue dans l'instantané
+## ({sector, version, index, empreinte} du réservoir, ou {plan, graine, tentative, empreinte, version}),
+## et la vérifie. Si elle diverge (autre version, empreinte différente, calcul divergent), il reste EN
+## CHARGEMENT (aucun passage jouable) et demande la GRILLE complète de l'hôte. Requête et réponse portent
+## le secteur, le numéro de visite (sector_version) et l'identité complète : l'hôte ne répond qu'à une
+## requête qui vise sa visite en cours, et l'invité ignore toute réponse d'une autre visite ou identité.
 var grids_requested: int = 0
 var grids_received: int = 0
+## Hôte : requêtes refusées (visite ou identité périmée) ; invité : réponses ignorées (périmées ou invalides).
+var grids_refused: int = 0
+var grid_requests_accepted: int = 0  # hôte
+var grids_ignored: int = 0
+var grid_ignored_by: Dictionary = {}  # raison -> nombre : sector, visit, identity, idle, invalid
+## Hôte, TESTS : délai de la réponse (ms) ; falsification unique de l'identité de la 1re réponse.
+var test_grid_delay_ms: int = 0
+var test_grid_tamper_once: bool = false
+## Hôte, TESTS : répond même si la visite a changé (réponse périmée) ; retient les instantanés jusqu'à l'échéance (ms ticks).
+var test_stale_reply: bool = false
+var _test_hold_snapshots_until: int = 0
 
 
-func request_grid() -> void:
+func test_hold_snapshots(ms: int) -> void:
+	_test_hold_snapshots_until = Time.get_ticks_msec() + ms
+
+
+## Invité : un chargement local de carte (décodage, habillage) bloque l'image ; ce n'est pas un silence de l'hôte.
+func note_local_stall() -> void:
+	_last_snapshot_ms = Time.get_ticks_msec()
+
+
+func note_ignored(reason: String) -> void:
+	grids_ignored += 1
+	grid_ignored_by[reason] = int(grid_ignored_by.get(reason, 0)) + 1
+
+
+func request_grid(sector: StringName, visit: int, gen: Dictionary) -> void:
 	if is_client() and local_slot != 0:
 		grids_requested += 1
-		_rpc_request_grid.rpc_id(1)
+		_rpc_request_grid.rpc_id(1, String(sector), visit, gen)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_request_grid() -> void:
+func _rpc_request_grid(sector: String, visit: int, gen: Dictionary) -> void:
 	if not is_host() or arena == null or arena.current_gen.is_empty():
 		return
+	if String(arena.current_gen.get("p", "")).begins_with("site:"):
+		grids_refused += 1  # site fixe : l'invité reconstruit la grille lui-même (aucun enregistrement à envoyer)
+		return
 	var sender: int = multiplayer.get_remote_sender_id()
-	_rpc_receive_grid.rpc_id(sender, String(arena.encounter), arena.current_gen, SectorBuilder.grid_bytes(arena.sector_def()))
+	if sender != _guest_peer or _guest_peer == 0:
+		grids_refused += 1  # seul le pair invité ACTIF est servi (pas un ancien pair en cours de fermeture)
+		return
+	if not _grid_request_current(sector, visit, gen):
+		grids_refused += 1  # visite ou identité périmée : l'invité recevra l'instantané de la visite courante
+		return
+	grid_requests_accepted += 1
+	var reply_gen: Dictionary = arena.current_gen.duplicate(true)
+	if test_grid_tamper_once:
+		test_grid_tamper_once = false
+		if reply_gen.has("pool"):
+			(reply_gen["pool"] as Dictionary)["fp"] = "falsifie"
+		else:
+			reply_gen["rf"] = "falsifie"
+	var data: PackedByteArray = SectorBuilder.grid_bytes(arena.sector_def())
+	if test_grid_delay_ms > 0:
+		await get_tree().create_timer(test_grid_delay_ms / 1000.0).timeout
+	# Revérifié JUSTE avant l'envoi (le pair ou la visite ont pu changer pendant l'attente).
+	if sender != _guest_peer or not multiplayer.get_peers().has(sender):
+		grids_refused += 1
+		return
+	if not test_stale_reply and not _grid_request_current(sector, visit, gen):
+		grids_refused += 1
+		return
+	_send_meta_if_changed(sender)  # la visite est annoncée avant la réponse, sur le même flux fiable
+	_emit(func() -> void: _rpc_receive_grid.rpc_id(sender, sector, visit, reply_gen, data), false)
+
+
+func _grid_request_current(sector: String, visit: int, gen: Dictionary) -> bool:
+	return String(arena.encounter) == sector and arena.sector_version == visit and arena.current_gen == gen
 
 
 @rpc("authority", "call_remote", "reliable")
-func _rpc_receive_grid(sector: String, gen: Dictionary, data: PackedByteArray) -> void:
+func _rpc_receive_grid(sector: String, visit: int, gen: Dictionary, data: PackedByteArray) -> void:
 	if not is_client() or arena == null:
 		return
 	grids_received += 1
-	arena.client_receive_grid(StringName(sector), gen, data)
+	if data.size() > MapPool.NET_MAX_BLOB:
+		note_ignored("oversize")
+		return
+	arena.client_receive_grid(StringName(sector), visit, gen, data)
 
 
 # --- Conditions réseau simulées (TESTS UNIQUEMENT) --------------------------------
@@ -597,6 +693,8 @@ func _physics_process(delta: float) -> void:
 			return
 		if use_device_input:
 			local_intent.read_device()
+		if arena._client_loading and not test_leak_input:
+			local_intent.copy_from(HeroIntent.new())  # carte pas prête : aucune commande envoyée
 		var sim := _send_input()
 		_predict(sim, delta)
 
@@ -640,8 +738,8 @@ func predicted_hero() -> Hero:
 
 func _predict(sim: HeroIntent, delta: float) -> void:
 	var h := predicted_hero()
-	if h == null:
-		return
+	if h == null or arena._client_loading:
+		return  # carte de l'hôte pas encore validée : héros figé, rien à prédire
 	var entry: Array = [_seq, sim, []]
 	_history.append(entry)
 	if _history.size() > MAX_PREDICTION_HISTORY:
@@ -690,16 +788,23 @@ func reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool) -> void:
 			correction_max = maxf(correction_max, correction)
 
 
-## Appelé après la simulation de la frame (NetSnapshotPump, priorité haute).
-func send_snapshot() -> void:
-	if not is_host() or _guest_peer == 0:
-		return
-	var peer: int = _guest_peer
+## Méta-données fiables (portent la visite `sv`) : toujours envoyées AVANT une réponse de grille de cette visite.
+func _send_meta_if_changed(peer: int) -> void:
 	var m: Dictionary = arena.meta()
 	var mh: int = hash(m)
 	if mh != _sent_meta_hash:
 		_sent_meta_hash = mh
 		_emit(func() -> void: _rpc_meta.rpc_id(peer, m), false)
+
+
+## Appelé après la simulation de la frame (NetSnapshotPump, priorité haute).
+func send_snapshot() -> void:
+	if not is_host() or _guest_peer == 0:
+		return
+	var peer: int = _guest_peer
+	_send_meta_if_changed(peer)
+	if Time.get_ticks_msec() < _test_hold_snapshots_until:
+		return  # TESTS : instantanés retenus (la méta, fiable, part quand même)
 	var snap := build_snapshot()
 	_emit(func() -> void: _rpc_snapshot.rpc_id(peer, snap), true)
 	_flush()

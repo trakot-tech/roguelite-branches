@@ -31,9 +31,12 @@ static var last_message: String = ""
 var dry_run: bool = false
 var save_dir: String = SAVE_DIR
 var hero_id: StringName = &"sabreur"
+## J8-b u12 : essai du terrain creusé depuis le menu (désactivé par défaut tant que la recette humaine n'est pas faite).
+var terrain_dug: bool = false
 
 var _screens: Dictionary = {}
 var _hero_button: Button
+var _terrain_button: Button
 var _address: LineEdit
 var _port: LineEdit
 var _status: Label
@@ -136,6 +139,8 @@ func _build_main() -> void:
 		warn.custom_minimum_size = Vector2(340, 0)
 		warn.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45))
 		box.add_child(warn)
+	_terrain_button = _button(_terrain_text(), _toggle_terrain)
+	box.add_child(_terrain_button)
 	box.add_child(_button("Comment jouer", func() -> void: show_screen(&"howto")))
 	box.add_child(_button("Options…", func() -> void: show_screen(&"options")))
 	box.add_child(_button("Nouveau monde…", func() -> void: show_screen(&"new_world")))
@@ -313,6 +318,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+func _terrain_text() -> String:
+	return "Terrain : %s   (changer)" % ("creusé (essai J8)" if terrain_dug else "classique")
+
+
+func _toggle_terrain() -> void:
+	terrain_dug = not terrain_dug
+	_terrain_button.text = _terrain_text()
+
+
 func _toggle_hero() -> void:
 	hero_id = &"mage" if hero_id == &"sabreur" else &"sabreur"
 	_hero_button.text = "Héros : %s   (changer)" % ("Mage" if hero_id == &"mage" else "Sabreur")
@@ -412,6 +426,10 @@ func _launch(cfg: Dictionary) -> void:
 		cfg["mode"] = "solo"
 	if not cfg.has("hero"):
 		cfg["hero"] = hero_id if _hero_button != null else (&"mage" if cfg["mode"] == "client" else &"sabreur")
+	# Choix du menu : seulement pour une partie locale ou hébergée, jamais dans un scénario de test ;
+	# un argument --generated/--legacy-routes garde la priorité. L'invité suit toujours l'hôte.
+	if terrain_dug and not cfg.has("generated") and not cfg.has("net_test") and cfg["mode"] != "client":
+		cfg["generated"] = true
 	if cfg["mode"] == "client" and not cfg.has("token"):
 		cfg["token"] = _load_or_create_token()
 	# Sauvegardes : dossier normal pour le jeu ; les scénarios de test n'écrivent que si on leur

@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tests/j8_reasons.gd" id="1_lt"]
+
+[node name="J8Reasons" type="Node"]
+script = ExtResource("1_lt")

@@ -280,10 +280,20 @@ func slab(x0: int, x1: int, row: int) -> void:
 
 
 ## Corniche en coin : sort de la paroi vers `dir`, mince au bout, épaisse contre le mur.
-func ledge(wall_x: int, dir: int, row: int, length: int, max_thick: int = 4) -> void:
+## Épaisseur minimale du bout d'une corniche (7b : 2).
+static var tip_thick: int = 2
+## Écart moyen entre deux corniches d un puits (rangées) ; 5.5 avant 7b.
+static var ledge_gap: float = 6.0
+## Cases retirées au bout des corniches (le bout épaissi gêne moins les sauts).
+static var ledge_trim: int = 0
+
+
+func ledge(wall_x: int, dir: int, row: int, length_full: int, max_thick: int = 4) -> void:
+	var length: int = length_full - ledge_trim
 	for s: int in length:
 		var from_tip: int = length - 1 - s
-		var thick: int = 1 if from_tip < 3 else mini(max_thick, 1 + (from_tip - 1) / 2)
+		# 7b : jamais moins de 2 cases d'épaisseur (corniche taillée dans la paroi, pas une planche).
+		var thick: int = tip_thick if from_tip < 3 else maxi(tip_thick, mini(max_thick, 1 + (from_tip - 1) / 2))
 		for j: int in thick:
 			g.set_cell(wall_x + dir * s, row + j, TerrainGrid.SOLID)
 
@@ -315,11 +325,11 @@ func shaft(xc: int, width: int, top: int, bot: int, first: int, _drift: float, c
 		width -= ri(0, 3)
 	# Corniches tous les 5 ou 6 rangs (11 entre deux du même côté : on saute sans se cogner) ; le reste
 	# est repris au pied par une butte ou une marche.
-	var n: int = maxi(2, floori(rows / 5.5))
-	var rest: int = maxi(0, rows - floori(n * 5.5))
+	var n: int = maxi(2, floori(rows / ledge_gap))
+	var rest: int = maxi(0, rows - floori(n * ledge_gap))
 	if foot:
-		n = maxi(2, ceili((rows - 8) / 5.5) + 1)
-		rest = rows - floori((n - 1) * 5.5)
+		n = maxi(2, ceili((rows - 8) / ledge_gap) + 1)
+		rest = rows - floori((n - 1) * ledge_gap)
 	# Puits très court au milieu d'une salle : une seule butte centrée sous un goulot large.
 	var low: bool = foot and rows <= 14
 	if low:
@@ -372,7 +382,7 @@ func shaft(xc: int, width: int, top: int, bot: int, first: int, _drift: float, c
 	var side2: int = first
 	for k2: int in range(1, n):
 		if not (foot and k2 == 1):
-			var row: int = top + floori((n - k2) * 5.5)
+			var row: int = top + floori((n - k2) * ledge_gap)
 			var wall: int = (lo[row] if side2 < 0 else hi[row]) + side2
 			var seek: int = 0
 			while not g.is_solid(wall, row) and seek < 9:

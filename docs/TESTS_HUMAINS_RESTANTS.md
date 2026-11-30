@@ -123,3 +123,17 @@ automatisés (bots, deux instances en boucle locale, latence simulée) ne les re
 - **Visuels V1 (planche pixel art [D])** : lisibilité des deux héros et des ennemis en jeu (grunt et lanceur jugés petits/peu contrastés sur fond sombre), glissement de la course, captures dans `docs/media_v1/`.
 - **Accessibilité** : remappage sur vraie manette et clavier AZERTY ; rendu de l'option daltonisme (jaune + hachures) jugé par un joueur daltonien si possible ; texte agrandi dans le panneau d'options en pause.
 - **Version navigateur** : chargement, partie solo complète, sauvegarde après rechargement de la page.
+
+## Recette du terrain creusé J8 (unité 12, 30/11/2026) — bloque la bascule du menu
+Dans le menu principal, régler « Terrain : creusé (essai J8) » puis « Jouer en solo » (navigateur ou PC).
+Le terrain classique reste le réglage par défaut tant que cette recette n'est pas faite.
+- [ ] Route A × Sabreur : traversée jusqu'au Carrefour sans blocage (noter tout passage impossible, chute, ennemi coincé).
+- [ ] Route A × Mage : idem, et noter si le Mage a au moins autant de sorties qu'en terrain classique.
+- [ ] Route B × Sabreur : idem.
+- [ ] Route B × Mage : idem.
+- [ ] Aucune plateforme flottante visible (règle [V] du 29/11) ; corniches et voûtes rattachées à la roche.
+- [ ] Lisibilité : héros, ennemis et télégraphes ressortent sur la roche peinte ; route A (ardoise bleue) assez contrastée ?
+- [ ] Carrefour et Repaire creusés : fond de caverne agréable, rien ne gêne le combat.
+- [ ] Repaire : difficulté des chefs (les bots y perdent ~2× plus de PV qu'au Repaire classique contre les Crêtes).
+- [ ] Temps de chargement à l'entrée d'un secteur dans le navigateur (gênant ou non ?).
+- [ ] Optionnel (PC, coop) : héberger avec le terrain creusé ; l'invité doit voir la même carte.

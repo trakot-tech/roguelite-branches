@@ -32,6 +32,10 @@ var units: Array[FactionUnit] = []
 var elapsed: float = 0.0
 
 var _actors: Node2D
+## Poste du guetteur et sortie des porteurs du secteur courant : ceux ci-dessus en J7 ; le carrefour creusé (J8)
+## les déplace (sa passerelle est devient un gradin collé à la paroi), voir SiteDug.
+var _lookout_pos: Vector2 = LOOKOUT_POS
+var _escape_x: float = ESCAPE_X
 var _pending: Array[Dictionary] = []
 var _tick: int = 0
 
@@ -43,7 +47,9 @@ func _ready() -> void:
 
 ## Prépare la scène : forces déterminées par le plan (état du monde), positions légèrement
 ## variées par une graine déterministe.
-func start(p_state: ConflictState, actors: Node2D) -> void:
+func start(p_state: ConflictState, actors: Node2D, layout: Dictionary = {}) -> void:
+	_lookout_pos = layout.get("lookout", LOOKOUT_POS)
+	_escape_x = float(layout.get("escape_x", ESCAPE_X))
 	state = p_state
 	state.witnessed = true
 	_actors = actors
@@ -64,9 +70,9 @@ func start(p_state: ConflictState, actors: Node2D) -> void:
 		_spawn(state.attacker, FactionUnit.Role.CARRIER, CARRIER_X + i * 30.0 + rng.randf_range(-6, 6))
 	# Guetteur des défenseurs sur la passerelle est (au-dessus de la sortie des porteurs, près de
 	# l'arrivée de la route B) : depuis B, les défenseurs sont atteignables sans traverser la mêlée.
-	var lk := _spawn(state.defender, FactionUnit.Role.DEFENDER, LOOKOUT_POS.x)
-	lk.position = LOOKOUT_POS
-	lk.post_x = LOOKOUT_POS.x
+	var lk := _spawn(state.defender, FactionUnit.Role.DEFENDER, _lookout_pos.x)
+	lk.position = _lookout_pos
+	lk.post_x = _lookout_pos.x
 	lk.lookout = true
 	lk.facing = -1
 
@@ -76,7 +82,7 @@ func _spawn(f: StringName, role: FactionUnit.Role, x: float) -> FactionUnit:
 	u.configure(f, role)
 	u.director = self
 	u.position = Vector2(x, GROUND_Y)
-	u.escape_x = ESCAPE_X
+	u.escape_x = _escape_x
 	u.facing = 1 if f == state.defender else -1
 	_actors.add_child(u)
 	u.struck_by_player.connect(_on_struck_by_player)

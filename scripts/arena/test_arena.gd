@@ -26,6 +26,14 @@ const LANCEUR_SCENE: PackedScene = preload("res://scenes/enemies/lanceur.tscn")
 const MENU_SCENE: String = "res://scenes/ui/main_menu.tscn"
 ## Lieu d'habillage du secteur courant (&"" = ancien rendu en rectangles teintés).
 var _decor_place: StringName = &""
+## J8-b u7 : en J8, les sites fixes (refuge, carrefour, repaire) sont habillés par TerrainSkin (grille visuelle).
+## Faux = fonds et tuiles peints J7 (repli). Sans effet hors generated_routes.
+var site_skin_enabled: bool = false  # [D] 29/11 ; u11 : réévalué avec l'atlas peint, reste faux (planches moins riches que les tuiles J7, voir docs/J8B_U11_RAPPORT.md)
+var _site_grids: Dictionary = {}
+## J8-b u8-10 : en J8, les sites fixes (refuge, carrefour, repaire et rencontres des chefs) sont CREUSÉS dans la montagne
+## (SiteDug : grille d'auteur, collisions venues de la grille, aucune plateforme flottante). Faux = rectangles J7
+## (puis, si `site_skin_enabled`, l'habillage visuel de l'unité 7). Sans effet hors generated_routes.
+var dug_sites_enabled: bool = true
 
 const GROUND_COLOR := Color(0.27, 0.29, 0.38)
 const PLATFORM_COLOR := Color(0.4, 0.43, 0.55)
@@ -72,6 +80,15 @@ var sector_version: int = 0
 ## J8 : routes A et B GÉNÉRÉES (terrain sculpté). Désactivé par défaut : les tests historiques
 ## gardent la géométrie J7 ; le menu l'active pour le jeu réel ; l'invité suit toujours l'hôte.
 var generated_routes: bool = false
+## J8-b u6b : quand generated_routes est vrai, la carte d'un secteur généré vient par défaut du RÉSERVOIR de
+## cartes prévalidées (MapPool : lecture + habillage, jamais de génération ni de validation). Faux = le générateur
+## (option PC / outils). Sans réservoir livré, le générateur sert aussi.
+var use_pool: bool = true
+## J8-b u4 : mode de carte ÉPINGLÉ pour l'expédition en cours (run["map_mode"] = "j8"|"j7", fixé au départ du refuge
+## d'après generated_routes, ou à la reprise d'après la sauvegarde) : changer le réglage en cours d'expédition ne
+## change rien avant la prochaine expédition.
+## Avertissement de reprise visible (carte introuvable, périmée) : affiché dans la bannière de reprise.
+var _resume_warning: String = ""
 ## Définition du secteur courant quand il est généré (sinon vide : définition statique).
 var _current_def: Dictionary = {}
 ## Identité de génération du secteur courant {p, s, a, c, v} (instantanés, reprise).
@@ -79,6 +96,23 @@ var current_gen: Dictionary = {}
 ## Invité : identité reçue de l'hôte pour le secteur à charger ; grille reçue en repli.
 var _client_gen: Dictionary = {}
 var _client_grid: PackedByteArray = PackedByteArray()
+## Invité : la carte de l'hôte n'est pas encore validée -> CHARGEMENT (aucun terrain, aucun passage jouable,
+## héros figés), jamais une géométrie J7 provisoire. Définition issue de la grille déjà validée à la réception.
+var _client_loading: bool = false
+var _client_grid_def: Dictionary = {}
+var _client_wait: float = 0.0
+var _client_reload_pending: bool = false
+## TESTS : l'invité refuse sa carte locale (divergence forcée) et réclame la grille de l'hôte.
+var test_reject_local_map: bool = false
+const GRID_RETRY_S: float = 1.5
+## Attente maximale de la carte de l'hôte, par visite ; au-delà : erreur claire, réessayer ou quitter.
+var client_load_timeout_s: float = 10.0
+var _client_load_elapsed: float = 0.0
+var client_load_failed: bool = false
+## TESTS : décalage de la version locale des sites creusés (invité d'une autre version que l'hôte).
+var test_site_version_shift: int = 0
+## Dernière visite ANNONCÉE par l'hôte sur le flux fiable (méta) : une réponse d'une visite plus ancienne est ignorée.
+var _client_announced_visit: int = -1
 ## Reprise : identité de génération à reconstruire telle quelle.
 var _forced_gen: Dictionary = {}
 ## Cache des secteurs générés de l'expédition {"id|graine": def} (un retour au même secteur, une
@@ -302,6 +336,14 @@ func present_heroes() -> Array[Hero]:
 	return out
 
 
+## Vrai si les secteurs générés de l'expédition courante sont des cartes J8 (mode épinglé, sinon le réglage).
+func map_mode_j8() -> bool:
+	var m: String = String(run.get("map_mode", ""))
+	if m != "":
+		return m == "j8"
+	return generated_routes
+
+
 func sector_def() -> Dictionary:
 	if not _current_def.is_empty():
 		return _current_def
@@ -313,30 +355,291 @@ func sector_def() -> Dictionary:
 ## ou grille reçue). Renvoie la définition statique si le secteur n'est pas généré ici.
 func _generated_def(id: StringName) -> Dictionary:
 	if _is_remote_view():
-		if _client_gen.is_empty() or String(_client_gen.get("p", "")) != String(SectorDefs.SECTORS[id]["generated"]):
-			return ENCOUNTERS[id]
-		if not _client_grid.is_empty():
-			var fromg := SectorBuilder.from_grid_bytes(id, _client_gen, _client_grid)
-			if not fromg.is_empty():
-				return fromg
-		var rb := SectorBuilder.rebuild(id, _client_gen)
-		if rb.is_empty():
-			# Empreinte différente (autre version, calcul divergent) : on demande la grille à l'hôte.
-			net.request_grid()
-			return ENCOUNTERS[id]
-		return rb
-	if not generated_routes:
+		return _client_generated_def(id)
+	if not map_mode_j8():
+		_forced_gen = {}
 		return ENCOUNTERS[id]
 	if not _forced_gen.is_empty():
-		var rb2 := SectorBuilder.rebuild(id, _forced_gen)
+		var fg: Dictionary = _forced_gen
 		_forced_gen = {}
+		if fg.has("pool"):
+			# Reprise avec identité de réservoir : exactement la même carte (version et empreinte vérifiées).
+			var pd: Dictionary = MapPool.load_identity(fg["pool"]) if fg["pool"] is Dictionary else {}
+			if not pd.is_empty() and StringName(String((fg["pool"] as Dictionary).get("sector", ""))) == id:
+				_gen_cache[_cache_key(id, int((pd["gen"]["pool"] as Dictionary)["index"]))] = pd
+				return pd
+			push_warning("Reprise : carte du réservoir %s introuvable ou changée : secteur J7" % [fg["pool"]])
+			_resume_fallback("carte du réservoir introuvable ou changée (version ou empreinte)")
+			return ENCOUNTERS[id]
+		var rb2: Dictionary = SectorBuilder.rebuild(id, fg) if String(fg.get("p", "")) == String(SectorDefs.SECTORS[id]["generated"]) else {}
 		if not rb2.is_empty():
 			return SectorBuilder.complete(id, rb2)
+		_resume_fallback("carte générée non reconstruisible")
+		return ENCOUNTERS[id]
+	if _restoring:
+		# Reprise sans identité de carte (ancienne sauvegarde) : le secteur repris reste J7.
+		return ENCOUNTERS[id]
 	var seed_value := SectorBuilder.sector_seed(world.world_seed, int(run.get("expedition", world.expeditions_started)), id)
 	var key: String = "%s|%d" % [id, seed_value]
+	if _gen_cache.has(key):
+		return _gen_cache[key]  # définition fournie d'avance (outils, tests)
+	var pool_index: int = pool_index_for(id)
+	if pool_index >= 0:
+		key = _cache_key(id, pool_index)
+		if _pregen.has(key):
+			_finish_pregen(key)
+		if not _gen_cache.has(key):
+			var pdef := MapPool.load_def(id, pool_index)
+			if pdef.is_empty():
+				push_warning("Réservoir : carte %s/%d illisible : secteur J7" % [id, pool_index])
+				return ENCOUNTERS[id]
+			_gen_cache[key] = pdef
+		return _gen_cache[key]
 	if not _gen_cache.has(key):
-		_gen_cache[key] = SectorBuilder.build(id, seed_value)
+		if _pregen.has(key):
+			# Génération anticipée en cours : on la termine ici (même carte que la synchrone).
+			_finish_pregen(key)
+		else:
+			_gen_cache[key] = SectorBuilder.build(id, seed_value)
 	return _gen_cache[key]
+
+
+## Invité : la carte de l'hôte pour `id`. L'hôte fait autorité : identité du réservoir (version + empreinte
+## vérifiées, puis empreinte de grille), sinon reconstruction de la tentative ; si rien ne concorde, ou si
+## l'identité reçue est celle d'une carte absente d'ici, CHARGEMENT jusqu'à la grille de l'hôte.
+func _client_generated_def(id: StringName) -> Dictionary:
+	_client_loading = false
+	client_load_failed = false
+	if _client_gen.is_empty() or String(_client_gen.get("p", "")) != String(SectorDefs.SECTORS[id]["generated"]):
+		return ENCOUNTERS[id]  # l'hôte joue ce secteur en J7 (pas d'identité de génération)
+	if not test_reject_local_map:
+		var local := _client_local_map(id)
+		if not local.is_empty():
+			return local
+	if not _client_grid_def.is_empty():
+		var ready: Dictionary = _client_grid_def
+		_client_grid_def = {}
+		return ready
+	if not _client_grid.is_empty():
+		var fromg := SectorBuilder.from_grid_bytes(id, _client_gen, _client_grid)
+		if not fromg.is_empty():
+			return fromg
+		_client_grid = PackedByteArray()
+	_client_loading = true
+	_client_load_elapsed = 0.0
+	client_load_failed = false
+	_client_request_grid()
+	return ENCOUNTERS[id]
+
+
+func _client_local_map(id: StringName) -> Dictionary:
+	var ident: Dictionary = MapPool.identity(_client_gen)
+	if not ident.is_empty():
+		var d := MapPool.load_identity(ident)
+		if d.is_empty() or StringName(String(ident.get("sector", ""))) != id:
+			return {}
+		if String((d["gen"] as Dictionary).get("c", "")) != String(_client_gen.get("c", "")):
+			return {}  # même fichier, empreinte de grille différente : on ne croit que l'hôte
+		return d
+	# Hors réservoir (générateur, option PC) : la reconstruction locale ne couvre ni les placements ni le phénomène
+	# de l'hôte ; l'invité prend toujours son enregistrement complet (empreinte `rf` annoncée).
+	return {}
+
+
+## J8-b u8-10 : définition CREUSÉE d'un site fixe, ou {} (le site reste celui de J7).
+## Hôte/solo : le refuge suit le réglage courant (c'est lui qui épingle le mode de l'expédition) ; les autres lieux
+## suivent le mode épinglé. Reprise : seulement si la reprise porte l'identité de ce site (empreinte vérifiée), sinon
+## le site repris reste J7 (ancienne reprise) ou, si la carte a changé, J7 avec alerte explicite.
+## Invité : la carte de l'hôte fait foi ; la grille est reconstruite ici et son empreinte vérifiée (carte fixe, rien à demander).
+func _site_def(id: StringName) -> Dictionary:
+	if _is_remote_view():
+		return _client_site_def(id)
+	var forced: Dictionary = {}
+	if not _forced_gen.is_empty() and String(_forced_gen.get("p", "")).begins_with("site:"):
+		forced = _forced_gen
+		_forced_gen = {}
+	if _restoring or not forced.is_empty():
+		if forced.is_empty():
+			return {}  # reprise sans identité de site : le secteur repris reste J7
+		var rd: Dictionary = SiteDug.def(id)
+		var rg: Dictionary = rd["gen"]
+		if String(forced.get("p", "")) != String(rg["p"]) or String(forced.get("c", "")) != String(rg["c"]) or int(forced.get("v", -1)) != int(rg["v"]):
+			_resume_fallback("carte du site %s changée (version ou empreinte)" % id)
+			return {}
+		return rd
+	var j8: bool = generated_routes if id == SectorDefs.START else map_mode_j8()
+	if not j8:
+		return {}
+	return SiteDug.def(id)
+
+
+## Invité : le site creusé de l'hôte, reconstruit localement. {} si l'hôte joue ce site en J7 (pas d'identité).
+## Si l'identité annoncée ne correspond pas à la grille locale (autre version) : erreur claire, aucun terrain jouable.
+func _client_site_def(id: StringName) -> Dictionary:
+	if _client_gen.is_empty() or not String(_client_gen.get("p", "")).begins_with("site:"):
+		return {}
+	var local: Dictionary = SiteDug.def(id)
+	var lg: Dictionary = local["gen"]
+	if String(_client_gen.get("p", "")) == String(lg["p"]) and String(_client_gen.get("c", "")) == String(lg["c"]) and int(_client_gen.get("v", -1)) == int(lg["v"]) + test_site_version_shift:
+		return local
+	_client_loading = true
+	client_load_failed = true
+	_client_load_elapsed = 0.0
+	return {}
+
+
+## Réessayer après un délai dépassé : nouvelle attente complète pour la visite courante.
+func client_retry_load() -> void:
+	if not _client_loading:
+		return
+	client_load_failed = false
+	_client_load_elapsed = 0.0
+	hud.banner = "Chargement de la carte de l'hôte…"
+	_client_request_grid()
+
+
+func _client_request_grid() -> void:
+	_client_wait = 0.0
+	if String(_client_gen.get("p", "")).begins_with("site:"):
+		return  # site fixe : pas de grille à demander (reconstruction locale ou erreur de version)
+	net.request_grid(encounter, _client_sector_version, _client_gen)
+
+
+## Invité en chargement : héros figés (pas de chute dans le vide), bannière d'attente.
+func _client_freeze_heroes() -> void:
+	for h: Hero in heroes.values():
+		if is_instance_valid(h) and h.predicted:
+			h.process_mode = Node.PROCESS_MODE_DISABLED
+
+
+func _client_thaw_heroes() -> void:
+	for h: Hero in heroes.values():
+		if is_instance_valid(h) and h.predicted:
+			h.process_mode = Node.PROCESS_MODE_INHERIT
+
+
+## Reprise : la carte enregistrée est inutilisable, le secteur repris est joué en J7 ; message VISIBLE, jamais de plantage.
+func _resume_fallback(reason: String) -> void:
+	_resume_warning = "Carte de la reprise inutilisable (%s) : secteur repris en géométrie J7" % reason
+	save_log.append("ALERTE : " + _resume_warning)
+	run["map_mode"] = "j7"
+
+
+## Identité de la carte du secteur courant {sector, version, index, fp} (reprise, coop) ; {} si elle ne vient pas du réservoir.
+func map_identity() -> Dictionary:
+	return MapPool.identity(current_gen)
+
+
+func _finish_pregen(key: String) -> void:
+	var job: GenerationJob = _pregen[key]
+	while not job.step(1 << 60):
+		pass
+	_pregen_done(key, job)
+	_pregen_queue.erase(key)
+
+
+## Index de la carte du réservoir pour le secteur `id` à l'expédition courante ; -1 si le réservoir n'est
+## pas utilisé (option générateur, ou aucun réservoir livré pour cette route).
+func pool_index_for(id: StringName) -> int:
+	if not use_pool or not SectorBuilder.is_generated(id):
+		return -1
+	var plan_id: StringName = SectorDefs.SECTORS[id]["generated"]
+	if not MapPool.has_pool(plan_id):
+		return -1
+	return MapPool.pick(world.world_seed, int(run.get("expedition", world.expeditions_started)), plan_id)
+
+
+## Clé de cache d'un secteur généré à l'expédition courante (réservoir : version + index ; générateur : graine).
+func _cache_key(id: StringName, pool_index: int) -> String:
+	if pool_index >= 0:
+		return "pool|%s|%d|%d" % [id, MapPool.manifest().pool_version, pool_index]
+	return "%s|%d" % [id, SectorBuilder.sector_seed(world.world_seed, int(run.get("expedition", world.expeditions_started)), id)]
+
+
+## Génération ANTICIPÉE (solo/hôte) : au refuge, les deux routes générées sont calculées par tranches
+## pendant que l'équipe prépare le départ (données pures, sans fil : valable dans le navigateur).
+## Même carte que la génération synchrone (même graine, même suite d'essais) ; si l'équipe arrive
+## avant la fin, _generated_def termine le travail restant. Rien n'est choisi selon le temps.
+const PREGEN_BUDGET_USEC: int = 8000
+var _pregen: Dictionary = {}
+var _pregen_queue: Array[String] = []
+
+
+func prefetch_routes() -> void:
+	if not map_mode_j8() or _is_remote_view():
+		return
+	var wanted: Array[String] = []
+	for id: StringName in SectorDefs.SECTORS:
+		if SectorBuilder.is_generated(id):
+			wanted.append(_cache_key(id, pool_index_for(id)))
+	# Les cartes des expéditions passées ne reviennent plus (mémoire : un graphe de navigation pèse des Mo).
+	if _gen_cache.size() > 4:
+		for old: String in _gen_cache.keys():
+			if not wanted.has(old):
+				_gen_cache.erase(old)
+		var live: Dictionary = {}
+		for d: Dictionary in _gen_cache.values():
+			if d.has("terrain"):
+				live[(d["terrain"] as TerrainGrid).get_instance_id()] = true
+		for gid: int in _ready_skins.keys():
+			if not live.has(gid):
+				var stale: TerrainSkin = _ready_skins[gid]
+				if is_instance_valid(stale) and not stale.is_inside_tree():
+					stale.free()
+				_ready_skins.erase(gid)
+	for id: StringName in SectorDefs.SECTORS:
+		if not SectorBuilder.is_generated(id):
+			continue
+		var seed_value := SectorBuilder.sector_seed(world.world_seed, int(run.get("expedition", world.expeditions_started)), id)
+		var pidx: int = pool_index_for(id)
+		var key: String = _cache_key(id, pidx)
+		if _gen_cache.has(key) or _pregen.has(key) or _gen_cache.has("%s|%d" % [id, seed_value]):
+			continue
+		if pidx >= 0:
+			# Réservoir : décodage immédiat (quelques ms), habillage préparé par tranches comme avant.
+			var pdef := MapPool.load_def(id, pidx)
+			if pdef.is_empty():
+				continue
+			_gen_cache[key] = pdef
+			_pregen[key] = GenerationJob.for_def(id, pdef)
+			_pregen_queue.append(key)
+			continue
+		var job := SectorBuilder.job(id, seed_value)
+		job.with_skin = true
+		_pregen[key] = job
+		_pregen_queue.append(key)
+
+
+func _step_pregen() -> void:
+	if _pregen_queue.is_empty():
+		return
+	var key: String = _pregen_queue[0]
+	var job: GenerationJob = _pregen[key]
+	if job.step(PREGEN_BUDGET_USEC):
+		_pregen_done(key, job)
+		_pregen_queue.pop_front()
+
+
+func _pregen_done(key: String, job: GenerationJob) -> void:
+	_gen_cache[key] = job.result()
+	_pregen.erase(key)
+	var sk := job.take_skin()
+	if sk != null:
+		_ready_skins[(job.result()["terrain"] as TerrainGrid).get_instance_id()] = sk
+
+
+## Habillages préparés hors de l'arbre, par grille (usage unique, voir GenerationJob.with_skin).
+var _ready_skins: Dictionary = {}
+
+
+func _free_pregen() -> void:
+	for sk: TerrainSkin in _ready_skins.values():
+		if is_instance_valid(sk) and not sk.is_inside_tree():
+			sk.free()
+	_ready_skins.clear()
+	for job: GenerationJob in _pregen.values():
+		job.discard()
+	_pregen.clear()
 
 
 ## Graphe de navigation du secteur généré courant (bots de test) : celui de la validation, ou
@@ -345,10 +648,37 @@ func nav_sim() -> ReachSim:
 	if _current_def.is_empty() or not _current_def.has("terrain"):
 		return null
 	if not _current_def.has("nav"):
-		var sim := ReachSim.new(_current_def["terrain"])
-		sim.build()
-		_current_def["nav"] = sim
+		# Carte du réservoir : graphe précalculé s'il est présent (outils, tests : hors export) ; sinon recalculé.
+		var nav := MapPool.load_nav(_current_def)
+		if not nav.is_empty():
+			_current_def["nav"] = nav["sim"]
+			_current_def["nav_main_plan"] = nav["main_plan"]
+		else:
+			var sim := ReachSim.new(_current_def.get("nav_terrain", _current_def["terrain"]))
+			sim.build()
+			_current_def["nav"] = sim
 	return _current_def["nav"]
+
+
+## Profondeur (px) sous `ref_y` jusqu'à la dernière cellule d'air à ciel ouvert de la grille (0 si aucune).
+func _sky_depth_below(grid: TerrainGrid, ref_y: float) -> float:
+	var low: float = ref_y
+	for y: int in range(maxi(0, int((ref_y - grid.origin.y) / TerrainGrid.CELL) - 1), grid.height):
+		var row_has: bool = false
+		for x: int in grid.width:
+			if grid.cells[y * grid.width + x] == TerrainGrid.AIR and grid.back[y * grid.width + x] == TerrainGrid.BACK_SKY:
+				row_has = true
+				break
+		if row_has:
+			low = maxf(low, grid.origin.y + (y + 1) * TerrainGrid.CELL)
+	return low - ref_y
+
+
+## Grille visuelle d'un site fixe (mémorisée : la définition ne change pas).
+func _site_grid(id: StringName, def: Dictionary) -> TerrainGrid:
+	if not _site_grids.has(id):
+		_site_grids[id] = SiteGrid.build(id, def)
+	return _site_grids[id]
 
 
 func gate_by_id(id: StringName) -> SectorGate:
@@ -376,6 +706,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	sector_version += 1
 	_current_def = {}
 	current_gen = {}
+	_client_loading = false
 	var def: Dictionary = ENCOUNTERS[id]
 	if SectorBuilder.is_generated(id):
 		var gdef := _generated_def(id)
@@ -383,6 +714,14 @@ func load_sector(id: StringName, entry: String = "") -> void:
 			def = gdef
 			_current_def = gdef
 			current_gen = gdef["gen"]
+			if not current_gen.has("pool") and not current_gen.has("rf"):
+				current_gen["rf"] = SectorBuilder.record_fingerprint(gdef)  # empreinte d'enregistrement annoncée à l'invité
+	elif dug_sites_enabled and SiteDug.has_site(id):
+		var sdef := _site_def(id)
+		if not sdef.is_empty():
+			def = sdef
+			_current_def = sdef
+			current_gen = (sdef["gen"] as Dictionary).duplicate()
 	if entry == "" or not def["entries"].has(entry):
 		entry = SectorDefs.default_entry(id)
 	# Retirer de l'arbre tout de suite : un ancien nœud ne doit plus simuler, ni être vu
@@ -406,24 +745,63 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	imprint = null
 	_resolved = false
 	gate_hint = ""
+	if _is_remote_view() and _client_loading:
+		# Carte de l'hôte pas encore validée : rien de jouable (ni terrain, ni sorties, ni J7 provisoire).
+		terrain_skin = null
+		_current_def = {}
+		current_gen = {}
+		_client_freeze_heroes()
+		hud.encounter_name = def["title"]
+		hud.banner = "Chargement de la carte de l'hôte…"
+		if client_load_failed:
+			hud.banner = "Carte de ce lieu différente de celle de l'hôte (versions du jeu différentes).\n[Échap] Quitter"
+		return
+	if _is_remote_view():
+		_client_thaw_heroes()
 	var width: float = def["width"]
 	var height: float = def["height"]
 	var top: float = def.get("top", 360.0 - height)
 	var bottom: float = def.get("bottom", 360.0)
 	var terrain: TerrainGrid = def.get("terrain")
 	terrain_skin = null
-	if terrain != null:
+	# J8-b u7 : site fixe habillé en terrain — grille VISUELLE distincte ; collisions, cadre, bornes caméra,
+	# sorties et placements restent ceux de la définition J7 (aucun rectangle coloré, aucune tuile par bloc).
+	var site_grid: TerrainGrid = null
+	if generated_routes and terrain == null and site_skin_enabled and SiteGrid.has_site(id):
+		site_grid = _site_grid(id, def)
+	var skinned: bool = terrain != null or site_grid != null
+	if skinned:
+		var skin_grid: TerrainGrid = terrain if terrain != null else site_grid
 		# J8 : terrain sculpté — habillage TileMapLayer séparé ; collisions par rectangles fusionnés
 		# (cadre compris), sans rectangles colorés.
-		terrain_skin = TerrainSkin.new()
-		level.add_child(terrain_skin)
-		terrain_skin.build(terrain)
+		var ready_id: int = skin_grid.get_instance_id()
+		if _ready_skins.has(ready_id):
+			# Habillage déjà préparé pendant la génération anticipée : on l'insère, c'est tout.
+			terrain_skin = _ready_skins[ready_id]
+			_ready_skins.erase(ready_id)
+			level.add_child(terrain_skin)
+		else:
+			terrain_skin = TerrainSkin.new()
+			level.add_child(terrain_skin)
+			terrain_skin.build(skin_grid)
+		# Fond peint du lieu s'il existe (comme J7) ; sinon le dégradé et les silhouettes de TerrainSkin restent.
+		var place: StringName = SectorDecor.place_for(id)
+		_decor_place = &""
+		if SectorDecor.has_place(place):
+			var painted := SectorDecor.make_backdrop(place, camera)
+			if painted != null:
+				# Horizon au sol de référence (y 360), comme J7 ; si du ciel descend plus bas (fosses ouvertes), le bas de
+				# mid est prolongé : son bord n'est jamais visible.
+				(painted as DecorBackdrop).set_extend_down(_sky_depth_below(skin_grid, 360.0))
+				painted.name = "Backdrop"
+				terrain_skin.use_painted_backdrop(painted)
+				_decor_place = place  # obstacles destructibles : même lieu que le fond
 	else:
 		_add_backdrop(width, height, def["tint"], id)
 	for rect: Rect2 in def["solid"]:
-		_add_block(rect, false, terrain == null)
+		_add_block(rect, false, not skinned)
 	for rect: Rect2 in def["platforms"]:
-		_add_block(rect, true, terrain == null)
+		_add_block(rect, true, not skinned)
 	if terrain == null:
 		_add_block(Rect2(-16, 360 - height - 200, 16, height + 200), false, false)  # murs du cadre : hors champ, invisibles
 		_add_block(Rect2(width, 360 - height - 200, 16, height + 200), false, false)
@@ -444,6 +822,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	if _is_remote_view():
 		hud.banner = ""  # la bannière du nouveau secteur arrive par les méta-données
 		_apply_pending_meta()
+		net.client_map_ready(_client_sector_version)  # carte validée et posée : l'hôte peut appliquer mes commandes
 		return  # L'invité reçoit ennemis et positions par les instantanés.
 	if not _restoring:
 		_track_run(id, def)
@@ -499,6 +878,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		_arrival_report = {}
 	if _save_alert != "":
 		hud.banner = (hud.banner + "\n" if hud.banner != "" else "") + _save_alert
+	if id == SectorDefs.START:
+		prefetch_routes()
 	sector_entered.emit(id, entry)
 
 
@@ -612,7 +993,8 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 		# phenomena : manifestations prévues par secteur (introduction sur les deux routes, puis cycles).
 		run = {"route": "", "path": [String(id)], "trouvailles": {}, "expedition": start["expedition"],
 			"supernatural_intro": start["supernatural_intro"], "boss_faction": "",
-			"phenomena": start["phenomena"], "phenomena_seen": [], "techniques_before": world.techniques_unlocked.size()}
+			"phenomena": start["phenomena"], "phenomena_seen": [], "techniques_before": world.techniques_unlocked.size(),
+			"map_mode": "j8" if generated_routes else "j7"}
 		return
 	run["path"].append(String(id))
 	if def["route"] != "":
@@ -676,7 +1058,7 @@ func _start_conflict_episode() -> void:
 	actors.add_child(conflict_director)
 	conflict_director.resolved.connect(_on_conflict_resolved)
 	conflict_director.engaged.connect(_on_conflict_engaged)
-	conflict_director.start(conflict, actors)
+	conflict_director.start(conflict, actors, sector_def().get("conflict_layout", {}))
 
 
 ## Bascule « indécis → camp » rendue observable : le camp adverse se retourne contre l'équipe.
@@ -841,6 +1223,14 @@ func swap_hero_for_slot(slot: int) -> bool:
 
 func _physics_process(delta: float) -> void:
 	if _is_remote_view():
+		if _client_loading and not client_load_failed:
+			_client_wait += delta
+			_client_load_elapsed += delta
+			if _client_load_elapsed >= client_load_timeout_s:
+				client_load_failed = true
+				hud.banner = "Carte de l'hôte indisponible (délai de %d s dépassé).\n[R] Réessayer    [Échap] Quitter" % int(client_load_timeout_s)
+			elif _client_wait >= GRID_RETRY_S:
+				_client_request_grid()  # réponse perdue ou ignorée : on redemande pour la visite courante
 		return
 	if _respawn_timer >= 0.0:
 		_respawn_timer -= delta
@@ -886,6 +1276,7 @@ func _process_gates(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	_step_pregen()
 	var h := local_hero()
 	if h != null:
 		camera.global_position = h.global_position + h.visual_offset + CAMERA_OFFSET
@@ -1185,6 +1576,9 @@ func restore_recovery(snap: Dictionary) -> void:
 	_merge_profile_into_world()
 	conflict = ConflictState.from_dict(snap["conflict"]) if not (snap.get("conflict", {}) as Dictionary).is_empty() else null
 	run = (snap.get("run", {}) as Dictionary).duplicate(true)
+	if not run.has("map_mode"):
+		# Ancienne reprise : une expédition qui n'a enregistré aucune carte générée reste J7 jusqu'à sa fin.
+		run["map_mode"] = "j8" if not (snap.get("gen", {}) as Dictionary).is_empty() else "j7"
 	sector_version = int(snap.get("sector_version", 1)) - 1
 	var hs: Dictionary = snap.get("heroes", {})
 	if hs.has(NetSync.HOST_SLOT):
@@ -1209,6 +1603,9 @@ func restore_recovery(snap: Dictionary) -> void:
 			apply_hero_snapshot(h, hs[slot])
 	recovered_from = {"sector": sector, "entry": snap.get("entry", ""), "saved_at": snap.get("saved_at", "")}
 	hud.banner = "Reprise technique : début du secteur « %s »" % ENCOUNTERS[sector]["title"]
+	if _resume_warning != "":
+		hud.banner += "\n" + _resume_warning
+		_resume_warning = ""
 	save_log.append("reprise restaurée : %s" % sector)
 
 
@@ -1335,7 +1732,8 @@ func meta() -> Dictionary:
 
 
 func client_apply_snapshot(snap: Dictionary) -> void:
-	var reloaded: bool = false
+	var reloaded: bool = _client_reload_pending
+	_client_reload_pending = false
 	if snap["e"] != encounter or int(snap.get("sv", 0)) != _client_sector_version:
 		_client_sector_version = int(snap.get("sv", 0))
 		var g: Dictionary = snap.get("gen", {})
@@ -1343,7 +1741,9 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 			_client_grid = PackedByteArray()
 		_client_gen = g
 		net.client_clear_entities()
+		_client_grid_def = {}
 		load_sector(snap["e"])
+		net.note_local_stall()
 		reloaded = true
 		# Journal de l'invité : changements de secteur aussi (les dégâts y sont regroupés).
 		if session_log != null and ENCOUNTERS.has(snap["e"]):
@@ -1377,7 +1777,11 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 		# Héros changé (au refuge) : l'historique de prédiction ne vaut plus -> recalage franc.
 		var swapped: bool = h.data != null and h.data.hero_id != entry[1]["d"]
 		h.apply_net_state(entry[1], hero_data_by_id)
-		if h.predicted and entry[1].has("mv"):
+		if _client_loading:
+			if h.predicted:
+				h.process_mode = Node.PROCESS_MODE_DISABLED
+			_client_reload_pending = _client_reload_pending or reloaded
+		elif h.predicted and entry[1].has("mv"):
 			net.queue_reconcile(h, entry[1]["mv"], int(snap.get("ack", -1)), reloaded or created or swapped)
 	for slot: int in heroes.keys():
 		if not seen.has(slot) and slot != NetSync.HOST_SLOT:
@@ -1388,20 +1792,42 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 	net.client_apply_entities(snap["n"], actors)
 
 
-## J8 : grille autoritaire reçue de l'hôte (repli quand la reconstruction locale diffère).
-func client_receive_grid(sector: StringName, gen: Dictionary, data: PackedByteArray) -> void:
+## J8 : grille autoritaire reçue de l'hôte (repli quand la carte locale diverge). Acceptée seulement si elle
+## vise le secteur, la VISITE et l'identité complète en cours, et si sa grille correspond à l'empreinte de
+## l'hôte ; sinon ignorée (l'invité reste en chargement et redemande).
+func client_receive_grid(sector: StringName, visit: int, gen: Dictionary, data: PackedByteArray) -> void:
 	if sector != encounter:
+		net.note_ignored("sector")
 		return
-	_client_gen = gen
+	if visit != _client_sector_version:
+		net.note_ignored("visit")  # réponse tardive : une autre visite de ce secteur
+		return
+	if visit < _client_announced_visit:
+		net.note_ignored("announced")  # l'hôte a déjà annoncé (fiable) une visite plus récente
+		return
+	if gen != _client_gen:
+		net.note_ignored("identity")
+		return
+	if not _client_loading:
+		net.note_ignored("idle")
+		return
+	var def := SectorBuilder.from_grid_bytes(sector, gen, data)
+	if def.is_empty():
+		net.note_ignored("invalid")
+		return
 	_client_grid = data
+	_client_grid_def = def
+	_client_reload_pending = true
 	net.client_clear_entities()
 	load_sector(encounter)
+	net.note_local_stall()
 
 
 ## Bannière, résultats, consigne de passage et état d'expédition (fiables, quand ils changent).
 ## Méta et instantanés voyagent sur des canaux différents : une méta d'un secteur que l'invité
 ## n'a pas encore chargé est mise en attente, puis appliquée au chargement de ce secteur.
 func client_apply_meta(m: Dictionary) -> void:
+	_client_announced_visit = maxi(_client_announced_visit, int(m.get("sv", -1)))
 	if int(m.get("sv", -1)) > _client_sector_version:
 		_pending_meta = m
 		return
@@ -1545,6 +1971,15 @@ var _voluntary_quit: bool = false
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if client_load_failed and event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
+		if (event as InputEventKey).keycode == KEY_R:
+			client_retry_load()
+			get_viewport().set_input_as_handled()
+			return
+		if (event as InputEventKey).keycode == KEY_ESCAPE:
+			request_quit()
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("pause"):
 		toggle_pause()
 		get_viewport().set_input_as_handled()
@@ -1652,6 +2087,7 @@ func _is_remote_view() -> bool:
 
 
 func _exit_tree() -> void:
+	_free_pregen()
 	# Hors de l'arène (menu), la fenêtre se ferme normalement.
 	if get_tree() != null:
 		get_tree().auto_accept_quit = true

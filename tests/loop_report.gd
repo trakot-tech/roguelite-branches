@@ -17,11 +17,26 @@ var _fails: int = 0
 var _lines: Array[String] = []
 ## J8 : routes A et B générées (terrain sculpté) au lieu des secteurs J7 (-- --generated).
 var _generated: bool = false
+## J8-b u3 : échantillon de cartes du réservoir (-- --generated --sample=N) : N boucles à 2 expéditions, graine du
+## monde choisie pour que les cartes tirées (chargement NORMAL) soient toutes différentes par route.
+var _sample: int = 0
+var _sample_seeds: Array[int] = []
+var _sample_cards: Dictionary = {"a1": {}, "b1": {}}
+var _route_cards_ok: int = 0
+var _route_cards_bad: int = 0
+var _loops_failed: int = 0
 
 
 func _ready() -> void:
 	var quick: bool = OS.get_cmdline_user_args().has("--quick")
 	_generated = OS.get_cmdline_user_args().has("--generated")
+	for a: String in OS.get_cmdline_user_args():
+		if a.begins_with("--sample="):
+			_sample = int(a.substr(9))
+	if _sample > 0:
+		_generated = true
+		await _run_sample()
+		return
 	var teams: Array = [["Sabreur seul", [SABREUR]], ["Mage seul", [MAGE]], ["Coop Sabreur+Mage", [SABREUR, MAGE]]]
 	var camps: Array[String] = ["defenseurs", "assaillants"]
 	var routes: Array[String] = ["A", "B"]
@@ -38,6 +53,56 @@ func _ready() -> void:
 	for l: String in _lines:
 		print(l)
 	get_tree().quit(1 if _fails > 0 else 0)
+
+
+## Boucles de l'échantillon : héros, route de départ et camp alternent ; chaque boucle = 2 expéditions (A puis B ou B puis A).
+func _run_sample() -> void:
+	var skip: int = 0
+	var only: int = -1
+	for a: String in OS.get_cmdline_user_args():
+		if a.begins_with("--from="):
+			skip = int(a.substr(7))
+		elif a.begins_with("--only="):
+			only = int(a.substr(7))
+	_sample_seeds = _choose_seeds(_sample)
+	for i: int in _sample:
+		if i < skip or (only >= 0 and i != only):
+			continue
+		var hero_data: HeroData = SABREUR if i % 4 < 2 else MAGE
+		var route: String = "A" if i % 2 == 0 else "B"
+		var camp: String = "defenseurs" if (i / 4) % 2 == 0 else "assaillants"
+		var before: int = _fails
+		await _loop("Sabreur seul" if hero_data == SABREUR else "Mage seul", [hero_data], camp, route, 100 + i, _sample_seeds[i])
+		if _fails > before:
+			_loops_failed += 1
+			_lines.append("  ^ boucle %d en ECHEC" % i)
+	print("")
+	print("=== BOUCLES COMPLETES (echantillon %d) : %d echec(s) de verification, %d boucle(s) en echec ===" % [_sample, _fails, _loops_failed])
+	print("Cartes distinctes jouees : a1 %d, b1 %d ; cartes du reservoir verifiees %d, ecarts %d" % [(_sample_cards["a1"] as Dictionary).size(), (_sample_cards["b1"] as Dictionary).size(), _route_cards_ok, _route_cards_bad])
+	for l: String in _lines:
+		print(l)
+	get_tree().quit(1 if _fails > 0 else 0)
+
+
+## Graines du monde dont les tirages de l'expédition 1 et 2 donnent des cartes encore jamais vues (par route).
+func _choose_seeds(n: int) -> Array[int]:
+	var seen: Dictionary = {"a1": {}, "b1": {}}
+	var out: Array[int] = []
+	var s: int = 7001
+	while out.size() < n:
+		s += 1
+		var i: int = out.size()
+		var r1: StringName = &"a1" if i % 2 == 0 else &"b1"
+		var r2: StringName = &"b1" if i % 2 == 0 else &"a1"
+		var c1: int = MapPool.pick(s, 1, r1)
+		var c2: int = MapPool.pick(s, 2, r2)
+		if (seen[String(r1)] as Dictionary).has(c1) or (seen[String(r2)] as Dictionary).has(c2):
+			if s < 7001 + 4000:
+				continue
+		seen[String(r1)][c1] = true
+		seen[String(r2)][c2] = true
+		out.append(s)
+	return out
 
 
 func _check(ok: bool, label: String) -> void:
@@ -92,20 +157,26 @@ func _expedition(arena: TestArena, route: String, camp: String, seed_base: int) 
 			info["wipes"] = int(info["wipes"]) + 1)
 	arena.encounter_cleared.connect(func(e: StringName) -> void:
 		if SectorDefs.SECTORS[e]["kind"] == "lair":
-			info["lair_banner"] = arena.hud.banner)
+			info["lair_banner"] = arena.hud.banner
+		if SectorDefs.SECTORS[e]["kind"] == "route":
+			info["route_cleared"] = true)
+	var foes0: Array[int] = [-1, 0]  # ennemis de la route au départ, restants au plus bas
 	runner.start(arena, bots)
 	# Au carrefour, le joueur se dirige vers le camp qu'il veut frapper (stabilisation J6 : depuis la
 	# route B, le guetteur des défenseurs est sur la passerelle est), puis repart vers le repaire.
 	arena.sector_entered.connect(func(sector: StringName, _e: String) -> void:
 		if SectorDefs.SECTORS[sector]["kind"] == "route" and arena.sector_def().has("terrain"):
 			info["generated_route"] = true
+		if SectorDefs.SECTORS[sector]["kind"] == "route":
+			_check_pool_card(arena, sector, info)
 		if sector != SectorDefs.CONVERGENCE:
 			return
+		info["convergence_reached"] = true
 		var p: Vector2
 		if route == "A":
 			p = Vector2(380, 320) if target == st.defender else Vector2(560, 320)
 		else:
-			p = Vector2(870, 264) if target == st.defender else Vector2(800, 320)
+			p = (arena.sector_def().get("conflict_layout", {}) as Dictionary).get("lookout", Vector2(870, 264)) if target == st.defender else Vector2(800, 320)
 		for b: Variant in bots:
 			if is_instance_valid(b):
 				(b as HeroBot).set_plan([p] as Array[Vector2], (b as HeroBot).nav_gate))
@@ -117,10 +188,17 @@ func _expedition(arena: TestArena, route: String, camp: String, seed_base: int) 
 		await _frames(1)
 		info["max_frame_ms"] = maxf(float(info["max_frame_ms"]), (Time.get_ticks_usec() - t0) / 1000.0)
 		frames += 1
+		if SectorDefs.SECTORS[arena.encounter]["kind"] == "route":
+			if foes0[0] < 0:
+				foes0[0] = arena._remaining
+				foes0[1] = arena._remaining
+			foes0[1] = mini(foes0[1], arena._remaining)
 		if arena.imprint != null and is_instance_valid(arena.imprint):
 			info["phenomenon_sector"] = String(arena.encounter)
 			info["imprint_surfaced"] = bool(info["imprint_surfaced"]) or arena.imprint.surfacings > 0
 		peak_relics = maxi(peak_relics, _equipment(arena))
+	info["route_foes"] = maxi(foes0[0], 0)
+	info["route_killed"] = maxi(foes0[0], 0) - foes0[1] if foes0[0] >= 0 else 0
 	info["done"] = runner.done
 	info["time"] = frames / 60.0
 	if not runner.done:
@@ -143,6 +221,25 @@ func _expedition(arena: TestArena, route: String, camp: String, seed_base: int) 
 	return info
 
 
+## La carte jouée vient bien du réservoir (identité {sector, version, index, fp}) et c'est celle que `pick` désigne.
+func _check_pool_card(arena: TestArena, sector: StringName, info: Dictionary) -> void:
+	if not _generated:
+		return
+	var ident: Dictionary = arena.map_identity()
+	var plan: StringName = SectorDefs.SECTORS[sector]["generated"]
+	var expected: int = MapPool.pick(arena.world.world_seed, int(arena.run.get("expedition", 0)), plan)
+	var ok: bool = not ident.is_empty() and String(ident["sector"]) == String(sector) and int(ident["index"]) == expected \
+		and int(ident["version"]) == MapPool.manifest().pool_version and String(ident["fp"]) == String(MapPool.manifest().routes[String(plan)][expected]["fp"]) \
+		and arena.sector_def().has("terrain")
+	if ok:
+		_route_cards_ok += 1
+		(_sample_cards[String(sector)] as Dictionary)[expected] = true
+	else:
+		_route_cards_bad += 1
+	info["card_" + String(sector)] = expected if ok else -1
+	_check(ok, "carte du reservoir %s #%d (identite %s) : pas de repli J7" % [sector, expected, str(ident)])
+
+
 func _equipment(arena: TestArena) -> int:
 	var n: int = 0
 	for h: Hero in arena.present_heroes():
@@ -150,7 +247,7 @@ func _equipment(arena: TestArena) -> int:
 	return n
 
 
-func _loop(team_name: String, datas: Array, camp: String, route: String, n: int) -> void:
+func _loop(team_name: String, datas: Array, camp: String, route: String, n: int, world_seed: int = 0) -> void:
 	var label: String = "%s / soutien des %s / route %s" % [team_name, camp, route]
 	print("--- Boucle %d : %s" % [n, label])
 	var dir: String = "user://loop_report/%d" % n
@@ -158,6 +255,8 @@ func _loop(team_name: String, datas: Array, camp: String, route: String, n: int)
 		for f: String in DirAccess.get_files_at(dir):
 			DirAccess.remove_absolute(dir.path_join(f))
 	var arena := await _new_arena(dir, datas)
+	if world_seed != 0:
+		arena.world.world_seed = world_seed
 	var w0: Dictionary = arena.world.to_dict()
 	# Expédition 1 (sans surnaturel) : un échec légitime (équipe vaincue) est rejoué, comme un
 	# joueur qui repart ; aucune tentative ne doit montrer de phénomène avant la victoire.
@@ -180,6 +279,7 @@ func _loop(team_name: String, datas: Array, camp: String, route: String, n: int)
 		"[%s] Exp. 1 terminee : %s en %.0f s (%d tentative(s))" % [label, str(e1["visited"]), e1["time"], tries1])
 	if _generated:
 		_check(bool(e1["generated_route"]), "[%s] J8 : la route %s parcourue est un terrain GÉNÉRÉ (graine du monde et de l expédition)" % [label, route])
+	_check(bool(e1.get("convergence_reached", false)) and int(e1["route_foes"]) > 0, "[%s] Exp. 1 : route avec %d ennemi(s), %d abattu(s) en route, arrivee au carrefour (puis combat du carrefour et du repaire)" % [label, e1["route_foes"], e1["route_killed"]])
 	_check(not early_phenomenon and w1.phenomena_witnessed == 0, "[%s] Exp. 1 (et tentatives avant la victoire) : aucun phenomene surnaturel" % label)
 	# Soutien des assaillants : un vrai premier coup sur les défenseurs, OU l'inaction (attaque laissée
 	# réussir, R-06) donnent le même camp ; la cause réelle est rapportée.
@@ -223,6 +323,7 @@ func _loop(team_name: String, datas: Array, camp: String, route: String, n: int)
 	_check(plan2 == PhenomenaDefs.intro_plan() and first_e2["phenomenon_sector"] == second and first_e2["imprint_surfaced"] and w2.supernatural_intro_seen \
 			and intro_logs.size() == 1 and String(intro_logs[0]["sector"]) == second,
 		"[%s] Exp. 2 : premiere manifestation sur la route prise (%s), reellement survenue devant l'equipe, vue une seule fois" % [label, second])
+	_check(bool(e2.get("convergence_reached", false)) and int(e2["route_foes"]) > 0, "[%s] Exp. 2 : route %s avec %d ennemi(s), %d abattu(s) en route, arrivee au carrefour" % [label, route2, e2["route_foes"], e2["route_killed"]])
 	_check(w2.tier_boss_defeats == 2 and w2.expeditions_completed == 0 and w2.expedition_log.back()["outcome"] == "fin_contenu",
 		"[%s] Exp. 2 : jeu toujours terminable, issues distinctes conservees (expeditions completes : %d)" % [label, w2.expeditions_completed])
 	_lines.append("%-44s exp1 %4.0f s x%d (%s, chef %s, %d recomp.)  exp2 %4.0f s x%d (manif. %s)  equipe vaincue %d+%d  pic image %.1f ms" % [

@@ -11,7 +11,9 @@ extends RefCounted
 ## 7. validation par simulation du déplacement réel (SectorValidator) ; sinon tentative suivante.
 ## Entièrement déterministe : même plan + même graine = même grille (checksum identique).
 
-const MAX_ATTEMPTS: int = 24
+## Plafond d'essais de la graine du secteur (déterministe) : au-delà, graines de repli prévalidées
+## (SectorFallbacks). Mesuré : 240 cartes de référence, au plus 5 essais (a1) et 3 (b1).
+const MAX_ATTEMPTS: int = 6
 const DIRS: Dictionary = {"L": Vector2i(-1, 0), "R": Vector2i(1, 0), "T": Vector2i(0, -1), "B": Vector2i(0, 1)}
 const OPPOSITE: Dictionary = {"L": "R", "R": "L", "T": "B", "B": "T"}
 
@@ -34,23 +36,50 @@ func _init(p_plan: Dictionary) -> void:
 
 ## Version du générateur (modules + règles) : une sauvegarde ou un invité d'une autre version
 ## ne doit pas reconstruire « la même » graine différemment sans le savoir.
-const VERSION: int = 8
+## v9 : plafond de 6 essais + graines de repli (la SUITE d'essais change pour les rares graines qui
+## dépassaient 6 essais ; toutes les autres cartes sont inchangées, graine de tentative comprise).
+## v10 (J8-b 7b) : montagne creusée, aucune plateforme flottante (MassRules + SectorValidator.solid_masses_only),
+## corniches épaisses et puits espacés (a1 et b1), b1 : deux massifs « profondeurs » sur trois étages, ruines posées au sol.
+## TOUTES les cartes sculptées changent : les reconstructions « gen v9 » ne sont plus servies (reprise : J7).
+const VERSION: int = 10
+## Règle 7b active (les outils peuvent la couper pour comparer).
+static var SOLID_MASSES: bool = true
+const MassRules = preload("res://scripts/terrain/mass_rules.gd")
+## Sel de la graine de tentative : figé à 8 (valeur de la v8) pour que les cartes existantes restent identiques.
+const SEED_SALT: int = 8
 ## Le budget se compte en ESSAIS (MAX_ATTEMPTS), jamais en temps : une machine lente trouve le même secteur.
 
 
+## Nombre d'essais de la suite DÉTERMINISTE d'un secteur : MAX_ATTEMPTS essais de la graine, puis les
+## graines de repli prévalidées (SectorFallbacks) dans un ordre fixé par la graine.
+func try_count() -> int:
+	return MAX_ATTEMPTS + SectorFallbacks.seeds(plan["id"]).size()
+
+
+## Essai numéro `i` de la suite : Vector2i(graine, numéro de tentative) à donner à generate_attempt.
+## Pur calcul sur (graine, version, plan) : identique sur PC, Web, hôte et invité.
+func try_at(seed_value: int, i: int) -> Vector2i:
+	if i < MAX_ATTEMPTS:
+		return Vector2i(seed_value, i)
+	var fb: Array = SectorFallbacks.seeds(plan["id"])
+	return Vector2i(int(fb[(absi(seed_value) + i - MAX_ATTEMPTS) % fb.size()]), 0)
+
+
 ## Génère et valide. Renvoie {ok, grid, spawns, layout, attempt, attempts, report, seed, checksum}.
-## ok = false : aucune tentative valide dans le budget → l'appelant utilise le secteur de repli.
+## ok = false : aucune tentative valide dans la suite → l'appelant utilise le secteur de repli.
 func generate(seed_value: int, validate: bool = true) -> Dictionary:
 	var last: Dictionary = {}
-	for attempt: int in MAX_ATTEMPTS:
-		var res := generate_attempt(seed_value, attempt)
+	for i: int in try_count():
+		var t := try_at(seed_value, i)
+		var res := generate_attempt(t.x, t.y)
 		if res.is_empty():
 			continue
-		res["attempts"] = attempt + 1
+		res["attempts"] = i + 1
 		if not validate:
 			res["ok"] = true
 			return res
 		var v := SectorValidator.new(res["grid"], res["spawns"])
+		v.solid_masses_only = SOLID_MASSES and plan.has("sculpt")
 		v.zones.assign(res.get("zones", []))
 		v.min_loops = int(plan.get("min_loops", 0))
 		var report := v.run()
@@ -61,14 +90,19 @@ func generate(seed_value: int, validate: bool = true) -> Dictionary:
 			res["ok"] = true
 			return res
 	if last.is_empty():
-		return {"ok": false, "attempts": MAX_ATTEMPTS, "report": {"errors": ["assemblage impossible"]}, "seed": seed_value}
+		return {"ok": false, "attempts": try_count(), "report": {"errors": ["assemblage impossible"]}, "seed": seed_value}
 	last["ok"] = false
 	return last
 
 
 ## Reconstruit UNE tentative précise, sans validation (invité, reprise) : assemblage + scellement
 ## sont déterministes et rapides. Renvoie {} si l'assemblage échoue.
+## Compteur (tests : le chemin normal du jeu ne génère jamais).
+static var attempts_made: int = 0
+
+
 func generate_attempt(seed_value: int, attempt: int) -> Dictionary:
+	attempts_made += 1
 	rng.seed = stable_seed(seed_value, attempt)
 	var res: Dictionary = _sculpt() if plan.has("sculpt") else _assemble()
 	if res.is_empty():
@@ -82,7 +116,7 @@ func generate_attempt(seed_value: int, attempt: int) -> Dictionary:
 
 ## Graine de tentative stable (arithmétique explicite, indépendante de hash()).
 func stable_seed(seed_value: int, attempt: int) -> int:
-	var s: int = seed_value * 1000003 + attempt * 7919 + VERSION * 104729
+	var s: int = seed_value * 1000003 + attempt * 7919 + SEED_SALT * 104729
 	for ch: int in String(plan["id"]).to_utf8_buffer():
 		s = s * 31 + ch
 	return s & 0x7fffffffffffffff
@@ -752,5 +786,9 @@ func _sculpt() -> Dictionary:
 		&"basses_terres":
 			r = SculptBassesTerres.run(plan, rng)
 	if not r.is_empty():
-		_drop_floating(r["grid"])
+		if SOLID_MASSES:
+			if MassRules.apply(r["grid"]) > 0:
+				MassRules.resnap_spawns(r["grid"], r["spawns"])
+		else:
+			_drop_floating(r["grid"])
 	return r

@@ -14,6 +14,15 @@ const HEADROOM_MIN: int = 12
 
 
 static func plan(id: StringName, grid: TerrainGrid, spawns: Dictionary, v: SectorValidator, seed_value: int) -> Dictionary:
+	var st := plan_begin(id, grid, spawns, v, seed_value)
+	while not plan_step(st):
+		pass
+	return st["out"]
+
+
+## Même calcul par tranches (génération anticipée) : plan_begin(), puis plan_step(état) jusqu'à true
+## (un candidat par appel) ; état["out"] est le résultat de plan().
+static func plan_begin(id: StringName, grid: TerrainGrid, spawns: Dictionary, v: SectorValidator, seed_value: int) -> Dictionary:
 	var out: Dictionary = {}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value * 7 + 3
@@ -47,22 +56,63 @@ static func plan(id: StringName, grid: TerrainGrid, spawns: Dictionary, v: Secto
 		var t: Vector2i = cands[i]
 		cands[i] = cands[j]
 		cands[j] = t
-	var used: Array[Vector2i] = []
-	for k2: Vector2i in cands:
+	return {"id": id, "grid": grid, "spawns": spawns, "v": v, "path_set": path_set, "cands": cands, "i": 0,
+		"used": [] as Array[Vector2i], "out": out, "strict": true, "cols": _path_columns(path_set)}
+
+
+static func plan_step(st: Dictionary) -> bool:
+	var cands: Array[Vector2i] = st["cands"]
+	var out: Dictionary = st["out"]
+	var used: Array[Vector2i] = st["used"]
+	while true:
+		if int(st["i"]) >= cands.size():
+			if out.is_empty() and bool(st["strict"]):
+				# Aucune introduction possible sur le chemin principal : on accepte une zone hors chemin (jamais observé).
+				st["strict"] = false
+				st["i"] = 0
+				continue
+			return true
 		if out.size() >= 2:
-			break
+			return true
+		var k2: Vector2i = cands[int(st["i"])]
+		st["i"] = int(st["i"]) + 1
+		# L'introduction (premier tracé) doit être sur le chemin principal : la zone qui la déclenche est franchie par
+		# l'équipe, sans quoi la première manifestation, promise « inratable », n'a pas lieu (J8-b u3).
+		if out.is_empty() and bool(st["strict"]) and not _zone_on_path(k2, st["cols"]):
+			continue
 		var far: bool = true
 		for u: Vector2i in used:
 			if absi(u.x - k2.x) < 24:
 				far = false
 		if not far:
 			continue
-		var lay := _try_layout(id, grid, v, k2, path_set, spawns)
-		if lay.is_empty():
-			continue
-		out["intro" if out.is_empty() else "alt"] = lay
-		used.append(k2)
-	return out
+		var lay := _try_layout(st["id"], st["grid"], st["v"], k2, st["path_set"], st["spawns"])
+		if not lay.is_empty():
+			out["intro" if out.is_empty() else "alt"] = lay
+			used.append(k2)
+		return int(st["i"]) >= cands.size() and not (out.is_empty() and bool(st["strict"])) or out.size() >= 2
+	return true
+
+
+## Cellules du chemin principal par colonne : {x: [y, ...]}.
+static func _path_columns(path_set: Dictionary) -> Dictionary:
+	var cols: Dictionary = {}
+	for k: Variant in path_set:
+		var c: Vector2i = k
+		if not cols.has(c.x):
+			cols[c.x] = [] as Array[int]
+		(cols[c.x] as Array[int]).append(c.y)
+	return cols
+
+
+## Le chemin principal traverse la zone de déclenchement de la disposition ancrée en `f` (cellules de la zone).
+static func _zone_on_path(f: Vector2i, cols: Dictionary) -> bool:
+	for x: int in range(f.x - 14, f.x + 18):
+		if cols.has(x):
+			for y: int in (cols[x] as Array[int]):
+				if y >= f.y - 16 and y <= f.y + 1:
+					return true
+	return false
 
 
 static func _try_layout(id: StringName, grid: TerrainGrid, v: SectorValidator, f: Vector2i, path_set: Dictionary, spawns: Dictionary) -> Dictionary:

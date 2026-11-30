@@ -8,7 +8,7 @@ extends RefCounted
 ## Sous-sol du village, un par graine : caves, citerne maçonnée, cellier à deux étages, mine boisée, ou
 ## souterrain qui ressort dans la gorge ou le ravin voisin. Salles : galerie, cloche, gradin, piliers.
 
-const H: int = 98
+const H: int = 108
 const BASE: int = 58
 
 var s: TerrainSculptor
@@ -22,12 +22,17 @@ var perches: Array[Vector2i] = []
 var finds: Array[Vector2i] = []
 var sources: Array[Vector2i] = []
 var layout: Array[String] = []
+## Outils : [nom, x0, x1] de chaque forme.
+var spans: Array = []
 var ch: int = 100
 var under: String = "caves"
 ## Bout du souterrain du village, en attente de la gorge ou du ravin qui suit (colonne, rangée).
 var tunnel := Vector2i(-1, -1)
 ## Nature de la dernière salle creusée : jamais deux fois la même de suite.
 var last_hall: int = -1
+
+## Outils : impose le premier relief (audit par forme).
+static var force_form: String = ""
 
 const FAMILY: Dictionary = {"colline": 0, "eperon": 0, "arche": 0, "gorge": 1, "ravin": 1, "marais": 2, "gradins": 3, "pitons": 3}
 enum { GALERIE, CLOCHE, GRADIN, PILIERS }
@@ -39,11 +44,14 @@ static func run(plan: Dictionary, p_rng: RandomNumberGenerator) -> Dictionary:
 
 func _run(plan: Dictionary, p_rng: RandomNumberGenerator) -> Dictionary:
 	rng = p_rng
-	s = TerrainSculptor.new(1000, H, plan["set"], rng)
+	s = TerrainSculptor.new(1400, H, plan["set"], rng)
 	g = s.g
 	# --- Choix des formes : les caves (trouvaille) sont toujours là, à une place variable ---
-	var pool: Array[String] = ["colline", "gorge", "ravin", "marais", "gradins", "eperon", "arche", "pitons"]
+	var pool: Array[String] = ["colline", "gorge", "ravin", "marais", "gradins", "eperon", "pitons"]
 	_shuffle(pool)
+	if force_form != "":
+		pool.erase(force_form)
+		pool.push_front(force_form)
 	# Jamais deux reliefs de la même famille dans le même pays.
 	var forms: Array[String] = [pool[0]]
 	for f0: String in pool:
@@ -62,8 +70,22 @@ func _run(plan: Dictionary, p_rng: RandomNumberGenerator) -> Dictionary:
 	else:
 		forms.insert(rng.randi_range(0, 2), "village")
 		forms.insert(rng.randi_range(1, 2), "aqueduc")
+	# 7b : deux grands massifs creusés sur plusieurs étages, au début et à la fin du pays ; ils remplacent
+	# un des deux reliefs de surface (la carte reste de la même taille : coût d'habillage au chargement).
+	for i0: int in forms.size():
+		var fn: String = forms[i0]
+		if fn != "village" and fn != "aqueduc" and not (under == "souterrain" and (fn == "gorge" or fn == "ravin")):
+			forms.remove_at(i0)
+			break
+	forms.insert(0, "profondeurs")
+	forms.append("profondeurs")
 	_plain(rng.randi_range(14, 18), 0.0)
+	var span_x0: int = x
+	var span_name: String = "plaine"
 	for f: String in forms:
+		spans.append([span_name, span_x0, x])
+		span_x0 = x
+		span_name = f
 		layout.append(f if f != "village" else "village (%s)" % under)
 		match f:
 			"colline": _hill()
@@ -76,13 +98,17 @@ func _run(plan: Dictionary, p_rng: RandomNumberGenerator) -> Dictionary:
 			"pitons": _stacks()
 			"village": _village()
 			"aqueduc": _aqueduct()
+			"profondeurs": _depths()
 		if tunnel.x >= 0:
 			continue  # la gorge ou le ravin commence au bord même du village
 		_plain(rng.randi_range(5, 8), 0.0)
 		# Dérive du pays : on ne revient jamais au même niveau.
 		_scree(clampi(r + [-6, -5, -3, 3, 4, 5][rng.randi_range(0, 5)], BASE - 8, BASE + 5))
 		_plain(rng.randi_range(8, 26), 0.75)  # entre deux formes : un sol qui ondule, jamais une règle
+	spans.append([span_name, span_x0, x])
+	span_x0 = x
 	_tower()
+	spans.append(["tour", span_x0, x])
 	var w: int = x
 	g = TerrainGrid.new(w, H, TerrainGrid.SOLID)
 	g.style = plan["set"]
@@ -121,7 +147,7 @@ func _run(plan: Dictionary, p_rng: RandomNumberGenerator) -> Dictionary:
 	var src: Array[Vector2] = []
 	for q: Vector2i in sources:
 		src.append(s.stand(q.x, q.y - 3))
-	return {"grid": g, "zones": zones, "path": [], "layout": {"formes": layout},
+	return {"grid": g, "zones": zones, "path": [], "layout": {"formes": layout, "spans": spans},
 		"spawns": {"entry": entry, "exit": exit, "grunts": s.place_grunts(int(plan["spawns"]["grunts"]), entry, exit),
 			"lanceurs": lan, "trouvailles": fin, "sources": src}}
 
@@ -258,7 +284,7 @@ func _ruin_back(x0: int, n: int, row_at: int) -> void:
 ## creux de la masse montent au sommet par une cheminée ; deux falaises = traversée complète.
 func _hill() -> void:
 	var left: bool = rng.randf() < 0.6
-	_massif(rng.randi_range(15, 22), rng.randi_range(46, 62), left, not left or rng.randf() < 0.4, 0.9)
+	_massif(rng.randi_range(19, 25), rng.randi_range(46, 62), left, not left or rng.randf() < 0.4, 0.9)
 
 
 func _massif(height: int, pw: int, cliff_l: bool, cliff_r: bool, rough: float, soft_l: bool = true, soft_r: bool = true) -> void:
@@ -525,6 +551,42 @@ func _spur() -> void:
 	zones.append(Rect2i(a + 44, up - 6, 10, 8))
 
 
+## Profondeurs (7b) : un haut massif, traversé au pied par une galerie (c'est le chemin), coiffé d'un
+## plateau que l'on gagne par un puits. Dessous, DEUX étages de plus en plus étroits, chacun relié à
+## celui du dessus par deux puits (deux façons de monter ou descendre = boucles) : salles de combat
+## longues et planes, lancers en embuscade. Tout est taillé dans la roche : aucune planche, aucun pont.
+func _depths() -> void:
+	var r0: int = r
+	var pw: int = rng.randi_range(150, 166)
+	var a: int = x
+	_massif(rng.randi_range(24, 27), pw, true, true, 0.5, true, true)
+	var b: int = x
+	var t1: int = r0 + rng.randi_range(13, 14)
+	var t2: int = t1 + rng.randi_range(13, 14)
+	var xa: int = a + 22
+	var xb: int = b - 24
+	var xc: int = a + 58 + rng.randi_range(0, 4)
+	var xd: int = b - 60 - rng.randi_range(0, 4)
+	s.pads.append(Vector3i(xa, r0, t1))
+	s.pads.append(Vector3i(xb, r0, t1))
+	s.pads.append(Vector3i(xc, t1, t2))
+	s.pads.append(Vector3i(xd, t1, t2))
+	perches.append(Vector2i((xa + xc) / 2 + 2, t1))
+	perches.append(Vector2i((xc + xd) / 2, t2))
+	ops.append(func() -> void:
+		var c: int = _next_ch()
+		var cap1: int = r0 + 6
+		var cap2: int = t1 + 6
+		s.room(xa - 10, s.floor_profile(xa - 10, xb + 10, t1, t1, 9, 0.3), 8.0, 9.0, 8.0, c, 0.6, cap1)
+		s.room(xc - 10, s.floor_profile(xc - 10, xd + 10, t2, t2, 9, 0.3), 8.0, 9.0, 8.0, c + 3, 0.6, cap2)
+		s.shaft(xa, 18, s.floor_near(xa, r0), s.floor_near(xa, t1), 1, 0.0, c + 5, true)
+		s.shaft(xb, 18, s.floor_near(xb, r0), s.floor_near(xb, t1), -1, 0.0, c + 6, true)
+		s.shaft(xc, 18, s.floor_near(xc, t1), s.floor_near(xc, t2), -1, 0.0, c + 7, true)
+		s.shaft(xd, 18, s.floor_near(xd, t1), s.floor_near(xd, t2), 1, 0.0, c + 8, true))
+	zones.append(Rect2i((xa + xb) / 2 - 8, r0 - 8, 16, 12))
+	zones.append(Rect2i((xa + xb) / 2 - 8, t1 - 8, 16, 12))
+
+
 ## Village en ruine : ce qu'il y a dessous dépend de `under` (toujours deux puits et la trouvaille).
 func _village() -> void:
 	match under:
@@ -686,43 +748,51 @@ func _houses(x0: int, x1: int, row: int) -> void:
 		at += rng.randi_range(5, 10)
 
 
-## Tour éventrée : deux pans de mur inégaux sur des portes, ouverte sur le ciel (on la traverse).
+## Tour éventrée : deux pans de mur inégaux, maçonnés depuis le sol, en degrés ; ouverte sur le ciel.
+## Les hauts de murs ne tiennent plus qu'en silhouettes d'arrière-plan.
 func _ruined_tower(x0: int, row: int) -> void:
 	var w: int = 11
 	for side: int in 2:
-		var h: int = rng.randi_range(13, 20)
+		var h: int = rng.randi_range(5, 8)
 		for i: int in 3:
 			var cx: int = x0 + (i if side == 0 else w - 1 - i)
-			for j: int in h - i * rng.randi_range(1, 3):
-				if j >= 6:
-					_brick(cx, row - 1 - j)
-				elif i == 1:
-					g.supports[(row - 1 - j) * g.width + cx] = TerrainGrid.SUPPORT_PILLAR
-	# Paroi du fond, crevée en diagonale.
+			var top: int = maxi(3, h - i * rng.randi_range(1, 2))
+			for j: int in top:
+				_brick(cx, row - 1 - j)
+			if i == 1:
+				for j2: int in range(top, h + 7):
+					if g.get_cell(cx, row - 1 - j2) == TerrainGrid.AIR:
+						g.supports[(row - 1 - j2) * g.width + cx] = TerrainGrid.SUPPORT_PILLAR
+	# Paroi du fond, crevée en diagonale (silhouette).
 	for i2: int in range(3, w - 3):
-		for j2: int in maxi(3, 11 - i2):
-			if g.get_cell(x0 + i2, row - 1 - j2) == TerrainGrid.AIR:
-				g.supports[(row - 1 - j2) * g.width + x0 + i2] = TerrainGrid.SUPPORT_PILLAR
+		for j3: int in maxi(3, 11 - i2):
+			if g.get_cell(x0 + i2, row - 1 - j3) == TerrainGrid.AIR:
+				g.supports[(row - 1 - j3) * g.width + x0 + i2] = TerrainGrid.SUPPORT_PILLAR
 
 
-## Maison effondrée : murs maçonnés percés de portes, toit crevé où l'on grimpe par l'éboulis intérieur.
+## Maison effondrée : deux pans de mur maçonnés posés sur le sol (jamais en l'air), un éboulis entre eux
+## par où l'on monte ; les linteaux brisés ne subsistent qu'en silhouettes d'arrière-plan.
 func _house(x0: int, row: int) -> void:
 	var w: int = 15
-	var h: int = 10
-	var hole: int = rng.randi_range(5, 6)
+	var hl: int = rng.randi_range(4, 7)
+	var hr: int = rng.randi_range(3, 6)
 	for i: int in w:
-		for j: int in h:
-			var wall: bool = (i < 2 or i >= w - 2) and j >= 6
-			var roof: bool = j >= h - 2 and (i < hole - 1 or i > hole + 4)
-			if wall or roof:
-				_brick(x0 + i, row - 1 - j)
-			elif i == 0 or i == w - 1:
-				# Jambage en arrière-plan : on passe devant, le linteau repose dessus.
-				g.supports[(row - 1 - j) * g.width + x0 + i] = TerrainGrid.SUPPORT_PILLAR
-	# Éboulis sous la brèche : 2 puis 4 rangées.
+		var wall_h: int = 0
+		if i < 3:
+			wall_h = hl - (1 if i == 2 else 0)
+		elif i >= w - 3:
+			wall_h = hr - (1 if i == w - 3 else 0)
+		for j: int in wall_h:
+			_brick(x0 + i, row - 1 - j)
+		# Jambage et linteau en silhouette (décor, sans collision).
+		if i < 2 or i >= w - 2:
+			for j2: int in range(wall_h, 10):
+				if g.get_cell(x0 + i, row - 1 - j2) == TerrainGrid.AIR:
+					g.supports[(row - 1 - j2) * g.width + x0 + i] = TerrainGrid.SUPPORT_PILLAR
+	# Éboulis intérieur : marches de 2 puis 4 rangées, rattachées au sol.
 	for k: int in 5:
-		for j2: int in (2 if k < 2 else 4):
-			_brick(x0 + hole - 1 + k, row - 1 - j2)
+		for j3: int in (2 if k < 2 else 4):
+			_brick(x0 + 5 + k, row - 1 - j3)
 
 
 func _brick(cx: int, cy: int) -> void:
@@ -735,30 +805,32 @@ func _brick(cx: int, cy: int) -> void:
 ## s'ouvrent sur la vallée et sa fontaine (voie basse).
 func _aqueduct() -> void:
 	var r0: int = r
-	var up: int = r - 14
-	_massif(14, rng.randi_range(36, 42), rng.randf() < 0.5, true, 0.0, true, false)
+	var ah: int = rng.randi_range(20, 22)
+	var up: int = r - ah
+	_massif(ah, rng.randi_range(36, 42), rng.randf() < 0.5, true, 0.0, true, false)
 	var v0: int = x
 	var vw: int = rng.randi_range(46, 58)
 	s.rolling(x, x + vw, r0, 0.6)
 	x += vw
 	var v1: int = x
-	_massif(14, rng.randi_range(36, 42), true, rng.randf() < 0.5, 0.0, false, true)
+	_massif(ah, rng.randi_range(36, 42), true, rng.randf() < 0.5, 0.0, false, true)
 	var hole: int = v0 + rng.randi_range(14, vw - 20)
 	# Brèche à sauter, ou tablier effondré d'un côté (il faut redescendre dans la vallée).
-	var hole_w: int = 5 if rng.randf() < 0.6 else rng.randi_range(20, 28)
-	hole_w = mini(hole_w, v1 - 6 - hole)
+	# Tablier entier (pont de roche maçonnée rattaché aux deux massifs), ou effondré : il ne reste que
+	# deux moignons collés aux massifs, on redescend dans la vallée.
+	var hole_w: int = 0 if rng.randf() < 0.5 else v1 - v0
 	sources.append(Vector2i(v0 + vw / 2, r0 - 4))
 	# Portée des arches et état des piles varient d'une graine à l'autre.
 	var span: int = rng.randi_range(9, 15)
 	var ruined: float = rng.randf_range(0.0, 0.6)
 	ops.append(func() -> void:
 		for cx: int in range(v0, v1):
-			if cx >= hole and cx < hole + hole_w:
+			if hole_w > 0 and cx - v0 >= 10 and v1 - cx > 10:
 				continue
 			# Arcs : le tablier s'épaissit vers chaque pile.
 			var k: int = posmod(cx - v0, span)
 			var d: int = mini(k, span - k)
-			var th: int = 2 + (2 if d <= 1 else 1 if d <= 3 else 0)
+			var th: int = 3 + (2 if d <= 1 else 1 if d <= 3 else 0)
 			for j: int in th:
 				_brick(cx, up + j)
 			if d == 0 and cx > v0:
@@ -804,7 +876,7 @@ func _keep() -> void:
 	var up: int = r - rng.randi_range(16, 19)
 	var a: int = x
 	var wall_top: int = up + rng.randi_range(0, 3)
-	var ww: int = rng.randi_range(12, 15)
+	var ww: int = rng.randi_range(14, 18)
 	s.flat(x, x + ww, wall_top)
 	x += ww
 	var yard: int = rng.randi_range(22, 30)

@@ -8,7 +8,17 @@ func _init() -> void:
 	var _failed: int = 0
 	var which: String = "all"
 	for a: String in OS.get_cmdline_user_args():
-		if a.begins_with("--n="):
+		if a.begins_with("--masses="):
+			SectorGenerator.SOLID_MASSES = a.substr(9) == "1"
+		elif a.begins_with("--mask="):
+			SectorGenerator.MassRules.mask = int(a.substr(7))
+		elif a.begins_with("--trim="):
+			TerrainSculptor.ledge_trim = int(a.substr(7))
+		elif a.begins_with("--gap="):
+			TerrainSculptor.ledge_gap = float(a.substr(6))
+		elif a.begins_with("--ledge="):
+			TerrainSculptor.tip_thick = int(a.substr(8))
+		elif a.begins_with("--n="):
 			n = int(a.substr(4))
 		elif a.begins_with("--from="):
 			from = int(a.substr(7))

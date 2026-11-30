@@ -16,6 +16,27 @@ enum Row { ROCK = 0, MASONRY = 1, BACK = 2, PLANK = 3, PILLAR = 4, POST = 5, ROC
 const ATLAS_COLS: int = 31
 const ATLAS_ROWS: int = 11
 const LEVELS: int = 5
+## J8-b u11 : atlas PEINT par lieu (RGBA 248x88 = 31x11 cases de 8 px, même disposition que l'atlas procédural).
+## Absent ou aux mauvaises dimensions : l'atlas procédural reste le secours.
+const PAINTED_PATH: String = "res://art/environment/%s/terrain_j8.png"
+## J8-b u11 : fond de caverne peint (640x360, sombre) vu à travers les parois BACK_CAVE (carrefour, repaire).
+const CAVE_PATH: String = "res://art/environment/%s/cave_far.png"
+const CAVE_SHADER: String = """shader_type canvas_item;
+uniform sampler2D cave : filter_nearest, repeat_disable;
+uniform vec2 shift = vec2(0.0);
+uniform float amount : hint_range(0.0, 1.0) = 0.6;
+void fragment() {
+	vec4 t = COLOR;
+	vec3 c = texture(cave, clamp(SCREEN_UV + shift, vec2(0.0), vec2(1.0))).rgb;
+	COLOR = vec4(mix(t.rgb, c, amount), t.a);
+}
+"""
+## Part du fond de caverne dans la paroi (le reste : tuile BACK, qui garde l'ombre près de la roche).
+const CAVE_AMOUNT: float = 0.6
+## Décalage maximal (px) du fond selon la position de la caméra dans le secteur.
+const CAVE_PARALLAX: float = 24.0
+## Désactive l'atlas peint (tests du secours, comparaisons avant/après).
+static var painted_enabled: bool = true
 
 const PALETTES: Dictionary = {
 	&"escarpement": {"rock": Color(0.40, 0.42, 0.42), "lip": Color(0.42, 0.58, 0.36), "under": Color(0.17, 0.19, 0.21),
@@ -24,28 +45,97 @@ const PALETTES: Dictionary = {
 	&"basses_terres": {"rock": Color(0.46, 0.36, 0.25), "lip": Color(0.50, 0.58, 0.28), "under": Color(0.22, 0.16, 0.11),
 		"back": Color(0.16, 0.12, 0.09), "sky_top": Color(0.58, 0.62, 0.70), "sky_bottom": Color(0.88, 0.80, 0.62),
 		"far": Color(0.62, 0.62, 0.55), "masonry": Color(0.68, 0.62, 0.52)},
+	# J8-b u7 : sites fixes (grille visuelle SiteGrid). "plain" : ni touffes, ni arbres, ni racines (le décor peint
+	# fournit la végétation) ; "plank" : bois des planches, accordé aux fonds peints du lieu.
+	&"refuge": {"rock": Color(0.30, 0.26, 0.30), "lip": Color(0.47, 0.40, 0.36), "under": Color(0.12, 0.10, 0.13),
+		"back": Color(0.14, 0.12, 0.16), "sky_top": Color(0.38, 0.34, 0.44), "sky_bottom": Color(0.52, 0.44, 0.48),
+		"far": Color(0.34, 0.32, 0.40), "masonry": Color(0.42, 0.38, 0.38), "plain": true, "plank": Color(0.42, 0.31, 0.22)},
+	&"carrefour": {"rock": Color(0.30, 0.32, 0.37), "lip": Color(0.46, 0.48, 0.53), "under": Color(0.11, 0.12, 0.15),
+		"back": Color(0.13, 0.14, 0.18), "sky_top": Color(0.28, 0.32, 0.40), "sky_bottom": Color(0.46, 0.50, 0.56),
+		"far": Color(0.32, 0.36, 0.43), "masonry": Color(0.40, 0.42, 0.47), "plain": true, "plank": Color(0.36, 0.34, 0.36)},
+	&"repaire": {"rock": Color(0.28, 0.25, 0.32), "lip": Color(0.44, 0.39, 0.50), "under": Color(0.10, 0.08, 0.13),
+		"back": Color(0.12, 0.10, 0.16), "sky_top": Color(0.22, 0.20, 0.30), "sky_bottom": Color(0.34, 0.30, 0.42),
+		"far": Color(0.26, 0.24, 0.34), "masonry": Color(0.36, 0.33, 0.42), "plain": true, "plank": Color(0.38, 0.33, 0.42)},
 }
 
 var grid: TerrainGrid
 var palette: Dictionary
 var back_layer: TileMapLayer
+## Parois BACK_CAVE (et leurs coins) : sous les supports ; reçoit le fond de caverne peint s'il existe.
+var cave_layer: TileMapLayer
+var cave_material: ShaderMaterial
 var solid_layer: TileMapLayer
 var _tileset: TileSet
 var _source_id: int = 0
+static var _tileset_cache: Dictionary = {}
+static var _source_cache: Dictionary = {}
 ## Distance (cellules, plafonnée) à l'air le plus proche : dégradé de profondeur sans halo en escalier.
 var _dist := PackedByteArray()
+## Fond peint (parallaxe du lieu) : remplace le dégradé et les silhouettes de secours.
+var _painted: Node2D
+var _sky: Node2D
+var _talus_mesh: Node2D
+## Vrai si les tuiles viennent de art/environment/<lieu>/terrain_j8.png (faux : atlas procédural de secours).
+var atlas_is_painted: bool = false
+static var _palette_cache: Dictionary = {}
 
 
 func build(p_grid: TerrainGrid) -> void:
+	build_begin(p_grid)
+	while not build_step(1 << 60):
+		pass
+
+
+## Construction par TRANCHES (habillage préparé hors de l'arbre pendant la génération anticipée) :
+## build_begin(), puis build_step(échéance en µs) jusqu'à true. Même résultat que build().
+const ST_TALUS: int = 0
+const ST_RELIEF: int = 1
+const ST_FILL: int = 2
+const ST_DONE: int = 3
+var _stage: int = ST_TALUS
+var _cursor: int = 0
+
+
+func build_begin(p_grid: TerrainGrid) -> void:
 	grid = p_grid
 	palette = PALETTES.get(grid.style, PALETTES[&"escarpement"])
 	for c: Node in get_children():
 		c.queue_free()
-	_tileset = _make_tileset()
+	# L'atlas ne dépend que du style : fabriqué une fois, partagé ensuite (J8-b unité 6).
+	var key: String = "%s|%s" % [grid.style, "p" if painted_enabled and painted_texture(grid.style) != null else "g"]
+	var painted: Texture2D = painted_texture(grid.style) if painted_enabled else null
+	if painted != null:
+		palette = _palette_from_atlas(palette, painted)
+	if _tileset_cache.has(key):
+		_tileset = _tileset_cache[key]
+		_source_id = int(_source_cache[key])
+	else:
+		_tileset = _make_tileset(painted)
+		_tileset_cache[key] = _tileset
+		_source_cache[key] = _source_id
+	atlas_is_painted = painted != null
 	var bg := _Backdrop.new()
 	bg.skin = self
 	bg.z_index = -30
+	_sky = bg
 	add_child(bg)
+	cave_layer = TileMapLayer.new()
+	cave_layer.tile_set = _tileset
+	cave_layer.collision_enabled = false
+	cave_layer.position = grid.origin
+	cave_layer.z_index = -21
+	cave_material = null
+	var cave_tex: Texture2D = cave_texture(grid.style) if painted_enabled else null
+	if cave_tex != null:
+		cave_material = ShaderMaterial.new()
+		var sh := Shader.new()
+		sh.code = CAVE_SHADER
+		cave_material.shader = sh
+		cave_material.set_shader_parameter("cave", cave_tex)
+		cave_material.set_shader_parameter("amount", CAVE_AMOUNT)
+		cave_layer.material = cave_material
+	add_child(cave_layer)
+	set_process(cave_material != null)
 	back_layer = TileMapLayer.new()
 	back_layer.tile_set = _tileset
 	back_layer.collision_enabled = false  # collisions : rectangles fusionnés de la grille logique
@@ -58,12 +148,73 @@ func build(p_grid: TerrainGrid) -> void:
 	solid_layer.position = grid.origin
 	solid_layer.z_index = -5
 	add_child(solid_layer)
-	_relief()
-	var deco := _Deco.new()
-	deco.skin = self
-	deco.z_index = -4
-	add_child(deco)
-	_fill()
+	_stage = ST_TALUS
+	_cursor = 0
+
+
+func _process(_delta: float) -> void:
+	if cave_material == null or grid == null:
+		return
+	var cam: Camera2D = get_viewport().get_camera_2d()
+	if cam == null:
+		return
+	var half: float = maxf(grid.size_px().x * 0.5, 1.0)
+	var k: float = clampf((cam.get_screen_center_position().x - (grid.origin.x + half)) / half, -1.0, 1.0)
+	cave_material.set_shader_parameter("shift", Vector2(roundf(k * CAVE_PARALLAX) / 640.0, 0.0))
+
+
+## Fond de caverne peint du lieu (640x360), ou null.
+static func cave_texture(style: StringName) -> Texture2D:
+	var path: String = CAVE_PATH % style
+	if not ResourceLoader.exists(path):
+		return null
+	var tex := load(path) as Texture2D
+	if tex == null or tex.get_width() != 640 or tex.get_height() != 360:
+		return null
+	return tex
+
+
+## true quand l'habillage est complet.
+func build_step(deadline_usec: int) -> bool:
+	while _stage != ST_DONE:
+		match _stage:
+			ST_TALUS:
+				_talus()
+				_stage = ST_RELIEF
+				_cursor = 0
+			ST_RELIEF:
+				_relief_chunk(_cursor)
+				_cursor += CHUNK
+				if _cursor >= grid.width:
+					var deco := _Deco.new()
+					deco.skin = self
+					deco.z_index = -4
+					add_child(deco)
+					_distances()
+					_stage = ST_FILL
+					_cursor = 0
+			ST_FILL:
+				# Calques neufs (vides) : rien à effacer.
+				for x: int in grid.width:
+					_paint_cell(x, _cursor, false)
+				_cursor += 1
+				if _cursor >= grid.height:
+					_stage = ST_DONE
+		if Time.get_ticks_usec() >= deadline_usec:
+			break
+	return _stage == ST_DONE
+
+
+## Remplace le ciel dégradé et les silhouettes en maillage par un fond peint (z -30 : derrière les parois de
+## grotte à -20, qui gardent la roche sombre à l'arrière des grottes). Purement visuel.
+func use_painted_backdrop(node: Node2D) -> void:
+	_painted = node
+	node.z_index = -30
+	if _sky != null:
+		_sky.visible = false
+	if _talus_mesh != null:
+		_talus_mesh.visible = false
+	add_child(node)
 
 
 ## Mise à jour localisée (événement qui modifie le terrain) : seules les cellules voisines changent.
@@ -75,20 +226,15 @@ func refresh_area(cells: Rect2i) -> void:
 			_paint_cell(x, y)
 
 
-func _fill() -> void:
-	_distances()
-	for y: int in grid.height:
-		for x: int in grid.width:
-			_paint_cell(x, y)
-
-
-func _paint_cell(x: int, y: int) -> void:
+func _paint_cell(x: int, y: int, erase: bool = true) -> void:
 	if not grid.in_bounds(x, y):
 		return
 	var c := Vector2i(x, y)
 	var h: int = hash(c) & 0xffff
-	back_layer.erase_cell(c)
-	solid_layer.erase_cell(c)
+	if erase:
+		cave_layer.erase_cell(c)
+		back_layer.erase_cell(c)
+		solid_layer.erase_cell(c)
 	var cell: int = grid.get_cell(x, y)
 	if cell != TerrainGrid.SOLID:
 		var sup: int = grid.get_support(x, y)
@@ -104,7 +250,7 @@ func _paint_cell(x: int, y: int) -> void:
 			var near2: bool = near or grid.is_solid(x, y - 2) or grid.is_solid(x - 2, y) or grid.is_solid(x + 2, y)
 			var col: int = 6 + (h % 2) if near else (8 + (h % 2) if near2 else h % 4)
 			var edge: int = _edge_mask(x, y, false)
-			back_layer.set_cell(c, _source_id, Vector2i(col, Row.BACK) if edge == 0 else Vector2i(edge, Row.BACK_EDGE))
+			cave_layer.set_cell(c, _source_id, Vector2i(col, Row.BACK) if edge == 0 else Vector2i(edge, Row.BACK_EDGE))
 		if sup == TerrainGrid.SUPPORT_POST:
 			solid_layer.set_cell(c, _source_id, Vector2i(0, Row.POST))
 		if cell == TerrainGrid.ONE_WAY:
@@ -133,7 +279,7 @@ func _paint_cell(x: int, y: int) -> void:
 	for nb: Vector2i in [Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, -1)]:
 		var q: Vector2i = c + nb
 		if grid.in_bounds(q.x, q.y) and not grid.is_solid(q.x, q.y) and grid.get_back(q.x, q.y) == TerrainGrid.BACK_CAVE:
-			back_layer.set_cell(c, _source_id, Vector2i(6 + (h % 2), Row.BACK))
+			cave_layer.set_cell(c, _source_id, Vector2i(6 + (h % 2), Row.BACK))
 			break
 
 
@@ -188,28 +334,26 @@ func _distances() -> void:
 const CHUNK: int = 64
 
 
-func _relief() -> void:
-	_talus()
-	for x0: int in range(0, grid.width, CHUNK):
-		var v := PackedVector2Array()
-		var c := PackedColorArray()
-		for x: int in range(x0, mini(x0 + CHUNK, grid.width)):
-			for y: int in range(1, grid.height - 1):
-				if grid.cells[y * grid.width + x] != TerrainGrid.SOLID:
-					_relief_cell(x, y, v, c)
-		if v.is_empty():
-			continue
-		var arrays: Array = []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = v
-		arrays[Mesh.ARRAY_COLOR] = c
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_FLAG_USE_2D_VERTICES)
-		var mi := MeshInstance2D.new()
-		mi.mesh = mesh
-		mi.position = grid.origin
-		mi.z_index = -5
-		add_child(mi)
+func _relief_chunk(x0: int) -> void:
+	var v := PackedVector2Array()
+	var c := PackedColorArray()
+	for x: int in range(x0, mini(x0 + CHUNK, grid.width)):
+		for y: int in range(1, grid.height - 1):
+			if grid.cells[y * grid.width + x] != TerrainGrid.SOLID:
+				_relief_cell(x, y, v, c)
+	if v.is_empty():
+		return
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_COLOR] = c
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_FLAG_USE_2D_VERTICES)
+	var mi := MeshInstance2D.new()
+	mi.mesh = mesh
+	mi.position = grid.origin
+	mi.z_index = -5
+	add_child(mi)
 
 
 ## Talus lointain : sous les escaliers de plein air, une pente d'éboulis floue À L'ARRIÈRE (couleur fondue
@@ -251,6 +395,8 @@ func _talus() -> void:
 	mi.mesh = mesh
 	mi.position = grid.origin
 	mi.z_index = -22  # derrière les parois et le terrain, devant le ciel
+	mi.visible = _painted == null
+	_talus_mesh = mi
 	add_child(mi)
 
 
@@ -324,7 +470,55 @@ func _quad(v: PackedVector2Array, c: PackedColorArray, p0: Vector2, p1: Vector2,
 
 # --- Atlas procédural -----------------------------------------------------------------
 
-func _make_tileset() -> TileSet:
+## Atlas peint du lieu, ou null (fichier absent, non importé, ou dimensions hors contrat).
+static func painted_texture(style: StringName) -> Texture2D:
+	var path: String = PAINTED_PATH % style
+	if not ResourceLoader.exists(path):
+		return null
+	var tex := load(path) as Texture2D
+	if tex == null or tex.get_width() != T * ATLAS_COLS or tex.get_height() != T * ATLAS_ROWS:
+		return null
+	return tex
+
+
+## Couleurs du modelé (bosses, congés) reprises de l'atlas peint : le relief en maillage reste accordé aux tuiles.
+static func _palette_from_atlas(base: Dictionary, tex: Texture2D) -> Dictionary:
+	var key: String = tex.resource_path
+	if _palette_cache.has(key):
+		return _palette_cache[key]
+	var out: Dictionary = base.duplicate()
+	var img: Image = tex.get_image()
+	if img != null and not img.is_empty():
+		if img.is_compressed():
+			img.decompress()
+		# Roche : moyenne de l'intérieur moyen (profondeur 2, veine neutre) ; liseré : ligne 1 d'un dessus ;
+		# dessous sombre : dernière ligne d'un dessous.
+		var rock := _avg(img, 16 + 2 * 3, Row.ROCK)
+		out["rock"] = rock
+		out["lip"] = img.get_pixel(1 * T + 3, Row.ROCK * T + 1)
+		out["under"] = img.get_pixel(4 * T + 3, Row.ROCK * T + T - 1)
+		out["back"] = _avg(img, 0, Row.BACK)
+	_palette_cache[key] = out
+	return out
+
+
+static func _avg(img: Image, col: int, row: int) -> Color:
+	var r: float = 0.0
+	var g: float = 0.0
+	var b: float = 0.0
+	for y: int in T:
+		for x: int in T:
+			var c: Color = img.get_pixel(col * T + x, row * T + y)
+			r += c.r
+			g += c.g
+			b += c.b
+	var n: float = float(T * T)
+	return Color(r / n, g / n, b / n)
+
+
+func _make_tileset(painted: Texture2D = null) -> TileSet:
+	if painted != null:
+		return _tileset_from(painted)
 	var img := Image.create(T * ATLAS_COLS, T * ATLAS_ROWS, false, Image.FORMAT_RGBA8)
 	var rock: Color = palette["rock"]
 	var mas: Color = palette["masonry"]
@@ -354,7 +548,10 @@ func _make_tileset() -> TileSet:
 	for p: int in 4:
 		_plank_tile(img, p)
 	_post_tile(img)
-	var tex := ImageTexture.create_from_image(img)
+	return _tileset_from(ImageTexture.create_from_image(img))
+
+
+func _tileset_from(tex: Texture2D) -> TileSet:
 	var ts := TileSet.new()
 	ts.tile_size = Vector2i(T, T)
 	var src := TileSetAtlasSource.new()
@@ -445,7 +642,7 @@ func _edge_tile(img: Image, mask: int, row: int, base: Color) -> void:
 
 ## Planche traversable : bois clair, extrémités marquées (1 = bout gauche, 2 = bout droit).
 func _plank_tile(img: Image, ends: int) -> void:
-	var wood := Color(0.55, 0.40, 0.24)
+	var wood: Color = palette.get("plank", Color(0.55, 0.40, 0.24))
 	for y: int in T:
 		for x: int in T:
 			var c := Color(0, 0, 0, 0)
@@ -507,10 +704,13 @@ class _Deco:
 	func _draw() -> void:
 		var g := skin.grid
 		var lip: Color = skin.palette["lip"]
+		var plain: bool = skin.palette.get("plain", false)
 		for y: int in range(1, g.height):
 			for x: int in g.width:
 				var h: int = hash(Vector2i(x, y * 3)) % 100
 				var p := g.origin + Vector2(x * TerrainSkin.T, y * TerrainSkin.T)
+				if plain:
+					continue  # sites fixes : pas de végétation procédurale (ronces : aucune dans ces sites)
 				# Touffes sur les dessus exposés.
 				if g.is_solid(x, y) and not g.is_solid(x, y - 1) and g.get_cell(x, y - 1) == TerrainGrid.AIR and h < 22 and g.get_mat(x, y) == TerrainGrid.MAT_ROCK:
 					draw_line(p + Vector2(2, 0), p + Vector2(1, -3), lip.lightened(0.1), 1.0)

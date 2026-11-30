@@ -69,6 +69,13 @@ func _physics_process(delta: float) -> void:
 	# imminente (un joueur ne reste pas à esquiver sur place dans les épines).
 	var threats := _visible_threats()
 	var imminent: bool = threats.any(func(th: Dictionary) -> bool: return float(th["time_to_hit"]) < 0.25 and (th["rect"] as Rect2).grow(6.0).has_point(hero.global_position + Vector2(0, -12)))
+	if _nav_committed():
+		# J8 : un mouvement de navigation planifié (saut, élan) n'est pas interrompu par l'esquive ni l'attaque :
+		# les rejouer à moitié le fait rater (le bot retombait au point de départ sous le feu d'un lanceur).
+		_navigate(delta)
+		var cat0: String = last_action.get_slice(" ", 0)
+		action_frames[cat0] = int(action_frames.get(cat0, 0)) + 1
+		return
 	if not imminent and _leave_hazard():
 		handled = true
 	elif defense_enabled:
@@ -136,14 +143,45 @@ func _enemy_engaged() -> bool:
 		return true
 	if not _line_of_sight(sim.grid, hero.global_position + Vector2(0, -14), e.global_position + Vector2(0, -12)):
 		return false
+	if hero.data.kind == HeroData.Kind.MAGE and absf(e.global_position.y - hero.global_position.y) > 16.0:
+		return false  # tirs horizontaux : un ennemi à un autre étage (sous la corniche) n'est pas touché, on poursuit la traversée
 	if hero.data.kind == HeroData.Kind.SABREUR:
 		var a := _spot_under(sim, hero.global_position)
 		var b := sim.nearest_spot(e.global_position)
 		if a.x < 0 or b.x < 0:
 			return false
 		var p := sim.path(a, b, false)
-		return not p.is_empty() and p.size() <= 12
+		if p.is_empty() or p.size() > 12:
+			return false
+	_track_engagement(e)
 	return true
+
+
+## Garde-fou de test : un ennemi engagé qui ne perd aucun PV pendant ENGAGE_STALL_S (tireur inatteignable, tirs qui
+## n'arrivent pas, mur) est ignoré ENGAGE_IGNORE_S : le bot reprend sa traversée au lieu de s'y épuiser.
+const ENGAGE_STALL_S: float = 8.0
+const ENGAGE_IGNORE_S: float = 25.0
+var _eng_id: int = 0
+var _eng_hp: int = 0
+var _eng_since: float = 0.0
+var _ignore: Dictionary = {}
+
+
+func _ignored_until(e: Enemy) -> float:
+	return float(_ignore.get(e.get_instance_id(), -1.0))
+
+
+func _track_engagement(e: Enemy) -> void:
+	var id: int = e.get_instance_id()
+	if e.health == null:
+		return
+	if id != _eng_id or e.health.hp < _eng_hp:
+		_eng_id = id
+		_eng_hp = e.health.hp
+		_eng_since = _clock
+	elif _clock - _eng_since > ENGAGE_STALL_S and not (e is FactionUnit):
+		_ignore[id] = _clock + ENGAGE_IGNORE_S
+		_eng_id = 0
 
 
 func _line_of_sight(grid: TerrainGrid, a: Vector2, b: Vector2) -> bool:
@@ -307,6 +345,17 @@ func _go_to(goal: Vector2, delta: float) -> void:
 ## (nav_misses) ; raté trois fois, il est écarté et le chemin recalculé.
 
 var debug_nav: bool = false
+
+
+## Vrai pendant l'exécution d'un mouvement planifié sur terrain généré (saut en cours, élan lancé).
+func _nav_committed() -> bool:
+	if nav_arena == null or nav_arena.nav_sim() == null:
+		return false
+	if not _edge.is_empty():
+		return true
+	return not _runup.is_empty() and bool(_runup.get("running", false))
+
+
 ## Mouvements dont l'arrivée réelle n'est pas sur la bande prévue.
 var nav_misses: Array = []
 var _steps: Array = []
@@ -611,6 +660,14 @@ func _defend(threats: Array[Dictionary]) -> bool:
 				last_action = "esquive a travers (%s)" % kind
 			return true
 		&"orb", &"volley":
+			if _pushing_through():
+				# Tireur hors de portée (autre étage) pendant la traversée : on ne recule pas devant ses tirs (le bot
+				# faisait des allers-retours sans fin), on n'esquive qu'au dernier moment, en avançant.
+				if best_time < 0.18 and hero.dodge_cd.is_ready():
+					_dodge(float(hero.facing))
+					last_action = "esquive en avancant (%s)" % kind
+					return true
+				return false
 			if best_time < 0.18 and hero.dodge_cd.is_ready():
 				_dodge(away if not hero.is_on_wall() else -away)
 				last_action = "esquive (%s)" % kind
@@ -632,6 +689,11 @@ func _defend(threats: Array[Dictionary]) -> bool:
 			return true
 
 
+## Traversée d'un secteur généré sans ennemi à portée de combat : les tirs lointains ne font pas rebrousser chemin.
+func _pushing_through() -> bool:
+	return nav_arena != null and nav_arena.nav_sim() != null and not _enemy_engaged()
+
+
 func _jump() -> void:
 	_out.jump_pressed = true
 	_out.jump_held = true
@@ -651,7 +713,7 @@ func _nearest_enemy() -> Enemy:
 	var best_d: float = INF
 	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var e := node as Enemy
-		if e == null or not e.is_alive():
+		if e == null or not e.is_alive() or _ignored_until(e) > _clock:
 			continue
 		var d: float = absf(e.global_position.x - hero.global_position.x)
 		if d < best_d:

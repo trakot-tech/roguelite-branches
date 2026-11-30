@@ -67,6 +67,10 @@ func setup(p_layout: StringName, p_intro: bool, p_seed: int) -> void:
 ## J8 : tracé fourni explicitement (calculé pour un secteur généré), même identifiant logique.
 ## Il voyage dans l'état réseau (l'invité ne le recalcule pas).
 var custom_layout: bool = false
+## J8 : l'introduction se déclenche dès que la zone entre dans l'écran du joueur (demi-écran 320 x 180 à la résolution
+## interne), pas seulement s'il se tient dedans : deux étages parallèles menant à la même sortie (terrain creusé) ne
+## doivent pas faire manquer la première manifestation. J7 (tracé écrit à la main) : zone exacte, inchangé.
+const INTRO_VIEW_MARGIN: Vector2 = Vector2(320.0, 180.0)
 
 
 func setup_custom(p_layout_id: StringName, p_layout: Dictionary, p_intro: bool, p_seed: int) -> void:
@@ -144,7 +148,7 @@ func _physics_process(delta: float) -> void:
 		return
 	match phase:
 		Phase.DORMANT:
-			if _intro_wait < 0.0 and _team_in_zone():
+			if _intro_wait < 0.0 and _team_in_zone(INTRO_VIEW_MARGIN if custom_layout else Vector2.ZERO):
 				_intro_wait = INTRO_DELAY
 			if _intro_wait >= 0.0:
 				_intro_wait -= delta
@@ -179,8 +183,8 @@ func _set_phase(p: Phase, duration: float) -> void:
 	_apply_collisions()
 
 
-func _team_in_zone() -> bool:
-	var zone: Rect2 = layout["zone"]
+func _team_in_zone(margin: Vector2 = Vector2.ZERO) -> bool:
+	var zone: Rect2 = (layout["zone"] as Rect2).grow_individual(margin.x, margin.y, margin.x, margin.y)
 	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 		var h := node as Hero
 		if h != null and not h.absent and not h.is_dead() and zone.has_point(h.global_position):

@@ -43,6 +43,23 @@ func _ready() -> void:
 		if arg.begins_with("--shots="):
 			_shots_dir = arg.substr(8)
 	print("NET pilote : scenario=%s" % scenario)
+	# J8-b u5 : réglages de test de la carte coop (communs aux deux instances, chacune n'applique que son rôle).
+	if _has_arg("--diverge"):
+		arena.test_reject_local_map = true  # invité : refuse sa carte locale, réclame la grille de l'hôte
+	if _arg("--grid-delay", "") != "":
+		net.test_grid_delay_ms = int(_arg("--grid-delay", "0"))  # hôte : réponse de grille retardée
+	if _has_arg("--grid-tamper"):
+		net.test_grid_tamper_once = true  # hôte : identité falsifiée dans la 1re réponse
+	if _has_arg("--stale-reply"):
+		net.test_stale_reply = true  # hôte : répond même si la visite a changé
+	if _has_arg("--site-shift"):
+		arena.test_site_version_shift = 1  # invité : sa version locale des sites creusés diffère de celle de l'hôte
+	if _has_arg("--leak-input"):
+		net.test_leak_input = true  # invité : envoie ses commandes même en chargement
+	if _arg("--load-timeout", "") != "":
+		arena.client_load_timeout_s = float(_arg("--load-timeout", "10"))
+	if scenario == "client_version":
+		net.test_protocol = 99
 	match scenario:
 		"core":
 			_host_core.call_deferred()
@@ -93,6 +110,23 @@ func _ready() -> void:
 			_host_reconnect_equipped.call_deferred()
 		"visual_client":
 			_client_visual.call_deferred()
+		"j8_version":
+			_host_j8_version.call_deferred()
+		"client_version":
+			net.join_refused.connect(func(reason: String) -> void:
+				print("NET refus recu : %s" % reason)
+				_finish(0 if reason == "Version incompatible" else 1))
+			net.joined.connect(func(_s: int) -> void:
+				print("NET ECHEC accepte avec un autre protocole")
+				_finish(1))
+		"j8map":
+			_host_j8map.call_deferred()
+		"j8site":
+			_host_j8site.call_deferred()
+		"j8_resume_1":
+			_host_j8_resume_1.call_deferred()
+		"j8_resume_2":
+			_host_j8_resume_2.call_deferred()
 
 
 func _physics_process(_delta: float) -> void:
@@ -205,7 +239,7 @@ func client_view() -> Dictionary:
 		"outcomes": arena.outcomes.duplicate(true), "snaps": net.snapshots_received,
 		"cam": arena.camera.global_position, "local_pos": lh.global_position if lh != null else Vector2.INF,
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
-		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp())}
+		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp())}
 
 
 func report() -> Dictionary:
@@ -1557,6 +1591,255 @@ func _host_reconnect_equipped() -> void:
 	v = await report()
 	check(v.get("slot", 0) == 2 and v.get("my_hero", &"") == hero_before and (v.get("my_relics", []) as Array) == relics_before and (v.get("my_loadout", []) as Array) == net_before,
 		"Retour : l'invite revenu voit le meme heros et le meme inventaire (%s)" % [v.get("my_relics", [])])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- J8-b u5 : carte de l'hôte et de l'invité (identité, surfaces, placements) ------------------
+
+func _has_arg(name: String) -> bool:
+	return OS.get_cmdline_user_args().has(name)
+
+
+func _arg(name: String, default: String) -> String:
+	for a: String in OS.get_cmdline_user_args():
+		if a.begins_with(name + "="):
+			return a.substr(name.length() + 1)
+	return default
+
+
+## Ce que CETTE instance joue réellement : identité, empreinte complète de la définition, collisions posées
+## dans l'arbre, portes, trouvailles, état de chargement (invité).
+func map_view() -> Dictionary:
+	var rects: Array[String] = []
+	for n: Node in get_tree().get_nodes_in_group(&"terrain_blocks"):
+		if not n.is_queued_for_deletion() and n.has_meta(&"rect"):
+			rects.append(str(n.get_meta(&"rect")))
+	rects.sort()
+	var d: Dictionary = arena.sector_def()
+	var finds: Array[String] = []
+	var enemies: Array[String] = []
+	for n: Node in arena.actors.get_children():
+		if n.is_queued_for_deletion() or not n.has_method("net_type"):
+			continue
+		if n.net_type() == &"trouvaille":
+			finds.append(str((n as Node2D).position))
+	finds.sort()
+	var gate_rects: Array[String] = []
+	for g: SectorGate in arena.gates:
+		gate_rects.append(str(g.data["rect"]))
+	var lh := arena.local_hero()
+	return {"enc": arena.encounter, "ident": arena.map_identity(), "has_terrain": d.has("terrain"),
+		"dfp": MapPool.def_fingerprint(d) if d.has("terrain") else "", "blocks": hash("|".join(rects)), "nblocks": rects.size(),
+		"gates": gate_rects, "finds": finds, "types": _client_types(), "loading": arena._client_loading, "failed": arena.client_load_failed, "intent_move": net.local_intent.move,
+		"hero_frozen": lh != null and lh.process_mode == Node.PROCESS_MODE_DISABLED, "req": net.grids_requested, "recv": net.grids_received,
+		"ignored": net.grid_ignored_by.duplicate(), "refused": net.grids_refused, "sv": arena._client_sector_version, "banner": arena.hud.banner}
+
+
+## Compare la carte de l'hôte (cette instance) à ce que l'invité rapporte.
+func same_map(label: String, v: Dictionary) -> void:
+	var m: Dictionary = v.get("map", {})
+	var h := map_view()
+	var ident: Dictionary = h["ident"]
+	check(not ident.is_empty() and h["has_terrain"] and m.get("has_terrain", false), "%s : carte du reservoir J8 des deux cotes (pas de J7) %s" % [label, ident])
+	check(m.get("ident", {}) == ident, "%s : meme identite (secteur, version, index, empreinte)" % label)
+	check(m.get("dfp", "x") == h["dfp"] and h["dfp"] != "", "%s : meme definition complete (grille, origine, portes, entrees, placements, phenomene)" % label)
+	check(m.get("blocks", 1) == h["blocks"] and m.get("nblocks", 0) == h["nblocks"] and int(h["nblocks"]) > 0, "%s : memes surfaces posees (%d collisions)" % [label, int(h["nblocks"])])
+	check(m.get("gates", []) == h["gates"], "%s : memes portes %s" % [label, h["gates"]])
+	var ht: Dictionary = h["types"]
+	var ct: Dictionary = m.get("types", {})
+	var ents_ok: bool = true
+	for type: StringName in [&"grunt", &"lanceur", &"trouvaille", &"reserve", &"boss", &"breakable", &"heal_source"]:
+		if int(ht.get(type, 0)) != int(ct.get(type, 0)):
+			ents_ok = false
+	check(ents_ok and m.get("finds", []) == h["finds"], "%s : memes ennemis (%s) et trouvailles %s" % [label, ht, h["finds"]])
+
+
+func _guest_map_ready(timeout: float) -> Dictionary:
+	var end: int = Time.get_ticks_msec() + int(timeout * 1000.0)
+	var v: Dictionary = {}
+	while Time.get_ticks_msec() < end:
+		v = await report()
+		var m: Dictionary = v.get("map", {})
+		if v.get("enc", &"") == arena.encounter and not m.get("loading", true) and m.get("sv", -2) == arena.sector_version:
+			await wait_s(0.6)  # les entites de la nouvelle carte arrivent par les instantanes suivants
+			return await report()
+		await wait_s(0.3)
+	return v
+
+
+## Chargement de l'invité : aucun terrain, aucune porte, aucun passage J7, héros figé.
+func _check_waiting(label: String, v: Dictionary) -> void:
+	var m: Dictionary = v.get("map", {})
+	check(m.get("loading", false) and not m.get("has_terrain", true) and int(m.get("nblocks", -1)) == 0 and (m.get("gates", [1]) as Array).is_empty() and m.get("hero_frozen", false),
+		"%s : l'invite attend en chargement (0 collision, 0 porte, heros fige, aucun J7) : %s" % [label, m.get("banner", "")])
+
+
+func _host_j8map() -> void:
+	host_hero().use_device_input = false
+	var route: String = _arg("--route", "A")
+	var mode: String = _arg("--mode", "normal")
+	var label: String = "J8 route %s (%s)" % [route, mode]
+	check(await wait_until(net.guest_connected, 20.0), "%s : invite connecte" % label)
+	check(arena.map_mode_j8(), "%s : expedition en carte J8 (reservoir)" % label)
+	await wait_s(0.5)
+	var target: StringName = &"a1" if route == "A" else &"b1"
+	arena._take_gate(arena.gate_by_id(&"exit_a" if route == "A" else &"exit_b"))
+	check(await wait_until(func() -> bool: return arena.encounter == target, 5.0), "%s : l'equipe entre dans %s" % [label, target])
+	var v: Dictionary
+	match mode:
+		"normal":
+			v = await _guest_map_ready(15.0)
+			check(int(v["map"]["req"]) == 0, "%s : reconstruction normale, aucune grille demandee (%d)" % [label, int(v["map"]["req"])])
+		"gate":
+			await wait_s(0.6)
+			var x0: float = guest_hero().global_position.x
+			client_intent({"move": 1.0})
+			await wait_s(1.5)
+			v = await report()
+			_check_waiting(label + " [commandes]", v)
+			if _has_arg("--leak-input"):
+				check(net.inputs_gated > 0, "%s : l'hote ignore les commandes de l'invite tant que sa carte n'est pas confirmee (%d paquets ecartes)" % [label, net.inputs_gated])
+			else:
+				check(is_zero_approx(float(v["map"]["intent_move"])), "%s : l'invite n'envoie aucune commande pendant le chargement" % label)
+			check(absf(guest_hero().global_position.x - x0) < 2.0, "%s : le heros de l'invite n'a pas bouge pendant son chargement (%.1f px)" % [label, guest_hero().global_position.x - x0])
+			v = await _guest_map_ready(30.0)
+			client_intent({"move": 0.0})
+		"timeout":
+			await wait_s(4.5)
+			v = await report()
+			var mt: Dictionary = v.get("map", {})
+			check(mt.get("failed", false) and String(mt.get("banner", "")).contains("indisponible") and String(mt.get("banner", "")).contains("Réessayer"),
+				"%s : delai depasse -> erreur claire avec Reessayer / Quitter : %s" % [label, String(mt.get("banner", "")).replace("\n", " ")])
+			_check_waiting(label + " [apres le delai]", v)
+			net.test_grid_delay_ms = 0
+			c_retry.rpc_id(net._guest_peer)
+			v = await _guest_map_ready(20.0)
+		"prefirst":
+			check(await wait_until(func() -> bool: return net.grid_requests_accepted >= 1, 10.0), "%s : la requete de grille de l'invite est arrivee (reponse retardee)" % label)
+			net.test_hold_snapshots(2600)  # l'invite n'aura AUCUN instantane de la nouvelle visite avant l'arrivee de la reponse perimee
+			arena.load_sector(arena.encounter)
+			await wait_s(0.5)
+			v = await report()
+			_check_waiting(label + " [avant le 1er instantane de la nouvelle visite]", v)
+			v = await _guest_map_ready(30.0)
+			var mp: Dictionary = v.get("map", {})
+			check(int((mp.get("ignored", {}) as Dictionary).get("announced", 0)) >= 1, "%s : reponse perimee recue AVANT l'instantane de la nouvelle visite, ignoree car la visite est annoncee en fiable (%s ; demandes %d, recues %d, refus hote %d)" % [label, mp.get("ignored", {}), int(mp.get("req", 0)), int(mp.get("recv", 0)), net.grids_refused])
+		"diverge", "late", "tamper":
+			check(await wait_until(func() -> bool: return net.grid_requests_accepted >= 1, 10.0), "%s : la requete de grille de l'invite est arrivee" % label)
+			await wait_s(0.3)
+			v = await report()
+			if mode != "tamper":
+				_check_waiting(label + " [avant la reponse]", v)
+			if mode == "late":
+				var visit1: int = arena.sector_version
+				arena.load_sector(arena.encounter)  # NOUVELLE visite du meme secteur pendant que la reponse est en route
+				check(arena.sector_version == visit1 + 1, "%s : nouvelle visite du meme secteur (%d -> %d)" % [label, visit1, arena.sector_version])
+				await wait_s(0.8)
+				v = await report()
+				_check_waiting(label + " [apres la nouvelle visite]", v)
+			v = await _guest_map_ready(30.0)
+			var m: Dictionary = v.get("map", {})
+			check(int(m.get("req", 0)) >= 1 and int(m.get("recv", 0)) >= 1, "%s : l'invite a demande (%d) et recu (%d) la grille de l'hote" % [label, int(m.get("req", 0)), int(m.get("recv", 0))])
+			var ig: Dictionary = m.get("ignored", {})
+			if mode == "late":
+				check(net.grids_refused >= 1, "%s : l'hote n'envoie pas une reponse devenue perimee (visite changee pendant l'attente) : %d refus" % [label, net.grids_refused])
+			if mode == "tamper":
+				check(int(ig.get("identity", 0)) >= 1, "%s : reponse d'une autre identite ignoree (%s), la suivante est acceptee" % [label, ig])
+	check(v.get("enc", &"") == target, "%s : l'invite est dans %s" % [label, target])
+	same_map(label, v)
+	check(int(v["map"]["sv"]) == arena.sector_version, "%s : meme visite (%d)" % [label, arena.sector_version])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_retry() -> void:
+	arena.client_retry_load()
+
+
+## J8-b u8-10 : sites fixes creusés (refuge, carrefour, repaire) en coop. Carte fixe : l'invité reconstruit la grille
+## localement ; identité {p, c, v} annoncée par l'hôte, empreinte de la définition complète comparée, aucune grille
+## demandée. Mode « shift » : l'invité a une autre version des sites : erreur claire, aucun terrain jouable.
+func _host_j8site() -> void:
+	host_hero().use_device_input = false
+	var mode: String = _arg("--mode", "normal")
+	var label: String = "J8 sites creuses (%s)" % mode
+	check(await wait_until(net.guest_connected, 20.0), "%s : invite connecte" % label)
+	check(arena.map_mode_j8() and String(arena.current_gen.get("p", "")) == "site:refuge", "%s : refuge creuse, identite annoncee %s" % [label, arena.current_gen])
+	if mode == "shift":
+		await wait_s(2.0)
+		var vs: Dictionary = await report()
+		var ms: Dictionary = vs.get("map", {})
+		check(ms.get("loading", false) and ms.get("failed", false) and not ms.get("has_terrain", true) and int(ms.get("nblocks", -1)) == 0 and ms.get("hero_frozen", false),
+			"%s : l'invite refuse un refuge d'une autre version (chargement en erreur, 0 collision, heros fige) : %s" % [label, String(ms.get("banner", "")).replace("\n", " ")])
+		check(int(ms.get("req", 0)) == 0 and net.grids_refused == 0, "%s : aucune grille demandee pour un site fixe" % label)
+		c_quit.rpc_id(net._guest_peer, 0)
+		await wait_s(0.5)
+		_finish(0 if _failed == 0 else 1)
+		return
+	for target: StringName in [&"refuge", &"carrefour", &"refuge"]:
+		if arena.encounter != target:
+			arena.load_sector(target)
+		var v: Dictionary = await _guest_map_ready(15.0)
+		var m: Dictionary = v.get("map", {})
+		var h := map_view()
+		check(v.get("enc", &"") == target and m.get("has_terrain", false) and h["has_terrain"], "%s : %s : carte creusee des deux cotes" % [label, target])
+		check(m.get("dfp", "x") == h["dfp"] and h["dfp"] != "", "%s : %s : meme definition complete (grille, origine, entrees, portes, placements, identite)" % [label, target])
+		check(m.get("blocks", 1) == h["blocks"] and m.get("nblocks", 0) == h["nblocks"] and int(h["nblocks"]) > 0, "%s : %s : memes surfaces posees (%d collisions)" % [label, target, int(h["nblocks"])])
+		check(m.get("gates", []) == h["gates"], "%s : %s : memes portes %s" % [label, target, h["gates"]])
+		var ht: Dictionary = h["types"]
+		var ct: Dictionary = m.get("types", {})
+		check(int(ht.get(&"reserve", 0)) == int(ct.get(&"reserve", 0)), "%s : %s : memes acteurs (%s contre %s)" % [label, target, ht, ct])
+		check(int(m.get("req", 0)) == 0, "%s : %s : aucune grille demandee (%d)" % [label, target, int(m.get("req", 0))])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+func _host_j8_version() -> void:
+	check(await wait_until(func() -> bool: return net.refusals >= 1, 20.0), "Version : un invite d'un autre protocole est refuse (refus propre)")
+	await wait_s(1.0)
+	check(not net.guest_connected() and arena.heroes.size() == 1, "Version : aucune place invitee prise, la partie de l'hote est intacte")
+	_finish(0 if _failed == 0 else 1)
+
+
+func _host_j8_resume_1() -> void:
+	host_hero().use_device_input = false
+	var route: String = _arg("--route", "A")
+	check(await wait_until(net.guest_connected, 20.0), "Panne J8 (1) : invite connecte")
+	await wait_s(0.6)
+	arena._take_gate(arena.gate_by_id(&"exit_a" if route == "A" else &"exit_b"))
+	var target: StringName = &"a1" if route == "A" else &"b1"
+	check(await wait_until(func() -> bool: return arena.encounter == target, 5.0), "Panne J8 (1) : l'equipe entre dans %s" % target)
+	var v := await _guest_map_ready(15.0)
+	same_map("Panne J8 (1)", v)
+	var snap := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+	check(not snap.is_empty() and snap["sector"] == target and not (snap.get("gen", {}) as Dictionary).is_empty(), "Panne J8 (1) : point de reprise ecrit avec l'identite de la carte")
+	var mv := map_view()
+	_write_marker(var_to_str({"ident": mv["ident"], "dfp": mv["dfp"], "blocks": mv["blocks"], "gates": mv["gates"], "finds": mv["finds"]}).replace("\n", " "))
+	print("NETRESULT: %d ok, %d echec(s)" % [_passed, _failed])
+	print("NET hote : PLANTAGE SIMULE (processus tue, aucune sauvegarde de sortie)")
+	await wait_s(0.3)
+	OS.kill(OS.get_process_id())
+
+
+func _host_j8_resume_2() -> void:
+	host_hero().use_device_input = false
+	var f := FileAccess.open(_arg("--marker", ""), FileAccess.READ)
+	var saved: Dictionary = str_to_var(f.get_as_text()) if f != null else {}
+	var mv := map_view()
+	check(not saved.is_empty() and mv["ident"] == saved.get("ident") and mv["dfp"] == saved.get("dfp") and mv["blocks"] == saved.get("blocks"),
+		"Reprise J8 (2) : l'hote relance rejoue EXACTEMENT la carte d'avant la panne %s" % [mv["ident"]])
+	check(mv["gates"] == saved.get("gates") and mv["finds"] == saved.get("finds"), "Reprise J8 (2) : memes portes et trouvailles qu'avant la panne")
+	var returned: Array[int] = [0]
+	net.guest_returned.connect(func(_s: int) -> void: returned[0] += 1)
+	check(await wait_until(func() -> bool: return net.guest_connected() and returned[0] > 0, 40.0), "Reprise J8 (2) : l'invite revient avec son jeton")
+	var v := await _guest_map_ready(30.0)
+	check(int(v.get("map", {}).get("req", 0)) >= 1 or not _has_arg("--diverge"), "Reprise J8 (2) : l'invite revenu valide la carte (grille de l'hote demandee : %d)" % int(v.get("map", {}).get("req", 0)))
+	same_map("Reprise J8 (2)", v)
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)

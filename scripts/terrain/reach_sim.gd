@@ -305,6 +305,28 @@ func _run_near(px: float, py: float) -> int:
 
 
 func build(region: Rect2i = Rect2i()) -> void:
+	build_begin(region)
+	# Grille en lecture seule, un résultat par indice : l'ordre ne dépend pas des fils d'exécution.
+	if _keys.size() > 40:
+		var tid: int = WorkerThreadPool.add_group_task(_build_one, _keys.size(), -1, true)
+		WorkerThreadPool.wait_for_group_task_completion(tid)
+	else:
+		for i: int in _keys.size():
+			_build_one(i)
+	build_finish()
+
+
+## Construction par TRANCHES (génération anticipée) : build_begin(), build_step(échéance) jusqu'à true,
+## build_finish(). Même résultat que build() (chaque appui est indépendant, résultats rangés par indice).
+var _cursor: int = 0
+
+
+## Compteur (tests : le chemin normal du jeu ne doit jamais construire le graphe).
+static var builds: int = 0
+
+
+func build_begin(region: Rect2i = Rect2i()) -> void:
+	builds += 1
 	spots.clear()
 	edges.clear()
 	hazard_spots.clear()
@@ -338,13 +360,20 @@ func build(region: Rect2i = Rect2i()) -> void:
 		_run_at[rk.y * _w + rk.x] = runs[rk]
 	_results = []
 	_results.resize(_keys.size())
-	# Grille en lecture seule, un résultat par indice : l'ordre ne dépend pas des fils d'exécution.
-	if _keys.size() > 40:
-		var tid: int = WorkerThreadPool.add_group_task(_build_one, _keys.size(), -1, true)
-		WorkerThreadPool.wait_for_group_task_completion(tid)
-	else:
-		for i: int in _keys.size():
-			_build_one(i)
+	_cursor = 0
+
+
+## true quand tous les appuis sont calculés.
+func build_step(deadline_usec: int) -> bool:
+	while _cursor < _keys.size():
+		_build_one(_cursor)
+		_cursor += 1
+		if (_cursor & 7) == 0 and Time.get_ticks_usec() >= deadline_usec:
+			break
+	return _cursor >= _keys.size()
+
+
+func build_finish() -> void:
 	for i2: int in _keys.size():
 		edges[_keys[i2]] = _results[i2]
 		sims_run += (_results[i2] as Array).size()
@@ -482,6 +511,28 @@ func build_links() -> void:
 	WorkerThreadPool.wait_for_group_task_completion(tid)
 
 
+## Même chose par tranches : links_begin(), links_step(échéance) jusqu'à true.
+var _link_cursor: int = 0
+
+
+func links_begin() -> void:
+	_link_cursor = 0
+	if links.size() == run_spots.size():
+		_link_cursor = run_spots.size()
+		return
+	links = []
+	links.resize(run_spots.size())
+
+
+func links_step(deadline_usec: int) -> bool:
+	while _link_cursor < run_spots.size():
+		_links_one(_link_cursor)
+		_link_cursor += 1
+		if Time.get_ticks_usec() >= deadline_usec:
+			break
+	return _link_cursor >= run_spots.size()
+
+
 func _links_one(i: int) -> void:
 	var out: Dictionary = {}
 	var cells: Array = run_spots[i]
@@ -518,7 +569,95 @@ func _links_one(i: int) -> void:
 
 
 ## Étapes [{from, e}] d'un chemin humain de a vers b (marche entre les étapes) ; null si impossible.
+## Dijkstra à tas binaire : à distance égale, la bande entrée la première dans l'ensemble ouvert passe
+## d'abord (exactement le choix de l'ancienne sélection linéaire, voir human_plan_reference).
 func human_plan(a: Vector2i, b: Vector2i, banned_links: Dictionary = {}, banned: Dictionary = {}) -> Variant:
+	if not spots.has(a) or not spots.has(b):
+		return null
+	build_links()
+	var goal: int = runs[b]
+	var dist: Dictionary = {runs[a]: 0}
+	var at: Dictionary = {runs[a]: a}
+	var via: Dictionary = {}
+	# Ensemble ouvert : rid -> numéro d'arrivée (ordre d'insertion) ; tas d'entrées (dist, ordre, rid) à suppression paresseuse.
+	var open: Dictionary = {runs[a]: 0}
+	var seq: int = 1
+	var heap := PackedInt64Array()
+	_heap_push(heap, _pack(0, 0, runs[a]))
+	while not open.is_empty():
+		var cur: int = -1
+		while not heap.is_empty():
+			var top: int = _heap_pop(heap)
+			var rid0: int = top & 0xfffff
+			if open.has(rid0) and int(open[rid0]) == ((top >> 20) & 0xfffff) and int(dist[rid0]) == (top >> 40):
+				cur = rid0
+				break
+		if cur < 0:
+			return null
+		open.erase(cur)
+		if cur == goal and _crosses(at[cur], b, banned):
+			return null  # la dernière marche traverserait la zone interdite
+		if cur == goal:
+			var steps: Array = []
+			while via.has(cur):
+				steps.push_front(via[cur][1])
+				cur = via[cur][0]
+			return steps
+		for rid: int in links[cur]:
+			var l: Dictionary = links[cur][rid]
+			if banned_links.has(Vector2i(cur, rid)) or banned.has(l["e"]["to"]) or _crosses(at[cur], l["from"], banned):
+				continue
+			var nd: int = int(dist[cur]) + 10 + absi((l["from"] as Vector2i).x - (at[cur] as Vector2i).x)
+			if nd < int(dist.get(rid, 1 << 30)):
+				dist[rid] = nd
+				at[rid] = l["e"]["to"]
+				via[rid] = [cur, l]
+				if not open.has(rid):
+					open[rid] = seq
+					seq += 1
+				_heap_push(heap, _pack(nd, int(open[rid]), rid))
+	return null
+
+
+static func _pack(d: int, order: int, rid: int) -> int:
+	return (d << 40) | (order << 20) | rid
+
+
+static func _heap_push(h: PackedInt64Array, v: int) -> void:
+	h.append(v)
+	var i: int = h.size() - 1
+	while i > 0:
+		var p: int = (i - 1) >> 1
+		if h[p] <= v:
+			break
+		h[i] = h[p]
+		i = p
+	h[i] = v
+
+
+static func _heap_pop(h: PackedInt64Array) -> int:
+	var top: int = h[0]
+	var last: int = h[h.size() - 1]
+	h.resize(h.size() - 1)
+	var n: int = h.size()
+	if n > 0:
+		var i: int = 0
+		while true:
+			var c: int = 2 * i + 1
+			if c >= n:
+				break
+			if c + 1 < n and h[c + 1] < h[c]:
+				c += 1
+			if h[c] >= last:
+				break
+			h[i] = h[c]
+			i = c
+		h[i] = last
+	return top
+
+
+## Version d'origine (sélection linéaire du minimum), gardée comme RÉFÉRENCE des tests : human_plan doit rendre exactement le même chemin.
+func human_plan_reference(a: Vector2i, b: Vector2i, banned_links: Dictionary = {}, banned: Dictionary = {}) -> Variant:
 	if not spots.has(a) or not spots.has(b):
 		return null
 	build_links()
