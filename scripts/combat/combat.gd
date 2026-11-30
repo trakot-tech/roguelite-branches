@@ -21,20 +21,20 @@ const THREAT_GROUP: StringName = &"threats"
 const NET_ENTITY_GROUP: StringName = &"net_entities"
 
 
-static func hit_rect(source: Node2D, center: Vector2, size: Vector2, info: DamageInfo, mask: int = ENEMY_MASK) -> int:
+static func hit_rect(source: Node2D, center: Vector2, size: Vector2, info: DamageInfo, mask: int = ENEMY_MASK, mastery_track: int = -1) -> int:
 	var shape := RectangleShape2D.new()
 	shape.size = size
-	return hit_shape(source, shape, Transform2D(0.0, center), info, mask)
+	return hit_shape(source, shape, Transform2D(0.0, center), info, mask, mastery_track)
 
 
-static func hit_circle(source: Node2D, center: Vector2, radius: float, info: DamageInfo, mask: int = ENEMY_MASK) -> int:
+static func hit_circle(source: Node2D, center: Vector2, radius: float, info: DamageInfo, mask: int = ENEMY_MASK, mastery_track: int = -1) -> int:
 	var shape := CircleShape2D.new()
 	shape.radius = radius
-	return hit_shape(source, shape, Transform2D(0.0, center), info, mask)
+	return hit_shape(source, shape, Transform2D(0.0, center), info, mask, mastery_track)
 
 
 ## Applique le coup une fois par cible touchée ; retourne le nombre de cibles affectées.
-static func hit_shape(source: Node2D, shape: Shape2D, xform: Transform2D, info: DamageInfo, mask: int) -> int:
+static func hit_shape(source: Node2D, shape: Shape2D, xform: Transform2D, info: DamageInfo, mask: int, mastery_track: int = -1) -> int:
 	var query := PhysicsShapeQueryParameters2D.new()
 	query.shape = shape
 	query.transform = xform
@@ -44,6 +44,7 @@ static func hit_shape(source: Node2D, shape: Shape2D, xform: Transform2D, info: 
 	var results := source.get_world_2d().direct_space_state.intersect_shape(query, MAX_RESULTS)
 	var seen: Dictionary = {}
 	var hits: int = 0
+	var hit_enemy: bool = false
 	for result: Dictionary in results:
 		var target: Object = result.get("collider")
 		if target == null or seen.has(target):
@@ -51,6 +52,9 @@ static func hit_shape(source: Node2D, shape: Shape2D, xform: Transform2D, info: 
 		seen[target] = true
 		if target.has_method("receive_hit") and target.receive_hit(info, source):
 			hits += 1
+			hit_enemy = hit_enemy or (mastery_track >= 0 and target is Enemy)
+	if hit_enemy and not info.derived and source is Hero:
+		(source as Hero).record_mastery(mastery_track)
 	return hits
 
 

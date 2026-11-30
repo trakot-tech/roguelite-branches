@@ -1,0 +1,195 @@
+{
+  "planche": "res://art/props/ambre.png",
+  "taille": [
+    224,
+    82
+  ],
+  "unite_cadence": "images/s",
+  "source": "_sources/ambre.png",
+  "elements": {
+    "conduite_repos": {
+      "rect": [
+        0,
+        0,
+        40,
+        22
+      ],
+      "ancre": [
+        20,
+        22
+      ],
+      "images": [
+        [
+          0,
+          0,
+          40,
+          22
+        ]
+      ],
+      "cadence": 0,
+      "boucle": false
+    },
+    "conduite_scintillement": {
+      "rect": [
+        40,
+        0,
+        40,
+        22
+      ],
+      "ancre": [
+        20,
+        22
+      ],
+      "images": [
+        [
+          40,
+          0,
+          40,
+          22
+        ],
+        [
+          80,
+          0,
+          40,
+          22
+        ],
+        [
+          120,
+          0,
+          40,
+          22
+        ],
+        [
+          160,
+          0,
+          40,
+          22
+        ]
+      ],
+      "cadence": 4,
+      "boucle": true
+    },
+    "releve_discret": {
+      "rect": [
+        0,
+        22,
+        32,
+        24
+      ],
+      "ancre": [
+        16,
+        24
+      ],
+      "images": [
+        [
+          0,
+          22,
+          32,
+          24
+        ]
+      ],
+      "cadence": 0,
+      "boucle": false
+    },
+    "releve_revele": {
+      "rect": [
+        32,
+        22,
+        32,
+        24
+      ],
+      "ancre": [
+        16,
+        24
+      ],
+      "images": [
+        [
+          32,
+          22,
+          32,
+          24
+        ]
+      ],
+      "cadence": 0,
+      "boucle": false
+    },
+    "pierre_fermee": {
+      "rect": [
+        0,
+        46,
+        56,
+        36
+      ],
+      "ancre": [
+        28,
+        36
+      ],
+      "images": [
+        [
+          0,
+          46,
+          56,
+          36
+        ]
+      ],
+      "cadence": 0,
+      "boucle": false
+    },
+    "pierre_ouverture": {
+      "rect": [
+        56,
+        46,
+        56,
+        36
+      ],
+      "ancre": [
+        28,
+        36
+      ],
+      "images": [
+        [
+          56,
+          46,
+          56,
+          36
+        ],
+        [
+          112,
+          46,
+          56,
+          36
+        ],
+        [
+          168,
+          46,
+          56,
+          36
+        ]
+      ],
+      "cadence": 8,
+      "boucle": false
+    },
+    "pierre_ouverte": {
+      "rect": [
+        168,
+        46,
+        56,
+        36
+      ],
+      "ancre": [
+        28,
+        36
+      ],
+      "images": [
+        [
+          168,
+          46,
+          56,
+          36
+        ]
+      ],
+      "cadence": 0,
+      "boucle": false
+    }
+  }
+}

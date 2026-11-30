@@ -29,6 +29,10 @@
   "guide.bulle.vasque": "Une gorgée chacun à la vasque verte.\nEt ramasse ce qui luit. Ça paiera peut-être le fil.",
   "guide.bulle.depart": "À gauche, prends soin de tes mollets. À droite, du tissu.\nLes deux débouchent aux cuves. Bon, j'ai du fil.",
   "guide.bulle.depart.coop": "À gauche, gare aux mollets. À droite, gare au tissu.\nLes deux débouchent aux cuves. J'ai du fil pour deux.",
+  "mystere.examiner": "{interact} : examiner",
+  "mystere.conduite": "Un trait d’ambre suit le coude, sous la bride.",
+  "mystere.releve": "Relevé de Tracelin : un coude de trop pour cette paroi.",
+  "mystere.niche": "La pierre coulisse. Onde de conduite débloquée.",
   "guide.invite.relever": "Maintenir {interact} : aider à se relever"
  },
  "vernelle_parler": [

@@ -88,7 +88,7 @@ const SECTORS: Dictionary = {
 		# est dans le champ de la caméra dès l'arrivée, J4), B au sol à l'est.
 		# Le repaire est au nord : on y monte par la structure centrale.
 		"entries": {"from_a": Vector2(170, 208), "from_b": Vector2(1040, 320)},
-		"gates": [{"id": &"to_lair", "rect": Rect2(530, -20, 40, 60), "to": &"repaire", "entry": "from_carrefour", "label": "Repaire", "requires_clear": false}],
+		"gates": [{"id": &"to_lair", "rect": Rect2(530, -20, 40, 60), "to": &"repaire", "entry": "from_carrefour", "label": "", "requires_clear": false}],
 		"solid": [Rect2(0, 320, 1100, 40)],
 		"platforms": [
 			Rect2(0, 96, 220, 8), Rect2(240, 152, 120, 8), Rect2(120, 208, 120, 8), Rect2(260, 264, 120, 8),

@@ -241,6 +241,7 @@ func recovery_time(spec: AttackSpec) -> float:
 
 ## Applique les dégâts du coup courant aux héros dans le rectangle (une fois par attaque).
 func hit_heroes_in(rect: Rect2) -> int:
+	var damage: int = current.damage
 	var shape := RectangleShape2D.new()
 	shape.size = rect.size
 	var query := PhysicsShapeQueryParameters2D.new()
@@ -254,9 +255,14 @@ func hit_heroes_in(rect: Rect2) -> int:
 			var kb := Vector2(current.knockback.x * (1 if hero.global_position.x >= global_position.x else -1), current.knockback.y)
 			# La cible n'est marquée « touchée » que si le coup passe : une frame d'i-frames
 			# ne doit pas immuniser contre toute la durée de l'attaque.
-			if hero.receive_hit(DamageInfo.make(current.damage, current.id, kb), self):
+			if hero.receive_hit(DamageInfo.make(damage, current.id, kb), self):
 				_hit_targets[hero] = true
 				hits += 1
+	if damage > 0:
+		for node: Node in get_tree().get_nodes_in_group(&"heroes"):
+			var hero := node as Hero
+			if hero != null and hero.get_world_2d() == get_world_2d() and not _hit_targets.has(hero):
+				hero.check_melee_evade(rect)
 	return hits
 
 
@@ -419,10 +425,10 @@ func _draw() -> void:
 	if not draw_body_art():  # repli : formes géométriques d'origine
 		var r := Rect2(Vector2(-body_size.x / 2.0, -body_size.y), body_size)
 		var col := body_color
-		if _flash > 0.0:
+		if _flash > 0.0 and GameSettings.effects_scale() > 0.0:
 			col = GameSettings.flash_color(body_color)
 		elif phase == Phase.STAGGER:
-			col = body_color.lightened(0.35)
+			col = body_color.lightened(0.35 * GameSettings.effects_scale())
 		elif phase == Phase.WINDUP:
 			col = body_color.lerp(WINDUP_TINT, 0.35 + 0.3 * GameSettings.effects_scale() * sin(_clock * 30.0))
 		draw_rect(r, col)
@@ -475,14 +481,14 @@ func draw_body_art() -> bool:
 	if not SpriteArt.has_anim(id, a):
 		a = &"stagger" if a == &"dead" and SpriteArt.has_anim(id, &"stagger") else &"idle"
 	var overlay := Color(1, 1, 1, 0)
-	if _flash > 0.0:
+	if _flash > 0.0 and GameSettings.effects_scale() > 0.0:
 		match GameSettings.effects_mode:
 			0:
 				overlay = Color(1, 1, 1, 0.85)
 			1:
 				overlay = Color(1, 1, 1, 0.4)
 	elif phase == Phase.STAGGER:
-		overlay = Color(1, 1, 1, 0.3)
+		overlay = Color(1, 1, 1, 0.3 * GameSettings.effects_scale())
 	elif phase == Phase.WINDUP:
 		overlay = Color(WINDUP_TINT, clampf(0.35 + 0.3 * GameSettings.effects_scale() * sin(_clock * 30.0), 0.0, 1.0) * 0.6)
 	return SpriteArt.draw(self, id, a, _art.time_in(a, SpriteArt.now()), facing < 0, Color.WHITE, overlay)

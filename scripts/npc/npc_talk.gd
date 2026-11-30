@@ -186,6 +186,8 @@ func _process_closed(h: Hero) -> void:
 		target.set_prompt("%s : parler" % InputHints.key(&"interact"))
 	if _tap_pending and target != null and not _unlock_pending and not _blocked():
 		open_with(target)
+	elif _tap_pending and not _unlock_pending and _hero_ok(h) and not _blocked() and arena.has_method("request_amber_exam"):
+		arena.request_amber_exam(h)
 
 
 func _process_open(h: Hero, now: Dictionary) -> void:

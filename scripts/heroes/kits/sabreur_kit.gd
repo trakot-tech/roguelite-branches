@@ -37,16 +37,18 @@ var _fx: Array[Dictionary] = []
 func primary(hero: Hero) -> bool:
 	var grounded: bool = hero.is_on_floor()
 	var hit: Dictionary = COMBO[hero.combo_step] if grounded else AIR_HIT
+	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 	var size: Vector2 = hit["size"]
+	size.x += 2.0 * tier
 	var center := Vector2(hero.facing * (6.0 + size.x / 2.0), -15.0 if grounded else -10.0)
 	var info := DamageInfo.from_player(hero.player_slot, hit["damage"], &"sabreur_slash", Vector2(hero.facing * float(hit["knockback"]), -20.0))
 	if grounded and hero.combo_step == COMBO.size() - 1:
 		info.tag = &"finisher"  # coup final du combo (lu par Lame rémanente)
 	if not hero.predicting:  # prédiction : jamais de dégâts (décidés par l'hôte)
-		Combat.hit_rect(hero, hero.global_position + center, size, info)
+		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 	if grounded:
 		hero.lock(hit["lock"], GROUND_MOVE_FACTOR)
-		hero.advance_combo(float(hit["lock"]) + COMBO_WINDOW, COMBO.size())
+		hero.advance_combo(float(hit["lock"]) + COMBO_WINDOW + 0.035 * tier, COMBO.size())
 	else:
 		hero.lock(hit["lock"], 1.0)
 		hero.reset_combo()
@@ -64,7 +66,7 @@ func zone(hero: Hero) -> bool:
 		var up := Rect2(hero.global_position + Vector2(-UPCUT_SIZE.x / 2.0, -UPCUT_SIZE.y - 4.0), UPCUT_SIZE)
 		var up_info := DamageInfo.from_player(hero.player_slot, ZONE_DAMAGE, &"sabreur_upcut", Vector2(hero.facing * 30.0, -320.0 * kb_mult))
 		if not hero.predicting:
-			Combat.hit_rect(hero, up.get_center(), up.size, up_info)
+			Combat.hit_rect(hero, up.get_center(), up.size, up_info, Combat.ENEMY_MASK, Hero.RunMastery.Track.ZONE)
 			# Projection réelle vers le haut (les chefs, trop lourds, y résistent).
 			for e: Enemy in Combat.enemies_in_rect(hero, up):
 				if not (e is TierBoss) and not (e is BossDraft):
@@ -77,7 +79,7 @@ func zone(hero: Hero) -> bool:
 		return true
 	var info := DamageInfo.from_player(hero.player_slot, ZONE_DAMAGE, &"sabreur_wave", Vector2(hero.facing * 120.0 * kb_mult, -40.0))
 	if not hero.predicting:
-		Combat.hit_circle(hero, hero.global_position + Vector2(0, -14), ZONE_RADIUS, info)
+		Combat.hit_circle(hero, hero.global_position + Vector2(0, -14), ZONE_RADIUS, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.ZONE)
 		RelicEffects.heavy_stagger(hero, Combat.enemies_in_circle(hero, hero.global_position + Vector2(0, -14), ZONE_RADIUS))
 		# Force d'impact générique (petite) : agit sur les blocs de très faible résistance.
 		Combat.impact(hero, Rect2(hero.global_position + Vector2(-ZONE_RADIUS, -14.0 - ZONE_RADIUS), Vector2(ZONE_RADIUS, ZONE_RADIUS) * 2.0), impact)

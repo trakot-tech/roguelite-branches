@@ -22,10 +22,10 @@ func draw(hero: Hero) -> bool:
 	var tint := Color.WHITE
 	var overlay := Color(1, 1, 1, 0)
 	if hero.state == Hero.State.HURT:
-		overlay = Color(1, 1, 1, 0.7)  # blanc (jamais la couleur des télégraphes)
+		overlay = Color(1, 1, 1, 0.7 * GameSettings.effects_scale())  # blanc (jamais la couleur des télégraphes)
 	elif hero.state != Hero.State.DEAD and hero.health.is_invulnerable():
 		tint = Color(1, 1, 1, 0.55)
-		overlay = Color(1, 1, 1, 0.25)
+		overlay = Color(1, 1, 1, 0.25 * GameSettings.effects_scale())
 	return SpriteArt.draw(hero, id, a, t, hero.facing < 0, tint, overlay)
 
 

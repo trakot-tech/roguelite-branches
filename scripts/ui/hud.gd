@@ -1,8 +1,7 @@
 class_name Hud
 extends CanvasLayer
 ## HUD de prototype. Polices internes >= 12 px (= 36 px à l'écran en plein écran 1080p, x3).
-## Le bas de l'écran reste libre (sol et pieds des personnages toujours visibles) :
-## l'aide est un panneau en haut, masquable (F1) et qui se replie seul.
+## Les états de combat restent en haut. L’aide est masquable (F1) et se replie seule.
 
 const STATUS_FONT_SIZE: int = 14
 const HELP_FONT_SIZE: int = 12
@@ -11,7 +10,12 @@ const HELP_AUTO_HIDE: float = 12.0
 const GUIDE_EMPHASIS_FONT_SIZE: int = 14
 const HELP_TEXT := "Flèches/ZQSD : bouger · Espace : saut · Bas + Espace : descendre\nJ ou X : attaque · K ou C : zone · L, V ou Maj : esquive · E : prendre / relever\nÉchap : pause (aide, options) · Tab : héros (refuge) · F1 : aide\nManette : A saut · X attaque · Y zone · B esquive · LB interagir · Start pause"
 const BOSS_BAR_WIDTH: float = 190.0
-const BOSS_BAR_X: float = 236.0
+const RIGHT_X: float = 332.0
+const RIGHT_WIDTH: float = 300.0
+const TEAM_WIDTH: float = 310.0
+const HEALTH_BAR_HEIGHT: float = 7.0
+const MASTERY_NOTICE_TIME: float = 2.2
+const RunMastery = Hero.RunMastery
 
 @export var hero: Hero
 ## Partenaire en coop (null en solo).
@@ -34,14 +38,24 @@ var guide_drink_pending: bool = false
 var _status: Label
 var _help_label: Label
 var _coop: Label
+var _revive: Label
+var _hero_hp: ProgressBar
+var _partner_hp: ProgressBar
 var _hint: Label
 var _run: Label
 var _encounter: Label
 var _help_panel: PanelContainer
+var _help_requested: bool = true
 var _help_timer: float = HELP_AUTO_HIDE
 var _boss_bar: Control
 var _boss_label: Label
 var _banner: Label
+var _mastery_notice: Label
+var _mastery_hero: Hero
+var _mastery_hero_id: StringName
+var _mastery_tiers: Array[int] = [0, 0, 0]
+var _mastery_queue: Array[String] = []
+var _mastery_timer: float = 0.0
 ## J5-b : équipement de l'expédition et panneau de récompense.
 var _loadout: Label
 var _reward: Label
@@ -50,56 +64,89 @@ var report_panel: ExpeditionReport
 
 
 func _ready() -> void:
-	# Blocs à position fixe (statut, coop, secteur) : taille de base, pour ne jamais se chevaucher
-	# en « texte agrandi » ; les textes centraux (consignes, bandeau, récompenses) suivent le réglage.
-	_status = _make_label(STATUS_FONT_SIZE, false)
+	_status = _make_label(STATUS_FONT_SIZE)
 	_status.position = Vector2(8, 4)
-	_encounter = _make_label(STATUS_FONT_SIZE, false)
+	_configure_team_label(_status, TEAM_WIDTH)
+	_hero_hp = _make_health_bar(Color(0.4, 0.9, 0.65))
+	_encounter = _make_label(STATUS_FONT_SIZE)
 	_encounter.add_theme_font_override("font", GameSettings.TITLE_FONT)
-	_encounter.position = Vector2(440, 4)
-	_encounter.size = Vector2(192, 20)
-	_encounter.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_coop = _make_label(HELP_FONT_SIZE, false)
-	_coop.position = Vector2(8, 42)
+	_encounter.position = Vector2(RIGHT_X, 4)
+	_configure_right_label(_encounter)
+	_coop = _make_label(HELP_FONT_SIZE)
+	_configure_team_label(_coop, TEAM_WIDTH)
+	_partner_hp = _make_health_bar(Color(0.45, 0.8, 1.0))
+	_revive = _make_label(HELP_FONT_SIZE)
+	_configure_team_label(_revive, 620.0)
 	_hint = _make_label(HELP_FONT_SIZE)
-	_hint.position = Vector2(0, 128)
 	_hint.position = Vector2(20, 128)
 	_hint.size = Vector2(600, 18)
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.add_theme_color_override("font_color", Color(0.6, 1.0, 0.8))
-	_run = _make_label(HELP_FONT_SIZE, false)
-	_run.position = Vector2(440, 24)
-	_run.size = Vector2(192, 18)
-	_run.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_run = _make_label(HELP_FONT_SIZE)
+	_configure_right_label(_run)
 	_build_help()
 	_build_boss_bar()
 	_banner = _make_label(STATUS_FONT_SIZE)
 	_banner.add_theme_font_override("font", GameSettings.TITLE_FONT)
-	_banner.position = Vector2(0, 150)
 	_banner.position = Vector2(20, 150)
 	_banner.size = Vector2(600, 20)
 	_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_loadout = _make_label(HELP_FONT_SIZE, false)
-	_loadout.position = Vector2(232, 42)  # en haut à droite : jamais sur la bande du sol
-	_loadout.size = Vector2(400, 34)
-	_loadout.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_mastery_notice = _make_label(HELP_FONT_SIZE)
+	_mastery_notice.add_theme_font_override("font", GameSettings.BODY_FONT)
+	_mastery_notice.add_theme_color_override("font_color", Color(0.6, 1.0, 0.8))
+	_configure_right_label(_mastery_notice)
+	_mastery_notice.hide()
+	_loadout = _make_label(HELP_FONT_SIZE)
+	_configure_right_label(_loadout)
 	_reward = _make_label(HELP_FONT_SIZE)
-	_reward.position = Vector2(60, 180)
-	_reward.size = Vector2(520, 90)
+	_reward.position = Vector2(20, 180)
+	_reward.size.x = 600
 	_reward.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_reward.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_reward.add_theme_color_override("font_color", Color(1.0, 0.92, 0.7))
 
 
-func _make_label(font_size: int, scalable: bool = true) -> Label:
+func _make_label(font_size: int) -> Label:
 	var label := Label.new()
-	label.add_theme_font_size_override("font_size", GameSettings.font(font_size, scalable))
+	label.add_theme_font_size_override("font_size", GameSettings.font(font_size))
 	label.add_theme_color_override("font_outline_color", Color.BLACK)
 	label.add_theme_constant_override("outline_size", 3)
 	add_child(label)
 	return label
+
+
+func _configure_team_label(label: Label, width: float) -> void:
+	label.size.x = width
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.hide()
+
+
+func _configure_right_label(label: Label) -> void:
+	label.position.x = RIGHT_X
+	label.size.x = RIGHT_WIDTH
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+
+func _make_health_bar(fill: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0.05, 0.05, 0.08, 0.9)
+	track.border_color = Color(0.7, 0.75, 0.8)
+	track.set_border_width_all(1)
+	var foreground := StyleBoxFlat.new()
+	foreground.bg_color = fill
+	foreground.set_content_margin_all(1)
+	bar.add_theme_stylebox_override("background", track)
+	bar.add_theme_stylebox_override("fill", foreground)
+	bar.show_percentage = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.size = Vector2(120, HEALTH_BAR_HEIGHT)
+	bar.hide()
+	add_child(bar)
+	return bar
 
 
 func _build_help() -> void:
@@ -121,18 +168,18 @@ func _build_help() -> void:
 
 func _build_boss_bar() -> void:
 	_boss_bar = Control.new()
-	_boss_bar.position = Vector2(BOSS_BAR_X, 8)
 	_boss_bar.draw.connect(_draw_boss_bar)
 	add_child(_boss_bar)
 	_boss_label = _make_label(HELP_FONT_SIZE)
-	_boss_label.position = Vector2(BOSS_BAR_X, 14)
+	_configure_right_label(_boss_label)
 
 
 ## Affiche le bilan d'expédition (remplace la bannière tant qu'il est ouvert).
 func show_report(report: Dictionary) -> void:
 	if report_panel != null and is_instance_valid(report_panel):
 		report_panel.queue_free()
-	_help_panel.visible = false
+	_help_requested = false
+	_help_panel.hide()
 	report_panel = ExpeditionReport.new()
 	report_panel.setup(report)
 	add_child(report_panel)
@@ -159,7 +206,8 @@ static func help_text() -> String:
 func toggle_help() -> void:
 	if _help_label != null:
 		_help_label.text = help_text()
-	_help_panel.visible = not _help_panel.visible
+	_help_requested = not _help_panel.visible
+	_help_panel.visible = _help_requested
 	_help_timer = INF
 
 
@@ -183,14 +231,14 @@ func _boss() -> Enemy:
 
 func _process(delta: float) -> void:
 	_help_timer -= delta
-	if _help_timer <= 0.0 and _help_panel.visible:
-		_help_panel.visible = false
+	if _help_timer <= 0.0:
+		_help_requested = false
 	_encounter.text = encounter_name
 	_hint.text = gate_hint
 	var parts: Array[String] = []
 	if String(run_info.get("route", "")) != "":
 		parts.append("Route %s" % run_info["route"])
-	if hero != null and run_info.has("trouvailles"):
+	if is_instance_valid(hero) and run_info.has("trouvailles"):
 		var t: Dictionary = run_info["trouvailles"]
 		var mine: int = int(t.get(hero.player_slot, 0))
 		if mine > 0:
@@ -199,7 +247,6 @@ func _process(delta: float) -> void:
 		parts.append("Ping ~%d ms" % roundi(ping_ms))
 	_run.text = "   ".join(parts)
 	_banner.text = banner
-	_banner.visible = report_panel == null or not is_instance_valid(report_panel)
 	var boss := _boss()
 	_boss_bar.visible = boss != null
 	_boss_label.visible = boss != null
@@ -207,46 +254,154 @@ func _process(delta: float) -> void:
 		var title: String = boss.boss_title() if boss.has_method("boss_title") else "Boss provisoire"
 		_boss_label.text = "%s%s" % [title, "  —  phase 2" if int(boss.get("boss_phase")) == 2 else ""]
 		_boss_bar.queue_redraw()
-	if hero == null or hero.data == null:
-		_status.text = ""
-		_coop.text = ""
-		return
-	var tag: String = ("J%d · " % hero.player_slot) if partner != null and is_instance_valid(partner) else ""
-	_status.text = "%s%s   PV %d/%d\nZone : %s     Esquive : %s" % [
-		tag, hero.data.display_name, hero.health.hp, hero.health.max_hp,
-		_cd_text(hero.zone_cd), _cd_text(hero.dodge_cd)]
-	_coop.text = _coop_text()
-	_loadout.text = _loadout_text()
-	var reward: String = _reward_text()
+	_loadout.text = _loadout_text() if is_instance_valid(hero) and hero.data != null else ""
+	_update_mastery(delta)
+	var bottom := _update_team(_layout_right())
+	var reward := _reward_text() if _status.visible else ""
 	var big: bool = (guide_take_pending and reward.contains(InputHints.hold(&"interact", "prendre"))) \
 		or (guide_drink_pending and reward.begins_with("Source"))
 	if big and guide_drink_pending and reward.contains("PV sont au maximum"):
 		reward += "\n" + GuideTexts.text("guide.invite.vasque.plein")
 	_reward.text = reward
 	_reward.add_theme_font_size_override("font_size", GameSettings.font(GUIDE_EMPHASIS_FONT_SIZE if big else HELP_FONT_SIZE))
-	_reward.visible = not dialogue_open
+	_layout_messages(bottom)
 
 
-## Ligne coop : état du partenaire et consigne de réanimation (vide en solo).
-func _coop_text() -> String:
-	if partner == null or not is_instance_valid(partner) or partner.data == null:
-		return ""
-	var line: String
-	if partner.absent:
-		line = "J%d (%s) : déconnecté" % [partner.player_slot, partner.data.display_name]
-	elif partner.is_dead():
-		line = "J%d (%s) : À TERRE" % [partner.player_slot, partner.data.display_name]
-	else:
-		line = "J%d (%s) : PV %d/%d" % [partner.player_slot, partner.data.display_name, partner.health.hp, partner.health.max_hp]
+func _layout_messages(bottom: float) -> void:
+	_reward.visible = not dialogue_open and not _reward.text.is_empty()
+	_reward.size.y = _reward.get_minimum_size().y
+	_reward.position.y = maxf(bottom + 4.0, minf(180.0, 350.0 - _reward.size.y))
+	var limit := _reward.position.y - 4.0 if _reward.visible else 350.0
+
+	_hint.position.y = maxf(128.0, bottom + 4.0)
+	var hint_bottom := _hint.position.y + _hint.get_minimum_size().y
+	_hint.visible = not dialogue_open and not _hint.text.is_empty() and hint_bottom <= limit
+	if _hint.visible:
+		bottom = hint_bottom
+
+	_banner.position.y = maxf(150.0, bottom + 4.0)
+	var banner_bottom := _banner.position.y + _banner.get_minimum_size().y
+	_banner.visible = not banner.is_empty() and not is_instance_valid(report_panel) and banner_bottom <= limit
+	if _banner.visible:
+		bottom = banner_bottom
+
+	_help_panel.position.y = maxf(80.0, bottom + 4.0)
+	_help_panel.size.y = _help_panel.get_combined_minimum_size().y
+	_help_panel.visible = _help_requested and not dialogue_open \
+		and _help_panel.get_rect().end.y <= limit
+
+
+func _layout_right() -> float:
+	var bottom := _encounter.position.y + _encounter.get_minimum_size().y
+	if not _run.text.is_empty():
+		_run.position.y = bottom + 2.0
+		bottom = _run.position.y + _run.get_minimum_size().y
+	if _boss_label.visible:
+		_boss_bar.position = Vector2(RIGHT_X + RIGHT_WIDTH - BOSS_BAR_WIDTH, bottom + 4.0)
+		_boss_label.position.y = _boss_bar.position.y + 6.0
+		bottom = _boss_label.position.y + _boss_label.get_minimum_size().y
+	if not _loadout.text.is_empty():
+		_loadout.position.y = bottom + 2.0
+		bottom = _loadout.position.y + _loadout.get_minimum_size().y
+	if _mastery_notice.visible:
+		_mastery_notice.position.y = bottom + 4.0
+		_mastery_notice.size.y = _mastery_notice.get_minimum_size().y
+		bottom = _mastery_notice.get_rect().end.y
+	return bottom
+
+
+func _update_team(right_bottom: float) -> float:
+	var local_visible := is_instance_valid(hero) and hero.data != null
+	var coop_visible := local_visible and is_instance_valid(partner) and partner.data != null
+	_status.visible = local_visible
+	_hero_hp.visible = local_visible
+	_coop.visible = coop_visible
+	_partner_hp.visible = coop_visible
+	_revive.hide()
+	var bottom := 4.0
+	if local_visible:
+		var tag := "J%d · " % hero.player_slot if coop_visible else ""
+		_status.text = "%s%s · PV %d/%d\n%s" % [
+			tag, hero.data.display_name, hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active)]
+		if hero.mastery_active:
+			var action := "Tir" if hero.data.kind == HeroData.Kind.MAGE else "Attaque"
+			_status.text += "\n%s [%d/3]" % [action, _mastery_tiers[RunMastery.Track.PRIMARY]]
+		_status.size.y = _status.get_minimum_size().y
+		bottom = _place_health_bar(_hero_hp, hero.health, bottom + _status.size.y)
+	if coop_visible:
+		var state := "PV %d/%d" % [partner.health.hp, partner.health.max_hp]
+		if partner.absent:
+			state = "Déconnecté"
+		elif partner.is_dead():
+			state = "À TERRE"
+		_coop.text = "J%d · %s · %s" % [partner.player_slot, partner.data.display_name, state]
+		if not partner.absent and not partner.is_dead():
+			_coop.text += "\n" + _cooldowns(partner)
+		_coop.position = Vector2(8, bottom + 3.0)
+		_coop.size.y = _coop.get_minimum_size().y
+		bottom = _place_health_bar(_partner_hp, partner.health, _coop.position.y + _coop.size.y)
+		_revive.text = _revive_text()
+		_revive.visible = not _revive.text.is_empty()
+		if _revive.visible:
+			_revive.position = Vector2(8, maxf(bottom, right_bottom) + 2.0)
+			bottom = _revive.position.y + _revive.get_minimum_size().y
+	return maxf(bottom, right_bottom)
+
+
+func _place_health_bar(bar: ProgressBar, health: Health, y: float) -> float:
+	bar.position = Vector2(8, y)
+	bar.max_value = maxi(1, health.max_hp)
+	bar.value = health.hp
+	return bar.get_rect().end.y
+
+
+func _cooldowns(h: Hero, show_mastery: bool = false) -> String:
+	var zone := _cd_text(h.zone_cd)
+	var dodge := _cd_text(h.dodge_cd)
+	if show_mastery:
+		zone += " [%d/3]" % _mastery_tiers[RunMastery.Track.ZONE]
+		dodge += " [%d/3]" % _mastery_tiers[RunMastery.Track.DODGE]
+	return "Zone : %s · Esquive : %s" % [zone, dodge]
+
+
+func _update_mastery(delta: float) -> void:
+	if not is_instance_valid(hero) or hero.data == null or not hero.mastery_active:
+		_mastery_hero = null
+		_mastery_timer = 0.0
+		_mastery_queue.clear()
+		_mastery_notice.hide()
+		return
+	var same_hero: bool = _mastery_hero == hero and _mastery_hero_id == hero.data.hero_id
+	if not same_hero:
+		_mastery_timer = 0.0
+		_mastery_queue.clear()
+	_mastery_hero = hero
+	_mastery_hero_id = hero.data.hero_id
+	for track: int in RunMastery.TRACKS:
+		var tier: int = hero.mastery_tier(track)
+		if same_hero and tier > _mastery_tiers[track]:
+			var primary: String = "Tir maîtrisé" if hero.data.kind == HeroData.Kind.MAGE else "Attaque maîtrisée"
+			var names: Array[String] = [primary, "Zone maîtrisée", "Esquive maîtrisée"]
+			_mastery_queue.append("%s · palier %d" % [names[track], tier])
+		_mastery_tiers[track] = tier
+	_mastery_timer = maxf(_mastery_timer - delta, 0.0)
+	if _mastery_timer <= 0.0 and not _mastery_queue.is_empty():
+		_mastery_notice.text = _mastery_queue.pop_front()
+		_mastery_timer = MASTERY_NOTICE_TIME
+	_mastery_notice.visible = _mastery_timer > 0.0 and not dialogue_open and not is_instance_valid(report_panel)
+
+
+func _revive_text() -> String:
 	if hero.is_dead():
-		line += "\nVous êtes à terre — votre partenaire peut vous relever"
+		var line := "Vous êtes à terre — votre partenaire peut vous relever"
 		if hero.revive_progress > 0.0:
 			line += " (relève : %d %%)" % int(100.0 * hero.revive_progress / Hero.REVIVE_TIME)
-	elif hero.is_reviving():
-		line += "\nRelève de J%d : %d %% — ne bougez pas" % [partner.player_slot, int(100.0 * partner.revive_progress / Hero.REVIVE_TIME)]
-	elif partner.is_dead() and not partner.absent:
-		line += "\nMaintenez %s près de J%d pour le relever — vous serez sans défense" % [InputHints.key(&"interact"), partner.player_slot]
-	return line
+		return line
+	if hero.is_reviving():
+		return "Relève de J%d : %d %% — ne bougez pas" % [partner.player_slot, int(100.0 * partner.revive_progress / Hero.REVIVE_TIME)]
+	if partner.is_dead() and not partner.absent:
+		return "Maintenez %s près de J%d pour le relever — vous serez sans défense" % [InputHints.key(&"interact"), partner.player_slot]
+	return ""
 
 
 func _draw_boss_bar() -> void:
@@ -295,7 +450,9 @@ func _reward_text() -> String:
 			return text + "\n" + InputHints.hold(&"interact", "prendre")
 		text += "\nEmplacements pleins — %s : choisir la relique à DÉTRUIRE" % InputHints.key(&"up_down")
 		if p.selection >= 0 and p.selection < hero.loadout.relics.size():
-			text += "\nDétruire « %s » ? %s (définitif)" % [RelicDefs.display_name(hero.loadout.relics[p.selection]), InputHints.hold(&"interact", "confirmer")]
+			var id: StringName = hero.loadout.relics[p.selection]
+			text += "\nRelique à détruire : %s\n%s\n%s (définitif)" % [
+				RelicDefs.display_name(id), RelicDefs.description(id), InputHints.hold(&"interact", "confirmer")]
 		return text
 	# J7 : source de soin rare.
 	for node: Node in get_tree().get_nodes_in_group(&"heal_sources"):

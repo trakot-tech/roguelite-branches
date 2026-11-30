@@ -1125,16 +1125,19 @@ func _host_supernatural() -> void:
 	var ci: Dictionary = v.get("imp", {})
 	check(not ci.is_empty() and int(ci["ph"]) == Imprint.Phase.DORMANT and ci["intro"] and int(ci["ghosts_on"]) == 0,
 		"Invite : le phenomene est replique (introduction, en attente de l'equipe, structures intangibles)")
-	# L'équipe entre dans la zone : affleurement devant les DEUX joueurs.
+	# Seul l’hôte entre dans la zone. L’invité reste à l’entrée et reçoit la phase et le texte.
 	host_hero().global_position = Vector2(170, 262)
-	guest_hero().global_position = Vector2(200, 262)
+	guest_hero().global_position = Vector2(60, 320)
+	guest_hero().velocity = Vector2.ZERO
 	var surfaced := await wait_until(func() -> bool: return arena.imprint.phase == Imprint.Phase.SURFACED, 5.0)
 	await wait_s(0.4 + net.sim_latency_ms / 400.0)
 	v = await report()
 	ci = v.get("imp", {})
 	check(surfaced and int(ci.get("ph", -1)) == Imprint.Phase.SURFACED and int(ci.get("ghosts_on", 0)) == (arena.imprint.layout["ghosts"] as Array).size() and int(ci.get("present_off", 0)) == (arena.imprint.layout["fading"] as Array).size(),
 		"Invite : affleurement applique chez lui aussi (toutes les structures tangibles, tous les appuis effaces du present)")
-	check(String(v.get("banner", "")) == TestArena.INTRO_TEXT and arena.world.phenomena_witnessed == 1,
+	var guest_run: Dictionary = v.get("run", {})
+	check(String(v.get("banner", "")) == TestArena.INTRO_TEXT and guest_run.get("supernatural_intro_seen", false)
+		and arena.world.phenomena_witnessed == 1,
 		"Invite : meme texte d'introduction ; manifestation comptee une seule fois par l'hote")
 	# Prédiction de l'invité sur une structure de l'empreinte : il s'y pose comme chez l'hôte.
 	var c0: int = int((v.get("stats", {}) as Dictionary).get("corrections", 0))

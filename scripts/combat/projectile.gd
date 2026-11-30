@@ -6,6 +6,7 @@ const RADIUS: float = 4.0
 
 var velocity: Vector2 = Vector2.ZERO
 var info: DamageInfo
+var mastery_owner: Hero
 var lifetime: float = 1.0
 var color: Color = Color(0.6, 0.85, 1.0)
 
@@ -41,7 +42,9 @@ func _physics_process(delta: float) -> void:
 	for result: Dictionary in results:
 		var target: Object = result.get("collider")
 		if target != null and target.has_method("receive_hit"):
-			target.receive_hit(info, self)
+			var landed: bool = target.receive_hit(info, self)
+			if landed and not info.derived and target is Enemy and is_instance_valid(mastery_owner):
+				mastery_owner.record_mastery(Hero.RunMastery.Track.PRIMARY)
 		queue_free()
 		return
 

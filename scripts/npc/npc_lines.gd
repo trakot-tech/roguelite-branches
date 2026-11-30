@@ -1,7 +1,7 @@
 class_name NpcLines
 extends RefCounted
 ## Répliques des PNJ (data/narration/pnj.json, transposition de docs/narration/PNJ.md) et choix de la réplique
-## selon l'état du monde DÉJÀ sauvegardé (WorldState) — aucun champ ajouté au format de sauvegarde.
+## selon l’état persistant du monde (WorldState).
 ##
 ## Sélection (PNJ.md §1) : à l'arrivée dans le secteur, parmi les répliques du PNJ dont les conditions sont vraies,
 ## la priorité la plus haute (égalité : la première du fichier). Reparler pendant la visite : `*.repete` si elle
@@ -18,7 +18,7 @@ const PATH: String = "res://data/narration/pnj.json"
 ## Clés de condition comprises (les suffixes _min / _max s'appliquent aux clés numériques).
 const KEYS: Array[String] = ["premiere", "exp", "dernier_retour", "echecs", "dernier_camp", "dernier_camp_defini",
 	"dernier_cause", "dernier_vainqueur", "dernier_attaquant", "paliers", "chef_puits_vaincu", "chef_cretes_vaincu",
-	"rancoeur_puits", "rancoeur_cretes", "dette_puits", "dette_cretes", "eau_puits", "eau_cretes", "surnaturel_vu", "coop"]
+	"rancoeur_puits", "rancoeur_cretes", "dette_puits", "dette_cretes", "eau_puits", "eau_cretes", "surnaturel_vu", "coop", "niche_ambre_prete", "niche_ambre_ouverte"]
 ## Format écran (PNJ.md §0.5) : 1 à 3 lignes de 60 caractères au plus par boîte.
 const MAX_LINES: int = 3
 const MAX_CHARS: int = 60
@@ -116,6 +116,8 @@ static func context(world: WorldState, extra: Dictionary = {}) -> Dictionary:
 		c["dette_%s" % f] = int(world.relations[f]["debt"])
 		c["eau_%s" % f] = world.water(f)
 	c["surnaturel_vu"] = world.supernatural_intro_seen
+	c["niche_ambre_prete"] = world.amber_niche_ready()
+	c["niche_ambre_ouverte"] = (world.amber_progress & WorldState.AMBER_STONE) != 0
 	c["coop"] = bool(extra.get("coop", false))
 	# Premières occasions (repli « sans une_fois »).
 	var first_seen: int = int((world.witness_log[0] as Dictionary).get("expedition", -99)) if not world.witness_log.is_empty() else -99

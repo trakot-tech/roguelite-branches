@@ -49,6 +49,8 @@ const TOKEN_MIN: int = 8
 const TOKEN_MAX: int = 64
 ## Indices du paquet d'intention : [move, aim.x, aim.y, maintiens, saut, attaque, zone, esquive, séquence].
 const INPUT_SIZE: int = 9
+## Extension facultative après accord implicite de l'hôte (décor reçu dans les métadonnées).
+const AMBER_TAP_FRAMES: int = 30
 ## Pas du héros invité simulés au plus par image chez l'hôte (rattrapage après un à-coup).
 const MAX_INPUT_QUEUE: int = 3
 ## Retard maximal (intentions en attente) avant fusion des plus anciennes.
@@ -108,6 +110,9 @@ var _pending_peers: Dictionary = {}
 var _remote_intent := HeroIntent.new()
 var _last_input_ms: int = 0
 var _last_seq: int = -1
+var _last_amber_tap: int = -1
+var _amber_tap_seq: int = -1
+var _amber_tap_visit: int = -1
 ## File des intentions reçues (hôte) et dernière intention appliquée (accusé envoyé à l'invité).
 var _input_queue: Array[PackedFloat32Array] = []
 ## Pas du héros invité encore autorisés (seau de jetons, voir la boucle hôte).
@@ -365,6 +370,7 @@ func _disconnect_later(peer: int) -> void:
 func _reset_input_tracking() -> void:
 	_remote_intent = HeroIntent.new()
 	_last_seq = -1
+	_last_amber_tap = -1
 	_last_applied_seq = -1
 	_step_tokens = 1
 	_input_queue.clear()
@@ -375,7 +381,7 @@ func _reset_input_tracking() -> void:
 ## Intention de l'invité : non fiable et ordonnée (seule la plus récente compte).
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _rpc_input(data: PackedFloat32Array) -> void:
-	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer or data.size() != INPUT_SIZE:
+	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer or (data.size() != INPUT_SIZE and data.size() != INPUT_SIZE + 2):
 		return
 	var seq: int = int(data[8])
 	# Séquence ancienne (doublon, retard) ou saut absurde (paquet forgé) : ignorée.
@@ -419,6 +425,23 @@ func client_map_ready(visit: int) -> void:
 
 
 ## Applique une intention reçue (maintiens + fronts déduits des compteurs cumulés).
+func request_amber_exam(visit: int) -> void:
+	if is_client() and not arena._client_loading:
+		_amber_tap_seq = _seq + 1
+		_amber_tap_visit = visit
+
+
+func _apply_amber_tap(data: PackedFloat32Array, guest: Hero) -> void:
+	if data.size() != INPUT_SIZE + 2 or not is_finite(data[9]) or not is_finite(data[10]):
+		return
+	var tap: int = int(data[9])
+	if tap <= _last_amber_tap or tap > int(data[8]) or int(data[8]) - tap >= AMBER_TAP_FRAMES:
+		return
+	_last_amber_tap = tap
+	if int(data[10]) == arena.sector_version:
+		arena.examine_amber(guest)
+
+
 func _apply_input_packet(data: PackedFloat32Array) -> void:
 	_remote_intent.merge_packed(PackedFloat32Array([data[0], data[1], data[2], data[3]]))
 	var edges: Array[bool] = []
@@ -660,8 +683,8 @@ func _physics_process(delta: float) -> void:
 		elif guest != null:
 			# Le héros de l'invité avance d'UN pas par intention reçue, au rythme de l'invité qui
 			# prédit exactement ces pas (sinon la gigue réseau ajoute/retire des pas et la prédiction
-			# diverge). Paquet perdu : pas comblé avec l'intention suivante (fronts conservés par
-			# les compteurs). Rafale : au plus MAX_INPUT_QUEUE pas par image ; au-delà d'un retard
+			# diverge). Paquet perdu : prolonger les maintiens connus jusqu'au paquet suivant,
+			# qui porte les fronts cumulés. Rafale : au plus MAX_INPUT_QUEUE pas par image ; au-delà d'un retard
 			# de MAX_INPUT_BACKLOG, les plus anciennes sont fusionnées (aucun appui perdu, retard borné).
 			var live: bool = not _input_queue.is_empty() or (_last_input_ms > 0 and now - _last_input_ms <= INPUT_STALE_MS)
 			guest.input_driven = live
@@ -674,17 +697,24 @@ func _physics_process(delta: float) -> void:
 				# Invulnérabilité et timers de PV au temps de l'hôte (pas au rythme des intentions).
 				guest.health.tick(delta)
 				while _input_queue.size() > MAX_INPUT_BACKLOG:
-					_apply_input_packet(_input_queue.pop_front())
+					var discarded: PackedFloat32Array = _input_queue.pop_front()
+					_apply_input_packet(discarded)
+					_apply_amber_tap(discarded, guest)
 					inputs_merged += 1
 				while not _input_queue.is_empty() and _step_tokens > 0:
 					var data: PackedFloat32Array = _input_queue.pop_front()
 					var gap: int = 1 if _last_applied_seq <= 0 else clampi(int(data[8]) - _last_applied_seq, 1, mini(MAX_GAP_FILL, _step_tokens))
-					_apply_input_packet(data)
-					for i: int in gap:
+					for i: int in range(1, gap):
+						# Les fronts éventuellement fusionnés restent en attente du pas accusé.
 						guest.intent.copy_from(_remote_intent)
-						guest.step(delta)
 						guest.intent.clear_edges()
-						_remote_intent.clear_edges()
+						guest.step(delta)
+					_apply_input_packet(data)
+					guest.intent.copy_from(_remote_intent)
+					guest.step(delta)
+					guest.intent.clear_edges()
+					_remote_intent.clear_edges()
+					_apply_amber_tap(data, guest)
 					_step_tokens -= gap
 					steps_gap_filled += gap - 1
 			else:
@@ -716,6 +746,10 @@ func _send_input() -> HeroIntent:
 	var holds: PackedFloat32Array = it.pack()
 	var data := PackedFloat32Array([holds[0], holds[1], holds[2], float(int(holds[3]) & ~HeroIntent.EDGE_BITS),
 		_edge_counts[0], _edge_counts[1], _edge_counts[2], _edge_counts[3], _seq])
+	if _amber_tap_seq >= 0 and _seq - _amber_tap_seq < AMBER_TAP_FRAMES \
+			and _amber_tap_visit == arena._client_sector_version and not arena._client_loading:
+		data.append(float(_amber_tap_seq))
+		data.append(float(_amber_tap_visit))
 	var sim := HeroIntent.new()
 	sim.merge_packed(PackedFloat32Array([data[0], data[1], data[2], data[3]]))
 	sim.jump_pressed = it.jump_pressed

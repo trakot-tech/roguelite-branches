@@ -42,7 +42,10 @@ func primary(hero: Hero) -> bool:
 		dir = Vector2(hero.facing, 1).normalized()
 	if not hero.predicting:  # prédiction : le projectile réel viendra de l'hôte
 		var projectile := Projectile.new()
-		projectile.setup(dir * PROJ_SPEED, DamageInfo.from_player(hero.player_slot, PROJ_DAMAGE, &"mage_bolt"), PROJ_LIFETIME, MAGIC_COLOR)
+		var speed: float = PROJ_SPEED + 12.0 * hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
+		var lifetime: float = PROJ_LIFETIME * PROJ_SPEED / speed
+		projectile.mastery_owner = hero
+		projectile.setup(dir * speed, DamageInfo.from_player(hero.player_slot, PROJ_DAMAGE, &"mage_bolt"), lifetime, MAGIC_COLOR)
 		hero.get_parent().add_child(projectile)
 		projectile.global_position = hero.global_position + Vector2(hero.facing * 10, -17)
 	hero.primary_cd.start(PROJ_COOLDOWN)
@@ -52,7 +55,10 @@ func primary(hero: Hero) -> bool:
 
 func zone(hero: Hero) -> bool:
 	if not hero.predicting:
-		_pending.append({"pos": hero.global_position + Vector2(hero.facing * ZONE_OFFSET, -14), "t": ZONE_DELAY,
+		var conduit: bool = hero.loadout.technique == TechniqueDefs.AMBER
+		var offset: float = ZONE_OFFSET + (48.0 if conduit else 0.0)
+		_pending.append({"pos": hero.global_position + Vector2(hero.facing * offset, -14), "t": ZONE_DELAY,
+			"damage": 12 if conduit else ZONE_DAMAGE,
 			"frost": hero.loadout.technique == &"prison_givre", "heavy": hero.loadout.has(&"fer_leste")})
 	hero.lock(ZONE_LOCK, ZONE_MOVE_FACTOR)
 	return true
@@ -78,13 +84,13 @@ func tick(hero: Hero, delta: float) -> void:
 			if not hero.predicting:
 				if bool(blast.get("frost", false)):
 					# Technique « Prison de givre » : gèle au lieu d'exploser (8 dégâts, ralentit 3 s ; chefs 1,2 s).
-					Combat.hit_circle(hero, blast["pos"], ZONE_RADIUS, DamageInfo.from_player(hero.player_slot, FROST_DAMAGE, &"mage_frost"))
+					Combat.hit_circle(hero, blast["pos"], ZONE_RADIUS, DamageInfo.from_player(hero.player_slot, FROST_DAMAGE, &"mage_frost"), Combat.ENEMY_MASK, Hero.RunMastery.Track.ZONE)
 					for e: Enemy in Combat.enemies_in_circle(hero, blast["pos"], ZONE_RADIUS):
 						e.apply_status(&"givre", FROST_TIME, hero.player_slot)
 						# Zone du Mage : pose aussi la marque (la synergie Mage -> Sabreur reste disponible).
 						e.apply_status(&"marque", Synergies.MARK_TIME, hero.player_slot)
 				else:
-					Combat.hit_circle(hero, blast["pos"], ZONE_RADIUS, DamageInfo.from_player(hero.player_slot, ZONE_DAMAGE, &"mage_burst"))
+					Combat.hit_circle(hero, blast["pos"], ZONE_RADIUS, DamageInfo.from_player(hero.player_slot, int(blast["damage"]), &"mage_burst"), Combat.ENEMY_MASK, Hero.RunMastery.Track.ZONE)
 					RelicEffects.heavy_stagger(hero, Combat.enemies_in_circle(hero, blast["pos"], ZONE_RADIUS))
 				Combat.impact(hero, Rect2(blast["pos"] - Vector2(ZONE_RADIUS, ZONE_RADIUS), Vector2(ZONE_RADIUS, ZONE_RADIUS) * 2.0), ZONE_IMPACT + (1 if bool(blast.get("heavy", false)) else 0))
 			_fx.append({"pos": blast["pos"], "t": FX_TIME})

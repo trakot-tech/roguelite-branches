@@ -1016,6 +1016,28 @@
    "texte": [
     "Les nôtres te rangent du côté des boucliers.\nUn bouclier, ça prend combien de brume ?"
    ]
+  },
+  {
+   "id": "vernelle.ambre.niche_prete",
+   "pnj": "vernelle",
+   "quand": {
+    "niche_ambre_prete": true
+   },
+   "priorite": 105,
+   "texte": [
+    "Le trait de la conduite fait le même coude.\nPose ton relevé sous le V. La pierre a du jeu."
+   ]
+  },
+  {
+   "id": "vernelle.ambre.niche_ouverte",
+   "pnj": "vernelle",
+   "quand": {
+    "niche_ambre_ouverte": true
+   },
+   "priorite": 98,
+   "texte": [
+    "Laisse la niche ouverte. J'y mettrai du linge sec.\nPour le nom, tu peux toujours demander à la mousse."
+   ]
   }
  ]
 }

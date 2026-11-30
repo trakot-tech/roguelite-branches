@@ -508,13 +508,7 @@ func draw_body_art() -> bool:
 		frame = 3
 	elif absf(velocity.x) > 5.0:
 		frame = walk
-	var tint := Color.WHITE
-	if _flash > 0.0:
-		tint = Color(2, 2, 2) if GameSettings.effects_mode == 0 else Color(1.5, 1.5, 1.5)
-	elif phase == Phase.STAGGER:
-		tint = Color(1.4, 1.4, 1.4)
-	elif phase == Phase.WINDUP:
-		tint = Color.WHITE.lerp(WINDUP_TINT, clampf(0.35 + 0.3 * GameSettings.effects_scale() * sin(_clock * 30.0), 0.0, 1.0))
+	var tint := _body_tint()
 	var src := Rect2(32 * frame, 0, 32, 32)
 	var dst := Rect2(-16, -32, 32, 32)
 	if facing < 0:
@@ -525,6 +519,17 @@ func draw_body_art() -> bool:
 	draw_texture_rect_region(tex, dst, src, tint)
 	_sprite_drawn = true
 	return true
+
+
+func _body_tint() -> Color:
+	var intensity := GameSettings.effects_scale()
+	if _flash > 0.0 and intensity > 0.0:
+		return Color.WHITE.lerp(Color(2, 2, 2), intensity)
+	if phase == Phase.STAGGER:
+		return Color.WHITE.lerp(Color(1.4, 1.4, 1.4), intensity)
+	if phase == Phase.WINDUP:
+		return Color.WHITE.lerp(WINDUP_TINT, 0.35 + 0.3 * intensity * sin(_clock * 30.0))
+	return Color.WHITE
 
 
 func _draw() -> void:

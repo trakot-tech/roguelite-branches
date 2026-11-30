@@ -98,6 +98,14 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_decor.gd")
 	print("--- Polices pixel (glyphes, tailles entieres, dialogues) ---")
 	await _suite("res://tests/suite_polices.gd")
+	print("--- Repère de la Vanne et introduction surnaturelle ---")
+	await _suite("res://tests/suite_repere_intro.gd")
+	print("--- Maitrise temporaire par usage ---")
+	await _suite("res://tests/suite_maitrise.gd")
+	print("--- HUD combat (coop, reliques, accessibilité, fond) ---")
+	await _suite("res://tests/suite_hud_combat.gd")
+	print("--- Mystere facultatif de la ligne d’ambre ---")
+	await _suite("res://tests/suite_mystere.gd")
 
 
 # --- Aides ----------------------------------------------------------------

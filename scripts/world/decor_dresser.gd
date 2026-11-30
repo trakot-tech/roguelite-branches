@@ -14,6 +14,9 @@ const ESCARPMENT_DUG_GAP := 9
 const GAP := 14
 const CONTACT := 1.0
 const SIDES := ["sol", "plafond", "mur_gauche", "mur_droit", "fond"]
+# Seuls ces motifs plats peuvent être posés sur la paroi peinte.
+const BACK_MOTIFS := ["gravure", "racines", "coulure", "suintement", "lichen", "releve_grave"]
+const BACK_TINT := Color(0.46, 0.46, 0.46, 0.60)
 
 
 static func manifest(place: StringName) -> Dictionary:
@@ -53,6 +56,34 @@ static func build(sector: StringName, def: Dictionary, identity: Dictionary = {}
 	return layer
 
 
+## Ouvrage de la Vanne côté approche, calé sur le seuil des deux carrefours.
+static func build_vanne_marker(gate: Rect2) -> Node2D:
+	var marker := Node2D.new()
+	marker.name = "VanneMarker"
+	marker.show_behind_parent = true
+	marker.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var atlas := SectorDecor.texture(&"repaire", "decor")
+	if atlas == null:
+		return marker
+	var offsets := {"tablier_vanne": Vector2(-16, -48), "volant": Vector2(28, -24),
+		"conduite": Vector2(44, -25)}
+	for element: Dictionary in manifest(&"repaire").get("elements", []):
+		var id: String = element["id"]
+		if not offsets.has(id):
+			continue
+		var texture := AtlasTexture.new()
+		texture.atlas = atlas
+		texture.region = atlas_rect(element)
+		texture.filter_clip = true
+		var sprite := Sprite2D.new()
+		sprite.name = id
+		sprite.texture = texture
+		sprite.centered = false
+		sprite.position = Vector2(gate.end.x, gate.end.y) + (offsets[id] as Vector2)
+		marker.add_child(sprite)
+	return marker
+
+
 static func plan(sector: StringName, def: Dictionary, identity: Dictionary = {}) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if not SectorDecor.SECTOR_PLACE.has(sector):
@@ -80,7 +111,7 @@ static func plan(sector: StringName, def: Dictionary, identity: Dictionary = {})
 	var landmarks: Array[Dictionary] = []
 	for element: Dictionary in data.get("elements", []):
 		var side: String = element["ancrage"]
-		if not choices.has(side):
+		if not choices.has(side) or (side == "fond" and element["id"] not in BACK_MOTIFS):
 			continue
 		var size := atlas_rect(element).size
 		var surface_pebbles: bool = dense_escarpment and element["id"] == "cailloux"
@@ -131,7 +162,7 @@ static func plan(sector: StringName, def: Dictionary, identity: Dictionary = {})
 				total += weight
 				fits.append({"id": element["id"], "anchor": side, "region": region, "bounds": box,
 					"surface_min": float(element["surface_min"]), "z": 1 if front else -3, "weight": weight,
-					"tint": Color(0.66, 0.66, 0.66, 0.78) if side == "fond" else Color(0.83, 0.83, 0.83, 0.78 if front else 1.0)})
+					"tint": BACK_TINT if side == "fond" else Color(0.83, 0.83, 0.83, 0.78 if front else 1.0)})
 			if fits.is_empty():
 				continue
 			var ticket := rng.randi_range(1, total)
@@ -214,6 +245,9 @@ static func anchor_ok(box: Rect2, side: String, surface_min: float, solids: Arra
 
 static func exclusions(sector: StringName, def: Dictionary) -> Array[Rect2]:
 	var zones: Array[Rect2] = []
+	var amber := AmberMarker.placement(sector, def)
+	if NpcPlacer.valid(amber):
+		zones.append(_feet_zone(amber))
 	for gate: Dictionary in def["gates"]:
 		zones.append((gate["rect"] as Rect2).grow(12))
 	for feet: Vector2 in (def["entries"] as Dictionary).values():

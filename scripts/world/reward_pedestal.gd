@@ -120,8 +120,9 @@ func offer_name() -> String:
 
 
 func offer_desc() -> String:
-	var src: Dictionary = TechniqueDefs.ALL if offer_kind == &"technique" else RelicDefs.ALL
-	return src.get(offer_id, {}).get("desc", "")
+	if offer_kind == &"technique":
+		return TechniqueDefs.ALL.get(offer_id, {}).get("desc", "")
+	return RelicDefs.description(offer_id)
 
 
 var _base: Texture2D  # référence gardée (sinon texture libérée = blanc)

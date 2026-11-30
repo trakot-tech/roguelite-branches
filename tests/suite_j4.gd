@@ -21,6 +21,7 @@ func run(runner: Node) -> void:
 	await test_prediction_never_has_authority()
 	await test_visual_offset_smoothing()
 	await test_host_input_queue()
+	await test_extended_input_after_lost_packet()
 	await test_guest_cannot_accelerate()
 	await test_guest_invulnerability_uses_host_time()
 	await test_predicted_revive_is_local_only()
@@ -178,6 +179,75 @@ func test_host_input_queue() -> void:
 	t.check(net._last_applied_seq == 7 and vx > 20.0 and moved > 1.5 * vx / Engine.physics_ticks_per_second,
 		"File d'intentions : paquet perdu -> pas comble (2 pas pour la sequence 7, %.1f px)" % moved)
 	net.mode = NetSync.Mode.SOLO
+	arena.queue_free()
+	await frames(2)
+
+
+func test_extended_input_after_lost_packet() -> void:
+	var arena: TestArena = ARENA_SCENE.instantiate()
+	arena.start_encounter = &"refuge"
+	t.add_child(arena)
+	var host := arena.spawn_guest(&"mage")
+	await frames(10)
+	host.set_physics_process(false)
+	host.mastery_active = true
+	host.mastery.restore([0, 7, 5], true)
+
+	var client: Hero = HERO_SCENE.instantiate()
+	client.data = MAGE
+	client.predicted = true
+	arena.add_child(client)
+	var snapshot: Dictionary = host.net_state()
+	client.apply_net_state(snapshot, arena.hero_data_by_id)
+	client.set_movement_state(snapshot["mv"])
+	client.refresh_floor()
+
+	var net := arena.net
+	net.mode = NetSync.Mode.HOST
+	net.set_physics_process(false)
+	net._reset_input_tracking()
+	var dt: float = 1.0 / Engine.physics_ticks_per_second
+	var auth: Array = []
+	var max_gap: float = 0.0
+	var zone_started_on_seq_3 := false
+	for seq: int in range(1, 17):
+		# Le paquet 2, neutre comme le 1, est perdu. Le 3 change de direction et lance la zone.
+		var move: float = 1.0 if seq >= 3 else 0.0
+		if seq != 2:
+			var packet := PackedFloat32Array([move, 0, 0, 0, 0, 0, 1 if seq >= 3 else 0, 0, seq])
+			if seq >= 3:
+				packet.append(3.0)
+				packet.append(float(arena.sector_version))
+			net._rpc_input(packet)
+		net._physics_process(dt)
+		var it := HeroIntent.new()
+		it.move = move
+		it.zone_pressed = seq == 3
+		client.intent.copy_from(it)
+		client.predict_step(dt)
+		client.intent.clear_edges()
+		var predicted: Array = client.movement_state()
+		net._history.append([seq, it, predicted])
+		if seq == 1:
+			auth = host.movement_state()
+		if seq == 3:
+			zone_started_on_seq_3 = is_equal_approx(host.zone_cd.remaining, host.zone_cd.duration)
+		if seq != 2:
+			max_gap = maxf(max_gap, host.global_position.distance_to(client.global_position))
+
+	t.check(net._last_applied_seq == 16 and net.steps_gap_filled == 1
+		and net._last_amber_tap == 3 and net._last_counts[2] == 1,
+		"Paquet étendu : visite et appui d’ambre traités, séquence et front de zone intacts")
+	t.check(zone_started_on_seq_3 and client.mastery_tier(Hero.RunMastery.Track.ZONE) == 2
+		and is_equal_approx(host.zone_cd.duration, MAGE.zone_cooldown - 0.24)
+		and is_equal_approx(client.zone_cd.remaining, host.zone_cd.remaining),
+		"Paquet étendu : même recharge de zone avec maîtrise de palier 2")
+	t.check(max_gap < 0.01 and client.state == Hero.State.NORMAL and host.state == Hero.State.NORMAL,
+		"Paquet étendu : le verrou de zone expire au même pas en prédiction (écart max %.3f px)" % max_gap)
+	net.reconcile(client, auth, 1, false)
+	t.check(client.state == Hero.State.NORMAL and client.global_position.distance_to(host.global_position) < 0.01
+		and net.prediction_corrections == 0,
+		"Paquet étendu : le rejeu depuis le premier paquet ramène à l’état de l’hôte sans correction")
 	arena.queue_free()
 	await frames(2)
 

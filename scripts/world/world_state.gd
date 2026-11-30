@@ -76,6 +76,11 @@ var content_end_returns: int = 0
 ## Découvertes importantes (J7) : lieux de trouvailles déjà découverts. Conservées après un échec ;
 ## aucune puissance permanente (un journal de ce qui est su, jamais un détecteur de secrets).
 var discoveries: Array[String] = []
+const AMBER_PIPE: int = 1
+const AMBER_RUBBING: int = 2
+const AMBER_STONE: int = 4
+const AMBER_CLUES: int = AMBER_PIPE | AMBER_RUBBING
+var amber_progress: int = 0
 var expedition_log: Array[Dictionary] = []
 ## Défaites (non canoniques : retraites) de chaque chef. Pas de mort définitive ni de successeur V1.
 var chief_defeats: Dictionary = {PUITS: 0, CRETES: 0}
@@ -274,6 +279,44 @@ func _add(f: StringName, key: String, amount: int) -> void:
 	factions[f][key] = clampi(int(factions[f][key]) + amount, lo, hi)
 
 
+func amber_site(sector: StringName) -> int:
+	match sector:
+		&"b1":
+			return AMBER_PIPE
+		&"a1":
+			if supernatural_intro_seen and expeditions_started > 1:
+				return AMBER_RUBBING
+		SectorDefs.START:
+			return AMBER_STONE
+	return 0
+
+
+func can_examine_amber(site: int) -> bool:
+	match site:
+		AMBER_PIPE:
+			return (amber_progress & AMBER_PIPE) == 0
+		AMBER_RUBBING:
+			return supernatural_intro_seen and expeditions_started > 1 and (amber_progress & AMBER_RUBBING) == 0
+		AMBER_STONE:
+			return amber_niche_ready()
+	return false
+
+
+func amber_niche_ready() -> bool:
+	return (amber_progress & AMBER_CLUES) == AMBER_CLUES and (amber_progress & AMBER_STONE) == 0
+
+
+## Appelé par l'examen autoritaire du décor, jamais par sa pose.
+func examine_amber(sector: StringName) -> bool:
+	var site := amber_site(sector)
+	if not can_examine_amber(site):
+		return false
+	amber_progress |= site
+	if site == AMBER_STONE and not techniques_unlocked.has(TechniqueDefs.AMBER):
+		techniques_unlocked.append(TechniqueDefs.AMBER)
+	return true
+
+
 func to_dict() -> Dictionary:
 	return {"factions": factions.duplicate(true), "relations": relations.duplicate(true), "tension": tension,
 		"last_attacker": last_attacker, "history": history.duplicate(true),
@@ -284,7 +327,7 @@ func to_dict() -> Dictionary:
 		"chief_defeats": chief_defeats.duplicate(), "techniques_unlocked": techniques_unlocked.duplicate(),
 		"world_seed": world_seed, "phenomena_witnessed": phenomena_witnessed, "witness_log": witness_log.duplicate(true),
 		"content_end_returns": content_end_returns, "expedition_log": expedition_log.duplicate(true),
-		"discoveries": discoveries.duplicate()}
+		"discoveries": discoveries.duplicate(), "amber_progress": amber_progress}
 
 
 static func from_dict(d: Dictionary) -> WorldState:
@@ -338,6 +381,11 @@ static func from_dict(d: Dictionary) -> WorldState:
 	for tech: StringName in w.techniques_unlocked:
 		if TechniqueDefs.ALL.has(tech) and not valid.has(tech):
 			valid.append(tech)
+	w.amber_progress = _int(d.get("amber_progress")) & AMBER_CLUES
+	if w.amber_progress == AMBER_CLUES and (_int(d.get("amber_progress")) & AMBER_STONE) != 0:
+		w.amber_progress |= AMBER_STONE
+		if not valid.has(TechniqueDefs.AMBER):
+			valid.append(TechniqueDefs.AMBER)
 	w.techniques_unlocked = valid
 	return w
 

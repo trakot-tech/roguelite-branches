@@ -20,22 +20,18 @@ func run(runner: Node) -> void:
 		await t.get_tree().process_frame
 	var launched: Array[Dictionary] = []
 	m.launch_requested.connect(func(cfg: Dictionary) -> void: launched.append(cfg))
-	var default_off: bool = not m.terrain_dug and m._terrain_button != null and m._terrain_button.text.begins_with("Terrain : classique")
-	m._launch({"mode": "solo"})
-	var solo_j7: bool = launched.size() == 1 and not bool(launched[0].get("generated", false))
-	t.check(default_off and solo_j7, "u12 menu : interrupteur Terrain present, classique (J7) par defaut, Solo sans routes generees")
-	m._terrain_button.pressed.emit()
-	var on: bool = m.terrain_dug and m._terrain_button.text.contains("creusé")
+	# Décision [V] du 30/11 : terrain creusé par défaut, aucun choix de terrain à plateformes proposé au joueur.
+	var no_choice: bool = m._terrain_button == null
 	m._launch({"mode": "solo"})
 	m._launch({"mode": "host"})
 	m._launch({"mode": "client", "address": "127.0.0.1"})
 	m._launch({"mode": "solo", "generated": false})
-	t.check(on and launched.size() == 5, "u12 menu : le bouton bascule vers « creusé (essai J8) » (%d lancements)" % launched.size())
-	if launched.size() == 5:
-		t.check(bool(launched[1].get("generated", false)), "u12 menu : Solo avec terrain creuse -> routes generees")
-		var host_ok: bool = bool(launched[2].get("generated", false)) or not m.coop_available()
-		t.check(host_ok, "u12 menu : Heberger avec terrain creuse -> routes generees (ou repli solo sans coop)")
-		t.check(not launched[3].has("generated") or launched[3]["mode"] != "client", "u12 menu : Rejoindre ne force jamais la geometrie (l'invite suit l'hote)")
-		t.check(not bool(launched[4].get("generated", true)), "u12 menu : --legacy-routes (generated=false) garde la priorite sur le menu")
+	t.check(m.terrain_dug and no_choice and launched.size() == 4, "u12 menu : terrain creuse par defaut, aucun bouton de terrain classique (%d lancements)" % launched.size())
+	if launched.size() == 4:
+		t.check(bool(launched[0].get("generated", false)), "u12 menu : Solo -> routes generees (terrain creuse)")
+		var host_ok: bool = bool(launched[1].get("generated", false)) or not m.coop_available()
+		t.check(host_ok, "u12 menu : Heberger -> routes generees (ou repli solo sans coop)")
+		t.check(not launched[2].has("generated") or launched[2]["mode"] != "client", "u12 menu : Rejoindre ne force jamais la geometrie (l'invite suit l'hote)")
+		t.check(not bool(launched[3].get("generated", true)), "u12 menu : --legacy-routes (generated=false, tests seulement) garde la priorite")
 	m.queue_free()
 	await t.get_tree().process_frame

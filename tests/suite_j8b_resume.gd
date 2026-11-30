@@ -230,12 +230,21 @@ func test_intro_on_path_and_view_trigger() -> void:
 	var placed: Vector2 = arena.hero.global_position
 	await frames(40)
 	var held: Vector2 = arena.hero.global_position
-	arena.hero.set_physics_process(true)
 	t.check(imp.phase == Imprint.Phase.DORMANT, "introduction J8 : équipe à 520 px de la zone (hors écran) : rien ne se déclenche (héros %s -> %s)" % [placed, held])
-	arena.hero.global_position = Vector2(zone.position.x - 280.0, zone.get_center().y)
-	arena.hero.velocity = Vector2.ZERO
-	await frames(60)
-	t.check(imp.phase != Imprint.Phase.DORMANT, "introduction J8 : zone à l'écran (280 px) : l'introduction se déclenche")
+	imp.set_physics_process(false)
+	var visible_point := Vector2(zone.position.x - 280.0, zone.get_center().y)
+	arena.hero.global_position = visible_point
+	imp._physics_process(Imprint.INTRO_DELAY + 0.01)
+	t.check(imp.phase == Imprint.Phase.RISING, "introduction J8 : zone à l'écran (280 px) : la montée commence")
+	arena.hero.global_position = placed
+	imp._physics_process(Imprint.RISE_TIME + 0.01)
+	t.check(imp.phase == Imprint.Phase.DORMANT and not arena.world.supernatural_intro_seen,
+		"introduction J8 : sortie du champ pendant la montée, aucun crédit")
+	arena.hero.global_position = visible_point
+	imp._physics_process(Imprint.INTRO_DELAY + 0.01)
+	imp._physics_process(Imprint.RISE_TIME + 0.01)
+	t.check(imp.phase == Imprint.Phase.SURFACED and arena.world.supernatural_intro_seen,
+		"introduction J8 : le retour dans la marge permet d'observer l'affleurement")
 	arena.queue_free()
 	await frames(2)
 	# Les 96 cartes du réservoir : le chemin principal traverse la zone d'introduction (voir tests/j8_intro_reach.tscn).

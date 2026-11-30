@@ -33,7 +33,9 @@ var dry_run: bool = false
 var save_dir: String = SAVE_DIR
 var hero_id: StringName = &"sabreur"
 ## J8-b u12 : essai du terrain creusé depuis le menu (désactivé par défaut tant que la recette humaine n'est pas faite).
-var terrain_dug: bool = false
+## Terrain creusé (sans plateformes flottantes) par défaut : décision [V] du joueur du 30/11. Le terrain classique à
+## plateformes n'est plus proposé au joueur ; il reste accessible aux tests par --legacy-routes.
+var terrain_dug: bool = true
 
 var _screens: Dictionary = {}
 var _hero_button: Button
@@ -140,8 +142,6 @@ func _build_main() -> void:
 		warn.custom_minimum_size = Vector2(340, 0)
 		warn.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45))
 		box.add_child(warn)
-	_terrain_button = _button(_terrain_text(), _toggle_terrain)
-	box.add_child(_terrain_button)
 	box.add_child(_button("Comment jouer", func() -> void: show_screen(&"howto")))
 	box.add_child(_button("Options…", func() -> void: show_screen(&"options")))
 	box.add_child(_button("Nouveau monde…", func() -> void: show_screen(&"new_world")))

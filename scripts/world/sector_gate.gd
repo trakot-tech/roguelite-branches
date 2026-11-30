@@ -37,6 +37,8 @@ func contains(h: Hero) -> bool:
 
 func _ready() -> void:
 	z_index = -1
+	if id() == &"to_lair":
+		add_child(DecorDresser.build_vanne_marker(rect()))
 	queue_redraw()
 
 
@@ -56,12 +58,13 @@ func _draw() -> void:
 		draw_rect(Rect2(r.position.x - 3, r.position.y - 3, 3, r.size.y + 3), col)
 		draw_rect(Rect2(r.end.x, r.position.y - 3, 3, r.size.y + 3), col)
 		draw_rect(Rect2(r.position.x - 3, r.position.y - 4, r.size.x + 6, 3), col)
-	var font: Font = GameSettings.TITLE_FONT
-	var font_size: int = GameSettings.FONT_NATIVE
 	var label: String = data["label"] if is_open else "fermé"
-	var w: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	var pos := Vector2(roundf(r.get_center().x - w / 2.0), roundf(r.position.y - 8.0))
-	draw_string_outline(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color.BLACK)
-	draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, col)
+	if not label.is_empty():
+		var font: Font = GameSettings.TITLE_FONT
+		var font_size: int = GameSettings.FONT_NATIVE
+		var w: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		var pos := Vector2(roundf(r.get_center().x - w / 2.0), roundf(r.position.y - 8.0))
+		draw_string_outline(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color.BLACK)
+		draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, col)
 	if hold > 0.0:
 		draw_rect(Rect2(r.position.x, r.end.y + 2.0, r.size.x * clampf(hold, 0.0, 1.0), 3.0), OPEN_COLOR)

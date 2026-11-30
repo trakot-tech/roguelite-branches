@@ -41,3 +41,7 @@ static func display_name(id: StringName) -> String:
 
 static func short_name(id: StringName) -> String:
 	return ALL.get(id, {}).get("short", String(id))
+
+
+static func description(id: StringName) -> String:
+	return ALL.get(id, {}).get("desc", "")

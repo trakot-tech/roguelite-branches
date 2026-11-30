@@ -88,12 +88,13 @@ static func identity_checksum(g: TerrainGrid, d: Dictionary) -> String:
 	for k: String in ["entries", "gates", "fragile", "boss", "sources"]:
 		var value: Variant = d.get(k, null)
 		if k == "gates" and value is Array:
-			# Préserve l'empreinte des sauvegardes du Refuge antérieures aux flèches.
+			# Conserve les libellés historiques utilisés dans les empreintes sauvegardées.
 			value = value.duplicate(true)
 			for gate: Dictionary in value:
 				match gate["id"]:
 					&"exit_a": gate["label"] = "A : Escarpement (en haut)"
 					&"exit_b": gate["label"] = "B : Basses terres"
+					&"to_lair": gate["label"] = "Repaire"
 		parts.append(var_to_str(value))
 	var ctx := HashingContext.new()
 	ctx.start(HashingContext.HASH_SHA256)
@@ -229,7 +230,7 @@ static func _carrefour_overrides() -> Dictionary:
 		# (le second héros apparaît 24 px plus loin).
 		"entries": {"from_a": Vector2(170, 208), "from_b": Vector2(1024, 320)},
 		# Porte du Repaire : au sommet du gradin ouest (y 40).
-		"gates": [{"id": &"to_lair", "rect": Rect2(4, -20, 40, 60), "to": &"repaire", "entry": "from_carrefour", "label": "Repaire", "requires_clear": false}],
+		"gates": [{"id": &"to_lair", "rect": Rect2(4, -20, 40, 60), "to": &"repaire", "entry": "from_carrefour", "label": "", "requires_clear": false}],
 		"conflict_layout": {"lookout": Vector2(1084, 264), "escape_x": 1048.0},
 	}
 

@@ -176,6 +176,7 @@ var recovered_from: Dictionary = {}
 var pause_menu: PauseMenu
 ## PNJ : conversations du joueur local (boîte de dialogue locale, chaque machine la sienne).
 var npc_talk: NpcTalk
+var amber_marker: AmberMarker
 ## Début guidé (DEBUT_GUIDE.md) : seulement en jeu réel (net_config["guide"], posé par le menu) ; null sinon (tests,
 ## scénarios réseau, bots).
 var guide: DebutGuide
@@ -762,6 +763,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	boss = null
 	tier_boss = null
 	imprint = null
+	amber_marker = null
 	_resolved = false
 	gate_hint = ""
 	if _is_remote_view() and _client_loading:
@@ -835,6 +837,12 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		gates.append(gate)
 	if SectorDecor.SECTOR_PLACE.has(id):
 		level.add_child(DecorDresser.build(id, def, map_identity()))
+	if id == &"a1":
+		var point := AmberMarker.placement(id, def)
+		if NpcPlacer.valid(point):
+			var discreet := AmberMarker.discreet_rubbing(point)
+			if discreet != null:
+				level.add_child(discreet)
 	camera.limit_left = 0
 	camera.limit_top = int(top)
 	camera.limit_right = int(width)
@@ -845,6 +853,10 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		_apply_pending_meta()
 		net.client_map_ready(_client_sector_version)  # carte validée et posée : l'hôte peut appliquer mes commandes
 		return  # L'invité reçoit ennemis et positions par les instantanés.
+	for slot: int in heroes:
+		var h := hero_for_slot(slot)
+		if h != null:
+			h.mastery_active = id != SectorDefs.START and SectorDefs.is_run_sector(id)
 	if not _restoring:
 		_track_run(id, def)
 	for pos: Vector2 in def["dummies"]:
@@ -887,8 +899,12 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		_start_conflict_episode()
 	if def["kind"] == "lair":
 		hud.encounter_name = _lair_title(def["title"])
-	_spawn_phenomenon(id)
+	if id == SectorDefs.CONVERGENCE:
+		_spawn_intro_at_convergence(entry, def["entries"][entry])
+	else:
+		_spawn_phenomenon(id)
 	_spawn_npcs(id, def)
+	_spawn_amber(id, def)
 	_place_team(def["entries"][entry])
 	camera.reset_smoothing()
 	hud.banner = ""
@@ -903,6 +919,81 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	if id == SectorDefs.START:
 		prefetch_routes()
 	sector_entered.emit(id, entry)
+
+
+func _spawn_amber(id: StringName, def: Dictionary) -> void:
+	if amber_marker != null:
+		return
+	var site := world.amber_site(id)
+	if site == 0:
+		return
+	var point := AmberMarker.placement(id, def)
+	if NpcPlacer.valid(point):
+		_show_amber({"p": point, "site": site, "ready": world.can_examine_amber(site),
+			"open": site == WorldState.AMBER_STONE and (world.amber_progress & WorldState.AMBER_STONE) != 0})
+
+
+func _show_amber(state: Dictionary) -> void:
+	var new_marker := amber_marker == null
+	if new_marker:
+		amber_marker = AmberMarker.new()
+	amber_marker.position = state["p"]
+	amber_marker.site = state["site"]
+	amber_marker.examinable = state.get("ready", false)
+	amber_marker.opened = state.get("open", false)
+	if new_marker:
+		level.add_child(amber_marker)
+
+
+func amber_invite(h: Hero) -> String:
+	if amber_marker != null and amber_marker.examinable and amber_marker.in_reach(h):
+		return GuideTexts.shown("mystere.examiner")
+	return ""
+
+
+func request_amber_exam(h: Hero) -> void:
+	if amber_invite(h) == "":
+		return
+	if _is_remote_view():
+		net.request_amber_exam(_client_sector_version)
+	else:
+		examine_amber(h)
+
+
+## Seul l'hôte change le monde. Un tap retardé doit encore viser la visite et le décor à portée.
+func examine_amber(h: Hero) -> bool:
+	if _is_remote_view() or _respawn_timer >= 0.0 or amber_invite(h) == "" \
+			or not npc_talk.can_start(h) or h.dialogue_lock or h.intent.talking or (h == local_hero() and npc_talk._blocked()):
+		return false
+	if not world.examine_amber(encounter):
+		return false
+	var site: int = amber_marker.site
+	amber_marker.examinable = false
+	var key: String = {WorldState.AMBER_PIPE: "conduite", WorldState.AMBER_RUBBING: "releve",
+		WorldState.AMBER_STONE: "niche"}[site]
+	hud.banner = GuideTexts.text("mystere." + key)
+	if site == WorldState.AMBER_STONE:
+		amber_marker.opened = true
+	_save_amber_progress()
+	return true
+
+
+## Enrichir la reprise de la route et le point du Refuge sans recompter le départ.
+func _save_amber_progress() -> void:
+	if save_dir == "":
+		return
+	var progress := world.amber_progress
+	if encounter != SectorDefs.START:
+		_patch_recovery(func(s: Dictionary) -> void: s["world"]["amber_progress"] = progress)
+	var path := SaveStore.world_path(save_dir)
+	var saved := SaveStore.read(path, "monde")
+	if saved.get("world") is Dictionary:
+		saved["world"]["amber_progress"] = progress
+		if SaveStore.write(path, "monde", saved):
+			if encounter == SectorDefs.START:
+				_save_profile()
+			return
+	_note_save_problem("RELEVÉ D’AMBRE : SAUVEGARDE DU MONDE ÉCHOUÉE")
 
 
 ## PNJ du secteur (PNJ.md) : Vernelle, Cabre (et Tracelin avant le surnaturel) au refuge, Nève à l'entrée de la route A,
@@ -1005,6 +1096,32 @@ func _spawn_generated_phenomenon(id: StringName) -> void:
 		_spawn_rewards(trace, false)
 
 
+## Si l'équipe a dépassé la zone de sa route, l'empreinte affleure à son arrivée au carrefour.
+## Ce tracé visuel préserve les gradins et les appuis de la bataille.
+func _spawn_intro_at_convergence(entry: String, feet: Vector2) -> void:
+	if conflict == null or conflict.detached or world.supernatural_intro_seen \
+			or not bool(run.get("supernatural_intro", false)):
+		return
+	var route: StringName = &"a1" if entry == "from_a" else &"b1"
+	var plan: Dictionary = run.get("phenomena", {})
+	var layout_id: StringName = PhenomenaDefs.intro_plan()[route]
+	if plan.get(route, &"") != layout_id:
+		return
+	var toward_center: float = 1.0 if entry == "from_a" else -1.0
+	var center := feet + Vector2(54.0 * toward_center, -42.0)
+	var layout := {
+		"zone": Rect2(center - Vector2(64, 56), Vector2(128, 112)),
+		"ghosts": [Rect2(center - Vector2(42, 3), Vector2(84, 6)),
+			Rect2(center + Vector2(-24, -32), Vector2(48, 6))],
+		"fading": [], "visual_only": true,
+	}
+	var imp := Imprint.new()
+	imp.setup_custom(layout_id, layout, true, hash([world.world_seed, run["expedition"], entry]))
+	actors.add_child(imp)
+	imp.first_surfacing.connect(_on_first_surfacing)
+	imprint = imp
+
+
 func _on_first_surfacing(imp: Imprint) -> void:
 	world.record_phenomenon_witnessed(encounter, imp.layout_id, imp.intro)
 	var seen: Array = run.get("phenomena_seen", [])
@@ -1012,16 +1129,20 @@ func _on_first_surfacing(imp: Imprint) -> void:
 	run["phenomena_seen"] = seen
 	if imp.intro:
 		run["supernatural_intro_seen"] = true
-		hud.banner = INTRO_TEXT
+		hud.banner = INTRO_TEXT if not imp.layout.get("visual_only", false) \
+			else "Des contours pâles se densifient… une autre forme du lieu apparaît."
 	# Revue J6 : ce CONSTAT (pas un objet ni un succès) est reporté dans le point de reprise, pour
 	# qu'une panne puis un abandon ne fasse jamais rejouer l'introduction.
 	var flags: Dictionary = {"supernatural_intro_seen": world.supernatural_intro_seen, "supernatural_intro_pending": world.supernatural_intro_pending,
 		"phenomena_witnessed": world.phenomena_witnessed, "witness_log": world.witness_log.duplicate(true)}
+	_spawn_amber(encounter, sector_def())
 	var seen_now: Array = (run["phenomena_seen"] as Array).duplicate()
 	_patch_recovery(func(s: Dictionary) -> void:
 		for k: String in flags:
 			s["world"][k] = flags[k]
-		s["run"]["phenomena_seen"] = seen_now)
+		s["run"]["phenomena_seen"] = seen_now
+		if imp.intro:
+			s["run"]["supernatural_intro_seen"] = true)
 
 
 ## Plateformes praticables maintenant (bots de test, outils) : le phénomène en tient compte.
@@ -1044,11 +1165,12 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 		if save_dir != "" and both_saved:
 			SaveStore.clear(SaveStore.recovery_path(save_dir))
 		var start: Dictionary = world.begin_expedition()
-		# Progression TEMPORAIRE : reliques et technique sont perdues au retour au refuge.
+		# Progression TEMPORAIRE : reliques, technique et maîtrise sont perdues au retour au refuge.
 		for slot: int in heroes:
 			var hh := hero_for_slot(slot)
 			if hh != null:
 				hh.loadout.clear()
+				hh.mastery.restore(null, false)
 				hh.echo_count = 0
 		conflict = ConflictState.new()
 		conflict.setup(start["conflict"])
@@ -1328,7 +1450,9 @@ func _process_gates(delta: float) -> void:
 			continue
 		if inside.size() < team.size():
 			var waiting: int = inside[0].player_slot
-			hint = "J%d attend à la sortie « %s » — l'équipe part ensemble" % [waiting, gate.data["label"]]
+			var label: String = gate.data["label"]
+			hint = "J%d attend à la sortie — l'équipe part ensemble" % waiting if label.is_empty() \
+				else "J%d attend à la sortie « %s » — l'équipe part ensemble" % [waiting, label]
 			gate.hold = 0.0
 			continue
 		gate.hold += delta / SectorGate.HOLD_TIME
@@ -1345,6 +1469,10 @@ func _process(_delta: float) -> void:
 	var h := local_hero()
 	if h != null:
 		camera.global_position = h.global_position + h.visual_offset + CAMERA_OFFSET
+	if amber_marker != null:
+		amber_marker.prompt = amber_invite(h)
+		if amber_marker.prompt != "" and (npc_talk.is_open() or npc_talk._blocked() or npc_talk.nearest_npc(h) != null):
+			amber_marker.prompt = ""
 	hud.hero = h
 	hud.partner = hero_for_slot(NetSync.GUEST_SLOT if local_slot == NetSync.HOST_SLOT else NetSync.HOST_SLOT)
 	hud.gate_hint = gate_hint if gate_hint != "" or host_line == "" or net.guest_connected() else host_line
@@ -1586,7 +1714,8 @@ func _save_world() -> bool:
 ## État d'un héros à l'entrée du secteur (identifiants, jamais d'objets).
 func hero_snapshot(h: Hero) -> Dictionary:
 	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining,
-		"relics": h.loadout.relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count}
+		"relics": h.loadout.relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
+		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration}
 
 
 ## Applique un état de héros sauvegardé. Données inconnues ou incompatibles ignorées (jamais de
@@ -1608,6 +1737,8 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 	h.zone_cd.remaining = maxf(float(s.get("z", 0.0)), 0.0)
 	h.dodge_cd.remaining = maxf(float(s.get("d", 0.0)), 0.0)
 	h.echo_count = maxi(int(s.get("echo", 0)), 0)
+	h.mastery.restore(s.get("mastery"), h.data.kind == HeroData.Kind.MAGE)
+	h.zone_cd.duration = clampf(float(s.get("zd", h.data.zone_cooldown)), 0.0, h.data.zone_cooldown)
 
 
 ## Point de reprise technique à l'entrée d'un secteur d'expédition (hôte/solo seulement) :
@@ -1639,7 +1770,7 @@ func restore_recovery(snap: Dictionary) -> void:
 	if not ENCOUNTERS.has(sector) or not SectorDefs.is_run_sector(sector) or sector == SectorDefs.START:
 		abandon_recovery(snap)
 		return
-	world = WorldState.from_dict(snap.get("world", {}))
+	world = _world_from_recovery(snap)
 	_merge_profile_into_world()
 	conflict = ConflictState.from_dict(snap["conflict"]) if not (snap.get("conflict", {}) as Dictionary).is_empty() else null
 	run = (snap.get("run", {}) as Dictionary).duplicate(true)
@@ -1676,11 +1807,21 @@ func restore_recovery(snap: Dictionary) -> void:
 	save_log.append("reprise restaurée : %s" % sector)
 
 
+func _world_from_recovery(snap: Dictionary) -> WorldState:
+	var resumed := WorldState.from_dict(snap.get("world", {}))
+	if resumed.world_seed == world.world_seed:
+		# Le relevé est monotone et peut avoir été écrit au Refuge après ce point de reprise.
+		var merged := resumed.to_dict()
+		merged["amber_progress"] = resumed.amber_progress | world.amber_progress
+		return WorldState.from_dict(merged)
+	return resumed
+
+
 ## Reprise refusée : l'expédition interrompue compte comme un ÉCHEC, avec ses conséquences (le
 ## monde du point de reprise, l'épisode résolu hors présence). Jamais un moyen d'effacer une
 ## expédition qui tourne mal. `reason` = "echec" si l'équipe était déjà à terre.
 func abandon_recovery(snap: Dictionary, reason: String = "abandon") -> void:
-	world = WorldState.from_dict(snap["world"])
+	world = _world_from_recovery(snap)
 	_merge_profile_into_world()
 	conflict = ConflictState.from_dict(snap["conflict"])
 	run = (snap["run"] as Dictionary).duplicate(true)
@@ -1745,6 +1886,7 @@ func spawn_guest(hero_id: StringName) -> Hero:
 	h.use_device_input = false
 	h.data = hero_data_by_id(hero_id) if hero_data_by_id(hero_id) != null else MAGE
 	h.show_player_tag = true
+	h.mastery_active = ENCOUNTERS.has(encounter) and encounter != SectorDefs.START and SectorDefs.is_run_sector(encounter)
 	add_child(h)
 	h.died.connect(_on_hero_died)
 	heroes[NetSync.GUEST_SLOT] = h
@@ -1798,8 +1940,12 @@ func gates_state() -> Array:
 
 ## Méta-données rares (envoyées en fiable par l'hôte quand elles changent).
 func meta() -> Dictionary:
-	return {"sv": sector_version, "b": hud.banner, "o": outcomes.duplicate(true), "hint": gate_hint, "run": run.duplicate(true),
+	var data := {"sv": sector_version, "b": hud.banner, "o": outcomes.duplicate(true), "hint": gate_hint, "run": run.duplicate(true),
 		"cf": conflict.summary() if conflict != null else {}}
+	if amber_marker != null:
+		data["amber"] = {"p": amber_marker.position, "site": amber_marker.site,
+			"ready": amber_marker.examinable, "open": amber_marker.opened}
+	return data
 
 
 func client_apply_snapshot(snap: Dictionary) -> void:
@@ -1899,7 +2045,8 @@ func client_receive_grid(sector: StringName, visit: int, gen: Dictionary, data: 
 ## n'a pas encore chargé est mise en attente, puis appliquée au chargement de ce secteur.
 func client_apply_meta(m: Dictionary) -> void:
 	_client_announced_visit = maxi(_client_announced_visit, int(m.get("sv", -1)))
-	if int(m.get("sv", -1)) > _client_sector_version:
+	var visit: int = int(m.get("sv", -1))
+	if visit > _client_sector_version or (visit == _client_sector_version and _client_loading):
 		_pending_meta = m
 		return
 	_apply_meta_now(m)
@@ -1913,6 +2060,8 @@ func _apply_pending_meta() -> void:
 
 
 func _apply_meta_now(m: Dictionary) -> void:
+	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("amber") is Dictionary:
+		_show_amber(m["amber"])
 	hud.banner = m.get("b", "")
 	outcomes.assign(m.get("o", []))
 	gate_hint = m.get("hint", "")

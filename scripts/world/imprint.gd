@@ -68,8 +68,8 @@ func setup(p_layout: StringName, p_intro: bool, p_seed: int) -> void:
 ## Il voyage dans l'état réseau (l'invité ne le recalcule pas).
 var custom_layout: bool = false
 ## J8 : l'introduction se déclenche dès que la zone entre dans l'écran du joueur (demi-écran 320 x 180 à la résolution
-## interne), pas seulement s'il se tient dedans : deux étages parallèles menant à la même sortie (terrain creusé) ne
-## doivent pas faire manquer la première manifestation. J7 (tracé écrit à la main) : zone exacte, inchangé.
+## interne), y compris depuis un étage parallèle. Le tracé J7 attend encore l’entrée dans la zone
+## pour engager la montée. La visibilité à l’affleurement utilise la marge dans les deux modes.
 const INTRO_VIEW_MARGIN: Vector2 = Vector2(320.0, 180.0)
 
 
@@ -95,7 +95,8 @@ func _build() -> void:
 	_ghost_bodies.clear()
 	if layout.is_empty():
 		return
-	for r: Rect2 in layout["ghosts"]:
+	var tangible_ghosts: Array = [] if layout.get("visual_only", false) else layout["ghosts"]
+	for r: Rect2 in tangible_ghosts:
 		var body := StaticBody2D.new()
 		# Chez l'invité, l'entité est désactivée : le corps doit rester dans la physique.
 		body.disable_mode = CollisionObject2D.DISABLE_MODE_KEEP_ACTIVE
@@ -126,7 +127,7 @@ func _resolve_present() -> void:
 
 
 func is_tangible() -> bool:
-	return phase == Phase.SURFACED or phase == Phase.SINKING
+	return (phase == Phase.SURFACED or phase == Phase.SINKING) and not layout.get("visual_only", false)
 
 
 func _apply_collisions() -> void:
@@ -161,14 +162,18 @@ func _physics_process(delta: float) -> void:
 					Phase.LATENT:
 						_set_phase(Phase.RISING, RISE_TIME)
 					Phase.RISING:
-						_set_phase(Phase.SURFACED, _rng.randf_range(SURFACED_MIN, SURFACED_MAX))
+						if intro and not _witness_sent and not _team_in_zone(INTRO_VIEW_MARGIN):
+							_intro_wait = -1.0
+							_set_phase(Phase.DORMANT, 0.0)
+						else:
+							_set_phase(Phase.SURFACED, _rng.randf_range(SURFACED_MIN, SURFACED_MAX))
 					Phase.SURFACED:
 						_set_phase(Phase.SINKING, SINK_TIME)
 					Phase.SINKING:
 						_set_phase(Phase.LATENT, _rng.randf_range(LATENT_MIN, LATENT_MAX))
-	# Observée : introduction (déclenchée par l'équipe dans la zone) ou affleurement ordinaire pendant
-	# lequel l'équipe est dans la zone. Jamais si déjà observée dans cette expédition.
-	if phase == Phase.SURFACED and not _witness_sent and not already_witnessed and (intro or _team_in_zone()):
+	# Le témoin doit être présent pendant l'affleurement. Un seul constat par expédition.
+	if phase == Phase.SURFACED and not _witness_sent and not already_witnessed \
+			and _team_in_zone(INTRO_VIEW_MARGIN if intro else Vector2.ZERO):
 		_witness_sent = true
 		first_surfacing.emit(self)
 
@@ -194,7 +199,7 @@ func _team_in_zone(margin: Vector2 = Vector2.ZERO) -> bool:
 
 ## Plateformes effectivement praticables maintenant (bots de test, outils).
 func effective_def(def: Dictionary) -> Dictionary:
-	return RunGraph.phase_def(def, layout, phase == Phase.SURFACED)
+	return RunGraph.phase_def(def, layout, phase == Phase.SURFACED and not layout.get("visual_only", false))
 
 
 # --- Rendu (placeholder lisible) ------------------------------------------------------

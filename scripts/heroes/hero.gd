@@ -12,6 +12,8 @@ signal hurt(info: DamageInfo)
 signal died
 signal revived
 
+const RunMastery = preload("res://scripts/progression/run_mastery.gd")
+
 enum State { NORMAL, LOCKED, DODGE, HURT, DEAD, REVIVING }
 
 ## Réanimation risquée [V] : le releveur est immobile et sans attaque pendant REVIVE_TIME,
@@ -75,6 +77,7 @@ var damage_taken: int = 0
 var hits_taken: int = 0
 
 @onready var health: Health = $Health
+@onready var _body_collision: CollisionShape2D = $CollisionShape2D
 
 
 func _ready() -> void:
@@ -91,6 +94,9 @@ func _ready() -> void:
 
 
 func apply_data(new_data: HeroData) -> void:
+	if data != null and new_data != null and data.hero_id != new_data.hero_id:
+		mastery.restore(null, false)
+	_dodge_can_earn_mastery = false
 	data = new_data
 	if data == null:
 		return
@@ -175,8 +181,13 @@ func is_reviving() -> bool:
 
 
 ## Appelé par les attaques ennemies. Les i-frames (esquive ou après coup) annulent le coup.
-func receive_hit(info: DamageInfo, _source: Node) -> bool:
-	if state == State.DEAD or absent or not health.apply_damage(info):
+func receive_hit(info: DamageInfo, source: Node) -> bool:
+	if state == State.DEAD or absent:
+		return false
+	if not health.apply_damage(info):
+		if _dodge_can_earn_mastery and state == State.DODGE and health.is_invulnerable() \
+				and info.amount > 0 and info.source_slot == 0 and (source is Enemy or source is EnemyProjectile):
+			_credit_dodge()
 		return false
 	damage_taken += info.amount
 	hits_taken += 1
@@ -224,6 +235,11 @@ const GUEST_SLOT_ID: int = 2
 
 ## Équipement temporaire de l'expédition (reliques, technique), tenu par l'hôte (J5-b).
 var loadout := Loadout.new()
+var mastery := RunMastery.new()
+## Activée uniquement dans les secteurs d'expédition, hors refuge.
+var mastery_active: bool = false
+var _dodge_can_earn_mastery: bool = false
+var _dodge_origin_rect: Rect2
 ## Compteur de touches (relique Écho de frappe).
 var echo_count: int = 0
 ## Effets différés en attente (hôte) : {"t", "kind", "pos"}.
@@ -328,7 +344,7 @@ func step(delta: float) -> void:
 		zone_cd.tick(delta * 0.5)
 	if not predicting and not replaying:
 		_tick_deferred(delta)
-	_tick_timers(delta)
+	_tick_timers(delta)  # les verrous et tampons de mouvement avancent aussi en prédiction et en rejeu
 
 	if is_on_floor():
 		_coyote = data.coyote_time
@@ -436,6 +452,8 @@ func net_state() -> Dictionary:
 		"zcd": zone_cd.remaining, "zd": zone_cd.duration, "dcd": dodge_cd.remaining,
 		"rv": revive_progress, "ab": absent, "k": kit.net_state(), "lo": loadout.to_net(),
 	}
+	if mastery_active:
+		s["ma"] = mastery.snapshot()
 	# État de mouvement complet : seulement pour le héros que l'invité prédit (instantanés plus légers).
 	if player_slot == GUEST_SLOT_ID:
 		s["mv"] = movement_state()
@@ -474,6 +492,9 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 	revive_progress = s["rv"]
 	if s.has("lo"):
 		loadout.from_net(s["lo"])
+	var counters: Variant = s.get("ma")
+	mastery_active = counters is Array and not counters.is_empty()
+	mastery.restore(counters, data.kind == HeroData.Kind.MAGE)
 	if bool(s["ab"]) != absent:
 		absent = s["ab"]
 		visible = not absent
@@ -484,6 +505,15 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 
 
 # --- Actions -------------------------------------------------------------
+
+func record_mastery(track: int) -> void:
+	if mastery_active and not absent and not predicted and not predicting and not replaying:
+		mastery.record(track, data.kind == HeroData.Kind.MAGE)
+
+
+func mastery_tier(track: int) -> int:
+	return mastery.tier(track, data.kind == HeroData.Kind.MAGE) if mastery_active else 0
+
 
 func try_primary() -> bool:
 	if state != State.NORMAL:
@@ -501,9 +531,11 @@ func try_primary() -> bool:
 func try_zone() -> bool:
 	if state == State.DODGE or not zone_cd.is_ready():
 		return false
+	# Le palier éventuellement gagné par cette zone s'applique à la prochaine.
+	var cooldown: float = data.zone_cooldown - 0.12 * mastery_tier(RunMastery.Track.ZONE)
 	if not kit.zone(self):
 		return false
-	zone_cd.start(data.zone_cooldown)
+	zone_cd.start(maxf(cooldown, 0.0))
 	if not predicting:
 		Sfx.play(&"swing", 0.7)
 	return true
@@ -528,12 +560,32 @@ func try_dodge() -> bool:
 	if not replaying:
 		Sfx.play(&"dodge")
 	velocity = dir * data.dodge_speed
-	health.grant_invulnerability(data.dodge_iframes)
+	_dodge_can_earn_mastery = mastery_active and not predicted and not predicting and not health.is_invulnerable()
+	if _dodge_can_earn_mastery:
+		_dodge_origin_rect = _body_rect()
+	health.grant_invulnerability(data.dodge_iframes + 0.02 * mastery_tier(RunMastery.Track.DODGE))
 	dodge_cd.start(data.dodge_cooldown)
 	_attack_buffer = 0.0
 	if not predicting:
 		RelicEffects.on_dodge(self)
 	return true
+
+
+## Appelé à la résolution d'un coup de mêlée de zone qui aurait touché au départ.
+func check_melee_evade(rect: Rect2) -> void:
+	if _dodge_can_earn_mastery and state == State.DODGE and _dodge_origin_rect.intersects(rect) \
+			and not _body_rect().intersects(rect):
+		_credit_dodge()
+
+
+func _credit_dodge() -> void:
+	_dodge_can_earn_mastery = false
+	record_mastery(RunMastery.Track.DODGE)
+
+
+func _body_rect() -> Rect2:
+	var shape := _body_collision.shape as RectangleShape2D
+	return Rect2(_body_collision.global_position - shape.size / 2.0, shape.size)
 
 
 ## Appelé par le kit : immobilise partiellement le héros pendant une attaque.
@@ -666,9 +718,9 @@ func _draw() -> void:
 			draw_string(GameSettings.BODY_FONT, Vector2(-6, -26), "J%d" % player_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
 		return
 	if state == State.HURT:
-		col = Color.WHITE  # jamais la couleur des télégraphes
+		col = GameSettings.flash_color(col)  # jamais la couleur des télégraphes
 	elif health.is_invulnerable():
-		col = Color(col.lightened(0.55), 0.55)
+		col = Color(col.lightened(0.55 * GameSettings.effects_scale()), 0.55)
 	if not sprite_drawn:  # repli : formes géométriques d'origine
 		var body := Rect2(-BODY_SIZE.x / 2.0, -BODY_SIZE.y, BODY_SIZE.x, BODY_SIZE.y)
 		draw_rect(body, col)
