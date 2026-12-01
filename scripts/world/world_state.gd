@@ -317,6 +317,32 @@ func examine_amber(sector: StringName) -> bool:
 	return true
 
 
+## Les identités tombées restent dans le monde, indépendamment de la taille du journal courant.
+var fallen_members: Array[Dictionary] = []
+var _fallen_keys: Dictionary = {}
+
+
+func remember_fallen(entry: Dictionary) -> bool:
+	var clan: Variant = entry.get("clan")
+	var seed_value: Variant = entry.get("seed")
+	if not (clan is String or clan is StringName) or not ClanMember.CLANS.has(StringName(clan)):
+		return false
+	if not (seed_value is int) or seed_value < 0:
+		return false
+	var key: String = "%s:%d" % [clan, seed_value]
+	if _fallen_keys.has(key):
+		return false
+	_fallen_keys[key] = true
+	fallen_members.append(entry.duplicate(true))
+	return true
+
+
+func living_member(member: Dictionary) -> Dictionary:
+	while not member.is_empty() and _fallen_keys.has("%s:%d" % [member["clan"], member["seed"]]):
+		member = ClanMember.successor(member)
+	return member
+
+
 func to_dict() -> Dictionary:
 	return {"factions": factions.duplicate(true), "relations": relations.duplicate(true), "tension": tension,
 		"last_attacker": last_attacker, "history": history.duplicate(true),
@@ -327,7 +353,7 @@ func to_dict() -> Dictionary:
 		"chief_defeats": chief_defeats.duplicate(), "techniques_unlocked": techniques_unlocked.duplicate(),
 		"world_seed": world_seed, "phenomena_witnessed": phenomena_witnessed, "witness_log": witness_log.duplicate(true),
 		"content_end_returns": content_end_returns, "expedition_log": expedition_log.duplicate(true),
-		"discoveries": discoveries.duplicate(), "amber_progress": amber_progress}
+		"fallen_members": fallen_members.duplicate(true), "discoveries": discoveries.duplicate(), "amber_progress": amber_progress}
 
 
 static func from_dict(d: Dictionary) -> WorldState:
@@ -336,6 +362,8 @@ static func from_dict(d: Dictionary) -> WorldState:
 	w.relations = _dict(d.get("relations"), w.relations).duplicate(true)
 	w.tension = _int(d.get("tension"))
 	w.last_attacker = StringName(String(d.get("last_attacker", ""))) if (d.get("last_attacker", "") is String or d.get("last_attacker", "") is StringName) else &""
+	for entry: Dictionary in _dicts(d.get("fallen_members")):
+		w.remember_fallen(entry)
 	w.history.assign(_dicts(d.get("history")))
 	w.expeditions_started = _int(d.get("expeditions_started"))
 	w.conflicts_resolved = _int(d.get("conflicts_resolved"))

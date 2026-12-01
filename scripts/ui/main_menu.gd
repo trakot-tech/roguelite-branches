@@ -434,6 +434,8 @@ func _parse_args() -> Dictionary:
 
 
 func _launch(cfg: Dictionary) -> void:
+	if ParcoursWeb.terrain_override() == "creuse":
+		terrain_dug = true  # parcours automatique de la CI : terrain creusé demandé par l'URL
 	if cfg.get("mode", "solo") != "solo" and not coop_available():
 		cfg["mode"] = "solo"
 	if not cfg.has("hero"):
@@ -510,6 +512,7 @@ func _start_arena(cfg: Dictionary) -> void:
 	var tree := get_tree()
 	tree.root.add_child(arena)
 	tree.current_scene = arena
+	ParcoursWeb.attach_if_requested(arena)  # parcours automatique de la CI (paramètre d'URL) ; null par défaut
 	queue_free()
 
 

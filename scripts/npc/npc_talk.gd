@@ -220,7 +220,9 @@ func open_with(npc: NpcActor) -> bool:
 		line_id = npc.next_line_for(slot)
 		if line_id == "":
 			return false
-		boxes = NpcLines.boxes(line_id, {"echecs": npc.echecs})
+		boxes = NpcLines.boxes(line_id, {"echecs": npc.echecs,
+			"heros": h.member.get("name", "voyageur"), "clan": ClanMember.clan_label(h.data.hero_id),
+			"tombe": arena.clan_fallen_name() if arena.has_method("clan_fallen_name") else "le membre tombé"})
 	box.open(npc.display_name(), npc.portrait(), boxes)
 	if not box.is_open():
 		return false

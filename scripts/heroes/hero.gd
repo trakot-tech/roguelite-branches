@@ -81,6 +81,7 @@ var hits_taken: int = 0
 
 
 func _ready() -> void:
+	art.attach(self)
 	add_to_group(&"heroes")
 	hurt.connect(func(_i: DamageInfo) -> void: Sfx.play(&"hurt"))
 	process_physics_priority = Combat.PRIORITY_HERO
@@ -199,6 +200,7 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		state = State.DEAD
 		revive_progress = 0.0
 		velocity = Vector2(info.knockback.x * 0.5, -120.0)
+		fall_cause = info.ability_id if info.ability_id != &"" else &"chute de l'équipe"
 		died.emit()
 		return true
 	health.grant_invulnerability(HURT_IFRAMES)
@@ -255,7 +257,14 @@ var visual_offset: Vector2 = Vector2.ZERO
 const VISUAL_OFFSET_DECAY: float = 0.08
 ## Planche pixel art (unité 9, visuel seulement) ; vrai pendant _draw si le sprite a été dessiné
 ## (les kits omettent alors leurs armes géométriques).
+var member: Dictionary = {}
+var show_member_tag: bool = false
+var fall_cause: StringName = &"chute de l'équipe"
 var art := HeroArt.new()
+
+
+func member_label() -> String:
+	return data.display_name if member.is_empty() else ClanMember.label(member)
 var sprite_drawn: bool = false
 
 
@@ -452,6 +461,8 @@ func net_state() -> Dictionary:
 		"zcd": zone_cd.remaining, "zd": zone_cd.duration, "dcd": dodge_cd.remaining,
 		"rv": revive_progress, "ab": absent, "k": kit.net_state(), "lo": loadout.to_net(),
 	}
+	if not member.is_empty():
+		s["member_seed"] = member["seed"]
 	if mastery_active:
 		s["ma"] = mastery.snapshot()
 	# État de mouvement complet : seulement pour le héros que l'invité prédit (instantanés plus légers).
@@ -466,6 +477,9 @@ func net_state() -> Dictionary:
 func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 	if data == null or data.hero_id != s["d"]:
 		apply_data(data_lookup.call(s["d"]))
+	var seed_value: Variant = s.get("member_seed")
+	if seed_value != member.get("seed") or data.hero_id != member.get("clan"):
+		member = ClanMember.read(data.hero_id, seed_value)
 	var old_state: State = _last_auth_state
 	var old_hp: int = health.hp
 	_last_auth_state = int(s["s"]) as State
@@ -728,7 +742,12 @@ func _draw() -> void:
 		# Bandeau des yeux : indique l'orientation.
 		draw_rect(Rect2(-1 if facing > 0 else -6, -26, 7, 2), Color(0.1, 0.1, 0.12))
 	# Numéro du joueur au-dessus de la tête (lisible en coop).
-	if show_player_tag:
+	if show_member_tag and not member.is_empty():
+		var label := member_label()
+		var width := GameSettings.BODY_FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		draw_string_outline(GameSettings.BODY_FONT, Vector2(-width * 0.5, -38), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color("#101421"))
+		draw_string(GameSettings.BODY_FONT, Vector2(-width * 0.5, -38), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#f0eee3"))
+	elif show_player_tag:
 		draw_string(GameSettings.BODY_FONT, Vector2(-4, -34), "J%d" % player_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
 	if state == State.REVIVING and _revive_target != null and is_instance_valid(_revive_target):
 		# Le releveur voit aussi la progression (il ne regarde pas forcément le corps).

@@ -61,6 +61,14 @@ const MAX_OUTCOMES: int = 20
 ## Profil du joueur local (unité 7) : fichier séparé du monde, voisin du dossier de sauvegarde.
 var profile: PlayerProfile = null
 var profile_path: String = ""
+var guest_members: Dictionary = {}
+var _guest_roster_received: bool = false
+var _guest_profile_dirty: bool = false
+var _guest_successions: Dictionary = {}
+var _fallen_this_run: Array[Dictionary] = []
+var _clan_report: Dictionary = {}
+var _seen_clan_report: String = ""
+var _latest_fallen_name: String = ""
 var _world_from_file: bool = false
 ## Dernier problème de sauvegarde (échec ou avertissement), montré au joueur tant qu'une écriture complète n'a pas réussi.
 var _save_alert: String = ""
@@ -243,6 +251,12 @@ func _ready() -> void:
 	if chosen != null and mode != "client":
 		hero.data = chosen
 		hero.apply_data(chosen)
+	if net_config.has("save_dir"):
+		save_dir = net_config["save_dir"]
+	profile = PlayerProfile.new()
+	# Invité : le profil (catalogue personnel + membres de clan) est chargé dans _start_client.
+	if mode != "client":
+		hero.member = profile.member_for(hero.data.hero_id) if save_dir == "" else {}
 	match mode:
 		"host":
 			_start_host()
@@ -251,9 +265,7 @@ func _ready() -> void:
 	net.prediction_enabled = bool(net_config.get("predict", true))
 	if net_config.has("lag") or net_config.has("loss"):
 		net.set_simulated_conditions(int(net_config.get("lag", 0)), float(net_config.get("loss", 0.0)))
-	if net_config.has("save_dir"):
-		save_dir = net_config["save_dir"]
-	# Sauvegardes : jamais chez l'invité (le monde est celui de l'hôte).
+	# Le monde et sa reprise restent ceux de l'hôte (locaux à la simulation).
 	if save_dir != "" and mode != "client":
 		_load_world_save()
 		var snap := SaveStore.read(SaveStore.recovery_path(save_dir), "reprise")
@@ -308,13 +320,35 @@ func _start_client() -> void:
 	Trouvaille.local_slot = local_slot
 	HealSource.local_slot = local_slot
 	RewardPedestal.local_slot = local_slot
+	if save_dir != "":
+		profile_path = PlayerProfile.path_for(save_dir)
+		var local_save := SaveStore.read(SaveStore.world_path(save_dir), "monde")
+		var local_world: Variant = local_save.get("world", {})
+		profile = PlayerProfile.load_or_migrate(profile_path, local_world if local_world is Dictionary else {})
+		if profile.ensure_members() or profile.origin != "relu":
+			_save_guest_profile()
 	var token: String = net_config.get("token", "")
 	var err := net.join(String(net_config.get("address", "127.0.0.1")), int(net_config.get("port", NetSync.DEFAULT_PORT)), token, net_config.get("hero", &"mage"))
+	profile.ensure_members()
 	hud.banner = "Connexion à l'hôte…" if err == OK else "Connexion impossible"
 	net.joined.connect(func(_s: int) -> void: hud.banner = "")
 	net.join_refused.connect(func(reason: String) -> void: _leave_with_message("Refusé : %s" % reason))
 	net.connection_failed.connect(func() -> void: _leave_with_message("Hôte injoignable"))
 	net.server_lost.connect(func() -> void: _leave_with_message("Connexion à l'hôte perdue"))
+
+
+func save_guest_techniques(ids: Variant) -> void:
+	if profile_path.is_empty() or profile == null:
+		return
+	var next := PlayerProfile.from_dict(profile.to_dict())
+	if next.add_techniques(PlayerProfile.network_techniques(ids)) == 0:
+		return
+	if not next.save(profile_path):
+		_note_save_problem("SAUVEGARDE DU PROFIL ÉCHOUÉE (%s)" % SaveStore.last_error)
+		return
+	profile = next
+	if SaveStore.last_warning != "":
+		_note_save_problem("Attention : " + SaveStore.last_warning)
 
 
 func _leave_with_message(text: String) -> void:
@@ -1201,15 +1235,18 @@ func _end_expedition() -> void:
 		if profile != null:
 			profile.count_expedition(PlayerProfile.expedition_key(world.world_seed, int(run.get("expedition", world.expeditions_started))))
 		var reason: String = _arrival_reason if _arrival_reason != "" else "retour"
+		var members_text := _close_clan_expedition(reason)
 		var tech_before: int = int(run.get("techniques_before", world.techniques_unlocked.size()))
 		world.record_expedition_end(reason, {"route": run.get("route", ""), "boss_faction": run.get("boss_faction", ""),
 			"chief_defeated": run.get("chief_defeated", ""), "phenomena_seen": run.get("phenomena_seen", []).duplicate(),
 			"alignment": conflict.alignment, "volontaire": _voluntary_quit})
 		_arrival_banner = _expedition_report(reason, world.techniques_unlocked.size() > tech_before)
-		_arrival_report = ExpeditionReport.build(reason, {"voluntary": _voluntary_quit, "new_technique": world.techniques_unlocked.size() > tech_before,
+		_arrival_report = ExpeditionReport.build(reason, {"members_text": members_text, "voluntary": _voluntary_quit, "new_technique": world.techniques_unlocked.size() > tech_before,
 			"new_discoveries": (run.get("new_discoveries", []) as Array).size(), "discoveries": world.discoveries.size(),
 			"techniques": world.techniques_unlocked.size(), "alignment": String(conflict.alignment), "chief_defeated": String(run.get("chief_defeated", "")),
 			"water_puits": world.water(WorldState.PUITS), "water_cretes": world.water(WorldState.CRETES)})
+		_clan_report = {"id": PlayerProfile.expedition_key(world.world_seed, world.expeditions_started),
+			"report": _arrival_report}
 		session_note("fin d'expédition n°%d : %s — %s" % [world.expeditions_started, reason, _arrival_banner])
 	_arrival_reason = ""
 	conflict = null
@@ -1350,6 +1387,7 @@ func _place_team(at: Vector2) -> void:
 	for slot: int in heroes:
 		var h := hero_for_slot(slot)
 		if h != null:
+			h.show_member_tag = encounter == SectorDefs.START
 			h.revive(at + GUEST_SPAWN_OFFSET * (slot - 1))
 
 
@@ -1403,6 +1441,7 @@ func swap_hero_for_slot(slot: int) -> bool:
 		return false
 	_last_swap_ms[slot] = now
 	h.swap_data(MAGE if h.data == SABREUR else SABREUR)
+	_assign_member(h)
 	return true
 
 
@@ -1493,7 +1532,16 @@ func _on_hero_died() -> void:
 	_record_outcome("defeat")
 	# Revue J6 : tuer le jeu pendant « Équipe à terre » ne doit pas effacer l'échec.
 	if SectorDefs.is_run_sector(encounter) and encounter != SectorDefs.START:
-		_patch_recovery(func(s: Dictionary) -> void: s["failed"] = true)
+		_fallen_this_run.clear()
+		for h: Hero in heroes.values():
+			if h.is_dead() and not h.member.is_empty():
+				var entry := h.member.duplicate()
+				entry.merge({"slot": h.player_slot, "expedition": world.expeditions_started,
+					"sector": String(encounter), "cause": String(h.fall_cause)}, true)
+				_fallen_this_run.append(entry)
+		_patch_recovery(func(s: Dictionary) -> void:
+			s["failed"] = true
+			s["fallen_this_run"] = _fallen_this_run.duplicate(true))
 	if auto_respawn:
 		_respawn_timer = RESPAWN_DELAY
 
@@ -1525,6 +1573,10 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		if enemy is TierBoss:
 			var tb := enemy as TierBoss
 			world.record_chief_defeat(tb.faction)
+			if NetSync.GUEST_SLOT in outcome["slots"]:
+				# La victoire débloque la technique pour chaque joueur crédité, même si
+				# l’hôte possédait déjà celle de ce chef.
+				net.grant_guest_techniques(TechniqueDefs.unlocked_by_chief(tb.faction))
 			run["chief_defeated"] = String(tb.faction)
 			who = "le " + WorldState.chief_label(tb.faction)
 		# Défaite non canonique (retraite) ; fin du contenu actuel : palier franchi, retour
@@ -1569,7 +1621,8 @@ func _spawn_rewards(anchor: Vector2, reseed: bool = true) -> void:
 ## Tirage d'une offre pour un héros : technique débloquée (30 %) ou relique éligible.
 func roll_offer(h: Hero) -> Dictionary:
 	var techs: Array[StringName] = []
-	for t: StringName in world.techniques_unlocked:
+	var catalogue := net.guest_techniques if net.is_host() and h.player_slot == NetSync.GUEST_SLOT else world.techniques_unlocked
+	for t: StringName in catalogue:
 		if TechniqueDefs.ALL[t]["hero"] == h.data.hero_id and h.loadout.technique != t:
 			techs.append(t)
 	# Revue J6 : jamais deux offres identiques en attente pour le même joueur dans le secteur
@@ -1633,7 +1686,12 @@ func _load_profile() -> void:
 	profile_path = PlayerProfile.path_for(save_dir)
 	profile = PlayerProfile.load_or_migrate(profile_path, world.to_dict() if _world_from_file else {})
 	# Réparation après une panne entre les deux écritures : le monde relu est fusionné dans le profil.
-	var repaired: bool = _world_from_file and profile.origin == "relu" and profile.absorb_world(world.to_dict())
+	var repaired: bool = profile.ensure_members()
+	if _world_from_file and profile.origin == "relu":
+		repaired = profile.absorb_world(world.to_dict()) or repaired
+	repaired = profile.reconcile_members(world) or repaired
+	_assign_member(hero)
+	_latest_fallen_name = "" if world.fallen_members.is_empty() else String(world.fallen_members[-1].get("name", ""))
 	_merge_profile_into_world()
 	save_log.append("profil %s%s" % [profile.origin, " (réparé depuis le monde)" if repaired else ""])
 	_profile_synced = true
@@ -1715,7 +1773,7 @@ func _save_world() -> bool:
 func hero_snapshot(h: Hero) -> Dictionary:
 	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining,
 		"relics": h.loadout.relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
-		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration}
+		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration, "member_seed": h.member.get("seed", -1)}
 
 
 ## Applique un état de héros sauvegardé. Données inconnues ou incompatibles ignorées (jamais de
@@ -1725,6 +1783,12 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 	if data != null and data != h.data:
 		h.data = data
 		h.apply_data(data)
+	_assign_member(h)
+	if h.player_slot == NetSync.GUEST_SLOT:
+		var restored := ClanMember.read(h.data.hero_id, s.get("member_seed"))
+		if not restored.is_empty():
+			h.member = world.living_member(restored)
+			guest_members[h.data.hero_id] = h.member["seed"]
 	h.loadout.clear()
 	for r: Variant in s.get("relics", []):
 		var id := StringName(String(r))
@@ -1755,7 +1819,7 @@ func write_recovery(entry: String) -> void:
 			hs[slot] = hero_snapshot(h)
 	var snap: Dictionary = {"sector": encounter, "entry": entry, "sector_version": sector_version,
 		"world": world.to_dict(), "conflict": conflict.to_dict(), "run": run.duplicate(true), "heroes": hs,
-		"guest_token": net._guest_token, "mode": String(net_config.get("mode", "solo")),
+		"guest_token": net._guest_token, "guest_earned": net._guest_earned.duplicate(), "mode": String(net_config.get("mode", "solo")),
 		"saved_at": Time.get_datetime_string_from_system(), "gen": current_gen.duplicate()}
 	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap)
 	save_log.append(("reprise écrite : %s" % encounter) if ok else "échec écriture reprise : " + SaveStore.last_error)
@@ -1785,8 +1849,9 @@ func restore_recovery(snap: Dictionary) -> void:
 	if hs.has(NetSync.GUEST_SLOT) and net.is_host() and NetSync.is_valid_token(String(snap.get("guest_token", ""))):
 		var g := spawn_guest(StringName(String(hs[NetSync.GUEST_SLOT].get("hero", "mage"))))
 		apply_hero_snapshot(g, hs[NetSync.GUEST_SLOT])
-		net.reserve_for(String(snap["guest_token"]))
+		net.reserve_for(String(snap["guest_token"]), snap.get("guest_earned", []))
 		g.set_absent(true)
+		_guest_roster_received = false
 	elif hs.has(NetSync.GUEST_SLOT) and bool(net_config.get("local_guest", false)):
 		# Tests hors réseau : deuxième héros local (aucune connexion à réserver).
 		apply_hero_snapshot(spawn_guest(StringName(String(hs[NetSync.GUEST_SLOT].get("hero", "mage")))), hs[NetSync.GUEST_SLOT])
@@ -1813,6 +1878,7 @@ func _world_from_recovery(snap: Dictionary) -> WorldState:
 		# Le relevé est monotone et peut avoir été écrit au Refuge après ce point de reprise.
 		var merged := resumed.to_dict()
 		merged["amber_progress"] = resumed.amber_progress | world.amber_progress
+		merged["fallen_members"].append_array(world.fallen_members)
 		return WorldState.from_dict(merged)
 	return resumed
 
@@ -1825,6 +1891,16 @@ func abandon_recovery(snap: Dictionary, reason: String = "abandon") -> void:
 	_merge_profile_into_world()
 	conflict = ConflictState.from_dict(snap["conflict"])
 	run = (snap["run"] as Dictionary).duplicate(true)
+	if reason == "echec":
+		_fallen_this_run.assign(WorldState._dicts(snap.get("fallen_this_run")))
+		if _fallen_this_run.is_empty():
+			var snapshots: Dictionary = snap.get("heroes", {})
+			if snapshots.has(NetSync.HOST_SLOT):
+				apply_hero_snapshot(hero, snapshots[NetSync.HOST_SLOT])
+			var entry := hero.member.duplicate()
+			entry.merge({"slot": NetSync.HOST_SLOT, "expedition": world.expeditions_started,
+				"sector": String(snap["sector"]), "cause": "chute de l'équipe"}, true)
+			_fallen_this_run.append(entry)
 	_arrival_reason = reason
 	save_log.append("reprise abandonnée (%s)" % reason)
 	load_sector(SectorDefs.START)
@@ -1878,6 +1954,120 @@ func _patch_recovery(patch: Callable) -> void:
 	SaveStore.write(path, "reprise", snap)
 
 
+# --- Membres de clans -------------------------------------------------------
+
+func clan_fallen_name() -> String:
+	return _latest_fallen_name if _latest_fallen_name != "" else "le membre tombé"
+
+
+func _assign_member(h: Hero) -> void:
+	var clan: StringName = h.data.hero_id
+	if h.player_slot == NetSync.HOST_SLOT:
+		h.member = profile.member_for(clan)
+		return
+	if not guest_members.has(clan):
+		guest_members[clan] = ClanMember.fresh(clan)["seed"]
+	h.member = world.living_member(ClanMember.read(clan, guest_members[clan]))
+	guest_members[clan] = h.member["seed"]
+
+
+func accept_guest_roster(roster: Dictionary) -> void:
+	var h := hero_for_slot(NetSync.GUEST_SLOT)
+	if h == null or _guest_roster_received:
+		return
+	_guest_roster_received = true
+	for clan: StringName in ClanMember.CLANS:
+		var supplied := ClanMember.read(clan, roster.get(clan))
+		if supplied.is_empty():
+			continue
+		var living := world.living_member(supplied)
+		guest_members[clan] = living["seed"]
+		_remember_guest_successor(supplied, living)
+	_assign_member(h)
+	for entry: Dictionary in _fallen_this_run:
+		if entry["slot"] == NetSync.GUEST_SLOT:
+			entry.merge(h.member, true)
+	# Le membre est aussi conservé si l'hôte tombe en panne après la connexion.
+	_patch_recovery(func(s: Dictionary) -> void:
+		var snapshots: Dictionary = s.get("heroes", {})
+		if snapshots.has(NetSync.GUEST_SLOT):
+			snapshots[NetSync.GUEST_SLOT]["member_seed"] = h.member["seed"]
+		if bool(s.get("failed", false)):
+			s["fallen_this_run"] = _fallen_this_run.duplicate(true)
+	)
+
+
+func _remember_guest_successor(previous: Dictionary, living: Dictionary) -> void:
+	if previous["seed"] == living["seed"]:
+		return
+	var clan: StringName = previous["clan"]
+	var chain: Dictionary = _guest_successions.get(clan, {})
+	chain[previous["seed"]] = living["seed"]
+	_guest_successions[clan] = chain
+
+
+func _apply_guest_successions(raw: Variant) -> void:
+	if profile == null or not raw is Dictionary:
+		return
+	var changed := false
+	for clan: StringName in ClanMember.CLANS:
+		var chain: Variant = raw.get(clan)
+		if not chain is Dictionary:
+			continue
+		var current: int = profile.member_for(clan)["seed"]
+		for i: int in chain.size():
+			var next := ClanMember.read(clan, chain.get(current))
+			if next.is_empty() or next["seed"] == current:
+				break
+			current = next["seed"]
+		if current != profile.members[clan]:
+			profile.members[clan] = current
+			changed = true
+	if changed or _guest_profile_dirty:
+		_save_guest_profile()
+
+
+func _save_guest_profile() -> void:
+	if profile_path == "":
+		return
+	_guest_profile_dirty = not profile.save(profile_path)
+	if _guest_profile_dirty:
+		_note_save_problem("PROFIL INVITÉ NON ENREGISTRÉ (%s)" % SaveStore.last_error)
+	else:
+		_save_alert = ""
+
+
+func _close_clan_expedition(reason: String) -> String:
+	var sentences: Array[String] = []
+	if reason == "echec":
+		for entry: Dictionary in _fallen_this_run:
+			if not world.remember_fallen(entry):
+				continue
+			var label := ClanMember.label(entry)
+			var place: String = ENCOUNTERS.get(StringName(entry["sector"]), {}).get("title", "lieu inconnu")
+			if StringName(entry["sector"]) == SectorDefs.CONVERGENCE:
+				sentences.append("%s est tombé au Carrefour." % label if not String(entry["trait"]).begins_with("la ")
+					else "%s est tombée au Carrefour." % label)
+			else:
+				sentences.append("%s — chute : %s" % [label, place])
+			var clan: StringName = entry["clan"]
+			var living := world.living_member(entry)
+			var slot: int = entry["slot"]
+			if slot == NetSync.GUEST_SLOT and guest_members.get(clan) == entry["seed"]:
+				guest_members[clan] = living["seed"]
+				_remember_guest_successor(entry, living)
+		profile.reconcile_members(world)
+		for h: Hero in heroes.values():
+			_assign_member(h)
+	elif reason in ["fin_contenu", "retour"]:
+		for h: Hero in present_heroes():
+			if not h.member.is_empty():
+				sentences.append(ClanMember.label(h.member) + (" revient après la victoire de palier." if reason == "fin_contenu" else " revient au refuge."))
+	_fallen_this_run.clear()
+	_latest_fallen_name = "" if world.fallen_members.is_empty() else String(world.fallen_members[-1].get("name", ""))
+	return "\n".join(sentences)
+
+
 # --- Invité (gérés par l'hôte) ------------------------------------------------
 
 func spawn_guest(hero_id: StringName) -> Hero:
@@ -1886,10 +2076,12 @@ func spawn_guest(hero_id: StringName) -> Hero:
 	h.use_device_input = false
 	h.data = hero_data_by_id(hero_id) if hero_data_by_id(hero_id) != null else MAGE
 	h.show_player_tag = true
+	h.show_member_tag = encounter == SectorDefs.START
 	h.mastery_active = ENCOUNTERS.has(encounter) and encounter != SectorDefs.START and SectorDefs.is_run_sector(encounter)
 	add_child(h)
 	h.died.connect(_on_hero_died)
 	heroes[NetSync.GUEST_SLOT] = h
+	_assign_member(h)
 	if guide != null:
 		guide.forget_slot(NetSync.GUEST_SLOT)  # nouvel invité : aucun geste hérité de l'ancien J2
 	hero.show_player_tag = true
@@ -1922,6 +2114,9 @@ func set_guest_absent(value: bool) -> void:
 func remove_guest() -> void:
 	var h := hero_for_slot(NetSync.GUEST_SLOT)
 	heroes.erase(NetSync.GUEST_SLOT)
+	guest_members.clear()
+	_guest_successions.clear()
+	_guest_roster_received = false
 	if guide != null:
 		guide.forget_slot(NetSync.GUEST_SLOT)  # place libérée (réservation expirée)
 	if h != null:
@@ -1941,7 +2136,13 @@ func gates_state() -> Array:
 ## Méta-données rares (envoyées en fiable par l'hôte quand elles changent).
 func meta() -> Dictionary:
 	var data := {"sv": sector_version, "b": hud.banner, "o": outcomes.duplicate(true), "hint": gate_hint, "run": run.duplicate(true),
-		"cf": conflict.summary() if conflict != null else {}}
+		"cf": conflict.summary() if conflict != null else {}, "clans": true}
+	if not _guest_successions.is_empty():
+		data["clan_successions"] = _guest_successions.duplicate(true)
+	if not _clan_report.is_empty() and encounter == SectorDefs.START:
+		data["clan_report"] = _clan_report
+	if _latest_fallen_name != "":
+		data["clan_fallen"] = _latest_fallen_name
 	if amber_marker != null:
 		data["amber"] = {"p": amber_marker.position, "site": amber_marker.site,
 			"ready": amber_marker.examinable, "open": amber_marker.opened}
@@ -1991,6 +2192,7 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 		if slot == local_slot:
 			_watch_local_hero(h)
 		h.show_player_tag = true
+		h.show_member_tag = encounter == SectorDefs.START
 		# Héros changé (au refuge) : l'historique de prédiction ne vaut plus -> recalage franc.
 		var swapped: bool = h.data != null and h.data.hero_id != entry[1]["d"]
 		h.apply_net_state(entry[1], hero_data_by_id)
@@ -2044,6 +2246,7 @@ func client_receive_grid(sector: StringName, visit: int, gen: Dictionary, data: 
 ## Méta et instantanés voyagent sur des canaux différents : une méta d'un secteur que l'invité
 ## n'a pas encore chargé est mise en attente, puis appliquée au chargement de ce secteur.
 func client_apply_meta(m: Dictionary) -> void:
+	_apply_guest_successions(m.get("clan_successions"))
 	_client_announced_visit = maxi(_client_announced_visit, int(m.get("sv", -1)))
 	var visit: int = int(m.get("sv", -1))
 	if visit > _client_sector_version or (visit == _client_sector_version and _client_loading):
@@ -2060,9 +2263,16 @@ func _apply_pending_meta() -> void:
 
 
 func _apply_meta_now(m: Dictionary) -> void:
+	_latest_fallen_name = String(m.get("clan_fallen", ""))
+	var clan_report: Variant = m.get("clan_report")
+	if encounter == SectorDefs.START and clan_report is Dictionary and clan_report.get("id", "") != _seen_clan_report:
+		_seen_clan_report = clan_report["id"]
+		hud.show_report(clan_report["report"])
 	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("amber") is Dictionary:
 		_show_amber(m["amber"])
 	hud.banner = m.get("b", "")
+	if _save_alert != "":
+		hud.banner += ("\n" if hud.banner != "" else "") + _save_alert
 	outcomes.assign(m.get("o", []))
 	gate_hint = m.get("hint", "")
 	run = m.get("run", run)
@@ -2159,8 +2369,8 @@ func _set_local_controls(enabled: bool) -> void:
 func confirm_voluntary_quit() -> void:
 	get_tree().paused = false
 	if quit_is_abandon():
-		_arrival_reason = "abandon"
-		_voluntary_quit = true
+		_arrival_reason = "echec" if not _fallen_this_run.is_empty() else "abandon"
+		_voluntary_quit = _arrival_reason == "abandon"
 		load_sector(SectorDefs.START)
 		save_log.append("abandon volontaire (fermeture confirmée)")
 	if session_log != null:
@@ -2175,8 +2385,8 @@ func confirm_voluntary_quit() -> void:
 func confirm_return_to_menu() -> void:
 	get_tree().paused = false
 	if quit_is_abandon():
-		_arrival_reason = "abandon"
-		_voluntary_quit = true
+		_arrival_reason = "echec" if not _fallen_this_run.is_empty() else "abandon"
+		_voluntary_quit = _arrival_reason == "abandon"
 		load_sector(SectorDefs.START)
 		save_log.append("abandon volontaire (retour au menu)")
 	if session_log != null:

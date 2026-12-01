@@ -41,6 +41,11 @@ static func build(reason: String, info: Dictionary) -> Dictionary:
 		_:
 			title = "RETOUR AU REFUGE"
 			sub = "Le chef n'a pas été vaincu : aucun palier franchi."
+	var members_text: String = info.get("members_text", "")
+	# Seules les chutes changent le membre : sur victoire ou retour, le même membre revient
+	# (déjà dit par le titre) et la ligne en plus débordait du panneau en texte agrandi.
+	if members_text != "" and not win and reason != "retour":
+		sub = members_text + "\n" + sub
 	var disc_new: int = int(info.get("new_discoveries", 0))
 	var kept: String = "Le monde tel qu'il est maintenant · %d découverte(s)%s · %d technique(s) débloquée(s)%s" % [
 		int(info.get("discoveries", 0)), (" (+%d nouvelle(s))" % disc_new) if disc_new > 0 else "",

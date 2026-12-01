@@ -29,6 +29,7 @@ jobs:
       - name: Importer les ressources
         run: timeout 900 godot --headless --path . --import || true
       - name: Suite hors ligne
+        timeout-minutes: 45
         run: |
           set -o pipefail
           mkdir -p out
@@ -36,9 +37,10 @@ jobs:
           grep -aq "RESULTAT : [0-9]* ok, 0 echec" out/hors_ligne.log
       - name: Suite réseau
         if: always()
+        timeout-minutes: 60
         run: |
           set -o pipefail
-          OUT=$PWD/out/net XDG_DATA_HOME=$PWD/out/data bash tools/run_net_tests.sh 2>&1 | tee out/reseau.log | grep -aE "ECHEC|RÉSULTAT RÉSEAU" || true
+          OUT=$PWD/out/net XDG_DATA_HOME=$PWD/out/data timeout -k 20 3300 bash tools/run_net_tests.sh 2>&1 | tee out/reseau.log | grep -aE "^== |^-- |^NET|ECHEC|RÉSULTAT RÉSEAU" || true
           grep -aq "RÉSULTAT RÉSEAU : TOUT PASSE" out/reseau.log
       - name: Journaux
         if: always()

@@ -31,7 +31,7 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 4  # 4 : entité « npc » (PNJ) ; 3 : requête/réponse de grille liées à la visite, confirmation de carte prête
+const PROTOCOL: int = 5  # Catalogue personnel et gains permanents de l’invité
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -103,8 +103,11 @@ var _first_snapshot_ms: int = 0
 var _last_sent_sector_version: int = -1
 
 var _peer: ENetMultiplayerPeer
+var _sent_clan_roster := false
 var _guest_peer: int = 0
 var _guest_token: String = ""
+var guest_techniques: Array[StringName] = []
+var _guest_earned: Array[StringName] = []
 var _reserve_left: float = -1.0
 var _pending_peers: Dictionary = {}
 var _remote_intent := HeroIntent.new()
@@ -279,7 +282,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
-	_rpc_request_join.rpc_id(1, PROTOCOL if test_protocol == 0 else test_protocol, _join_token, _join_hero)
+	_rpc_request_join.rpc_id(1, PROTOCOL if test_protocol == 0 else test_protocol, _join_token, _join_hero, arena.profile.techniques if arena.profile != null else [])
 
 
 func _on_connection_failed() -> void:
@@ -298,23 +301,21 @@ func _emit_server_lost() -> void:
 	server_lost.emit()
 
 
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_zz_clan_roster(roster: Dictionary) -> void:
+	if is_host() and _guest_peer != 0 and multiplayer.get_remote_sender_id() == _guest_peer:
+		arena.accept_guest_roster(roster)
+
+
 # --- RPC invité → hôte -----------------------------------------------------
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_request_join(protocol: int, token: String, hero_id: StringName) -> void:
+func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techniques: Variant) -> void:
 	if not is_host():
 		return
 	var peer: int = multiplayer.get_remote_sender_id()
 	print("NetSync : demande de connexion du pair %d (invité actuel %d, réserve %.1f s)" % [peer, _guest_peer, _reserve_left])
 	_pending_peers.erase(peer)
-	if peer == _guest_peer:
-		# Même pair qui redemande (nouvelle instance ayant obtenu le même identifiant, ou demande
-		# répétée) : on la traite comme une reprise — séquence d'intentions remise à zéro.
-		_reset_input_tracking()
-		_sent_meta_hash = 0  # la nouvelle instance doit recevoir bannière, consigne et expédition
-		_rpc_join_accepted.rpc_id(peer, GUEST_SLOT)
-		guest_returned.emit(GUEST_SLOT)
-		return
 	var refusal: String = ""
 	if protocol != PROTOCOL:
 		refusal = "Version incompatible"
@@ -328,6 +329,15 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName) -> voi
 		refusals += 1
 		_rpc_join_refused.rpc_id(peer, refusal)
 		_disconnect_later(peer)
+		return
+	guest_techniques = PlayerProfile.network_techniques(techniques)
+	for id: StringName in _guest_earned:
+		if not guest_techniques.has(id):
+			guest_techniques.append(id)
+	if peer == _guest_peer:
+		_reset_input_tracking()
+		_accept_guest(peer)
+		guest_returned.emit(GUEST_SLOT)
 		return
 	var returning: bool = false
 	if _guest_peer != 0:
@@ -350,14 +360,37 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName) -> voi
 		_guest_token = token
 		arena.spawn_guest(hero_id if hero_id in [&"sabreur", &"mage"] else &"mage")
 		guest_joined.emit(GUEST_SLOT)
+	_accept_guest(peer)
+
+
+func _accept_guest(peer: int) -> void:
 	_rpc_join_accepted.rpc_id(peer, GUEST_SLOT)
+	_send_guest_earned()
 	_sent_meta_hash = 0  # renvoyer les méta-données au nouvel invité
+
+
+## Les gains suivent la place réservée, même si le client est absent à la victoire.
+func grant_guest_techniques(ids: Array[StringName]) -> void:
+	if not is_host() or _guest_token.is_empty() or ids.is_empty():
+		return
+	for id: StringName in ids:
+		if not _guest_earned.has(id):
+			_guest_earned.append(id)
+		if not guest_techniques.has(id):
+			guest_techniques.append(id)
+	_send_guest_earned()
+
+
+func _send_guest_earned() -> void:
+	if _guest_peer != 0 and not _guest_earned.is_empty():
+		_rpc_guest_earned.rpc_id(_guest_peer, _guest_earned)
 
 
 ## Reprise après panne de l'hôte (J6) : la place de l'invité de la session interrompue lui est
 ## réservée (même mécanisme qu'une déconnexion) ; il la retrouve avec son jeton.
-func reserve_for(token: String) -> void:
+func reserve_for(token: String, earned: Variant = null) -> void:
 	_guest_token = token
+	_guest_earned = PlayerProfile.network_techniques(earned)
 	_reserve_left = RESERVE_TIME
 
 
@@ -472,8 +505,15 @@ func request_swap() -> void:
 @rpc("authority", "call_remote", "reliable")
 func _rpc_join_accepted(slot: int) -> void:
 	local_slot = slot
+	_sent_clan_roster = false
 	_last_snapshot_ms = Time.get_ticks_msec()
 	joined.emit(slot)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_guest_earned(ids: Variant) -> void:
+	if is_client() and local_slot == GUEST_SLOT and multiplayer.get_remote_sender_id() == 1:
+		arena.save_guest_techniques(ids)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -511,6 +551,9 @@ func _rpc_snapshot(snap: Dictionary) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _rpc_meta(m: Dictionary) -> void:
 	if is_client():
+		if not _sent_clan_roster and local_slot == GUEST_SLOT and m.get("clans") == true:
+			_sent_clan_roster = true
+			_rpc_zz_clan_roster.rpc_id(1, arena.profile.members)
 		arena.client_apply_meta(m)
 
 
@@ -676,6 +719,8 @@ func _physics_process(delta: float) -> void:
 			_reserve_left -= delta
 			if _reserve_left < 0.0:
 				_guest_token = ""
+				_guest_earned.clear()
+				guest_techniques.clear()
 				arena.remove_guest()
 		var guest := arena.hero_for_slot(GUEST_SLOT)
 		if guest != null and guest.absent:

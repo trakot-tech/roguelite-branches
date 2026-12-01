@@ -292,7 +292,9 @@ static func exclusions(sector: StringName, def: Dictionary) -> Array[Rect2]:
 
 	var layouts: Array = []
 	if def.get("terrain") == null:
-		layouts = PhenomenaDefs.cycle_layouts(sector)
+		# cycle_layouts renvoie des IDENTIFIANTS : on réserve la zone de chaque apparition (bogue trouvé par le parcours web).
+		for layout_id: StringName in PhenomenaDefs.cycle_layouts(sector):
+			layouts.append(PhenomenaDefs.LAYOUTS[layout_id])
 	else:
 		layouts = (def.get("phenomena", {}) as Dictionary).values()
 	for layout: Dictionary in layouts:

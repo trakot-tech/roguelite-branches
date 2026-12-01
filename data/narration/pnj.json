@@ -1038,6 +1038,106 @@
    "texte": [
     "Laisse la niche ouverte. J'y mettrai du linge sec.\nPour le nom, tu peux toujours demander à la mousse."
    ]
+  },
+  {
+   "id": "vernelle.clan.releve",
+   "pnj": "vernelle",
+   "quand": {
+    "releve_clan": true
+   },
+   "priorite": 102,
+   "une_fois": false,
+   "texte": [
+    "Essuie tes bottes, {heros}.\nJ'ai remis un bol pour le {clan}."
+   ],
+   "reaction": "cane_tap"
+  },
+  {
+   "id": "vernelle.clan.ambiance.memoire",
+   "pnj": "vernelle",
+   "quand": {
+    "souvenir_clan": true
+   },
+   "priorite": 2,
+   "une_fois": false,
+   "texte": [
+    "Le bol de {tombe} est sur l'étagère.\nJe lui enlève la poussière le matin."
+   ]
+  },
+  {
+   "id": "vernelle.clan.memoire.repete",
+   "pnj": "vernelle",
+   "quand": {
+    "releve_clan": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Assieds-toi, {heros}. La dalle est froide.\nLe bol de {tombe}, je le garde ici."
+   ]
+  },
+  {
+   "id": "cabre.clan.releve",
+   "pnj": "cabre",
+   "quand": {
+    "releve_clan": true
+   },
+   "priorite": 102,
+   "une_fois": false,
+   "texte": [
+    "{heros} ? Bien. Pose tes affaires près de la luge.\nJ'ai secoué la laine en rentrant."
+   ],
+   "reaction": "notch"
+  },
+  {
+   "id": "cabre.clan.ambiance.memoire",
+   "pnj": "cabre",
+   "quand": {
+    "souvenir_clan": true
+   },
+   "priorite": 2,
+   "une_fois": false,
+   "texte": [
+    "J'ai refait le nœud de la sangle.\nC'est là que {tombe} posait sa main."
+   ],
+   "reaction": "notch"
+  },
+  {
+   "id": "cabre.clan.memoire.repete",
+   "pnj": "cabre",
+   "quand": {
+    "releve_clan": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "J'ai gravé le nom de {tombe}.\nLa marque est sous le patin, à l'abri."
+   ],
+   "reaction": "notch"
+  },
+  {
+   "id": "vernelle.clan.ambiance.bol",
+   "pnj": "vernelle",
+   "quand": {
+    "souvenir_clan": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Ta soupe refroidit, {heros}.\nLe banc est libre, au bout."
+   ]
+  },
+  {
+   "id": "cabre.clan.ambiance.laine",
+   "pnj": "cabre",
+   "quand": {
+    "souvenir_clan": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "{heros}, prends le bout sec de la laine.\nJ'ai gardé le reste pour éponger les patins."
+   ]
   }
  ]
 }

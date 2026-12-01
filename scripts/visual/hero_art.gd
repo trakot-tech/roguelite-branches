@@ -3,17 +3,49 @@ extends RefCounted
 ## Choix de l'animation d'un héros à partir de son état (répliqué : state, facing, combo_step,
 ## velocity, effets du kit, technique). Aucune écriture dans le héros : l'image suit le jeu.
 
+const PALETTE = preload("res://scripts/visual/clan_palette.gdshader")
+const SKIN := [Color("#ffffff"), Color("#e3c2a8"), Color("#bb937c"), Color("#a07668")]
+const HAIR := [Color("#ffffff"), Color("#c8c0a9"), Color("#bbd9ff"), Color("#edc2c1")]
+const TEAL := [Color("#ffffff"), Color("#c4ffea"), Color("#eaffcf"), Color("#b5e0ff")]
+const BLUE := [Color("#ffffff"), Color("#c6d9ff"), Color("#e8caff"), Color("#b9f4f8")]
+const ACCENT := [Color("#ffffff"), Color("#c7dbaf"), Color("#bdd3ff"), Color("#d0b6ff")]
+
+var _layer: Node2D
+var _material: ShaderMaterial
+var _member_key: Array = []
+var _frame: Array = []
 var animator := SpriteAnimator.new()
 var _locked_anim: StringName = &""
 var _lock_key: int = -1
 
 
+func attach(hero: Hero) -> void:
+	_layer = Node2D.new()
+	_layer.show_behind_parent = true
+	_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_layer.hide()
+	_material = ShaderMaterial.new()
+	_material.shader = PALETTE
+	_layer.material = _material
+	_layer.draw.connect(_draw_layer)
+	hero.add_child(_layer)
+
+
+func _draw_layer() -> void:
+	if not _frame.is_empty():
+		SpriteArt.draw(_layer, _frame[0], _frame[1], _frame[2], _frame[3], _frame[4])
+
+
 ## Dessine le héros ; faux si aucune planche (le héros garde alors ses formes géométriques).
 func draw(hero: Hero) -> bool:
 	if hero.data == null:
+		if _layer != null:
+			_layer.hide()
 		return false
 	var id: StringName = hero.data.hero_id
 	if not SpriteArt.has_sheet(id):
+		if _layer != null:
+			_layer.hide()
 		return false
 	var key_before: int = _lock_key
 	var a: StringName = pick(hero)
@@ -26,7 +58,26 @@ func draw(hero: Hero) -> bool:
 	elif hero.state != Hero.State.DEAD and hero.health.is_invulnerable():
 		tint = Color(1, 1, 1, 0.55)
 		overlay = Color(1, 1, 1, 0.25 * GameSettings.effects_scale())
-	return SpriteArt.draw(hero, id, a, t, hero.facing < 0, tint, overlay)
+	var flip := hero.facing < 0
+	var mask := SpriteArt.region_mask(id) if not hero.member.is_empty() else null
+	if _layer == null or mask == null:
+		if _layer != null:
+			_layer.hide()
+		return SpriteArt.draw(hero, id, a, t, flip, tint, overlay)
+	var key := [id, hero.member["seed"]]
+	if key != _member_key:
+		_member_key = key
+		_material.set_shader_parameter("regions", mask)
+		_material.set_shader_parameter("skin", SKIN[hero.member["skin"]])
+		_material.set_shader_parameter("hair", HAIR[hero.member["hair"]])
+		_material.set_shader_parameter("cloth", (TEAL if id == &"sabreur" else BLUE)[hero.member["cloth"]])
+		_material.set_shader_parameter("accent", ACCENT[hero.member["accent"]])
+	_frame = [id, a, t, flip, tint]
+	_layer.position = hero.visual_offset
+	_layer.show()
+	_layer.queue_redraw()
+	SpriteArt.draw_flash(hero, id, SpriteArt.dest_rect(id, flip), SpriteArt.frame_source(id, a, t), overlay)
+	return true
 
 
 func pick(hero: Hero) -> StringName:

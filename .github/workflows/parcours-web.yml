@@ -1,0 +1,79 @@
+name: Parcours web complet (navigateur)
+
+# Dépôt de travail privé uniquement. Exporte la version Web, la sert en local et la fait parcourir par Chromium sans écran :
+# menu -> début guidé (gestes au clavier) -> pilote automatique (?autopilote=1) refuge -> route -> carrefour -> repaire.
+on:
+  push:
+    branches: [parcours-web]
+  workflow_dispatch:
+    inputs:
+      route:
+        description: "Route du pilote (A ou B)"
+        default: "A"
+      debug:
+        description: "Export de débogage (traces de script dans la console)"
+        default: "non"
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  parcours:
+    if: github.repository == 'trakot-tech/roguelite-branches-dev' && github.event.repository.private == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        terrain: [classique, creuse]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Installer Godot et les modèles d'export
+        run: |
+          set -e
+          V=${GODOT_VERSION}
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_linux.x86_64.zip"
+          curl -fsSL -o tpl.tpz "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_export_templates.tpz"
+          unzip -q godot.zip && sudo mv Godot_v${V}-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates/${V}.stable
+          unzip -q tpl.tpz -d tpl && mv tpl/templates/* ~/.local/share/godot/export_templates/${V}.stable/
+      - name: Importer et exporter (Web, sans threads)
+        env:
+          DEBUG_EXPORT: ${{ github.event.inputs.debug }}
+        run: |
+          godot --headless --path . --import || true
+          mkdir -p build
+          if [ "$DEBUG_EXPORT" = "oui" ]; then
+            godot --headless --path . --export-debug Web build/index.html
+          else
+            godot --headless --path . --export-release Web build/index.html
+          fi
+          test -s build/index.wasm && test -s build/index.pck
+      - name: Parcours dans Chromium
+        env:
+          ROUTE_INPUT: ${{ github.event.inputs.route }}
+          TERRAIN: ${{ matrix.terrain }}
+        run: |
+          case "$ROUTE_INPUT" in B) ROUTE=B ;; *) ROUTE=A ;; esac
+          case "$TERRAIN" in creuse) T=creuse ;; *) T=classique ;; esac
+          pip install -q playwright
+          python -m playwright install --with-deps --only-shell chromium
+          (cd build && python -m http.server 8060 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sleep 2
+          mkdir -p parcours
+          python tools/parcours_web.py http://127.0.0.1:8060/ parcours --terrain "$T" --route "$ROUTE"
+      - name: Captures et rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parcours-web-${{ matrix.terrain }}
+          path: |
+            parcours/*.png
+            parcours/rapport.md
+            parcours/console.log
+          retention-days: 7

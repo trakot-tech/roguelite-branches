@@ -7,6 +7,8 @@ extends Node
 ## Sortie : lignes « NET ok / NET ECHEC », puis « NETRESULT: X ok, Y echec(s) », code 0/1.
 
 const SAFETY_TIMEOUT: float = 90.0
+const SCENARIO_WAIT: float = 75.0
+const GUEST_PROFILE_TECH: StringName = &"prison_givre"
 
 var scenario: String = ""
 var arena: TestArena
@@ -42,6 +44,8 @@ func _ready() -> void:
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
 			_shots_dir = arg.substr(8)
+	if scenario.contains("guest_profile") or scenario == "j8_previous":
+		_timeout = 330.0
 	print("NET pilote : scenario=%s" % scenario)
 	# J8-b u5 : réglages de test de la carte coop (communs aux deux instances, chacune n'applique que son rôle).
 	if _has_arg("--diverge"):
@@ -59,7 +63,7 @@ func _ready() -> void:
 	if _arg("--load-timeout", "") != "":
 		arena.client_load_timeout_s = float(_arg("--load-timeout", "10"))
 	if scenario == "client_version":
-		# --protocol=3 : invité de la version précédente (sans PNJ) ; par défaut un protocole inconnu.
+		# 3 : sans PNJ. 4 : sans profil invité. Par défaut : protocole inconnu.
 		net.test_protocol = int(_arg("--protocol", "99"))
 	match scenario:
 		"core":
@@ -107,13 +111,26 @@ func _ready() -> void:
 			_host_arbitration.call_deferred()
 		"combo_sim":
 			_host_combo_sim.call_deferred()
+		"host_guest_profile":
+			_host_guest_profile.call_deferred()
+		"client_guest_profile", "client_guest_profile_reconnect":
+			_client_guest_profile.call_deferred()
 		"reconnect_equipped":
 			_host_reconnect_equipped.call_deferred()
 		"visual_client":
 			_client_visual.call_deferred()
 		"j8_version":
 			_host_j8_version.call_deferred()
+		"j8_previous":
+			_host_j8_previous.call_deferred()
 		"client_version":
+			if _arg("--protocol", "") != "":
+				net.connection_failed.connect(func() -> void:
+					check(false, "Version : hôte injoignable avant le refus")
+					_finish(1))
+				net.server_lost.connect(func() -> void:
+					check(false, "Version : hôte perdu avant le refus")
+					_finish(1))
 			net.join_refused.connect(func(reason: String) -> void:
 				print("NET refus recu : %s" % reason)
 				_finish(0 if reason == "Version incompatible" else 1))
@@ -1548,6 +1565,85 @@ func _write_marker(text: String) -> void:
 				print("NET info : marqueur pose (%s)" % text)
 
 
+func _compat_host_ready() -> bool:
+	check(net.is_host(), "Réseau : hôte en écoute")
+	if not net.is_host():
+		_finish(1)
+		return false
+	print("NET info : hote pret")
+	return true
+
+
+func _host_guest_profile() -> void:
+	if not _compat_host_ready():
+		return
+	var connected := await wait_until(net.guest_connected, SCENARIO_WAIT)
+	check(connected, "Profil : première connexion")
+	if not connected:
+		_finish(1)
+		return
+	check(net.guest_techniques.is_empty(), "Profil : catalogue invité initialement vide")
+	# L'hôte possède déjà la technique du chef.
+	arena.world.techniques_unlocked.assign([GUEST_PROFILE_TECH])
+	arena.run["boss_faction"] = String(WorldState.CRETES)
+	arena.load_sector(SectorDefs.LAIR)
+	var boss := arena.tier_boss
+	var correct_boss := boss != null and boss.faction == WorldState.CRETES
+	check(correct_boss, "Profil : chef des Crêtes chargé dans le repaire")
+	if not correct_boss:
+		_finish(1)
+		return
+	var hit: bool = boss.receive_hit(DamageInfo.make(boss.health.hp, &"test"), host_hero())
+	var won: bool = hit and not arena.outcomes.is_empty() and arena.outcomes[-1]["enc"] == SectorDefs.LAIR \
+		and arena.outcomes[-1]["result"] == "victory" and arena.outcomes[-1]["slots"] == [1, 2]
+	check(won, "Profil : victoire au repaire créditée aux deux joueurs")
+	if not won:
+		_finish(1)
+		return
+	var left := await wait_until(func() -> bool: return not net.guest_connected(), SCENARIO_WAIT)
+	check(left, "Profil : départ du premier invité")
+	if not left:
+		_finish(1)
+		return
+	_write_marker("profil_reconnexion")
+	var returned := await wait_until(net.guest_connected, SCENARIO_WAIT)
+	check(returned, "Profil : reconnexion avec le même jeton")
+	if returned:
+		check(net.guest_techniques == [GUEST_PROFILE_TECH], "Profil : catalogue du même invité retrouvé")
+		check(await wait_until(func() -> bool: return not net.guest_connected(), SCENARIO_WAIT),
+			"Profil : départ du second invité")
+	_finish(0 if _failed == 0 else 1)
+
+
+func _client_guest_profile() -> void:
+	var reconnecting := scenario == "client_guest_profile_reconnect"
+	var loaded := arena.profile != null and not arena.profile_path.is_empty()
+	check(loaded, "Profil : profil local chargé")
+	if not loaded:
+		_finish(1)
+		return
+	if reconnecting:
+		var reloaded := arena.profile.techniques == [GUEST_PROFILE_TECH] and _guest_profile_is_persisted()
+		check(reloaded, "Profil : gain relu au redémarrage")
+		if not reloaded:
+			_finish(1)
+			return
+		# Après l'annonce du catalogue et avant le RPC de renvoi, effacer le gain en mémoire seule.
+		net.joined.connect(func(_slot: int) -> void: arena.profile.techniques.clear(), CONNECT_ONE_SHOT)
+	var responded := await wait_until(func() -> bool:
+		return not net.is_client() or (net.local_slot == NetSync.GUEST_SLOT
+			and arena.profile.techniques == [GUEST_PROFILE_TECH]), SCENARIO_WAIT)
+	var saved := responded and net.is_client() and net.local_slot == NetSync.GUEST_SLOT \
+		and arena.profile.techniques == [GUEST_PROFILE_TECH] and _guest_profile_is_persisted()
+	check(saved, "Profil : gain renvoyé et écrit après reconnexion" if reconnecting else "Profil : gain de la victoire écrit sur disque")
+	_finish(0 if _failed == 0 else 1)
+
+
+func _guest_profile_is_persisted() -> bool:
+	var payload := SaveStore.read(arena.profile_path, PlayerProfile.KIND)
+	return SaveStore.last_error.is_empty() and payload.get("techniques", []) == [GUEST_PROFILE_TECH]
+
+
 func _host_reconnect_equipped() -> void:
 	host_hero().use_device_input = false
 	check(await wait_until(net.guest_connected, 20.0), "Equipe : invite connecte")
@@ -1809,6 +1905,18 @@ func _host_j8_version() -> void:
 	check(await wait_until(func() -> bool: return net.refusals >= 1, 20.0), "Version : un invite d'un autre protocole est refuse (refus propre)")
 	await wait_s(1.0)
 	check(not net.guest_connected() and arena.heroes.size() == 1, "Version : aucune place invitee prise, la partie de l'hote est intacte")
+	_finish(0 if _failed == 0 else 1)
+
+
+func _host_j8_previous() -> void:
+	if not _compat_host_ready():
+		return
+	check(await wait_until(func() -> bool: return net.refusals == 2, SCENARIO_WAIT * 2),
+		"Version : les deux invités d'un ancien protocole sont refusés")
+	check(await wait_until(func() -> bool: return multiplayer.get_peers().is_empty(), SCENARIO_WAIT),
+		"Version : les pairs refusés sont partis")
+	check(not net.guest_connected() and arena.heroes.size() == 1,
+		"Version : aucune place invitée prise, la partie de l'hôte est intacte")
 	_finish(0 if _failed == 0 else 1)
 
 

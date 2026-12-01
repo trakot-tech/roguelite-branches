@@ -322,7 +322,7 @@ func _update_team(right_bottom: float) -> float:
 	if local_visible:
 		var tag := "J%d · " % hero.player_slot if coop_visible else ""
 		_status.text = "%s%s · PV %d/%d\n%s" % [
-			tag, hero.data.display_name, hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active)]
+			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active)]
 		if hero.mastery_active:
 			var action := "Tir" if hero.data.kind == HeroData.Kind.MAGE else "Attaque"
 			_status.text += "\n%s [%d/3]" % [action, _mastery_tiers[RunMastery.Track.PRIMARY]]
@@ -334,7 +334,7 @@ func _update_team(right_bottom: float) -> float:
 			state = "Déconnecté"
 		elif partner.is_dead():
 			state = "À TERRE"
-		_coop.text = "J%d · %s · %s" % [partner.player_slot, partner.data.display_name, state]
+		_coop.text = "J%d · %s · %s" % [partner.player_slot, partner.member_label(), state]
 		if not partner.absent and not partner.is_dead():
 			_coop.text += "\n" + _cooldowns(partner)
 		_coop.position = Vector2(8, bottom + 3.0)

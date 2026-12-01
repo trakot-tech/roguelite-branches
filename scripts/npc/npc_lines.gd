@@ -18,7 +18,7 @@ const PATH: String = "res://data/narration/pnj.json"
 ## Clés de condition comprises (les suffixes _min / _max s'appliquent aux clés numériques).
 const KEYS: Array[String] = ["premiere", "exp", "dernier_retour", "echecs", "dernier_camp", "dernier_camp_defini",
 	"dernier_cause", "dernier_vainqueur", "dernier_attaquant", "paliers", "chef_puits_vaincu", "chef_cretes_vaincu",
-	"rancoeur_puits", "rancoeur_cretes", "dette_puits", "dette_cretes", "eau_puits", "eau_cretes", "surnaturel_vu", "coop", "niche_ambre_prete", "niche_ambre_ouverte"]
+	"rancoeur_puits", "rancoeur_cretes", "dette_puits", "dette_cretes", "eau_puits", "eau_cretes", "surnaturel_vu", "coop", "niche_ambre_prete", "niche_ambre_ouverte", "souvenir_clan", "releve_clan"]
 ## Format écran (PNJ.md §0.5) : 1 à 3 lignes de 60 caractères au plus par boîte.
 const MAX_LINES: int = 3
 const MAX_CHARS: int = 60
@@ -93,6 +93,8 @@ static func context(world: WorldState, extra: Dictionary = {}) -> Dictionary:
 	var elog: Array = world.expedition_log
 	var last: Dictionary = elog[-1] if not elog.is_empty() else {}
 	c["dernier_retour"] = outcome_key(String(last.get("outcome", "")))
+	c["souvenir_clan"] = not world.fallen_members.is_empty()
+	c["releve_clan"] = c["souvenir_clan"] and int(world.fallen_members[-1].get("expedition", -1)) == n_exp
 	var echecs: int = 0
 	for e: Dictionary in elog:
 		if String(e.get("outcome", "")) == "echec":
@@ -229,12 +231,29 @@ static func pick_repeats(npc: StringName, ctx: Dictionary, main: String, seed_va
 	return amb
 
 
-## Boîtes d'une réplique, prêtes à afficher ({echecs} remplacé, {interact} -> commande réelle).
+static var _tokens: RegEx
+
+
+## Texte brut. Un remplacement est copié tel quel, sans être parcouru à son tour.
+static func substitute(template: String, values: Dictionary) -> String:
+	if _tokens == null:
+		_tokens = RegEx.create_from_string("\\{(echecs|interact|heros|clan|tombe)\\}")
+	var out := ""
+	var cursor := 0
+	for hit: RegExMatch in _tokens.search_all(template):
+		var key := hit.get_string(1)
+		out += template.substr(cursor, hit.get_start() - cursor)
+		out += String(values.get(key, hit.get_string()))
+		cursor = hit.get_end()
+	return out + template.substr(cursor)
+
+
+## Boîtes d'une réplique, prêtes à afficher.
 static func boxes(id: String, vars: Dictionary = {}) -> Array[String]:
 	var out: Array[String] = []
+	var values := {"echecs": str(int(vars.get("echecs", 0))), "interact": InputHints.key(&"interact"),
+		"heros": vars.get("heros", "voyageur"), "clan": vars.get("clan", "ton clan"),
+		"tombe": vars.get("tombe", "le membre tombé")}
 	for t: Variant in line(id).get("texte", []):
-		var s: String = String(t)
-		s = s.replace("{echecs}", str(int(vars.get("echecs", 0))))
-		s = s.replace("{interact}", InputHints.key(&"interact"))
-		out.append(s)
+		out.append(substitute(String(t), values))
 	return out

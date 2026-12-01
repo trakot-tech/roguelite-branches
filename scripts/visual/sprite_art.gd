@@ -23,8 +23,11 @@ static func _texture(id: StringName, key: String) -> Texture2D:
 	var ck: String = "%s:%s" % [id, key]
 	if _cache.has(ck):
 		return _cache[ck]
-	var path: String = SpriteCatalog.SHEETS[id][key]
-	var tex: Texture2D = load(path) as Texture2D if ResourceLoader.exists(path) else null
+	var sheet: Dictionary = SpriteCatalog.SHEETS[id]
+	var path: String = sheet.get(key, "")
+	if key == "regions" and path == "":
+		path = String(sheet["tex"]).get_basename() + "_regions.png"
+	var tex: Texture2D = load(path) as Texture2D if path != "" and ResourceLoader.exists(path) else null
 	_cache[ck] = tex
 	return tex
 
@@ -57,19 +60,34 @@ static func dest_rect(id: StringName, flip: bool) -> Rect2:
 	return Rect2(float(-pv.x), float(-pv.y), float(fs.x), float(fs.y))
 
 
+static func region_mask(id: StringName) -> Texture2D:
+	var mask := _texture(id, "regions")
+	if mask != null and mask.get_size() == _texture(id, "tex").get_size():
+		return mask
+	return null
+
+
+static func frame_source(id: StringName, anim: StringName, t: float) -> Rect2:
+	var fs: Vector2i = SpriteCatalog.SHEETS[id]["frame"]
+	var info := anim_info(id, anim)
+	return Rect2(float(frame_index(id, anim, t) * fs.x), float(int(info["row"]) * fs.y), float(fs.x), float(fs.y))
+
+
+static func draw_flash(ci: CanvasItem, id: StringName, dst: Rect2, src: Rect2, overlay: Color) -> void:
+	if overlay.a <= 0.0:
+		return
+	var mask := _texture(id, "mask")
+	if mask != null:
+		ci.draw_texture_rect_region(mask, dst, src, overlay)
+
+
 ## Dessine l'image ; `overlay` (alpha > 0) superpose la silhouette blanche teintée (éclair, préparation).
 static func draw(ci: CanvasItem, id: StringName, anim: StringName, t: float, flip: bool,
 		tint: Color = Color.WHITE, overlay: Color = Color(1, 1, 1, 0)) -> bool:
 	if not has_sheet(id):
 		return false
-	var sheet: Dictionary = SpriteCatalog.SHEETS[id]
-	var info: Dictionary = anim_info(id, anim)
-	var fs: Vector2i = sheet["frame"]
-	var src := Rect2(float(frame_index(id, anim, t) * fs.x), float(int(info["row"]) * fs.y), float(fs.x), float(fs.y))
+	var src := frame_source(id, anim, t)
 	var dst := dest_rect(id, flip)
 	ci.draw_texture_rect_region(_texture(id, "tex"), dst, src, tint)
-	if overlay.a > 0.0:
-		var mask: Texture2D = _texture(id, "mask")
-		if mask != null:
-			ci.draw_texture_rect_region(mask, dst, src, overlay)
+	draw_flash(ci, id, dst, src, overlay)
 	return true

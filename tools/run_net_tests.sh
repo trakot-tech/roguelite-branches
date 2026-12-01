@@ -226,13 +226,54 @@ run --join=127.0.0.1 --port=24730 --hero=mage --token=jeton-version32 --net-test
 wait $H; HC=$?; wait $C; CC=$?
 grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/32_hote.log"; grep -E "NET refus" "$OUT/32_invite.log"
 verdict "processus hôte" $HC; verdict "invité (version refusée)" $CC
-echo "== Scénario 37 (PNJ) : invité de la version précédente (protocole 3, sans PNJ) refusé proprement par l'hôte (protocole 4)"
-run --host --bind=127.0.0.1 --port=24735 --hero=sabreur --net-test=j8_version > "$OUT/37_hote.log" 2>&1 & H=$!
-sleep 1.5
-run --join=127.0.0.1 --port=24735 --hero=mage --token=jeton-version37 --net-test=client_version --protocol=3 > "$OUT/37_invite.log" 2>&1 & C=$!
-wait $H; HC=$?; wait $C; CC=$?
-grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/37_hote.log"; grep -E "NET refus" "$OUT/37_invite.log"
-verdict "processus hôte" $HC; verdict "invité protocole 3 (refusé)" $CC
+# Attendre un signal du pilote, avec une limite et un arrêt anticipé si l'hôte sort.
+wait_net_signal() {
+	local pid=$1 log=$2 signal=$3 deadline=$((SECONDS + 75))
+	until grep -Fq -- "$signal" "$log"; do
+		if ! kill -0 "$pid" 2>/dev/null || (( SECONDS >= deadline )); then
+			return 1
+		fi
+		sleep 0.2
+	done
+}
+
+echo "== Scénario 37 : l'hôte protocole 5 refuse les protocoles 3 et 4"
+RUN_TIMEOUT=360 run --host --bind=127.0.0.1 --port=24735 --hero=sabreur --net-test=j8_previous > "$OUT/37_hote.log" 2>&1 & H=$!
+if wait_net_signal "$H" "$OUT/37_hote.log" "NET info : hote pret"; then
+	for protocol in 3 4; do
+		RUN_TIMEOUT=100 run --join=127.0.0.1 --port=24735 --hero=mage --token=jeton-version37 --net-test=client_version --protocol="$protocol" --stay > "$OUT/37_invite${protocol}.log" 2>&1
+		verdict "invité protocole $protocol (refusé)" $?
+		grep -E "^NET (refus|ECHEC)" "$OUT/37_invite${protocol}.log"
+	done
+else
+	verdict "hôte du scénario 37 prêt" 1
+fi
+wait "$H"; verdict "processus hôte" $?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/37_hote.log"
+
+echo "== Scénario 38 : victoire et profil invité après reconnexion"
+PROFILE38=$(mktemp -d "$OUT/38_profil.XXXXXX") || exit 1
+MARK38="$PROFILE38/reconnexion"
+RUN_TIMEOUT=360 run --host --bind=127.0.0.1 --port=24736 --hero=sabreur --encounter=training --net-test=host_guest_profile --marker="$MARK38" > "$OUT/38_hote.log" 2>&1 & H=$!
+if wait_net_signal "$H" "$OUT/38_hote.log" "NET info : hote pret"; then
+	RUN_TIMEOUT=100 run --join=127.0.0.1 --port=24736 --hero=mage --token=jeton-profil38 --net-test=client_guest_profile --stay --save-dir="$PROFILE38/invite" > "$OUT/38_invite1.log" 2>&1
+	verdict "invité après victoire" $?
+	if wait_net_signal "$H" "$OUT/38_hote.log" "NET info : marqueur pose (profil_reconnexion)" && [ -f "$MARK38" ]; then
+		RUN_TIMEOUT=100 run --join=127.0.0.1 --port=24736 --hero=mage --token=jeton-profil38 --net-test=client_guest_profile_reconnect --stay --save-dir="$PROFILE38/invite" > "$OUT/38_invite2.log" 2>&1
+		verdict "invité après reconnexion" $?
+	else
+		verdict "marqueur de reconnexion" 1
+	fi
+else
+	verdict "hôte du scénario 38 prêt" 1
+fi
+wait "$H"; verdict "processus hôte" $?
+grep -hE "^NET (ok|ECHEC)|NETRESULT" "$OUT"/38_*.log
+
+if [ $FAIL -ne 0 ]; then
+	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
+	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done
+fi
 echo "== Erreurs moteur éventuelles"
 grep -hE "SCRIPT ERROR|Parse Error" "$OUT"/*.log | sort | uniq -c | head -20
 if [ $FAIL -eq 0 ]; then echo "RÉSULTAT RÉSEAU : TOUT PASSE"; else echo "RÉSULTAT RÉSEAU : ÉCHECS"; fi

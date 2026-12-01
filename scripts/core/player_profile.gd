@@ -14,6 +14,7 @@ const KIND: String = "profil"
 const VERSION: int = 1
 const FILE: String = "profil.sav"
 
+var members: Dictionary = {}
 var techniques: Array[StringName] = []
 var expeditions_played: int = 0
 ## Clés « graine:numéro » des expéditions déjà comptées (dernières seulement) : rejouer la validation
@@ -30,14 +31,44 @@ static func path_for(save_dir: String) -> String:
 	return save_dir.path_join(FILE)
 
 
+func member_for(clan: StringName) -> Dictionary:
+	if not members.has(clan):
+		members[clan] = ClanMember.fresh(clan)["seed"]
+	return ClanMember.read(clan, members[clan])
+
+
+func reconcile_members(world: WorldState) -> bool:
+	var changed := false
+	for clan: StringName in ClanMember.CLANS:
+		if not members.has(clan):
+			continue
+		var seed_value: int = world.living_member(member_for(clan))["seed"]
+		changed = changed or members[clan] != seed_value
+		members[clan] = seed_value
+	return changed
+
+
+func ensure_members() -> bool:
+	var changed: bool = members.size() != ClanMember.CLANS.size()
+	for clan: StringName in ClanMember.CLANS:
+		member_for(clan)
+	return changed
+
+
 func to_dict() -> Dictionary:
-	return {"version": VERSION, "techniques": techniques.duplicate(), "expeditions_played": expeditions_played, "counted": counted.duplicate()}
+	return {"version": VERSION, "members": members.duplicate(), "techniques": techniques.duplicate(), "expeditions_played": expeditions_played, "counted": counted.duplicate()}
 
 
 ## Lecture défensive : types invalides, techniques inconnues et doublons ignorés ; version future
 ## acceptée en lecture (champs inconnus ignorés). Jamais de plantage.
 static func from_dict(d: Dictionary) -> PlayerProfile:
 	var p := PlayerProfile.new()
+	var roster: Variant = d.get("members")
+	if roster is Dictionary:
+		for clan: StringName in ClanMember.CLANS:
+			var member := ClanMember.read(clan, roster.get(clan))
+			if not member.is_empty():
+				p.members[clan] = member["seed"]
 	var raw: Variant = d.get("techniques", [])
 	if raw is Array:
 		p.add_techniques(raw)
@@ -97,6 +128,7 @@ static func secure_before_archive(save_dir: String) -> bool:
 		return true
 	var p := load_or_migrate(path, wd)
 	p.absorb_world(wd)
+	p.reconcile_members(WorldState.from_dict(wd))
 	if not p.save(path):
 		return false
 	var back := SaveStore.read(path, KIND)
@@ -106,7 +138,7 @@ static func secure_before_archive(save_dir: String) -> bool:
 	for t: StringName in p.techniques:
 		if not q.techniques.has(t):
 			return false
-	return q.expeditions_played == p.expeditions_played
+	return q.expeditions_played == p.expeditions_played and q.members == p.members
 
 
 ## Ajoute des techniques valides sans doublon ; retourne le nombre d'ajouts réels.
@@ -120,6 +152,20 @@ func add_techniques(ids: Array) -> int:
 			techniques.append(id)
 			added += 1
 	return added
+
+
+## Filtre commun aux deux sens du protocole. Le catalogue borne le résultat et le travail.
+static func network_techniques(raw: Variant) -> Array[StringName]:
+	var result: Array[StringName] = []
+	if not (raw is Array) or raw.size() > TechniqueDefs.ALL.size():
+		return result
+	for id: Variant in raw:
+		if not (id is String or id is StringName) or id.length() > 64:
+			continue
+		var key := StringName(id)
+		if TechniqueDefs.ALL.has(key) and not result.has(key):
+			result.append(key)
+	return result
 
 
 ## Charge le profil. Absent : migration depuis le monde existant (`world_dict`, peut être vide) :
