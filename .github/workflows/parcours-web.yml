@@ -7,9 +7,9 @@ on:
     branches: [parcours-web]
   workflow_dispatch:
     inputs:
-      route:
-        description: "Route du pilote (A ou B)"
-        default: "A"
+      combinaisons:
+        description: "Parcours à jouer : terrain-heros-route séparés par des virgules (terrain classique|creuse, héros sabreur|mage, route A|B)"
+        default: "classique-sabreur-A,creuse-sabreur-A,classique-mage-A,creuse-mage-B"
       debug:
         description: "Export de débogage (traces de script dans la console)"
         default: "non"
@@ -21,14 +21,35 @@ env:
   GODOT_VERSION: "4.7.2"
 
 jobs:
-  parcours:
+  preparer:
     if: github.repository == 'trakot-tech/roguelite-branches-dev' && github.event.repository.private == true
+    runs-on: ubuntu-latest
+    outputs:
+      matrice: ${{ steps.m.outputs.matrice }}
+    steps:
+      - id: m
+        env:
+          COMBINAISONS: ${{ github.event.inputs.combinaisons }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          raw = os.environ.get("COMBINAISONS") or "classique-sabreur-A,creuse-sabreur-A"
+          out = []
+          for item in raw.split(","):
+              m = re.fullmatch(r"\s*(classique|creuse)-(sabreur|mage)-([AB])\s*", item)
+              if m:
+                  out.append({"terrain": m[1], "heros": m[2], "route": m[3]})
+          assert out, "aucune combinaison valide"
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrice=" + json.dumps({"include": out}) + "\n")
+          PY
+  parcours:
+    needs: preparer
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        terrain: [classique, creuse]
+      matrix: ${{ fromJson(needs.preparer.outputs.matrice) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,30 +77,32 @@ jobs:
           test -s build/index.wasm && test -s build/index.pck
       - name: Parcours dans Chromium
         env:
-          ROUTE_INPUT: ${{ github.event.inputs.route }}
+          ROUTE: ${{ matrix.route }}
           TERRAIN: ${{ matrix.terrain }}
+          HEROS: ${{ matrix.heros }}
         run: |
-          case "$ROUTE_INPUT" in B) ROUTE=B ;; *) ROUTE=A ;; esac
+          case "$ROUTE" in B) ROUTE=B ;; *) ROUTE=A ;; esac
           case "$TERRAIN" in creuse) T=creuse ;; *) T=classique ;; esac
+          case "$HEROS" in mage) H=mage ;; *) H=sabreur ;; esac
           pip install -q playwright
           python -m playwright install --with-deps --only-shell chromium
           (cd build && python -m http.server 8060 --bind 127.0.0.1 >/dev/null 2>&1 &)
           sleep 2
           mkdir -p parcours
-          python tools/parcours_web.py http://127.0.0.1:8060/ parcours --terrain "$T" --route "$ROUTE"
+          python tools/parcours_web.py http://127.0.0.1:8060/ parcours --terrain "$T" --route "$ROUTE" --heros "$H"
       - name: Identifier les preuves
         if: always()
         env:
-          ROUTE_INPUT: ${{ github.event.inputs.route }}
+          ROUTE: ${{ matrix.route }}
           TERRAIN: ${{ matrix.terrain }}
+          HEROS: ${{ matrix.heros }}
         run: |
-          case "$ROUTE_INPUT" in B) ROUTE=B ;; *) ROUTE=A ;; esac
-          python3 tools/recette_candidate.py --stamp parcours --source "web-$TERRAIN-$ROUTE"
+          python3 tools/recette_candidate.py --stamp parcours --source "web-$TERRAIN-$HEROS-$ROUTE"
       - name: Captures et rapport
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: parcours-web-${{ matrix.terrain }}-${{ github.event.inputs.route || 'A' }}
+          name: parcours-web-${{ matrix.terrain }}-${{ matrix.heros }}-${{ matrix.route }}
           path: |
             parcours/*.png
             parcours/rapport.md

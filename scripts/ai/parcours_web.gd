@@ -5,7 +5,8 @@ extends Node
 ##   ?parcours=1   : télémétrie seule (état exposé dans window.__etat, lignes « [parcours] » dans la console) ;
 ##   ?autopilote=1 : télémétrie + un HeroBot parcourt l'expédition (refuge -> route -> carrefour -> repaire), une fois
 ##                   le début guidé terminé OU dès que la page pose window.__autopilote_go = true.
-##   ?route=B      : route visée par le pilote (A par défaut).
+##   ?route=B      : route visée par le pilote (A par défaut) ;
+##   ?heros=mage   : héros joué (Sabreur par défaut), seulement avec ?parcours=1 / ?autopilote=1.
 ## Hors navigateur, la lecture de l'URL renvoie toujours vide : aucun effet sur le jeu de bureau ni sur les tests.
 
 ## Tests : force un mode ("parcours" ou "autopilote") sans navigateur.
@@ -47,6 +48,14 @@ static func terrain_override() -> String:
 	if requested_mode() == "":
 		return ""
 	return url_param("terrain")
+
+
+## Héros demandé par l'URL (?heros=mage|sabreur) : pris en compte SEULEMENT quand un mode de parcours est actif, sinon &"".
+static func hero_override() -> StringName:
+	if requested_mode() == "":
+		return &""
+	var h: String = url_param("heros")
+	return StringName(h) if h == "mage" or h == "sabreur" else &""
 
 
 ## "" (défaut), "parcours" ou "autopilote".

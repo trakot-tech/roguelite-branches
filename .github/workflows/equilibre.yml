@@ -1,0 +1,60 @@
+name: Équilibre (bots)
+
+# Dépôt de travail privé uniquement, lancement MANUEL. Fait combattre Sabreur et Mage (bots) contre les deux chefs,
+# sans / avec reliques, en terrain creusé, sur plusieurs graines ; écrit docs/EQUILIBRE_AUTO.md (artefact seulement,
+# rien n'est publié ni validé dans le dépôt).
+on:
+  push:
+    branches: [claude/equilibre]
+  workflow_dispatch:
+    inputs:
+      graines:
+        description: "Nombre de graines par cas"
+        default: "20"
+      strict:
+        description: "Échouer si une tolérance est dépassée (oui/non)"
+        default: "non"
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  equilibre:
+    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Installer Godot
+        run: |
+          set -e
+          V=${GODOT_VERSION}
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_linux.x86_64.zip"
+          unzip -q godot.zip && sudo mv Godot_v${V}-stable_linux.x86_64 /usr/local/bin/godot
+      - name: Importer les ressources
+        run: timeout 900 godot --headless --path . --import || true
+      - name: Mesurer la parité (bots)
+        env:
+          GRAINES: ${{ github.event.inputs.graines }}
+          STRICT: ${{ github.event.inputs.strict }}
+        run: |
+          case "$GRAINES" in ''|*[!0-9]*) GRAINES=20 ;; esac
+          EXTRA=""; [ "$STRICT" = "oui" ] && EXTRA="--strict"
+          mkdir -p out
+          XDG_DATA_HOME=$PWD/out/data timeout 6600 godot --headless --path . --fixed-fps 60 res://tests/equilibre_report.tscn -- --out="$PWD/docs/EQUILIBRE_AUTO.md" --seeds="$GRAINES" $EXTRA > out/equilibre.log 2>&1 || { tail -40 out/equilibre.log; test -s docs/EQUILIBRE_AUTO.md && cat docs/EQUILIBRE_AUTO.md; exit 1; }
+          cat docs/EQUILIBRE_AUTO.md
+          cat docs/EQUILIBRE_AUTO.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Rapport et journal
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: equilibre-auto
+          path: |
+            docs/EQUILIBRE_AUTO.md
+            out/equilibre.log
+          retention-days: 14

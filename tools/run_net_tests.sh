@@ -270,6 +270,35 @@ fi
 wait "$H"; verdict "processus hôte" $?
 grep -hE "^NET (ok|ECHEC)|NETRESULT" "$OUT"/38_*.log
 
+# Aide : paire hôte + invité avec COUPURE de l'invité en pleine expédition puis reprise (nouvelle instance, même jeton).
+run_pair_cut() { # nom, port, scénario hôte, options communes
+	local name=$1 port=$2 scen=$3; shift 3
+	local mark="$OUT/${name}_marqueur"; rm -f "$mark"
+	RUN_TIMEOUT=400 run --host --bind=127.0.0.1 --port=$port --hero=sabreur --net-test=$scen --marker="$mark" "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
+	sleep 1.5
+	RUN_TIMEOUT=400 run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test=relay_client "$@" > "$OUT/${name}_invite1.log" 2>&1
+	local c1=$?
+	for _ in $(seq 1 600); do [ -f "$mark" ] && break; sleep 0.2; done
+	[ -f "$mark" ] || { echo "  ECHEC marqueur de coupure absent"; FAIL=1; }
+	RUN_TIMEOUT=400 run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test=relay_client "$@" > "$OUT/${name}_invite2.log" 2>&1 & local c=$!
+	wait $h; local hc=$?; wait $c; local cc=$?
+	grep -E "^NET (ok|ECHEC|mesure)|NETRESULT" "$OUT/${name}_hote.log"
+	verdict "processus hôte" $hc; verdict "invité (part)" $c1; verdict "invité (revient)" $cc
+}
+
+echo "== Scénario 39 (preuves) : Internet simulé, réactivité de l'invité à 80 ms par sens et 2 % de pertes, puis 150 ms et 5 %"
+run_pair 39_latence_80 24740 latency --lag=80 --loss=0.02
+run_pair 39_latence_150 24741 latency --lag=150 --loss=0.05
+
+echo "== Scénario 40 (preuves) : expédition complète route A, 80 ms par sens, 2 % de pertes, coupure de l'invité puis reprise"
+run_pair_cut 40_coupure_a_80 24742 route_a_cut --lag=80 --loss=0.02
+
+echo "== Scénario 41 (preuves) : expédition complète route A, 150 ms par sens, 5 % de pertes, coupure de l'invité puis reprise"
+run_pair_cut 41_coupure_a_150 24743 route_a_cut --lag=150 --loss=0.05
+
+echo "== Scénario 42 (preuves) : expédition complète route B, 80 ms par sens, 2 % de pertes, coupure de l'invité puis reprise"
+run_pair_cut 42_coupure_b_80 24744 route_b_cut --lag=80 --loss=0.02
+
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
 	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done

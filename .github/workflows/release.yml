@@ -3,11 +3,13 @@ name: Versions PC (Windows, Linux)
 on:
   push:
     tags: ["v*"]
+    branches: ["claude/**"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag de la release à compléter (ex. v1.1)"
-        required: true
+        description: "Tag de la release à compléter (ex. v1.1) ; vide sur le dépôt de travail (fumée seulement)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -17,7 +19,8 @@ env:
 
 jobs:
   builds:
-    if: github.repository == 'trakot-tech/roguelite-branches'
+    # Publication : dépôt public seulement, et SEULEMENT sur un tag ou avec un tag demandé (jamais sur un push de branche).
+    if: github.repository == 'trakot-tech/roguelite-branches' && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != '')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,3 +52,65 @@ jobs:
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes "Versions PC (coop en ligne à deux incluse)."
           gh release upload "$TAG" out/RogueliteBranches-windows.zip out/RogueliteBranches-linux.tar.gz --clobber
+
+  # Fumée des versions PC : dépôt de travail privé uniquement, AUCUNE publication (ni release, ni Pages) ; artefacts seulement.
+  # Exporte Windows et Linux, lance le binaire Linux exporté en headless jusqu'au refuge (terrain classique puis creusé),
+  # vérifie la structure de l'archive Windows (impossible de la démarrer sans Windows : documenté dans le rapport).
+  fumee:
+    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Installer Godot et les modèles d'export
+        run: |
+          set -e
+          V=${GODOT_VERSION}
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_linux.x86_64.zip"
+          curl -fsSL -o tpl.tpz "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_export_templates.tpz"
+          unzip -q godot.zip && sudo mv Godot_v${V}-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates/${V}.stable
+          unzip -q tpl.tpz -d tpl && mv tpl/templates/* ~/.local/share/godot/export_templates/${V}.stable/
+      - name: Exporter Windows et Linux
+        run: |
+          set -e
+          timeout 900 godot --headless --path . --import || true
+          mkdir -p out/win out/linux
+          godot --headless --path . --export-release "Windows (PC de test)" out/win/RogueliteBranches.exe
+          godot --headless --path . --export-release "Linux" out/linux/RogueliteBranches.x86_64
+          chmod +x out/linux/RogueliteBranches.x86_64
+          ls -l out/win out/linux
+          cp README.md LICENSE CREDITS.md out/win/ && cp README.md LICENSE CREDITS.md out/linux/
+          (cd out/win && zip -qr ../RogueliteBranches-windows.zip .)
+          (cd out/linux && tar -czf ../RogueliteBranches-linux.tar.gz .)
+      - name: Fumée du binaire Linux exporté (refuge, terrain classique puis creusé)
+        run: |
+          set -e
+          for MODE in "--legacy-routes" "--generated"; do
+            echo "== binaire Linux exporté : --solo --no-guide --fumee $MODE"
+            XDG_DATA_HOME=$PWD/out/data timeout 150 out/linux/RogueliteBranches.x86_64 --headless -- --solo --no-guide --fumee $MODE 2>&1 | tee -a out/fumee_linux.log
+            test "${PIPESTATUS[0]}" -eq 0
+          done
+          test "$(grep -c '^FUMEE OK' out/fumee_linux.log)" -eq 2
+          grep -E "SCRIPT ERROR|Parse Error" out/fumee_linux.log && exit 1 || true
+      - name: Archive Windows (structure, démarrage impossible sans Windows)
+        run: python3 tools/verifier_archive_windows.py out/RogueliteBranches-windows.zip out/linux/RogueliteBranches.x86_64 | tee out/archive_windows.log
+      - name: Résumé
+        if: always()
+        run: |
+          { echo "## Fumée des versions PC"; echo '```'; grep -h "^FUMEE\|^RESULTAT" out/fumee_linux.log out/archive_windows.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Journaux (artefacts seulement)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fumee-versions-pc
+          path: |
+            out/fumee_linux.log
+            out/archive_windows.log
+            out/RogueliteBranches-windows.zip
+            out/RogueliteBranches-linux.tar.gz
+          retention-days: 7

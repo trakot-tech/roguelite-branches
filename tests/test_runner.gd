@@ -126,6 +126,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_recette.gd")
 	print("--- Décors de la brume ---")
 	await _suite("res://tests/suite_brume_decors.gd")
+	print("--- Preuves automatiques (manette PS5 : mappage des actions, pilote du Mage, fumée exportée) ---")
+	await _suite("res://tests/suite_preuves_auto.gd")
 
 
 # --- Aides ----------------------------------------------------------------

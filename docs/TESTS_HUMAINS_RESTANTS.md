@@ -1,5 +1,12 @@
 # Tests humains restant à effectuer
 
+> **01/12 [V] « Je ne teste pas, fais ce qui doit être fait »** : les tests humains sont remplacés par des preuves automatiques
+> (`docs/PREUVES_AUTO_RAPPORT.md`) : parité par bots (`docs/EQUILIBRE_AUTO.md`, workflow « Équilibre (bots) »), parcours web
+> du Mage et du Sabreur (workflow « Parcours web complet »), coop avec latence 80/150 ms par sens et 2-5 % de pertes avec coupure
+> et reprise (`tools/run_net_tests.sh`, scénarios 39-41), fumée des exports PC (workflow « Versions PC ») et mappage de la
+> manette PS5 (`tests/suite_manette_ps_mappage.gd`). Les cases ci-dessous restent des questions de RESSENTI que aucune preuve
+> automatique ne tranche : elles ne bloquent plus rien.
+
 Mise à jour : 2026-11-22 (fin de J7). Fiche courte pour une séance : FICHE_TEST_HUMAIN.md. Aucun de ces points n'a été joué par un humain. Les tests
 automatisés (bots, deux instances en boucle locale, latence simulée) ne les remplacent pas.
 

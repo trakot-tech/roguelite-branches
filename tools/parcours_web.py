@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Parcours automatique complet de la VERSION NAVIGATEUR (Chromium sans écran, Playwright) — CI uniquement.
 
-Usage : python3 tools/parcours_web.py URL DOSSIER [--terrain classique|creuse] [--route A|B] [--budget SECONDES]
+Usage : python3 tools/parcours_web.py URL DOSSIER [--terrain classique|creuse] [--route A|B] [--heros sabreur|mage] [--budget SECONDES]
 
 Étapes : chargement -> présentation -> menu -> « Jouer en solo » -> cartons -> refuge -> début guidé (gestes AU CLAVIER :
 bouger, sauter, descendre, attaquer le pantin, zone, esquiver le sac) -> pilote automatique du jeu (?autopilote=1,
@@ -16,6 +16,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("url"); ap.add_argument("out")
 ap.add_argument("--terrain", default="classique", choices=["classique", "creuse"])
 ap.add_argument("--route", default="A", choices=["A", "B"])
+ap.add_argument("--heros", default="sabreur", choices=["sabreur", "mage"])
 ap.add_argument("--budget", type=int, default=1500, help="durée maximale du pilote automatique (s)")
 args = ap.parse_args()
 OUT = args.out
@@ -211,7 +212,7 @@ async def gesture_dodge(pg) -> bool:
 
 
 async def main() -> int:
-    url = f"{args.url}?autopilote=1&route={args.route}" + ("&terrain=creuse" if args.terrain == "creuse" else "")
+    url = f"{args.url}?autopilote=1&route={args.route}&heros={args.heros}" + ("&terrain=creuse" if args.terrain == "creuse" else "")
     say(f"parcours : {url}")
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--disable-dev-shm-usage", "--no-sandbox"])
@@ -248,6 +249,8 @@ async def main() -> int:
             await shot(pg, "ECHEC_refuge"); await b.close(); return finish(b)
         await pg.wait_for_timeout(1500)
         await shot(pg, "refuge")
+        s = await etat(pg) or s
+        record(f"héros joué = {args.heros}", s.get("heros") == args.heros, time.time(), f"état : {s.get('heros')}")
 
         # 3. Début guidé, gestes réels au clavier
         for nom, fn in (("bouger", gesture_move),):
@@ -341,7 +344,7 @@ def finish(_b) -> int:
     utiles = [l for l in logs if "[parcours]" in l or l.startswith(("[error]", "[pageerror]", "[warning]"))]
     with open(f"{OUT}/console.log", "w") as f:
         f.write("\n".join(l[:400] for l in utiles))
-    lines = [f"# Parcours web — terrain {args.terrain}, route {args.route}", "", "## Étapes", ""]
+    lines = [f"# Parcours web — terrain {args.terrain}, route {args.route}, héros {args.heros}", "", "## Étapes", ""]
     lines += [f"- {'OK' if s['ok'] else 'ECHEC'} — {s['nom']} ({s['duree']} s){' : ' + s['note'] if s['note'] else ''}" for s in steps]
     lines += ["", "## Temps mesurés", "", "```json", json.dumps(timings, ensure_ascii=False, indent=1), "```", "",
               f"## Console : {len(fatal)} erreur(s) moteur/JS, {len(other_err)} autre(s) erreur(s) navigateur, {len(warns)} avertissement(s)", ""]
@@ -350,7 +353,7 @@ def finish(_b) -> int:
     rapport = "\n".join(lines)
     open(f"{OUT}/rapport.md", "w").write(rapport)
     with open(f"{OUT}/preuves-web.json", "w", encoding="utf-8") as f:
-        json.dump({"contexte": contexte, "route_visee": args.route, "terrain": args.terrain,
+        json.dump({"contexte": contexte, "route_visee": args.route, "terrain": args.terrain, "heros_vise": args.heros,
                    "steps": steps, "captures": [os.path.basename(path) for path in shots],
                    "ok": not fails}, f, ensure_ascii=False, indent=2)
     summ = os.environ.get("GITHUB_STEP_SUMMARY")

@@ -8,6 +8,7 @@ extends Control
 ##   --bind=IP  --encounter=refuge|training|grunts|boss  --net-test=SCENARIO  --stay
 ##   --lag=MS  --loss=0.05   (conditions réseau SIMULÉES, tests uniquement)
 ##   --save-dir=DOSSIER  --resume | --abandon   --dev (arènes de test)  --no-journal
+##   --fumee (CI : quitte avec 0 une fois au refuge, voir FumeeExport)
 ##   --no-guide (sans début guidé ; il est aussi absent des scénarios --net-test)
 ##   --generated / --legacy-routes (J8 : routes A et B générées ; J7 par défaut tant que J8-b n est pas validé)
 
@@ -430,6 +431,8 @@ func _parse_args() -> Dictionary:
 			cfg["no_journal"] = true
 		elif arg == "--no-guide":
 			cfg["guide"] = false
+		elif arg == "--fumee":
+			cfg["fumee"] = true  # fumée de la version exportée (CI) : voir FumeeExport
 	return cfg
 
 
@@ -438,6 +441,8 @@ func _launch(cfg: Dictionary) -> void:
 		terrain_dug = true  # parcours automatique de la CI : terrain creusé demandé par l'URL
 	if cfg.get("mode", "solo") != "solo" and not coop_available():
 		cfg["mode"] = "solo"
+	if not cfg.has("hero") and ParcoursWeb.hero_override() != &"":
+		cfg["hero"] = ParcoursWeb.hero_override()  # parcours automatique de la CI : héros demandé par l'URL (?heros=mage)
 	if not cfg.has("hero"):
 		cfg["hero"] = hero_id if _hero_button != null else (&"mage" if cfg["mode"] == "client" else &"sabreur")
 	# Choix du menu : seulement pour une partie locale ou hébergée, jamais dans un scénario de test ;
@@ -513,6 +518,11 @@ func _start_arena(cfg: Dictionary) -> void:
 	tree.root.add_child(arena)
 	tree.current_scene = arena
 	ParcoursWeb.attach_if_requested(arena)  # parcours automatique de la CI (paramètre d'URL) ; null par défaut
+	if bool(cfg.get("fumee", false)):
+		var fumee := FumeeExport.new()
+		fumee.name = "FumeeExport"
+		fumee.arena = arena
+		arena.add_child(fumee)
 	queue_free()
 
 
