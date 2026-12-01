@@ -18,7 +18,9 @@ func _ready() -> void:
 	get_tree().quit(1 if _failed > 0 else 0)
 
 
-func check(condition: bool, label: String) -> void:
+func check(condition: bool, label: String, contexte: Dictionary = {}) -> void:
+	if not contexte.is_empty():
+		label += "\tRECETTE " + JSON.stringify(contexte)
 	if condition:
 		_passed += 1
 		print("  ok    ", label)
@@ -112,6 +114,16 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_mystere.gd")
 	print("--- Membres de clans ---")
 	await _suite("res://tests/suite_clans.gd")
+	print("--- Factions (témoins, rapports et territoire) ---")
+	await _suite("res://tests/suite_factions.gd")
+	print("--- Butin regional ---")
+	await _suite("res://tests/suite_butin.gd")
+	print("--- Cycles et mysteres (brume, filet d'avant) ---")
+	await _suite("res://tests/suite_cycles.gd")
+	print("--- Finition visuelle ---")
+	await _suite("res://tests/suite_finition.gd")
+	print("--- Recette candidate ---")
+	await _suite("res://tests/suite_recette.gd")
 
 
 # --- Aides ----------------------------------------------------------------

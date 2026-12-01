@@ -107,6 +107,8 @@ var _sent_clan_roster := false
 var _guest_peer: int = 0
 var _guest_token: String = ""
 var guest_techniques: Array[StringName] = []
+## Capacité facultative annoncée avec le registre de clans en protocole 5.
+var guest_regional_loot: bool = false
 var _guest_earned: Array[StringName] = []
 var _reserve_left: float = -1.0
 var _pending_peers: Dictionary = {}
@@ -304,6 +306,7 @@ func _emit_server_lost() -> void:
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 	if is_host() and _guest_peer != 0 and multiplayer.get_remote_sender_id() == _guest_peer:
+		guest_regional_loot = roster.get("regional_loot", false) == true
 		arena.accept_guest_roster(roster)
 
 
@@ -330,6 +333,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		_rpc_join_refused.rpc_id(peer, refusal)
 		_disconnect_later(peer)
 		return
+	guest_regional_loot = false
 	guest_techniques = PlayerProfile.network_techniques(techniques)
 	for id: StringName in _guest_earned:
 		if not guest_techniques.has(id):
@@ -553,7 +557,9 @@ func _rpc_meta(m: Dictionary) -> void:
 	if is_client():
 		if not _sent_clan_roster and local_slot == GUEST_SLOT and m.get("clans") == true:
 			_sent_clan_roster = true
-			_rpc_zz_clan_roster.rpc_id(1, arena.profile.members)
+			var roster: Dictionary = arena.profile.members.duplicate() if arena.profile != null else {}
+			roster["regional_loot"] = true
+			_rpc_zz_clan_roster.rpc_id(1, roster)
 		arena.client_apply_meta(m)
 
 
@@ -721,6 +727,7 @@ func _physics_process(delta: float) -> void:
 				_guest_token = ""
 				_guest_earned.clear()
 				guest_techniques.clear()
+				guest_regional_loot = false
 				arena.remove_guest()
 		var guest := arena.hero_for_slot(GUEST_SLOT)
 		if guest != null and guest.absent:

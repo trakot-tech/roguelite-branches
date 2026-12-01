@@ -33,6 +33,11 @@
   "mystere.conduite": "Un trait d’ambre suit le coude, sous la bride.",
   "mystere.releve": "Relevé de Tracelin : un coude de trop pour cette paroi.",
   "mystere.niche": "La pierre coulisse. Onde de conduite débloquée.",
+  "brume.arrivee": "Une brume lourde monte des filets.\nLes tireurs se terrent. Des rôdeurs avancent à tâtons.",
+  "filet.piquet_b": "Un piquet de pierre taillée. Une rainure polie\nà hauteur de genou, comme par une corde absente.",
+  "filet.piquet_a": "Un piquet jumeau : même rainure, même usure.\nLa rainure regarde vers l'autre rive.",
+  "filet.piquet_sec": "La rainure est sèche. Rien ne s'y dépose par ce temps.",
+  "filet.filet": "La brume perle dans la rainure et file le long d'un brin.\nCe piquet tenait un filet.",
   "guide.invite.relever": "Maintenir {interact} : aider à se relever"
  },
  "vernelle_parler": [

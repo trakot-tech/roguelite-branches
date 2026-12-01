@@ -108,6 +108,7 @@ func apply_data(new_data: HeroData) -> void:
 	zone_cd.reset()
 	dodge_cd.reset()
 	state = State.NORMAL
+	art.play_pose(&"", 0.0)
 	combo_step = 0
 	_lock_time = 0.0
 	_attack_buffer = 0.0
@@ -158,6 +159,7 @@ func revive_in_place(hp_ratio: float = REVIVE_HP_RATIO) -> void:
 	state = State.NORMAL
 	revive_progress = 0.0
 	velocity = Vector2.ZERO
+	art.play_pose(&"get_up", HeroArt.GET_UP_TIME)
 	revived.emit()
 
 
@@ -380,7 +382,13 @@ func step(delta: float) -> void:
 			_attack_buffer = 0.0
 		if state != State.DODGE and state != State.REVIVING:
 			_process_move(delta)
+	var touchdown := not is_on_floor() and velocity.y > 0.0
 	move_and_slide()
+	if not predicting and not replaying:
+		if state != State.NORMAL or velocity.y < 0.0:
+			art.play_pose(&"", 0.0)
+		elif touchdown and is_on_floor() and art.pose_snapshot() >= 0:
+			art.play_pose(&"land", HeroArt.LAND_TIME)
 	queue_redraw()
 
 
@@ -461,6 +469,9 @@ func net_state() -> Dictionary:
 		"zcd": zone_cd.remaining, "zd": zone_cd.duration, "dcd": dodge_cd.remaining,
 		"rv": revive_progress, "ab": absent, "k": kit.net_state(), "lo": loadout.to_net(),
 	}
+	var pose := art.pose_snapshot()
+	if state == State.NORMAL and pose != 0:
+		s["pose"] = pose
 	if not member.is_empty():
 		s["member_seed"] = member["seed"]
 	if mastery_active:
@@ -495,7 +506,13 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 	if _last_auth_state == State.DEAD and old_state != State.DEAD:
 		died.emit()
 	elif old_state == State.DEAD and _last_auth_state != State.DEAD:
+		if not s.has("pose") and _last_auth_state == State.NORMAL and float(s["inv"]) > 0.0:
+			art.play_pose(&"get_up", minf(HeroArt.GET_UP_TIME, float(s["inv"])))
 		revived.emit()
+	if _last_auth_state == State.NORMAL:
+		art.apply_pose_snapshot(int(s.get("pose", 0)))
+	else:
+		art.play_pose(&"", 0.0)
 	health.max_hp = s["mhp"]
 	health.invulnerable_time = s["inv"]
 	if not predicted:

@@ -28,6 +28,8 @@ var _alert_hero: Hero
 var _guarded: Grunt
 ## Chez l'invité : icônes reçues de l'hôte.
 var _tactic_view: int = 0
+## Brume des filets (MistDefs) : portée de détection réduite chez l'hôte ; 1.0 hors brume (valeur d'origine).
+var detect_scale: float = 1.0
 
 
 func _ready() -> void:
@@ -63,7 +65,7 @@ func _think(delta: float) -> void:
 	_rest = maxf(_rest - delta, 0.0)
 	_waiting = false
 	var alerted: bool = _clock < alerted_until
-	var reach: float = DETECT_RANGE * (2.0 if alerted else 1.0)
+	var reach: float = DETECT_RANGE * detect_scale * (2.0 if alerted else 1.0)
 	if target != null and absf(target.global_position.x - global_position.x) <= reach \
 			and absf(target.global_position.y - global_position.y) <= 60.0:
 		if not _engaged:

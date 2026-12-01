@@ -25,6 +25,8 @@ const TIME_LIMIT: float = 80.0
 const RAID_BONUS: float = 1.3
 ## Cuves affichées (charges) ; le niveau suit l'eau du monde.
 const RESERVE_CAPACITY: int = 6
+## Vue de proximité, dans la liste des acteurs du Carrefour uniquement.
+const WITNESS_RANGE: float = 160.0
 
 var state: ConflictState
 var reserve: WaterReserve
@@ -38,6 +40,8 @@ var _lookout_pos: Vector2 = LOOKOUT_POS
 var _escape_x: float = ESCAPE_X
 var _pending: Array[Dictionary] = []
 var _tick: int = 0
+## Coups isolés reçus par un membre. Seule sa sortie vivante valide son rapport.
+var _reports: Dictionary = {}
 
 
 func _ready() -> void:
@@ -51,6 +55,8 @@ func start(p_state: ConflictState, actors: Node2D, layout: Dictionary = {}) -> v
 	_lookout_pos = layout.get("lookout", LOOKOUT_POS)
 	_escape_x = float(layout.get("escape_x", ESCAPE_X))
 	state = p_state
+	if state.knowledge.is_empty():
+		state.track_knowledge()
 	state.witnessed = true
 	_actors = actors
 	var plan: Dictionary = state.plan
@@ -92,17 +98,41 @@ func _spawn(f: StringName, role: FactionUnit.Role, x: float) -> FactionUnit:
 	return u
 
 
-func _on_struck_by_player(unit: FactionUnit, slot: int) -> void:
+func _on_struck_by_player(unit: FactionUnit, slot: int, witnesses: Dictionary) -> void:
 	state.team_hits[unit.faction] = int(state.team_hits.get(unit.faction, 0)) + 1
+	_record_knowledge(unit, witnesses)
 	state.record_offense(unit.faction, slot, _tick / float(Engine.physics_ticks_per_second))
 	if not state.is_engaged():
 		_pending.append({"slot": slot, "target": unit.faction})
+
+
+func witnesses_to(target: FactionUnit) -> Dictionary:
+	var seen: Dictionary = {}
+	for witness: FactionUnit in units:
+		if witness == target or not is_instance_valid(witness) or not witness.is_alive():
+			continue
+		if witness.global_position.distance_squared_to(target.global_position) <= WITNESS_RANGE * WITNESS_RANGE:
+			seen[witness.faction] = true
+	return seen
+
+
+func _record_knowledge(target: FactionUnit, seen: Dictionary) -> void:
+	if seen.has(WorldState.opposing(target.faction)):
+		state.remember_hit("debt", target.faction, state.resolved)
+	if seen.has(target.faction):
+		state.remember_hit("grudge", target.faction, state.resolved)
+	elif target.is_alive():
+		var id := target.get_instance_id()
+		var report: Dictionary = _reports.get(id, {})
+		report[state.resolved] = int(report.get(state.resolved, 0)) + 1
+		_reports[id] = report
 
 
 func _on_unit_defeated(enemy: Enemy) -> void:
 	var u := enemy as FactionUnit
 	if u == null:
 		return
+	_reports.erase(u.get_instance_id())
 	if u.faction == state.attacker:
 		state.attacker_losses += 1
 	else:
@@ -113,6 +143,13 @@ func _on_unit_defeated(enemy: Enemy) -> void:
 
 
 func _on_carried_out(u: FactionUnit) -> void:
+	if not u.is_alive() or not units.has(u):
+		return
+	var id := u.get_instance_id()
+	var report: Dictionary = _reports.get(id, {})
+	for late: bool in report:
+		state.remember_hit("grudge", u.faction, late, report[late])
+	_reports.erase(id)
 	if not state.resolved:
 		state.loads += 1
 	units.erase(u)
@@ -121,14 +158,18 @@ func _on_carried_out(u: FactionUnit) -> void:
 	u.queue_free()
 
 
-func _physics_process(delta: float) -> void:
-	_tick += 1
+func _arbitrate_pending() -> void:
 	if not _pending.is_empty():
 		var was_engaged: bool = state.is_engaged()
 		state.arbitrate(_pending, _tick)
 		_pending.clear()
 		if not was_engaged and state.is_engaged():
 			_announce_engagement()
+
+
+func _physics_process(delta: float) -> void:
+	_tick += 1
+	_arbitrate_pending()
 	if state.resolved:
 		return
 	elapsed += delta
@@ -172,6 +213,7 @@ func _force_winner() -> StringName:
 ## Les héros quittent le carrefour (ou tombent) avant la fin : l'épisode se termine sans eux.
 func resolve_offscreen() -> void:
 	if state != null and not state.resolved:
+		_arbitrate_pending()
 		_finish(_force_winner(), "offscreen")
 
 

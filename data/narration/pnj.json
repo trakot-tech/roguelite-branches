@@ -1018,6 +1018,42 @@
    ]
   },
   {
+   "id": "neve.filet.ancien",
+   "pnj": "neve",
+   "quand": {
+    "filet_ancien": true
+   },
+   "priorite": 70,
+   "une_fois": false,
+   "texte": [
+    "Ton piquet, grosse botte ? Copié au Refuge, maille large.\nLe petit a bu à même le fil. Pas un mot à Vernelle."
+   ]
+  },
+  {
+   "id": "neve.ambiance.piquet",
+   "pnj": "neve",
+   "quand": {
+    "piquet_vu": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Une rainure à hauteur de genou ? Corde de Fontainier.\nNous, on noue. Eux, ils taillaient jusqu'à la pierre."
+   ]
+  },
+  {
+   "id": "lisandre.ambiance.filet_ancien",
+   "pnj": "lisandre",
+   "quand": {
+    "filet_ancien": true
+   },
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Le registre note des « mesures de brume », sans cuve.\nJe croyais à une erreur de copie. Je relirai la page."
+   ]
+  },
+  {
    "id": "vernelle.ambre.niche_prete",
    "pnj": "vernelle",
    "quand": {

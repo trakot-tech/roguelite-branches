@@ -10,6 +10,7 @@ const PROJ_LIFETIME: float = 1.0
 const PROJ_LOCK: float = 0.08
 const PROJ_MOVE_FACTOR: float = 0.85
 const ZONE_OFFSET: float = 60.0
+const WELL_LENS_OFFSET: float = 16.0
 const ZONE_RADIUS: float = 36.0
 ## Force d'impact générique de la zone (blocs fragiles de résistance 1) [T].
 const ZONE_IMPACT: int = 1
@@ -57,6 +58,8 @@ func zone(hero: Hero) -> bool:
 	if not hero.predicting:
 		var conduit: bool = hero.loadout.technique == TechniqueDefs.AMBER
 		var offset: float = ZONE_OFFSET + (48.0 if conduit else 0.0)
+		if hero.loadout.technique == &"" and hero.loadout.has(&"lentille_du_puits"):
+			offset += WELL_LENS_OFFSET
 		_pending.append({"pos": hero.global_position + Vector2(hero.facing * offset, -14), "t": ZONE_DELAY,
 			"damage": 12 if conduit else ZONE_DAMAGE,
 			"frost": hero.loadout.technique == &"prison_givre", "heavy": hero.loadout.has(&"fer_leste")})

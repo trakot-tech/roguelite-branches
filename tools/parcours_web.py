@@ -35,6 +35,7 @@ logs: list[str] = []
 steps: list[dict] = []   # {nom, ok, duree, note}
 fails: list[str] = []
 timings: dict = {}
+contexte: dict = {"mode": "solo"}
 shots: list[str] = []
 
 
@@ -271,6 +272,10 @@ async def main() -> int:
             s = await etat(pg)
             if s is None:
                 continue
+            for key in ("seed", "heros", "route", "camp"):
+                value = s.get(key)
+                if value not in (None, "", "undecided"):
+                    contexte[key] = value
             if s["secteur"] != last_sector:
                 dur = time.time() - last_change
                 sector_log.append({"de": last_sector, "vers": s["secteur"], "apres_s": round(dur, 1), "image_max_ms": s.get("image_max_ms")})
@@ -344,6 +349,10 @@ def finish(_b) -> int:
     lines += ["", "## Résultat", "", ("ÉCHEC : " + " ; ".join(fails)) if fails else "TOUT PASSE"]
     rapport = "\n".join(lines)
     open(f"{OUT}/rapport.md", "w").write(rapport)
+    with open(f"{OUT}/preuves-web.json", "w", encoding="utf-8") as f:
+        json.dump({"contexte": contexte, "route_visee": args.route, "terrain": args.terrain,
+                   "steps": steps, "captures": [os.path.basename(path) for path in shots],
+                   "ok": not fails}, f, ensure_ascii=False, indent=2)
     summ = os.environ.get("GITHUB_STEP_SUMMARY")
     if summ:
         open(summ, "a").write(rapport + "\n")

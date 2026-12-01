@@ -34,6 +34,8 @@ var _site_grids: Dictionary = {}
 ## (SiteDug : grille d'auteur, collisions venues de la grille, aucune plateforme flottante). Faux = rectangles J7
 ## (puis, si `site_skin_enabled`, l'habillage visuel de l'unité 7). Sans effet hors generated_routes.
 var dug_sites_enabled: bool = true
+## Brume des filets (MistDefs) : planifiée à chaque départ ; un test peut la couper pour isoler un autre système.
+var mist_cycles_enabled: bool = true
 
 const GROUND_COLOR := Color(0.27, 0.29, 0.38)
 const PLATFORM_COLOR := Color(0.4, 0.43, 0.55)
@@ -131,6 +133,7 @@ var boss: BossDraft
 ## Chef de faction présent au repaire (J5-a), sinon null.
 var tier_boss: TierBoss
 ## Tirages de butin (hôte), graine dérivée de l'expédition et du secteur.
+const LOOT_WEIGHTS = preload("res://data/loot/sector_weights.gd")
 var loot_rng := RandomNumberGenerator.new()
 ## Héros par joueur (1 = hôte/solo, 2 = invité).
 var heroes: Dictionary = {}
@@ -185,6 +188,11 @@ var pause_menu: PauseMenu
 ## PNJ : conversations du joueur local (boîte de dialogue locale, chaque machine la sienne).
 var npc_talk: NpcTalk
 var amber_marker: AmberMarker
+var faction_post: FactionPost
+## Piste du filet d'avant (MistMystery) : piquet du secteur ou filet du Refuge, sinon null.
+var mist_marker: MistMarker
+## Brume des filets (MistDefs) sur le secteur courant (rendu seul), sinon null.
+var mist_veil: MistVeil
 ## Début guidé (DEBUT_GUIDE.md) : seulement en jeu réel (net_config["guide"], posé par le menu) ; null sinon (tests,
 ## scénarios réseau, bots).
 var guide: DebutGuide
@@ -798,6 +806,9 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	tier_boss = null
 	imprint = null
 	amber_marker = null
+	faction_post = null
+	mist_marker = null
+	mist_veil = null
 	_resolved = false
 	gate_hint = ""
 	if _is_remote_view() and _client_loading:
@@ -896,11 +907,15 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	for pos: Vector2 in def["dummies"]:
 		_spawn(DUMMY_SCENE, pos)
 	_remaining = 0
-	for pos: Vector2 in def["grunts"]:
+	# Brume des filets : mêmes postes, même nombre ; les lanceurs se terrent, des rôdeurs myopes sortent.
+	var misty: bool = misty_here()
+	var inhabitants: Dictionary = MistDefs.spawns(def, misty)
+	for pos: Vector2 in inhabitants["grunts"]:
 		var grunt: Enemy = _spawn(GRUNT_SCENE, pos)
+		(grunt as Grunt).detect_scale = MistDefs.detect_scale(misty)
 		grunt.defeated.connect(_on_enemy_defeated)
 		_remaining += 1
-	for pos: Vector2 in def["lanceurs"]:
+	for pos: Vector2 in inhabitants["lanceurs"]:
 		var l: Enemy = _spawn(LANCEUR_SCENE, pos)
 		l.defeated.connect(_on_enemy_defeated)
 		_remaining += 1
@@ -931,6 +946,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		_remaining += 1
 	if bool(def.get("conflict", false)):
 		_start_conflict_episode()
+		_show_faction_post(conflict.plan.get("post_owner", world.carrefour_owner()))
 	if def["kind"] == "lair":
 		hud.encounter_name = _lair_title(def["title"])
 	if id == SectorDefs.CONVERGENCE:
@@ -939,9 +955,11 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		_spawn_phenomenon(id)
 	_spawn_npcs(id, def)
 	_spawn_amber(id, def)
+	_spawn_mist_marker(id, def)
+	_sync_mist_veil()
 	_place_team(def["entries"][entry])
 	camera.reset_smoothing()
-	hud.banner = ""
+	hud.banner = GuideTexts.text("brume.arrivee") if misty else ""
 	if id == SectorDefs.START and _arrival_banner != "":
 		hud.banner = _arrival_banner
 		_arrival_banner = ""
@@ -953,6 +971,17 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	if id == SectorDefs.START:
 		prefetch_routes()
 	sector_entered.emit(id, entry)
+
+
+func _show_faction_post(owner: Variant) -> void:
+	if not (owner is String or owner is StringName) or not WorldState.FACTIONS.has(owner):
+		return
+	if faction_post == null:
+		faction_post = FactionPost.new()
+		faction_post.position = Vector2(365, ConflictDirector.GROUND_Y)
+		level.add_child(faction_post)
+	faction_post.faction = StringName(owner)
+	faction_post.queue_redraw()
 
 
 func _spawn_amber(id: StringName, def: Dictionary) -> void:
@@ -979,10 +1008,19 @@ func _show_amber(state: Dictionary) -> void:
 		level.add_child(amber_marker)
 
 
+## Invite d'examen commune aux deux pistes (ambre d'abord, puis piquet) : même appui court, même paquet réseau.
 func amber_invite(h: Hero) -> String:
-	if amber_marker != null and amber_marker.examinable and amber_marker.in_reach(h):
+	if _amber_in_reach(h) or _mist_in_reach(h):
 		return GuideTexts.shown("mystere.examiner")
 	return ""
+
+
+func _amber_in_reach(h: Hero) -> bool:
+	return amber_marker != null and amber_marker.examinable and amber_marker.in_reach(h)
+
+
+func _mist_in_reach(h: Hero) -> bool:
+	return mist_marker != null and mist_marker.examinable and mist_marker.in_reach(h)
 
 
 func request_amber_exam(h: Hero) -> void:
@@ -999,6 +1037,8 @@ func examine_amber(h: Hero) -> bool:
 	if _is_remote_view() or _respawn_timer >= 0.0 or amber_invite(h) == "" \
 			or not npc_talk.can_start(h) or h.dialogue_lock or h.intent.talking or (h == local_hero() and npc_talk._blocked()):
 		return false
+	if not _amber_in_reach(h):
+		return _examine_mist()
 	if not world.examine_amber(encounter):
 		return false
 	var site: int = amber_marker.site
@@ -1028,6 +1068,91 @@ func _save_amber_progress() -> void:
 				_save_profile()
 			return
 	_note_save_problem("RELEVÉ D’AMBRE : SAUVEGARDE DU MONDE ÉCHOUÉE")
+
+
+# --- Brume des filets et piste du filet d'avant (CYCLES_RAPPORT.md) ---------------------
+
+## La brume tient-elle le secteur courant ? Hôte/solo : seulement pendant une expédition ; invité : plan reçu.
+func misty_here() -> bool:
+	if not _is_remote_view() and (conflict == null or conflict.detached or not SectorDefs.is_run_sector(encounter)):
+		return false
+	return MistDefs.in_run(run, encounter)
+
+
+## Pose ou retire le voile (rendu) selon le plan ; l'invité l'appelle à chaque méta de la visite.
+func _sync_mist_veil() -> void:
+	var want: bool = misty_here()
+	if want and mist_veil == null:
+		mist_veil = MistVeil.new()
+		var d: Dictionary = sector_def()
+		var top: float = d.get("top", 360.0 - float(d["height"]))
+		var ox: float = 0.0
+		var grid: TerrainGrid = d.get("terrain")
+		if grid != null:
+			ox = grid.origin.x
+		mist_veil.area = Rect2(ox, top, float(d["width"]), float(d.get("bottom", 360.0)) - top)
+		mist_veil.imprint = imprint
+		level.add_child(mist_veil)
+	elif not want and mist_veil != null:
+		mist_veil.queue_free()
+		mist_veil = null
+
+
+func _spawn_mist_marker(id: StringName, def: Dictionary) -> void:
+	if mist_marker != null or def["kind"] == "test":
+		return
+	var site := MistMystery.site(id)
+	if site == 0 or (site == MistMystery.NET and not MistMystery.trial_done(world.mist_progress)):
+		return
+	var point := MistMarker.placement(id, def)
+	if NpcPlacer.valid(point):
+		_show_mist_marker({"p": point, "site": site, "ready": MistMystery.examinable(world.mist_progress, id),
+			"done": MistMystery.trial_done(world.mist_progress)})
+
+
+func _show_mist_marker(state: Dictionary) -> void:
+	var fresh := mist_marker == null
+	if fresh:
+		mist_marker = MistMarker.new()
+	mist_marker.position = state["p"]
+	mist_marker.site = int(state["site"])
+	mist_marker.examinable = bool(state.get("ready", false))
+	mist_marker.done = bool(state.get("done", false))
+	if fresh:
+		level.add_child(mist_marker)
+
+
+## Examen autoritaire d'un piquet (appelé par examine_amber après ses gardes : hôte seul, héros disponible).
+func _examine_mist() -> bool:
+	if mist_marker == null:
+		return false
+	var res: Dictionary = MistMystery.examine(world.mist_progress, encounter, misty_here())
+	if String(res["key"]) == "":
+		return false
+	hud.banner = GuideTexts.text("filet." + String(res["key"]))
+	if not bool(res["changed"]):
+		return true
+	world.mist_progress = int(res["progress"])
+	mist_marker.examinable = MistMystery.examinable(world.mist_progress, encounter)
+	mist_marker.done = MistMystery.trial_done(world.mist_progress)
+	_save_mist_progress()
+	return true
+
+
+## Même chemin que le relevé d'ambre : reprise de la route et sauvegarde du monde, sans recompter le départ.
+func _save_mist_progress() -> void:
+	if save_dir == "":
+		return
+	var progress := world.mist_progress
+	if encounter != SectorDefs.START:
+		_patch_recovery(func(s: Dictionary) -> void: s["world"]["mist_progress"] = progress)
+	var path := SaveStore.world_path(save_dir)
+	var saved := SaveStore.read(path, "monde")
+	if saved.get("world") is Dictionary:
+		saved["world"]["mist_progress"] = progress
+		if SaveStore.write(path, "monde", saved):
+			return
+	_note_save_problem("FILET : SAUVEGARDE DU MONDE ÉCHOUÉE")
 
 
 ## PNJ du secteur (PNJ.md) : Vernelle, Cabre (et Tracelin avant le surnaturel) au refuge, Nève à l'entrée de la route A,
@@ -1208,13 +1333,18 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 				hh.echo_count = 0
 		conflict = ConflictState.new()
 		conflict.setup(start["conflict"])
+		# Brume des filets : cycle tardif tiré de la graine du monde (MistDefs), avant le choix de la route.
+		var mist_plan: Array = []
+		if mist_cycles_enabled:
+			mist_plan.assign(MistDefs.plan(world.world_seed, int(start["expedition"]), world.tier_boss_defeats,
+				MistMystery.awaiting_trial(world.mist_progress)))
 		# supernatural_intro : jamais vrai à la première expédition ; vrai à celle qui suit la
 		# première victoire de palier (et aux suivantes tant qu'elle n'a pas réellement eu lieu).
 		# phenomena : manifestations prévues par secteur (introduction sur les deux routes, puis cycles).
 		run = {"route": "", "path": [String(id)], "trouvailles": {}, "expedition": start["expedition"],
 			"supernatural_intro": start["supernatural_intro"], "boss_faction": "",
 			"phenomena": start["phenomena"], "phenomena_seen": [], "techniques_before": world.techniques_unlocked.size(),
-			"map_mode": "j8" if generated_routes else "j7"}
+			"map_mode": "j8" if generated_routes else "j7", "brume": mist_plan}
 		return
 	run["path"].append(String(id))
 	if def["route"] != "":
@@ -1230,6 +1360,7 @@ func _end_expedition() -> void:
 		ConflictDirector.resolve_unwitnessed(conflict)
 		_on_conflict_resolved(conflict)
 	if not conflict.detached:
+		conflict.settle_knowledge(world)
 		_last_conflict_cause = conflict.alignment_cause
 		world.end_expedition()
 		if profile != null:
@@ -1296,6 +1427,7 @@ func _on_conflict_engaged(state: ConflictState) -> void:
 func _on_conflict_resolved(state: ConflictState) -> void:
 	if not state.detached:
 		world.apply_conflict(state.result())
+		state.applied_knowledge = state.knowledge.duplicate(true)
 	run["boss_faction"] = String(state.boss_faction())
 	if state.resolved_where == "battle" and encounter == SectorDefs.CONVERGENCE:
 		if state.winner == state.attacker:
@@ -1364,11 +1496,7 @@ func _on_trouvaille(slot: int, pos: Vector2) -> void:
 	loot_rng.seed = hash([world.expeditions_started, String(encounter), sector_version, "trouvaille", slot])
 	var offer: Dictionary = roll_offer(h)
 	if not offer.is_empty():
-		var p := RewardPedestal.new()
-		p.setup(slot, offer["kind"], offer["id"])
-		p.position = pos + Vector2(14.0 * (slot - 1), 0)  # piédestaux de J1 et J2 côte à côte
-		actors.add_child(p)
-		p.taken.connect(_on_reward_taken)
+		_add_reward(slot, offer, pos + Vector2(14.0 * (slot - 1), 0))
 	var what: String = "une récompense se révèle" if not offer.is_empty() else "rien de plus à prendre"
 	hud.banner = "J%d : trouvaille — %s%s" % [slot, what, " (nouvelle découverte)" if first else ""]
 	session_note("trouvaille J%d en %s%s" % [slot, encounter, " (nouvelle découverte)" if first else ""])
@@ -1509,9 +1637,13 @@ func _process(_delta: float) -> void:
 	if h != null:
 		camera.global_position = h.global_position + h.visual_offset + CAMERA_OFFSET
 	if amber_marker != null:
-		amber_marker.prompt = amber_invite(h)
+		amber_marker.prompt = amber_invite(h) if _amber_in_reach(h) else ""
 		if amber_marker.prompt != "" and (npc_talk.is_open() or npc_talk._blocked() or npc_talk.nearest_npc(h) != null):
 			amber_marker.prompt = ""
+	if mist_marker != null:
+		mist_marker.prompt = amber_invite(h) if _mist_in_reach(h) and not _amber_in_reach(h) else ""
+		if mist_marker.prompt != "" and (npc_talk.is_open() or npc_talk._blocked() or npc_talk.nearest_npc(h) != null):
+			mist_marker.prompt = ""
 	hud.hero = h
 	hud.partner = hero_for_slot(NetSync.GUEST_SLOT if local_slot == NetSync.HOST_SLOT else NetSync.HOST_SLOT)
 	hud.gate_hint = gate_hint if gate_hint != "" or host_line == "" or net.guest_connected() else host_line
@@ -1598,6 +1730,8 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 ## par l'hôte (graine d'expédition), sans correction de malchance ; seuls les objets utilisables
 ## par ce héros et non déjà portés sont éligibles (proposition pour le point [O] du cahier).
 func _spawn_rewards(anchor: Vector2, reseed: bool = true) -> void:
+	if _is_remote_view():
+		return
 	if reseed:
 		loot_rng.seed = hash([world.expeditions_started, String(encounter), sector_version])
 	var slots: Array = heroes.keys()
@@ -1610,17 +1744,41 @@ func _spawn_rewards(anchor: Vector2, reseed: bool = true) -> void:
 		var offer := roll_offer(h)
 		if offer.is_empty():
 			continue
-		var p := RewardPedestal.new()
-		p.setup(slot, offer["kind"], offer["id"])
-		p.position = anchor + Vector2(-30.0 * i, 0)
-		actors.add_child(p)
-		p.taken.connect(_on_reward_taken)
+		_add_reward(slot, offer, anchor + Vector2(-30.0 * i, 0))
 		i += 1
+
+
+func _add_reward(slot: int, offer: Dictionary, pos: Vector2) -> void:
+	var p := RewardPedestal.new()
+	p.setup(slot, offer["kind"], offer["id"])
+	p.position = pos
+	p.can_grant = _can_grant_reward
+	actors.add_child(p)
+	p.taken.connect(_on_reward_taken)
+
+
+func _legacy_loot_guest(h: Hero) -> bool:
+	return net.is_host() and h.player_slot == NetSync.GUEST_SLOT and not net.guest_regional_loot
+
+
+func _can_grant_reward(h: Hero, id: StringName, replace_slot: int) -> bool:
+	if not _legacy_loot_guest(h):
+		return true
+	# Un ancien client saute les indices inconnus. Lors d'une reprise avec ce client,
+	# ses indices affichés peuvent différer de ceux de l'hôte.
+	if replace_slot >= 0:
+		for equipped: StringName in h.loadout.relics:
+			if LOOT_WEIGHTS.REGIONAL.has(equipped):
+				return false
+	return not LOOT_WEIGHTS.REGIONAL.has(id)
 
 
 ## Tirage d'une offre pour un héros : technique débloquée (30 %) ou relique éligible.
 func roll_offer(h: Hero) -> Dictionary:
+	if _is_remote_view():
+		return {}
 	var techs: Array[StringName] = []
+	var legacy_guest := _legacy_loot_guest(h)
 	var catalogue := net.guest_techniques if net.is_host() and h.player_slot == NetSync.GUEST_SLOT else world.techniques_unlocked
 	for t: StringName in catalogue:
 		if TechniqueDefs.ALL[t]["hero"] == h.data.hero_id and h.loadout.technique != t:
@@ -1634,15 +1792,26 @@ func roll_offer(h: Hero) -> Dictionary:
 			pending.append(p.offer_id)
 	techs.assign(techs.filter(func(x: StringName) -> bool: return not pending.has(x)))
 	var relics: Array[StringName] = []
+	var cumulative: Array[int] = []
+	var total: int = 0
 	for r: StringName in RelicDefs.ORDER:
-		if RelicDefs.usable_by(r, h.data.hero_id) and not h.loadout.has(r) and not pending.has(r):
+		if legacy_guest and LOOT_WEIGHTS.REGIONAL.has(r):
+			continue
+		var weight: int = LOOT_WEIGHTS.weight(encounter, r)
+		if weight > 0 and RelicDefs.usable_by(r, h.data.hero_id) and not h.loadout.has(r) and not pending.has(r):
+			total += weight
 			relics.append(r)
+			cumulative.append(total)
 	var roll: float = loot_rng.randf()
 	if not techs.is_empty() and (relics.is_empty() or roll < 0.3):
 		return {"kind": &"technique", "id": techs[loot_rng.randi_range(0, techs.size() - 1)]}
 	if relics.is_empty():
 		return {}
-	return {"kind": &"relic", "id": relics[loot_rng.randi_range(0, relics.size() - 1)]}
+	var ticket: int = loot_rng.randi_range(0, total - 1)
+	for i: int in relics.size():
+		if ticket < cumulative[i]:
+			return {"kind": &"relic", "id": relics[i]}
+	return {}
 
 
 func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: StringName) -> void:
@@ -1878,6 +2047,7 @@ func _world_from_recovery(snap: Dictionary) -> WorldState:
 		# Le relevé est monotone et peut avoir été écrit au Refuge après ce point de reprise.
 		var merged := resumed.to_dict()
 		merged["amber_progress"] = resumed.amber_progress | world.amber_progress
+		merged["mist_progress"] = resumed.mist_progress | world.mist_progress
 		merged["fallen_members"].append_array(world.fallen_members)
 		return WorldState.from_dict(merged)
 	return resumed
@@ -2146,6 +2316,10 @@ func meta() -> Dictionary:
 	if amber_marker != null:
 		data["amber"] = {"p": amber_marker.position, "site": amber_marker.site,
 			"ready": amber_marker.examinable, "open": amber_marker.opened}
+	if faction_post != null:
+		data["post_owner"] = faction_post.faction
+	if mist_marker != null:
+		data["piquet"] = mist_marker.state()
 	return data
 
 
@@ -2263,6 +2437,8 @@ func _apply_pending_meta() -> void:
 
 
 func _apply_meta_now(m: Dictionary) -> void:
+	if encounter == SectorDefs.CONVERGENCE and int(m.get("sv", -1)) == _client_sector_version and not _client_loading:
+		_show_faction_post(m.get("post_owner"))
 	_latest_fallen_name = String(m.get("clan_fallen", ""))
 	var clan_report: Variant = m.get("clan_report")
 	if encounter == SectorDefs.START and clan_report is Dictionary and clan_report.get("id", "") != _seen_clan_report:
@@ -2270,6 +2446,8 @@ func _apply_meta_now(m: Dictionary) -> void:
 		hud.show_report(clan_report["report"])
 	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("amber") is Dictionary:
 		_show_amber(m["amber"])
+	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("piquet") is Dictionary:
+		_show_mist_marker(m["piquet"])
 	hud.banner = m.get("b", "")
 	if _save_alert != "":
 		hud.banner += ("\n" if hud.banner != "" else "") + _save_alert
@@ -2277,6 +2455,8 @@ func _apply_meta_now(m: Dictionary) -> void:
 	gate_hint = m.get("hint", "")
 	run = m.get("run", run)
 	conflict_view = m.get("cf", {})
+	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading:
+		_sync_mist_veil()
 	if ENCOUNTERS.has(encounter) and ENCOUNTERS[encounter]["kind"] == "lair":
 		hud.encounter_name = _lair_title(ENCOUNTERS[encounter]["title"])
 

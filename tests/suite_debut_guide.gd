@@ -938,14 +938,14 @@ func test_e8() -> void:
 	place(h, src.global_position + Vector2(0, 0))
 	await t._frames(4)
 	var hud: Hud = arena.hud
-	t.check(hud._reward.text.contains(GuideTexts.text("guide.invite.vasque.plein")) and int(hud._reward.get_theme_font_size(&"font_size")) == GameSettings.font(Hud.GUIDE_EMPHASIS_FONT_SIZE) and Hud.GUIDE_EMPHASIS_FONT_SIZE > Hud.HELP_FONT_SIZE,
+	t.check(hud._reward.text.contains(GuideTexts.text("guide.invite.vasque.plein")) and int(hud._reward.get_theme_font_size(&"normal_font_size")) == GameSettings.font(Hud.GUIDE_EMPHASIS_FONT_SIZE) and Hud.GUIDE_EMPHASIS_FONT_SIZE > Hud.HELP_FONT_SIZE,
 		"E8 : à la source, PV pleins : invite agrandie + « Une seule gorgée par route : garde-la pour plus tard. »")
 	h.health.hp = h.health.max_hp / 2
 	act(&"interact", true)
 	var drank: int = await wait_until(func() -> bool: return not g.e8_drink_pending, 200)
 	act(&"interact", false)
 	await t._frames(3)
-	t.check(drank >= 0 and int(hud._reward.get_theme_font_size(&"font_size")) == GameSettings.font(Hud.HELP_FONT_SIZE),
+	t.check(drank >= 0 and int(hud._reward.get_theme_font_size(&"normal_font_size")) == GameSettings.font(Hud.HELP_FONT_SIZE),
 		"E8 : première gorgée (maintien réel) -> renfort terminé")
 	arena.load_sector(&"refuge")
 	await t._frames(3)

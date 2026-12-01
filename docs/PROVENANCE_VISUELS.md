@@ -1,0 +1,269 @@
+# Provenance des visuels
+
+Inventaire généré par `tools/gen_provenance_visuels.py`.
+Crédit des visuels et des polices · **Roguelite Branches**.
+Les fiches techniques et les documents sont recensés pour assurer l’exhaustivité.
+Les mentions « à confirmer » signalent les étapes dont la provenance reste à vérifier.
+
+| Fichier | Origine | Licence ou type |
+| --- | --- | --- |
+| `art/LICENSE.md` | Documentation du dépôt | Documentation |
+| `art/enemies/_sources/atlas.png` | Génération ChatGPT / ImageGen · 5c14699 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_v1/boss_cretes/boss_cretes_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_v1/boss_cretes/boss_cretes_sheet_mask.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_v1/boss_puits/boss_puits_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_v1/boss_puits/boss_puits_sheet_mask.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_v1/grunt/grunt_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_v1/grunt/grunt_sheet_mask.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_v1/lanceur/lanceur_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_v1/lanceur/lanceur_sheet_mask.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_cretes/boss_cretes_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_cretes/boss_cretes_sheet.png.import` | Fiche d’import Godot de `enemies/boss_cretes/boss_cretes_sheet.png` | Métadonnées |
+| `art/enemies/boss_cretes/boss_cretes_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_cretes/boss_cretes_sheet_mask.png.import` | Fiche d’import Godot de `enemies/boss_cretes/boss_cretes_sheet_mask.png` | Métadonnées |
+| `art/enemies/boss_puits/boss_puits_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_puits/boss_puits_sheet.png.import` | Fiche d’import Godot de `enemies/boss_puits/boss_puits_sheet.png` | Métadonnées |
+| `art/enemies/boss_puits/boss_puits_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_puits/boss_puits_sheet_mask.png.import` | Fiche d’import Godot de `enemies/boss_puits/boss_puits_sheet_mask.png` | Métadonnées |
+| `art/enemies/grunt/grunt_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/grunt/grunt_sheet.png.import` | Fiche d’import Godot de `enemies/grunt/grunt_sheet.png` | Métadonnées |
+| `art/enemies/grunt/grunt_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/grunt/grunt_sheet_mask.png.import` | Fiche d’import Godot de `enemies/grunt/grunt_sheet_mask.png` | Métadonnées |
+| `art/enemies/lanceur/lanceur_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/lanceur/lanceur_sheet.png.import` | Fiche d’import Godot de `enemies/lanceur/lanceur_sheet.png` | Métadonnées |
+| `art/enemies/lanceur/lanceur_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/lanceur/lanceur_sheet_mask.png.import` | Fiche d’import Godot de `enemies/lanceur/lanceur_sheet_mask.png` | Métadonnées |
+| `art/environment/STYLE.md` | Documentation du dépôt | Documentation |
+| `art/environment/TERRAIN_J8.md` | Documentation du dépôt | Documentation |
+| `art/environment/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
+| `art/environment/_sources/basses_terres.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/carrefour.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/cave_fonds.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/decor_basses_terres.json` | Recette de découpe · tools/gen_decor.py | Métadonnées |
+| `art/environment/_sources/decor_basses_terres.png` | Planches de découpe · 49a7e17, tools/gen_decor.py · génération initiale à confirmer | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/decor_carrefour.json` | Recette de découpe · tools/gen_decor.py | Métadonnées |
+| `art/environment/_sources/decor_carrefour.png` | Planches de découpe · 49a7e17, tools/gen_decor.py · génération initiale à confirmer | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/decor_escarpement.json` | Recette de découpe · tools/gen_decor.py | Métadonnées |
+| `art/environment/_sources/decor_escarpement.png` | Planches de découpe · 49a7e17, tools/gen_decor.py · génération initiale à confirmer | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/decor_refuge.json` | Recette de découpe · tools/gen_decor.py | Métadonnées |
+| `art/environment/_sources/decor_refuge.png` | Planches de découpe · 49a7e17, tools/gen_decor.py · génération initiale à confirmer | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/decor_repaire.json` | Recette de découpe · tools/gen_decor.py | Métadonnées |
+| `art/environment/_sources/decor_repaire.png` | Planches de découpe · 49a7e17, tools/gen_decor.py · génération initiale à confirmer | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/escarpement.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/j8_basses_terres_matieres.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/j8_carrefour_cave.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/j8_carrefour_matieres.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/j8_escarpement_matieres.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/j8_refuge_matieres.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/j8_repaire_cave.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/j8_repaire_matieres.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/mid_v2.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/refuge.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/repaire.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/title.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/basses_terres/cave_far.png` | Génération ChatGPT / ImageGen → tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/basses_terres/cave_far.png.import` | Fiche d’import Godot de `environment/basses_terres/cave_far.png` | Métadonnées |
+| `art/environment/basses_terres/decor.json` | Planche et recette dans _sources → tools/gen_decor.py | Métadonnées |
+| `art/environment/basses_terres/decor.png` | Planche et recette dans _sources → tools/gen_decor.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/basses_terres/decor.png.import` | Fiche d’import Godot de `environment/basses_terres/decor.png` | Métadonnées |
+| `art/environment/basses_terres/far.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/basses_terres/far.png.import` | Fiche d’import Godot de `environment/basses_terres/far.png` | Métadonnées |
+| `art/environment/basses_terres/mid.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/basses_terres/mid.png.import` | Fiche d’import Godot de `environment/basses_terres/mid.png` | Métadonnées |
+| `art/environment/basses_terres/terrain_j8.png` | Génération ChatGPT / ImageGen → tools/gen_terrain_atlas.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/basses_terres/terrain_j8.png.import` | Fiche d’import Godot de `environment/basses_terres/terrain_j8.png` | Métadonnées |
+| `art/environment/basses_terres/tiles.png` | Dessin procédural · tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/basses_terres/tiles.png.import` | Fiche d’import Godot de `environment/basses_terres/tiles.png` | Métadonnées |
+| `art/environment/carrefour/cave_far.png` | Génération ChatGPT / ImageGen → tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/carrefour/cave_far.png.import` | Fiche d’import Godot de `environment/carrefour/cave_far.png` | Métadonnées |
+| `art/environment/carrefour/decor.json` | Planche et recette dans _sources → tools/gen_decor.py | Métadonnées |
+| `art/environment/carrefour/decor.png` | Planche et recette dans _sources → tools/gen_decor.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/carrefour/decor.png.import` | Fiche d’import Godot de `environment/carrefour/decor.png` | Métadonnées |
+| `art/environment/carrefour/far.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/carrefour/far.png.import` | Fiche d’import Godot de `environment/carrefour/far.png` | Métadonnées |
+| `art/environment/carrefour/mid.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/carrefour/mid.png.import` | Fiche d’import Godot de `environment/carrefour/mid.png` | Métadonnées |
+| `art/environment/carrefour/terrain_j8.png` | Génération ChatGPT / ImageGen → tools/gen_terrain_atlas.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/carrefour/terrain_j8.png.import` | Fiche d’import Godot de `environment/carrefour/terrain_j8.png` | Métadonnées |
+| `art/environment/carrefour/tiles.png` | Dessin procédural · tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/carrefour/tiles.png.import` | Fiche d’import Godot de `environment/carrefour/tiles.png` | Métadonnées |
+| `art/environment/escarpement/cave_far.png` | Génération ChatGPT / ImageGen → tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/escarpement/cave_far.png.import` | Fiche d’import Godot de `environment/escarpement/cave_far.png` | Métadonnées |
+| `art/environment/escarpement/decor.json` | Planche et recette dans _sources → tools/gen_decor.py | Métadonnées |
+| `art/environment/escarpement/decor.png` | Planche et recette dans _sources → tools/gen_decor.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/escarpement/decor.png.import` | Fiche d’import Godot de `environment/escarpement/decor.png` | Métadonnées |
+| `art/environment/escarpement/far.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/escarpement/far.png.import` | Fiche d’import Godot de `environment/escarpement/far.png` | Métadonnées |
+| `art/environment/escarpement/mid.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/escarpement/mid.png.import` | Fiche d’import Godot de `environment/escarpement/mid.png` | Métadonnées |
+| `art/environment/escarpement/terrain_j8.png` | Génération ChatGPT / ImageGen → tools/gen_terrain_atlas.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/escarpement/terrain_j8.png.import` | Fiche d’import Godot de `environment/escarpement/terrain_j8.png` | Métadonnées |
+| `art/environment/escarpement/tiles.png` | Dessin procédural · tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/escarpement/tiles.png.import` | Fiche d’import Godot de `environment/escarpement/tiles.png` | Métadonnées |
+| `art/environment/refuge/decor.json` | Planche et recette dans _sources → tools/gen_decor.py | Métadonnées |
+| `art/environment/refuge/decor.png` | Planche et recette dans _sources → tools/gen_decor.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/refuge/decor.png.import` | Fiche d’import Godot de `environment/refuge/decor.png` | Métadonnées |
+| `art/environment/refuge/far.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/refuge/far.png.import` | Fiche d’import Godot de `environment/refuge/far.png` | Métadonnées |
+| `art/environment/refuge/mid.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/refuge/mid.png.import` | Fiche d’import Godot de `environment/refuge/mid.png` | Métadonnées |
+| `art/environment/refuge/terrain_j8.png` | Génération ChatGPT / ImageGen → tools/gen_terrain_atlas.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/refuge/terrain_j8.png.import` | Fiche d’import Godot de `environment/refuge/terrain_j8.png` | Métadonnées |
+| `art/environment/refuge/tiles.png` | Dessin procédural · tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/refuge/tiles.png.import` | Fiche d’import Godot de `environment/refuge/tiles.png` | Métadonnées |
+| `art/environment/repaire/cave_far.png` | Génération ChatGPT / ImageGen → tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/repaire/cave_far.png.import` | Fiche d’import Godot de `environment/repaire/cave_far.png` | Métadonnées |
+| `art/environment/repaire/decor.json` | Planche et recette dans _sources → tools/gen_decor.py | Métadonnées |
+| `art/environment/repaire/decor.png` | Planche et recette dans _sources → tools/gen_decor.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/repaire/decor.png.import` | Fiche d’import Godot de `environment/repaire/decor.png` | Métadonnées |
+| `art/environment/repaire/far.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/repaire/far.png.import` | Fiche d’import Godot de `environment/repaire/far.png` | Métadonnées |
+| `art/environment/repaire/mid.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/repaire/mid.png.import` | Fiche d’import Godot de `environment/repaire/mid.png` | Métadonnées |
+| `art/environment/repaire/terrain_j8.png` | Génération ChatGPT / ImageGen → tools/gen_terrain_atlas.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/repaire/terrain_j8.png.import` | Fiche d’import Godot de `environment/repaire/terrain_j8.png` | Métadonnées |
+| `art/environment/repaire/tiles.png` | Dessin procédural · tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/repaire/tiles.png.import` | Fiche d’import Godot de `environment/repaire/tiles.png` | Métadonnées |
+| `art/environment/title.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/title.png.import` | Fiche d’import Godot de `environment/title.png` | Métadonnées |
+| `art/fonts/POLICES.md` | Documentation du dépôt | Documentation |
+| `art/fonts/_sources/texte.txt` | Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/fonts/_sources/titres.txt` | Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/fonts/taille_deau_texte.ttf` | Police Taille d’Eau · tools/gen_polices.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/fonts/taille_deau_texte.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_texte.ttf` | Métadonnées |
+| `art/fonts/taille_deau_titres.ttf` | Police Taille d’Eau · tools/gen_polices.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/fonts/taille_deau_titres.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_titres.ttf` | Métadonnées |
+| `art/heroes/_sources/finition.png` | Génération ChatGPT / ImageGen · poses atterrissage/relevé → tools/gen_heros_v3_*.py (finition) | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/heros_concepts.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/mage/bolt.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/mage/cadrage.json` | Recette de cadrage · tools/gen_heros_v3_mage.py | Métadonnées |
+| `art/heroes/_sources/mage/companion.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/mage/finition.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/mage/locomotion.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/mage/zone.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/sabreur/combat.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/sabreur/mouvement.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/sabreur/relevement.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_sources/sabreur/taillade.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v1/mage_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v1/mage_sheet_mask.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v1/sabreur_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v1/sabreur_sheet_mask.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v2/mage/mage_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_mage.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v2/mage/mage_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_mage.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v2/mage/mage_sheet_regions.png` | Masque de régions V2 · tools/gen_clan_regions_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v2/sabreur/sabreur_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v2/sabreur/sabreur_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/_v2/sabreur/sabreur_sheet_regions.png` | Masque de régions V2 · tools/gen_clan_regions_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/mage/mage_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/mage/mage_sheet.png.import` | Fiche d’import Godot de `heroes/mage/mage_sheet.png` | Métadonnées |
+| `art/heroes/mage/mage_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/mage/mage_sheet_mask.png.import` | Fiche d’import Godot de `heroes/mage/mage_sheet_mask.png` | Métadonnées |
+| `art/heroes/mage/mage_sheet_regions.png` | Masque de régions V3 · tools/gen_clan_regions_v3.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/sabreur/sabreur_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/sabreur/sabreur_sheet.png.import` | Fiche d’import Godot de `heroes/sabreur/sabreur_sheet.png` | Métadonnées |
+| `art/heroes/sabreur/sabreur_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/sabreur/sabreur_sheet_mask.png.import` | Fiche d’import Godot de `heroes/sabreur/sabreur_sheet_mask.png` | Métadonnées |
+| `art/heroes/sabreur/sabreur_sheet_regions.png` | Masque de régions V3 · tools/gen_clan_regions_v3.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/braise_captive.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/echo_frappe.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/fer_leste.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/grimoire_reactions.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/lame_remanente.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/lentille_du_puits.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/onde_de_conduite.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/pas_de_vent.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/prison_givre.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/sang_froid.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/sceau_cooperation.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/sel_des_cretes.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/icons/loadout/taillade_montante.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/NPCS.md` | Documentation du dépôt | Documentation |
+| `art/npcs/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
+| `art/npcs/_sources/cabre.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/cabre_luge.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/cabre_portrait.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/lisandre.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/lisandre_portrait.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/neve.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/neve_portrait.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/tracelin.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/tracelin_portrait.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/vernelle.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/_sources/vernelle_portrait.png` | Génération ChatGPT / ImageGen · art/npcs/NPCS.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/cabre/cabre_luge.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/cabre/cabre_luge.png.import` | Fiche d’import Godot de `npcs/cabre/cabre_luge.png` | Métadonnées |
+| `art/npcs/cabre/cabre_portrait.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/cabre/cabre_portrait.png.import` | Fiche d’import Godot de `npcs/cabre/cabre_portrait.png` | Métadonnées |
+| `art/npcs/cabre/cabre_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/cabre/cabre_sheet.png.import` | Fiche d’import Godot de `npcs/cabre/cabre_sheet.png` | Métadonnées |
+| `art/npcs/lisandre/lisandre_portrait.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/lisandre/lisandre_portrait.png.import` | Fiche d’import Godot de `npcs/lisandre/lisandre_portrait.png` | Métadonnées |
+| `art/npcs/lisandre/lisandre_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/lisandre/lisandre_sheet.png.import` | Fiche d’import Godot de `npcs/lisandre/lisandre_sheet.png` | Métadonnées |
+| `art/npcs/neve/neve_portrait.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/neve/neve_portrait.png.import` | Fiche d’import Godot de `npcs/neve/neve_portrait.png` | Métadonnées |
+| `art/npcs/neve/neve_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/neve/neve_sheet.png.import` | Fiche d’import Godot de `npcs/neve/neve_sheet.png` | Métadonnées |
+| `art/npcs/tracelin/tracelin_portrait.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/tracelin/tracelin_portrait.png.import` | Fiche d’import Godot de `npcs/tracelin/tracelin_portrait.png` | Métadonnées |
+| `art/npcs/tracelin/tracelin_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/tracelin/tracelin_sheet.png.import` | Fiche d’import Godot de `npcs/tracelin/tracelin_sheet.png` | Métadonnées |
+| `art/npcs/vernelle/vernelle_portrait.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/vernelle/vernelle_portrait.png.import` | Fiche d’import Godot de `npcs/vernelle/vernelle_portrait.png` | Métadonnées |
+| `art/npcs/vernelle/vernelle_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/vernelle/vernelle_sheet.png.import` | Fiche d’import Godot de `npcs/vernelle/vernelle_sheet.png` | Métadonnées |
+| `art/props/AMBRE_MANIFEST.json` | Planche source et dessin scripté → tools/gen_ambre.py | Métadonnées |
+| `art/props/GUIDE_MANIFEST.json` | Dessin du guide et manifeste · 49a7e17, art/props/GUIDE_MANIFEST.json · méthode à confirmer | Métadonnées |
+| `art/props/MANIFEST.json` | Génération ChatGPT / ImageGen → tools/gen_props.py | Métadonnées |
+| `art/props/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
+| `art/props/_sources/ambre.png` | Planche source · tools/gen_ambre.py, b4bbdcc · génération initiale à confirmer | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_sources/atlas.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, 36f2c14 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_v1/cretes_carrier.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_v1/cretes_defender.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_v1/cretes_raider.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_v1/puits_carrier.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_v1/puits_defender.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_v1/puits_raider.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/ambre.png` | Planche source et dessin scripté → tools/gen_ambre.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/ambre.png.import` | Fiche d’import Godot de `props/ambre.png` | Métadonnées |
+| `art/props/breakable_basses_terres.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/breakable_basses_terres.png.import` | Fiche d’import Godot de `props/breakable_basses_terres.png` | Métadonnées |
+| `art/props/breakable_carrefour.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/breakable_carrefour.png.import` | Fiche d’import Godot de `props/breakable_carrefour.png` | Métadonnées |
+| `art/props/breakable_cracks.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/breakable_cracks.png.import` | Fiche d’import Godot de `props/breakable_cracks.png` | Métadonnées |
+| `art/props/breakable_escarpement.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/breakable_escarpement.png.import` | Fiche d’import Godot de `props/breakable_escarpement.png` | Métadonnées |
+| `art/props/breakable_repaire.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/breakable_repaire.png.import` | Fiche d’import Godot de `props/breakable_repaire.png` | Métadonnées |
+| `art/props/cretes_carrier.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/cretes_carrier.png.import` | Fiche d’import Godot de `props/cretes_carrier.png` | Métadonnées |
+| `art/props/cretes_defender.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/cretes_defender.png.import` | Fiche d’import Godot de `props/cretes_defender.png` | Métadonnées |
+| `art/props/cretes_raider.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/cretes_raider.png.import` | Fiche d’import Godot de `props/cretes_raider.png` | Métadonnées |
+| `art/props/guide_bag.png` | Dessin du guide et manifeste · 49a7e17, art/props/GUIDE_MANIFEST.json · méthode à confirmer | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/guide_bag.png.import` | Fiche d’import Godot de `props/guide_bag.png` | Métadonnées |
+| `art/props/heal_icon.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/heal_icon.png.import` | Fiche d’import Godot de `props/heal_icon.png` | Métadonnées |
+| `art/props/heal_source.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/heal_source.png.import` | Fiche d’import Godot de `props/heal_source.png` | Métadonnées |
+| `art/props/lair_decor.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/lair_decor.png.import` | Fiche d’import Godot de `props/lair_decor.png` | Métadonnées |
+| `art/props/lair_notch.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/lair_notch.png.import` | Fiche d’import Godot de `props/lair_notch.png` | Métadonnées |
+| `art/props/puits_carrier.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/puits_carrier.png.import` | Fiche d’import Godot de `props/puits_carrier.png` | Métadonnées |
+| `art/props/puits_defender.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/puits_defender.png.import` | Fiche d’import Godot de `props/puits_defender.png` | Métadonnées |
+| `art/props/puits_raider.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/puits_raider.png.import` | Fiche d’import Godot de `props/puits_raider.png` | Métadonnées |
+| `art/props/reward_pedestal.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/reward_pedestal.png.import` | Fiche d’import Godot de `props/reward_pedestal.png` | Métadonnées |
+| `art/props/sector_gate.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/sector_gate.png.import` | Fiche d’import Godot de `props/sector_gate.png` | Métadonnées |
+| `art/props/training_dummy.png` | Dessin du guide et manifeste · 49a7e17, art/props/GUIDE_MANIFEST.json · méthode à confirmer | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/training_dummy.png.import` | Fiche d’import Godot de `props/training_dummy.png` | Métadonnées |
+| `art/props/water_reserve.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/water_reserve.png.import` | Fiche d’import Godot de `props/water_reserve.png` | Métadonnées |

@@ -57,8 +57,8 @@ var _mastery_tiers: Array[int] = [0, 0, 0]
 var _mastery_queue: Array[String] = []
 var _mastery_timer: float = 0.0
 ## J5-b : équipement de l'expédition et panneau de récompense.
-var _loadout: Label
-var _reward: Label
+var _loadout: RichTextLabel
+var _reward: RichTextLabel
 ## Bilan d'expédition (panneau modal au refuge), null si fermé.
 var report_panel: ExpeditionReport
 
@@ -98,14 +98,13 @@ func _ready() -> void:
 	_mastery_notice.add_theme_color_override("font_color", Color(0.6, 1.0, 0.8))
 	_configure_right_label(_mastery_notice)
 	_mastery_notice.hide()
-	_loadout = _make_label(HELP_FONT_SIZE)
-	_configure_right_label(_loadout)
-	_reward = _make_label(HELP_FONT_SIZE)
+	_loadout = _make_icon_label(HORIZONTAL_ALIGNMENT_RIGHT, GameSettings.font(HELP_FONT_SIZE))
+	_loadout.position.x = RIGHT_X
+	_loadout.size.x = RIGHT_WIDTH
+	_reward = _make_icon_label(HORIZONTAL_ALIGNMENT_CENTER, GameSettings.font(HELP_FONT_SIZE))
 	_reward.position = Vector2(20, 180)
 	_reward.size.x = 600
-	_reward.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_reward.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_reward.add_theme_color_override("font_color", Color(1.0, 0.92, 0.7))
+	_reward.add_theme_color_override("default_color", Color(1.0, 0.92, 0.7))
 
 
 func _make_label(font_size: int) -> Label:
@@ -115,6 +114,27 @@ func _make_label(font_size: int) -> Label:
 	label.add_theme_constant_override("outline_size", 3)
 	add_child(label)
 	return label
+
+
+func _make_icon_label(alignment: HorizontalAlignment, font_size: int) -> RichTextLabel:
+	var label := RichTextLabel.new()
+	label.bbcode_enabled = true
+	label.scroll_active = false
+	label.horizontal_alignment = alignment
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.focus_mode = Control.FOCUS_NONE
+	label.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	label.add_theme_font_size_override("normal_font_size", font_size)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 3)
+	add_child(label)
+	return label
+
+
+func _set_icon_text(label: RichTextLabel, text: String) -> void:
+	if label.text != text:
+		label.text = text
 
 
 func _configure_team_label(label: Label, width: float) -> void:
@@ -254,7 +274,7 @@ func _process(delta: float) -> void:
 		var title: String = boss.boss_title() if boss.has_method("boss_title") else "Boss provisoire"
 		_boss_label.text = "%s%s" % [title, "  —  phase 2" if int(boss.get("boss_phase")) == 2 else ""]
 		_boss_bar.queue_redraw()
-	_loadout.text = _loadout_text() if is_instance_valid(hero) and hero.data != null else ""
+	_set_icon_text(_loadout, _loadout_text() if is_instance_valid(hero) and hero.data != null else "")
 	_update_mastery(delta)
 	var bottom := _update_team(_layout_right())
 	var reward := _reward_text() if _status.visible else ""
@@ -262,14 +282,16 @@ func _process(delta: float) -> void:
 		or (guide_drink_pending and reward.begins_with("Source"))
 	if big and guide_drink_pending and reward.contains("PV sont au maximum"):
 		reward += "\n" + GuideTexts.text("guide.invite.vasque.plein")
-	_reward.text = reward
-	_reward.add_theme_font_size_override("font_size", GameSettings.font(GUIDE_EMPHASIS_FONT_SIZE if big else HELP_FONT_SIZE))
+	var reward_font := GameSettings.font(GUIDE_EMPHASIS_FONT_SIZE if big else HELP_FONT_SIZE)
+	if _reward.get_theme_font_size("normal_font_size") != reward_font:
+		_reward.add_theme_font_size_override("normal_font_size", reward_font)
+	_set_icon_text(_reward, reward)
 	_layout_messages(bottom)
 
 
 func _layout_messages(bottom: float) -> void:
 	_reward.visible = not dialogue_open and not _reward.text.is_empty()
-	_reward.size.y = _reward.get_minimum_size().y
+	_reward.size.y = _reward.get_content_height()
 	_reward.position.y = maxf(bottom + 4.0, minf(180.0, 350.0 - _reward.size.y))
 	var limit := _reward.position.y - 4.0 if _reward.visible else 350.0
 
@@ -300,9 +322,11 @@ func _layout_right() -> float:
 		_boss_bar.position = Vector2(RIGHT_X + RIGHT_WIDTH - BOSS_BAR_WIDTH, bottom + 4.0)
 		_boss_label.position.y = _boss_bar.position.y + 6.0
 		bottom = _boss_label.position.y + _boss_label.get_minimum_size().y
-	if not _loadout.text.is_empty():
+	_loadout.visible = not _loadout.text.is_empty()
+	if _loadout.visible:
 		_loadout.position.y = bottom + 2.0
-		bottom = _loadout.position.y + _loadout.get_minimum_size().y
+		_loadout.size.y = _loadout.get_content_height()
+		bottom = _loadout.get_rect().end.y
 	if _mastery_notice.visible:
 		_mastery_notice.position.y = bottom + 4.0
 		_mastery_notice.size.y = _mastery_notice.get_minimum_size().y
@@ -425,11 +449,10 @@ func _loadout_text() -> String:
 		return ""
 	var names: Array[String] = []
 	for id: StringName in lo.relics:
-		names.append(RelicDefs.short_name(id))
+		names.append(LoadoutIcons.badge(id) + RelicDefs.short_name(id))
 	var line := "Reliques %d/%d : %s" % [lo.relics.size(), RelicDefs.SLOTS, " · ".join(names) if not names.is_empty() else "—"]
 	if lo.technique != &"":
-		line += "
-Technique : %s" % TechniqueDefs.display_name(lo.technique)
+		line += "\nTechnique : %s%s" % [LoadoutIcons.badge(lo.technique), TechniqueDefs.display_name(lo.technique)]
 	return line
 
 
@@ -441,18 +464,19 @@ func _reward_text() -> String:
 		if p == null or p.owner_slot != hero.player_slot or not p.is_on_it(hero):
 			continue
 		var kind: String = "Technique" if p.offer_kind == &"technique" else "Relique"
-		var text := "%s : %s\n%s" % [kind, p.offer_name(), p.offer_desc()]
+		var text := "%s%s : %s\n%s" % [LoadoutIcons.badge(p.offer_id), kind, p.offer_name(), p.offer_desc()]
 		if p.refused:
 			return text + "\nCette récompense était destinée à un autre héros : elle ne peut pas être prise"
 		if p.offer_kind == &"technique" and hero.loadout.technique != &"" and hero.loadout.technique != p.offer_id:
-			text += "\n(remplace la technique « %s », qui reste au catalogue)" % TechniqueDefs.display_name(hero.loadout.technique)
+			text += "\n%s(remplace la technique « %s », qui reste au catalogue)" % [
+				LoadoutIcons.badge(hero.loadout.technique), TechniqueDefs.display_name(hero.loadout.technique)]
 		if not p.selecting:
 			return text + "\n" + InputHints.hold(&"interact", "prendre")
 		text += "\nEmplacements pleins — %s : choisir la relique à DÉTRUIRE" % InputHints.key(&"up_down")
 		if p.selection >= 0 and p.selection < hero.loadout.relics.size():
 			var id: StringName = hero.loadout.relics[p.selection]
-			text += "\nRelique à détruire : %s\n%s\n%s (définitif)" % [
-				RelicDefs.display_name(id), RelicDefs.description(id), InputHints.hold(&"interact", "confirmer")]
+			text += "\n%sRelique à détruire : %s\n%s\n%s (définitif)" % [
+				LoadoutIcons.badge(id), RelicDefs.display_name(id), RelicDefs.description(id), InputHints.hold(&"interact", "confirmer")]
 		return text
 	# J7 : source de soin rare.
 	for node: Node in get_tree().get_nodes_in_group(&"heal_sources"):

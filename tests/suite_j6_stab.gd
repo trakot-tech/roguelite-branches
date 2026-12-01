@@ -105,14 +105,17 @@ func test_camp_from_route(route: String, coop: bool, behavior: String) -> void:
 		await frames(1)
 		n += 1
 	var label: String = "route %s %s, %s" % [route, "coop" if coop else "solo", behavior]
+	var contexte := {"mode": "coop hors ligne" if coop else "solo",
+		"seed": str(arena.world.world_seed), "heros": ", ".join(arena.present_heroes().map(func(h: Hero) -> String: return String(h.data.hero_id))),
+		"route": route, "camp": String(st.alignment), "cible": "aucune" if target == &"" else ("assaillants" if target == st.attacker else "défenseurs")}
 	_summary.append("%s -> camp %s (%s), vainqueur %s" % [label, st.alignment, st.alignment_cause, st.winner])
 	if target == &"":
 		t.check(st.resolved and st.alignment_cause == "inaction" and st.alignment == st.attacker and st.winner == st.attacker,
-			"Carrefour (%s) : sans intervention, les assaillants l'emportent ; soutien de fait aux assaillants, chef = celui des defenseurs" % label)
+			"Carrefour (%s) : sans intervention, les assaillants l'emportent ; soutien de fait aux assaillants, chef = celui des defenseurs" % label, contexte)
 	else:
 		var first: StringName = st.first_engagement.get("target", &"")
 		t.check(st.alignment_cause == "engagement" and first == target and st.alignment == WorldState.opposing(target) and st.boss_faction() == target,
-			"Carrefour (%s) : premier coup volontaire sur les %s -> camp %s, chef adverse = %s (vainqueur de la bataille, donnee distincte : %s)" % [label, target, st.alignment, st.boss_faction(), st.winner])
+			"Carrefour (%s) : premier coup volontaire sur les %s -> camp %s, chef adverse = %s (vainqueur de la bataille, donnee distincte : %s)" % [label, target, st.alignment, st.boss_faction(), st.winner], contexte)
 	for b: HeroBot in bots:
 		b.queue_free()
 	arena.queue_free()

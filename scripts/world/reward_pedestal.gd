@@ -26,6 +26,7 @@ var hold: float = 0.0
 var active: bool = true
 ## L'offre ne sert pas à ce héros (tirée pour l'autre) : refus signalé, rien n'est perdu.
 var refused: bool = false
+var can_grant: Callable
 
 var _prev_aim_y: float = 0.0
 var _clock: float = 0.0
@@ -38,6 +39,7 @@ func setup(slot: int, kind: StringName, id: StringName) -> void:
 
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_to_group(Combat.NET_ENTITY_GROUP)
 	add_to_group(&"pedestals")
 	process_physics_priority = Combat.PRIORITY_ENEMY
@@ -92,6 +94,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _grant(h: Hero, replace_slot: int) -> void:
+	if can_grant.is_valid() and not can_grant.call(h, offer_id, replace_slot):
+		_refuse()
+		return
 	# Offre tirée pour un autre héros (place reprise par un autre invité, changement au refuge) :
 	# jamais accordée si elle ne sert pas à ce héros.
 	if offer_kind == &"relic" and not RelicDefs.usable_by(offer_id, h.data.hero_id):
@@ -136,12 +141,30 @@ func _draw() -> void:
 		draw_texture(_base, Vector2(-9, -8), Color(1, 1, 1, a))
 	else:
 		draw_rect(Rect2(-9, -8, 18, 8), Color(0.45, 0.42, 0.5, a))
-	var gem := Color(0.95, 0.75, 0.3, a) if offer_kind == &"relic" else Color(0.5, 0.95, 0.75, a)
-	var bob: float = roundf(sin(_clock * 3.0) * 2.0)
-	var c := Vector2(0, -16 + bob)
-	var pts := PackedVector2Array([c + Vector2(0, -6), c + Vector2(5, 0), c + Vector2(0, 6), c + Vector2(-5, 0)])
-	draw_colored_polygon(pts, gem)
-	draw_string(GameSettings.BODY_FONT, Vector2(-6, -26 + bob), "J%d" % owner_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettings.FONT_NATIVE, Color(1, 1, 1, 0.7 * a))
+	var bob := roundf(sin(_clock * 3.0) * 2.0)
+	var icon := LoadoutIcons.texture(offer_id)
+	var tint := Color(1, 1, 1, a)
+	var font := GameSettings.BODY_FONT
+	var font_size := GameSettings.FONT_NATIVE
+	var owner := owner_hero() if mine else null
+	var caption := offer_name() if icon != null and is_on_it(owner) else ""
+	var width := font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var left := -8.0 if caption.is_empty() else -roundf((width + 18.0) / 2.0)
+	if icon != null:
+		draw_texture(icon, Vector2(left, -24 + bob), tint)
+	else:
+		var gem := Color(0.95, 0.75, 0.3, a) if offer_kind == &"relic" else Color(0.5, 0.95, 0.75, a)
+		draw_set_transform(Vector2(0, -16 + bob), PI / 4.0)
+		draw_rect(Rect2(-4, -4, 8, 8), gem)
+		draw_set_transform(Vector2.ZERO)
+	if not caption.is_empty():
+		var at := Vector2(left + 18.0, -12 + bob)
+		draw_string_outline(font, at, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color.BLACK)
+		draw_string(font, at, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, tint)
+	var tag := "J%d" % owner_slot
+	var tag_width := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	draw_string(font, Vector2(-roundf(tag_width / 2.0), -25 + bob), tag,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, tint)
 	if hold > 0.0:
 		var total: float = CONFIRM_TIME if selecting else TAKE_TIME
 		draw_rect(Rect2(-10, 2, 20.0 * clampf(hold / total, 0.0, 1.0), 2), Color(1, 1, 1, 0.9))

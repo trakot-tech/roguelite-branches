@@ -170,7 +170,12 @@ func _publish() -> void:
 	var d: Dictionary = {"secteur": String(arena.encounter), "t_ms": Time.get_ticks_msec() - _ms0, "visites": visited,
 		"issues": outcomes, "pilote": _started, "boucle_finie": runner_done, "image_max_ms": last_sector_stats.get("image_max_ms", 0.0),
 		"restants": arena._remaining}
+	d["seed"] = str(arena.world.world_seed)
+	d["route"] = arena.run.get("route", "")
+	if arena.conflict != null:
+		d["camp"] = String(arena.conflict.alignment)
 	if h != null:
+		d["heros"] = String(h.data.hero_id)
 		d["x"] = snappedf(h.global_position.x, 0.1)
 		d["y"] = snappedf(h.global_position.y, 0.1)
 		d["pv"] = h.health.hp

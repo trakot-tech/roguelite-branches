@@ -5,8 +5,7 @@ extends RefCounted
 ## - winner      : issue de la bataille (assaillants / défenseurs), calculée par la bataille elle-même ;
 ## - alignment   : camp soutenu par TOUTE l'équipe, fixé par le premier engagement hostile volontaire
 ##                 (ou, à défaut, par l'inaction : laisser l'attaque réussir = favoriser les assaillants) ;
-## - team_hits   : hostilité constatée par chaque communauté (coups reçus des héros), y compris après
-##                 l'engagement, sans jamais réécrire le camp.
+## - team_hits   : coups directs comptés pour l’épisode, indépendamment de la mémoire des clans.
 ## boss_faction  : chef du camp OPPOSÉ à l'équipe (préparé pour J5), jamais « qui tient le territoire ».
 
 const UNDECIDED: StringName = &"undecided"
@@ -32,6 +31,10 @@ var first_engagement: Dictionary = {}
 ## Engagements concurrents écartés (journal de l'arbitrage, T-06).
 var overruled: Array[Dictionary] = []
 var team_hits: Dictionary = {}
+## Compteurs par cible. Une mémoire vide indique un épisode ancien ou construit sans directeur.
+var knowledge: Dictionary = {}
+var late_knowledge: Dictionary = {}
+var applied_knowledge: Dictionary = {}
 ## La bataille a-t-elle été vue (équipe présente dans le carrefour) ?
 var witnessed: bool = false
 ## Épisode hors expédition (secteur chargé directement par un outil/test) : jamais persisté.
@@ -126,10 +129,39 @@ func resolve(p_winner: StringName, where: String) -> void:
 		alignment_cause = "inaction"
 
 
+func track_knowledge() -> void:
+	knowledge = {"grudge": team_hits.duplicate(), "debt": team_hits.duplicate()}
+	late_knowledge = {"grudge": {}, "debt": {}}
+
+
+func remember_hit(kind: String, target: StringName, late: bool, count: int = 1) -> void:
+	var memory: Dictionary = late_knowledge if late else knowledge
+	var hits: Dictionary = memory.get(kind, {})
+	hits[target] = int(hits.get(target, 0)) + count
+	memory[kind] = hits
+
+
+func knows_help(faction: StringName) -> bool:
+	var target := WorldState.opposing(faction)
+	return int(knowledge.get("debt", {}).get(target, 0)) > 0 or int(late_knowledge.get("debt", {}).get(target, 0)) > 0
+
+
+## Les rapports arrivés après la résolution complètent le plafond du pillage.
+## Les coups portés après la résolution ont leurs propres compteurs.
+func settle_knowledge(world: WorldState) -> void:
+	if knowledge.is_empty():
+		return
+	world.apply_faction_memory(knowledge, applied_knowledge)
+	world.apply_faction_memory(late_knowledge)
+	applied_knowledge = knowledge.duplicate(true)
+	late_knowledge = {"grudge": {}, "debt": {}}
+
+
 func result() -> Dictionary:
 	return {"attacker": attacker, "defender": defender, "winner": winner, "sacked": sacked, "loads": loads,
 		"attacker_losses": attacker_losses, "defender_losses": defender_losses,
-		"team_hits": team_hits.duplicate(), "alignment": alignment, "where": resolved_where}
+		"team_hits": team_hits.duplicate(), "knowledge": knowledge.duplicate(true),
+		"alignment": alignment, "where": resolved_where}
 
 
 ## Résumé compact pour l'invité (méta-données fiables) : seulement ce qui change rarement
@@ -147,7 +179,9 @@ func to_dict() -> Dictionary:
 		"sacked": sacked, "loads": loads, "al": attacker_losses, "dl": defender_losses,
 		"alignment": alignment, "cause": alignment_cause, "first": first_engagement.duplicate(true),
 		"overruled": overruled.duplicate(true), "team_hits": team_hits.duplicate(), "witnessed": witnessed,
-		"detached": detached, "offenses": offenses.duplicate()}
+		"detached": detached, "offenses": offenses.duplicate(),
+		"knowledge": knowledge.duplicate(true), "late_knowledge": late_knowledge.duplicate(true),
+		"applied_knowledge": applied_knowledge.duplicate(true)}
 
 
 static func from_dict(d: Dictionary) -> ConflictState:
@@ -165,6 +199,9 @@ static func from_dict(d: Dictionary) -> ConflictState:
 	c.first_engagement = (d.get("first", {}) as Dictionary).duplicate(true)
 	c.overruled.assign(d.get("overruled", []))
 	c.team_hits = (d.get("team_hits", c.team_hits) as Dictionary).duplicate()
+	c.knowledge = WorldState._dict(d.get("knowledge"), {}).duplicate(true)
+	c.late_knowledge = WorldState._dict(d.get("late_knowledge"), {}).duplicate(true)
+	c.applied_knowledge = WorldState._dict(d.get("applied_knowledge"), {}).duplicate(true)
 	c.witnessed = bool(d.get("witnessed", false))
 	c.detached = bool(d.get("detached", false))
 	c.offenses = (d.get("offenses", {}) as Dictionary).duplicate()

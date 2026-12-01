@@ -1,6 +1,6 @@
 class_name SpriteCatalog
 extends RefCounted
-## GÉNÉRÉ par tools/gen_sprites.py — ne pas modifier à la main (relancer le script).
+## Base générée par tools/gen_sprites.py. Planches live des héros maintenues par tools/gen_heros_v*.py.
 ## Planches pixel art V1 : cadre (taille), pivot (pieds, en pixels dans le cadre), animations.
 
 const SHEETS: Dictionary = {
@@ -22,6 +22,8 @@ const SHEETS: Dictionary = {
 			&"hurt": {"row": 11, "frames": 1, "fps": 4.0, "loop": false},
 			&"downed": {"row": 12, "frames": 2, "fps": 1.5, "loop": true},
 			&"reviving": {"row": 13, "frames": 2, "fps": 3.0, "loop": true},
+			&"land": {"row": 14, "frames": 1, "fps": 12.5, "loop": false},
+			&"get_up": {"row": 15, "frames": 2, "fps": 8.0, "loop": false},
 		},
 	},
 	&"mage": {
@@ -38,6 +40,8 @@ const SHEETS: Dictionary = {
 			&"hurt": {"row": 7, "frames": 1, "fps": 4.0, "loop": false},
 			&"downed": {"row": 8, "frames": 2, "fps": 1.5, "loop": true},
 			&"reviving": {"row": 9, "frames": 2, "fps": 3.0, "loop": true},
+			&"land": {"row": 10, "frames": 1, "fps": 12.5, "loop": false},
+			&"get_up": {"row": 11, "frames": 2, "fps": 8.0, "loop": false},
 		},
 	},
 	&"grunt": {

@@ -67,13 +67,22 @@ jobs:
           sleep 2
           mkdir -p parcours
           python tools/parcours_web.py http://127.0.0.1:8060/ parcours --terrain "$T" --route "$ROUTE"
+      - name: Identifier les preuves
+        if: always()
+        env:
+          ROUTE_INPUT: ${{ github.event.inputs.route }}
+          TERRAIN: ${{ matrix.terrain }}
+        run: |
+          case "$ROUTE_INPUT" in B) ROUTE=B ;; *) ROUTE=A ;; esac
+          python3 tools/recette_candidate.py --stamp parcours --source "web-$TERRAIN-$ROUTE"
       - name: Captures et rapport
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: parcours-web-${{ matrix.terrain }}
+          name: parcours-web-${{ matrix.terrain }}-${{ github.event.inputs.route || 'A' }}
           path: |
             parcours/*.png
             parcours/rapport.md
             parcours/console.log
+            parcours/*.json
           retention-days: 7

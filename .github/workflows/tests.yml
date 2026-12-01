@@ -31,21 +31,57 @@ jobs:
       - name: Suite hors ligne
         timeout-minutes: 45
         run: |
-          set -o pipefail
           mkdir -p out
-          XDG_DATA_HOME=$PWD/out/data timeout 2400 godot --headless --path . --fixed-fps 60 res://tests/test_runner.tscn 2>&1 | tee out/hors_ligne.log | grep -aE "RESULTAT|ECHEC" || true
-          grep -aq "RESULTAT : [0-9]* ok, 0 echec" out/hors_ligne.log
+          XDG_DATA_HOME=$PWD/out/data timeout 2400 godot --headless --path . --fixed-fps 60 res://tests/test_runner.tscn > out/hors_ligne.log 2>&1 || { tail -50 out/hors_ligne.log; exit 1; }
+          grep -aE "^RESULTAT : [0-9]+ ok, 0 echec" out/hors_ligne.log
       - name: Suite réseau
         if: always()
         timeout-minutes: 60
         run: |
-          set -o pipefail
-          OUT=$PWD/out/net XDG_DATA_HOME=$PWD/out/data timeout -k 20 3300 bash tools/run_net_tests.sh 2>&1 | tee out/reseau.log | grep -aE "^== |^-- |^NET|ECHEC|RÉSULTAT RÉSEAU" || true
-          grep -aq "RÉSULTAT RÉSEAU : TOUT PASSE" out/reseau.log
+          mkdir -p out
+          OUT=$PWD/out/net XDG_DATA_HOME=$PWD/out/data timeout -k 20 3300 bash tools/run_net_tests.sh > out/reseau.log 2>&1 || { tail -50 out/reseau.log; exit 1; }
+          grep -a "RÉSULTAT RÉSEAU : TOUT PASSE" out/reseau.log
+      - name: Identifier les preuves
+        if: always()
+        run: python3 tools/recette_candidate.py --stamp out --source tests
       - name: Journaux
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: journaux-tests
           path: out/
+          retention-days: 7
+
+
+  trames:
+    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer Godot et le rendu logiciel X11
+        run: |
+          V=${GODOT_VERSION}
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_linux.x86_64.zip"
+          unzip -q godot.zip && sudo mv Godot_v${V}-stable_linux.x86_64 /usr/local/bin/godot
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+      - name: Importer et vérifier l’inventaire
+        run: |
+          python3 tools/gen_provenance_visuels.py --check
+          timeout 900 godot --headless --path . --import
+      - name: Mesurer les deux chefs en duo
+        run: |
+          mkdir -p out/trames
+          lscpu > out/trames/machine.txt
+          xvfb-run -a -s "-screen 0 1280x720x24" bash tools/recette_trames.sh "$PWD/out/trames"
+      - name: Identifier les preuves
+        if: always()
+        run: python3 tools/recette_candidate.py --stamp out/trames --source trames
+      - name: Journaux de trames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trames-coop
+          path: out/trames/
           retention-days: 7

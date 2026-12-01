@@ -198,7 +198,9 @@ func test_support_defenders_by_combat(data: HeroData) -> void:
 	await frames(2)
 	var att: FactionUnit = units_of(arena, st.attacker)[0] if not units_of(arena, st.attacker).is_empty() else null
 	var dfd: FactionUnit = units_of(arena, st.defender)[0] if not units_of(arena, st.defender).is_empty() else null
-	t.check(att != null and att.mark == -1 and (dfd == null or dfd.mark == 1) and st.boss_faction() == st.attacker,
+	# Règle des factions (01/12) : les défenseurs ne s'affichent alliés que s'ils ont VU l'aide (témoin à portée).
+	var dfd_ok: bool = dfd == null or dfd.mark == (1 if st.knows_help(st.defender) else 0)
+	t.check(att != null and att.mark == -1 and dfd_ok and st.boss_faction() == st.attacker,
 		"Intervention : bascule observable (assaillants hostiles, defenseurs allies), futur boss = chef des assaillants")
 	t.check(arena.hud.banner.contains("prennent pour cible"), "Intervention : bascule annoncee par un fait, sans dialogue (%s)" % arena.hud.banner)
 	var done := await wait_resolved(arena, 90.0)

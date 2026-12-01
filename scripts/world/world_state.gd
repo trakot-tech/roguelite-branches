@@ -81,6 +81,8 @@ const AMBER_RUBBING: int = 2
 const AMBER_STONE: int = 4
 const AMBER_CLUES: int = AMBER_PIPE | AMBER_RUBBING
 var amber_progress: int = 0
+## Piste du filet d'avant (MistMystery) : champ facultatif, indépendant de amber_progress.
+var mist_progress: int = 0
 var expedition_log: Array[Dictionary] = []
 ## Défaites (non canoniques : retraites) de chaque chef. Pas de mort définitive ni de successeur V1.
 var chief_defeats: Dictionary = {PUITS: 0, CRETES: 0}
@@ -217,7 +219,7 @@ func plan_conflict() -> Dictionary:
 	# Charges réellement présentes dans les cuves (au moins une : la dernière réserve).
 	var reserve_loads: int = clampi(ceili(water(defender) / float(WATER_PER_LOAD)), 1, 6)
 	return {
-		"attacker": attacker, "defender": defender,
+		"attacker": attacker, "defender": defender, "post_owner": carrefour_owner(),
 		"garrison": garrison, "raiders": raiders, "carriers": carriers,
 		"reserve": water(defender), "reserve_loads": reserve_loads, "loads_to_win": mini(2, reserve_loads),
 		"hostile_from_start": {PUITS: hostile_from_start(PUITS), CRETES: hostile_from_start(CRETES)},
@@ -241,13 +243,11 @@ func apply_conflict(result: Dictionary) -> void:
 	_add(attacker, "water", stolen)
 	_add(attacker, "strength", -int(result.get("attacker_losses", 0)))
 	_add(defender, "strength", -int(result.get("defender_losses", 0)))
-	# Faits constatés pendant l'épisode : agressions et aides de l'équipe.
-	var seen: Dictionary = result.get("team_hits", {})
-	for f: StringName in FACTIONS:
-		var hits: int = int(seen.get(f, 0))
-		if hits > 0:
-			relations[f]["grudge"] = int(relations[f]["grudge"]) + mini(hits, 6)
-			relations[opposing(f)]["debt"] = int(relations[opposing(f)]["debt"]) + mini(hits, 6)
+	var memory: Dictionary = result.get("knowledge", {})
+	if memory.is_empty():
+		var seen: Dictionary = result.get("team_hits", {})
+		memory = {"grudge": seen, "debt": seen}
+	apply_faction_memory(memory)
 	tension += 1
 	last_attacker = attacker
 	conflicts_resolved += 1
@@ -255,6 +255,27 @@ func apply_conflict(result: Dictionary) -> void:
 		"alignment": result.get("alignment", &"undecided"), "where": result.get("where", "")})
 	while history.size() > HISTORY_MAX:
 		history.pop_front()
+
+
+## Les entrées sont indexées par le camp touché, y compris pour la dette du camp opposé.
+func apply_faction_memory(memory: Dictionary, already_applied: Dictionary = {}) -> void:
+	for kind: String in ["grudge", "debt"]:
+		var hits: Dictionary = memory.get(kind, {})
+		var previous: Dictionary = already_applied.get(kind, {})
+		for target: StringName in FACTIONS:
+			var delta := mini(int(hits.get(target, 0)), 6) - mini(int(previous.get(target, 0)), 6)
+			var informed := target if kind == "grudge" else opposing(target)
+			if delta > 0:
+				relations[informed][kind] = int(relations[informed][kind]) + delta
+
+
+## Le dernier vainqueur contrôle le poste. Sans historique, l’eau départage les camps.
+func carrefour_owner() -> StringName:
+	if not history.is_empty():
+		var winner := StringName(String(history.back().get("winner", "")))
+		if FACTIONS.has(winner):
+			return winner
+	return CRETES if water(CRETES) > water(PUITS) else PUITS
 
 
 ## Fin d'expédition (quelle qu'en soit l'issue) : consommation et regain, le besoin revient.
@@ -353,7 +374,8 @@ func to_dict() -> Dictionary:
 		"chief_defeats": chief_defeats.duplicate(), "techniques_unlocked": techniques_unlocked.duplicate(),
 		"world_seed": world_seed, "phenomena_witnessed": phenomena_witnessed, "witness_log": witness_log.duplicate(true),
 		"content_end_returns": content_end_returns, "expedition_log": expedition_log.duplicate(true),
-		"fallen_members": fallen_members.duplicate(true), "discoveries": discoveries.duplicate(), "amber_progress": amber_progress}
+		"fallen_members": fallen_members.duplicate(true), "discoveries": discoveries.duplicate(), "amber_progress": amber_progress,
+		"mist_progress": mist_progress}
 
 
 static func from_dict(d: Dictionary) -> WorldState:
@@ -415,6 +437,7 @@ static func from_dict(d: Dictionary) -> WorldState:
 		if not valid.has(TechniqueDefs.AMBER):
 			valid.append(TechniqueDefs.AMBER)
 	w.techniques_unlocked = valid
+	w.mist_progress = MistMystery.sanitize(d.get("mist_progress", 0))
 	return w
 
 

@@ -23,11 +23,17 @@ const ALL: Dictionary = {
 		"desc": "Un trait sur une cible en état élémentaire déclenche une réaction locale (consomme l'état)."},
 	&"sceau_cooperation": {"name": "Sceau de coopération", "short": "Sceau", "hero": &"",
 		"desc": "Renforce les synergies entre héros ; seul, permet d'en déclencher une version atténuée."},
+	# Reliques régionales proposées [P].
+	&"sel_des_cretes": {"name": "Sel des Crêtes", "short": "Sel", "hero": &"sabreur",
+		"desc": "Le coup final du combo ralentit brièvement les ennemis ordinaires par le givre."},
+	&"lentille_du_puits": {"name": "Lentille du Puits", "short": "Lentille", "hero": &"mage",
+		"desc": "La zone standard se forme 16 px plus loin dans la direction du Mage."},
 }
 
-## Ordre stable (identifiants compacts pour le réseau).
+## Ordre stable (identifiants compacts pour le réseau). Ajouter uniquement à la fin.
 const ORDER: Array[StringName] = [&"echo_frappe", &"fer_leste", &"braise_captive", &"sang_froid",
-	&"pas_de_vent", &"lame_remanente", &"grimoire_reactions", &"sceau_cooperation"]
+	&"pas_de_vent", &"lame_remanente", &"grimoire_reactions", &"sceau_cooperation",
+	&"sel_des_cretes", &"lentille_du_puits"]
 
 
 static func usable_by(id: StringName, hero_id: StringName) -> bool:

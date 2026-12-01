@@ -6,6 +6,8 @@ extends Node
 ## Lancement groupé : tools/run_net_tests.sh. Temps réel (pas de --fixed-fps).
 ## Sortie : lignes « NET ok / NET ECHEC », puis « NETRESULT: X ok, Y echec(s) », code 0/1.
 
+const RecetteTrames := preload("res://tests/recette_trames.gd")
+
 const SAFETY_TIMEOUT: float = 90.0
 const SCENARIO_WAIT: float = 75.0
 const GUEST_PROFILE_TECH: StringName = &"prison_givre"
@@ -13,6 +15,10 @@ const GUEST_PROFILE_TECH: StringName = &"prison_givre"
 var scenario: String = ""
 var arena: TestArena
 var net: NetSync
+
+var _frame_samples: Dictionary = {}
+var _frame_tick: int = 0
+var _frame_chief: StringName = &""
 
 var _passed: int = 0
 var _failed: int = 0
@@ -35,6 +41,12 @@ func _ready() -> void:
 	if not arena.is_node_ready():
 		await arena.ready
 	net = arena.net
+	var measure := _has_arg("--recette-trames")
+	set_process(measure)
+	if measure:
+		GameSettings.effects_mode = 0
+		Engine.max_fps = 60
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	set_physics_process(true)
 	_start_ms = Time.get_ticks_msec()
 	# Après les bots (-10) : le relais d'intention part avec la décision de la frame.
@@ -149,6 +161,33 @@ func _ready() -> void:
 			_host_j8_resume_2.call_deferred()
 
 
+func _process(_delta: float) -> void:
+	if not is_instance_valid(arena) or not is_instance_valid(arena.actors):
+		return
+	var chief := arena.encounter
+	if chief not in [&"chef_puits", &"chef_cretes"]:
+		_frame_tick = 0
+		return
+	var boss: TierBoss
+	var effects := false
+	for node: Node in arena.actors.get_children():
+		if node is TierBoss:
+			boss = node
+		elif node is Hazard or node is EnemyProjectile or node is Projectile:
+			effects = true
+	var now := Time.get_ticks_usec()
+	if is_instance_valid(boss) and boss.is_alive() and not arena._client_loading:
+		if not _frame_samples.has(chief):
+			_frame_samples[chief] = RecetteTrames.new()
+		var probe: RecetteTrames = _frame_samples[chief]
+		if _frame_tick > 0 and _frame_chief == chief:
+			probe.add_frame((now - _frame_tick) / 1000.0, effects or boss.phase in [Enemy.Phase.WINDUP, Enemy.Phase.ACTIVE])
+		_frame_tick = now
+		_frame_chief = chief
+	else:
+		_frame_tick = 0
+
+
 func _physics_process(_delta: float) -> void:
 	_send_relay()
 	if (Time.get_ticks_msec() - _start_ms) / 1000.0 > _timeout:
@@ -159,6 +198,11 @@ func _physics_process(_delta: float) -> void:
 # --- Outils ---------------------------------------------------------------
 
 func check(cond: bool, label: String) -> void:
+	if net != null and net.is_host():
+		var hs := arena.present_heroes().map(func(h: Hero) -> String: return String(h.data.hero_id))
+		var camp := String(arena.conflict.alignment) if arena.conflict != null else ""
+		label += "\tRECETTE " + JSON.stringify({"seed": str(arena.world.world_seed), "heros": ", ".join(hs),
+			"route": arena.run.get("route", ""), "camp": camp if camp != "undecided" else ""})
 	if cond:
 		_passed += 1
 		print("NET ok    ", label)
@@ -183,6 +227,16 @@ func wait_until(cond: Callable, timeout: float) -> bool:
 
 
 func _finish(code: int) -> void:
+	if _has_arg("--recette-trames"):
+		for chief: StringName in [&"chef_puits", &"chef_cretes"]:
+			var probe: RecetteTrames = _frame_samples.get(chief, RecetteTrames.new())
+			var result := probe.result()
+			result["chef"] = String(chief)
+			result["seed"] = arena.boss_seed
+			result["role"] = "hôte" if scenario == "chiefs" else "invité"
+			print("RECETTE_TRAMES ", JSON.stringify(result))
+			if not result["ok"] and code == 0:
+				code = 1
 	set_physics_process(false)
 	if net.is_host() or scenario in ["core", "disconnect", "host_quit"]:
 		print("NETRESULT: %d ok, %d echec(s)" % [_passed, _failed])
@@ -927,6 +981,10 @@ func _host_chiefs() -> void:
 		var v := await report()
 		var ct: Dictionary = v.get("types", {})
 		var want: StringName = &"boss_puits" if chief == &"chef_puits" else &"boss_cretes"
+		if _has_arg("--recette-trames"):
+			check(String(arena.current_gen.get("p", "")) == "site:repaire"
+				and bool(v.get("map", {}).get("has_terrain", false)) and v.get("enc") == chief,
+				"%s : repaire creuse dans les deux instances" % chief)
 		check(int(ct.get(want, 0)) == 1 and int(ct.get(&"breakable", 0)) == 3 and int(ct.get(&"lair_decor", 0)) == 1,
 			"%s : l'invite voit le meme chef, les 3 blocs fragiles et le decor du repaire" % chief)
 		var host_bot := HeroBot.new()
@@ -946,7 +1004,7 @@ func _host_chiefs() -> void:
 			var bc := b as BossCretes
 			place(host_hero(), 470.0)
 			place(guest_hero(), 460.0)
-			bc.global_position = Vector2(600, 320)
+			bc.global_position = Vector2(500.0 if _has_arg("--recette-trames") else 600.0, 320)
 			bc.target = host_hero()
 			bc.start_attack(bc.trail)
 			var lit := await wait_until(func() -> bool: return arena.actors.get_children().any(func(n: Node) -> bool: return n is Hazard), 4.0)

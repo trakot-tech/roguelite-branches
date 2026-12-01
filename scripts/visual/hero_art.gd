@@ -3,6 +3,10 @@ extends RefCounted
 ## Choix de l'animation d'un héros à partir de son état (répliqué : state, facing, combo_step,
 ## velocity, effets du kit, technique). Aucune écriture dans le héros : l'image suit le jeu.
 
+# Limites visuelles du contrat, sans verrou de contrôle.
+const LAND_TIME := 0.08
+const GET_UP_TIME := 0.25
+
 const PALETTE = preload("res://scripts/visual/clan_palette.gdshader")
 const SKIN := [Color("#ffffff"), Color("#e3c2a8"), Color("#bb937c"), Color("#a07668")]
 const HAIR := [Color("#ffffff"), Color("#c8c0a9"), Color("#bbd9ff"), Color("#edc2c1")]
@@ -17,6 +21,30 @@ var _frame: Array = []
 var animator := SpriteAnimator.new()
 var _locked_anim: StringName = &""
 var _lock_key: int = -1
+var _pose: StringName = &""
+var _pose_until: float = 0.0
+
+
+func play_pose(pose: StringName, duration: float) -> void:
+	_pose = pose
+	_pose_until = SpriteArt.now() + duration
+
+
+func _remaining() -> float:
+	# Les personnages distants ont leur traitement désactivé ; leur horloge reste la même.
+	return maxf(0.0, _pose_until - SpriteArt.now())
+
+
+## Millisecondes restantes : positives à l'atterrissage, négatives au relevé.
+func pose_snapshot() -> int:
+	var ms := roundi(_remaining() * 1000.0)
+	return -ms if _pose == &"get_up" else ms
+
+
+func apply_pose_snapshot(ms: int) -> void:
+	if ms != 0:
+		var limit := GET_UP_TIME if ms < 0 else LAND_TIME
+		play_pose(&"get_up" if ms < 0 else &"land", minf(absf(float(ms)) / 1000.0, limit))
 
 
 func attach(hero: Hero) -> void:
@@ -51,6 +79,8 @@ func draw(hero: Hero) -> bool:
 	var a: StringName = pick(hero)
 	var restart: bool = hero.state == Hero.State.LOCKED and _lock_key != key_before
 	var t: float = animator.time_in(a, SpriteArt.now(), restart)
+	if a == &"land" or a == &"get_up":
+		t = (LAND_TIME if a == &"land" else GET_UP_TIME) - _remaining()
 	var tint := Color.WHITE
 	var overlay := Color(1, 1, 1, 0)
 	if hero.state == Hero.State.HURT:
@@ -101,6 +131,8 @@ func pick(hero: Hero) -> StringName:
 				_lock_key = key
 			return _locked_anim
 	if _grounded(hero):
+		if _remaining() > 0.0:
+			return _pose
 		return &"run" if absf(hero.velocity.x) > 15.0 else &"idle"
 	return &"jump" if hero.velocity.y < 0.0 else &"fall"
 

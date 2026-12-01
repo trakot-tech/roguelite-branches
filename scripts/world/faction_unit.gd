@@ -6,7 +6,7 @@ extends Enemy
 ## Ses coups ne touchent que des cibles hostiles (pas de dégâts accidentels sur les héros neutres).
 ## Construit en code (pas de .tscn) : fabriqué tel quel par le registre réseau chez l'invité.
 
-signal struck_by_player(unit: FactionUnit, slot: int)
+signal struck_by_player(unit: FactionUnit, slot: int, witnesses: Dictionary)
 signal carried_out(unit: FactionUnit)
 
 enum Role { DEFENDER, RAIDER, CARRIER }
@@ -142,10 +142,12 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	var saved_poise: int = poise
 	if source is FactionUnit:
 		poise = 0
+	var direct := info.source_slot > 0 and not info.derived
+	var witnesses: Dictionary = director.witnesses_to(self) if direct and director != null else {}
 	var landed: bool = super(info, source)
 	poise = saved_poise
-	if landed and info.source_slot > 0 and not info.derived:  # brûlure, réactions : pas une nouvelle agression
-		struck_by_player.emit(self, info.source_slot)
+	if landed and direct:  # brûlure, réactions : pas une nouvelle agression
+		struck_by_player.emit(self, info.source_slot, witnesses)
 	return landed
 
 
@@ -156,7 +158,7 @@ func _think(delta: float) -> void:
 		return
 	# Attitude affichée = faits constatés, jamais le camp de fait : hostile si la communauté s'en prend
 	# aux héros ; alliée seulement si elle les a VUS frapper ses ennemis (pas pour une simple inaction).
-	var aided: bool = int(director.state.team_hits.get(WorldState.opposing(faction), 0)) > 0
+	var aided: bool = director.state.knows_help(faction)
 	mark = -1 if is_hostile_to_heroes() else (1 if aided else 0)
 	if passive:
 		velocity.x = 0.0  # outil de test : immobile et sans attaque, mais états et PV vivent normalement
@@ -562,5 +564,5 @@ func _draw() -> void:
 func apply_status(id: StringName, duration: float, src_slot: int) -> bool:
 	var applied: bool = super(id, duration, src_slot)
 	if applied and src_slot > 0 and id == &"givre":
-		struck_by_player.emit(self, src_slot)
+		struck_by_player.emit(self, src_slot, director.witnesses_to(self) if director != null else {})
 	return applied

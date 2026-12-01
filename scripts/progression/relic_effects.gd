@@ -10,6 +10,7 @@ const ECHO_EVERY_BOLT: int = 6
 const ECHO_DELAY: float = 0.25
 const ECHO_RADIUS: float = 26.0
 const ECHO_DAMAGE: int = 6
+const RIDGE_FROST_TIME: float = 0.6
 const BURN_TIME: float = 2.5
 const BLADE_DELAY: float = 0.4
 const BLADE_SIZE := Vector2(40, 26)
@@ -68,6 +69,9 @@ static func on_enemy_hit(enemy: Enemy, info: DamageInfo) -> void:
 			hero.schedule_effect(ECHO_DELAY, &"echo", enemy.global_position + Vector2(0, -enemy.body_size.y / 2.0), info.ability_id)
 	if lo.has(&"lame_remanente") and info.tag == &"finisher":
 		hero.schedule_effect(BLADE_DELAY, &"lame", enemy.global_position + Vector2(0, -14), info.ability_id)
+
+	if lo.has(&"sel_des_cretes") and info.tag == &"finisher" and enemy.is_alive() and not (enemy is TierBoss or enemy is BossDraft or enemy is FactionUnit):
+		enemy.apply_status(&"givre", RIDGE_FROST_TIME, hero.player_slot)
 
 
 ## Effet différé arrivé à échéance (Hero.step, hôte uniquement).

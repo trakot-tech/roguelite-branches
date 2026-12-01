@@ -184,12 +184,14 @@ func test_route_end_to_end_solo(route: String, data: HeroData) -> void:
 	arena.add_child(bot)
 	var r := await _run_route(arena, route, [bot])
 	var first: String = "a1" if route == "A" else "b1"
+	var contexte := {"mode": "solo", "seed": str(arena.world.world_seed), "heros": data.display_name,
+		"route": route, "camp": arena._clan_report.get("alignment", "")}
 	var expected := ["refuge", first, "carrefour", "repaire", "refuge"]
 	t.check(r["done"] and r["visited"] == expected,
-		"Parcours solo route %s (%s) : refuge -> %s -> carrefour -> repaire -> refuge en %.0f s %s" % [route, data.display_name, first, r["time"], str(r["visited"])])
-	t.check(int(r["trouvailles"].get(1, 0)) == 1, "Parcours solo route %s (%s) : detour pris, trouvaille ramassee" % [route, data.display_name])
+		"Parcours solo route %s (%s) : refuge -> %s -> carrefour -> repaire -> refuge en %.0f s %s" % [route, data.display_name, first, r["time"], str(r["visited"])], contexte)
+	t.check(int(r["trouvailles"].get(1, 0)) == 1, "Parcours solo route %s (%s) : detour pris, trouvaille ramassee" % [route, data.display_name], contexte)
 	var lair_banner: String = r["banners"].filter(func(b: String) -> bool: return b.contains("Palier")).front() if r["banners"].any(func(b: String) -> bool: return b.contains("Palier")) else ""
-	t.check(lair_banner != "" and not lair_banner.contains("réussie"), "Parcours solo route %s : boss vaincu -> « palier franchi », jamais « expedition reussie »" % route)
+	t.check(lair_banner != "" and not lair_banner.contains("réussie"), "Parcours solo route %s : boss vaincu -> « palier franchi », jamais « expedition reussie »" % route, contexte)
 	await free_arena(arena)
 
 

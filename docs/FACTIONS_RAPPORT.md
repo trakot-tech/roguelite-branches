@@ -1,0 +1,15 @@
+# Factions
+
+| Constat | Gravité | Mise en œuvre |
+|---|---|---|
+| Le même coup créditait systématiquement la rancune de la cible et la dette de l’autre camp. | Majeure | Chaque camp retient les coups qu’un autre membre vivant a vus dans un rayon de 160 px au Carrefour, sans test d’occlusion. Une victime isolée rapporte ses propres coups reçus à son camp si elle quitte effectivement la scène vivante par la sortie des unités. Sa mort ou le départ des héros sans son rapport laisse ces coups sans effet sur la réputation de son camp. `scripts/world/faction_unit.gd:138`, `scripts/world/conflict_director.gd:109`, `scripts/world/conflict_director.gd:145` |
+| La résolution du pillage consommait les compteurs avant les agressions tardives. | Moyenne | Le retour au refuge applique les coups tardifs séparément et complète la mémoire du pillage si un rapport est arrivé entre-temps. Le plafond historique de 6 est conservé pour le pillage et réutilisé pour la nouvelle tranche tardive, par type de relation et par camp. La clôture de la mémoire ne transfère ni eau ni effectifs et n’ajoute aucune entrée de pillage. `scripts/world/conflict_state.gd:151`, `scripts/world/world_state.gd:259`, `scripts/arena/test_arena.gd:1240` |
+| Le contrôle territorial restait invisible d’une expédition à l’autre. | Majeure | Un poste au sol porte les couleurs et la forme de fanion du dernier vainqueur. Sans historique, l’eau départage les camps, avec priorité au Puits en cas d’égalité. L’occupation est représentée par le décor. Le poste est sans collision et la porte du chef garde ses conditions d’accès. `scripts/world/world_state.gd:271`, `scripts/world/faction_post.gd:9`, `scripts/arena/test_arena.gd:961` |
+
+Les épisodes anciens conservent la conversion `team_hits` en mode « tout vu ». Les champs de reprise sont facultatifs. Les rapports encore en attente appartiennent à la scène, que la reprise technique rejoue depuis son entrée. En coop, l’hôte arbitre et envoie le propriétaire du poste dans une méta facultative. Le protocole reste à 5. Les valeurs existantes de combat et de pillage sont conservées. `scripts/world/world_state.gd:244`, `scripts/world/conflict_state.gd:187`, `scripts/arena/test_arena.gd:2165`, `scripts/arena/test_arena.gd:2283`
+
+## Vérification
+
+- Exécuter le workflow **Tests** sur GitHub Actions. Le runner charge `tests/suite_factions.gd` en fin de parcours. La suite couvre le plan déterministe, les anciennes données, les témoins, un rapport à la sortie, le retour après résolution et la méta hôte/invité hors ligne. Sélection ciblée via `--only=res://tests/suite_factions.gd`. `tests/test_runner.gd:116`
+- En jeu, contrôler la lisibilité du fanion par les deux routes sur le terrain creusé, puis revenir au Carrefour après un changement de vainqueur. Vérifier si des agressions proches mais séparées par un gradin donnent un résultat crédible avec la vue de proximité. Juger en duo la lisibilité du repli et du changement de camp au poste.
+- Revue statique seulement. Compilation Godot, suites, rendu et interopérabilité entre binaires restent à vérifier.

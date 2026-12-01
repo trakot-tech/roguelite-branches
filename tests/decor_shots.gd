@@ -19,6 +19,8 @@ const SHOTS := [
 var _out_dir := "res://docs/media_decor"
 var _failed := false
 var _legacy_mode := false
+## --hero=mage : captures avec le Mage (Sabreur par défaut).
+var _hero := ""
 
 
 func _ready() -> void:
@@ -32,6 +34,8 @@ func _ready() -> void:
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--out="):
 			_out_dir = arg.substr(6)
+		elif arg.begins_with("--hero="):
+			_hero = arg.substr(7)
 	var error := DirAccess.make_dir_recursive_absolute(_out_dir)
 	if error != OK:
 		push_error("Dossier de captures : %s" % error_string(error))
@@ -48,6 +52,8 @@ func _ready() -> void:
 func _shot(capture_name: String, sector: StringName, j8: bool, camera_center: Vector2) -> void:
 	var arena: TestArena = ARENA.instantiate()
 	arena.start_encounter = sector
+	if _hero != "":
+		arena.net_config = {"hero": StringName(_hero)}
 	arena.generated_routes = j8
 	arena.auto_respawn = false
 	arena.get_node("Hero").use_device_input = false

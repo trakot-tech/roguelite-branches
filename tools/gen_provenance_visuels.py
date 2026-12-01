@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Inventorie chaque fichier sous art/, y compris les métadonnées et archives."""
+import argparse
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "docs/PROVENANCE_VISUELS.md"
+CC = "[CC BY 4.0](../art/LICENSE.md)"
+IMAGEGEN = "Génération ChatGPT / ImageGen"
+RULES = [
+    (r"fonts/_sources/.*\.txt", "Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md"),
+    (r"fonts/taille_deau_(texte|titres)\.ttf", "Police Taille d’Eau · tools/gen_polices.py"),
+    (r"environment/_sources/decor_.*\.json", "Recette de découpe · tools/gen_decor.py"),
+    (r"heroes/_sources/mage/cadrage\.json", "Recette de cadrage · tools/gen_heros_v3_mage.py"),
+    (r"environment/_sources/(cave_fonds|mid_v2|refuge|carrefour|repaire|basses_terres|escarpement|title|j8_.*)\.png",
+     IMAGEGEN + " · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py"),
+    (r"environment/_sources/decor_(basses_terres|carrefour|escarpement|refuge|repaire)\.png",
+     "Planches de découpe · 49a7e17, tools/gen_decor.py · génération initiale à confirmer"),
+    (r"environment/[^/]+/tiles\.png", "Dessin procédural · tools/gen_environment.py"),
+    (r"environment/(title|[^/]+/(far|mid))\.png", IMAGEGEN + " → tools/gen_environment.py"),
+    (r"environment/[^/]+/terrain_j8\.png", IMAGEGEN + " → tools/gen_terrain_atlas.py"),
+    (r"environment/[^/]+/cave_far\.png", IMAGEGEN + " → tools/gen_cave_fonds.py"),
+    (r"environment/[^/]+/decor\.(png|json)", "Planche et recette dans _sources → tools/gen_decor.py"),
+    (r"npcs/_sources/[^/]+\.png", IMAGEGEN + " · art/npcs/NPCS.md"),
+    (r"npcs/[^/]+/[^/]+\.png", IMAGEGEN + " → tools/gen_npc_sprites.py"),
+    (r"heroes/_sources/finition\.png", IMAGEGEN + " · poses atterrissage/relevé → tools/gen_heros_v3_*.py (finition)"),
+    (r"icons/loadout/[^/]+\.png", "Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py"),
+    (r"heroes/_sources/(heros_concepts|mage/[^/]+|sabreur/[^/]+)\.png", IMAGEGEN + " · 5c14699, 310104d, b08b2d2"),
+    (r"heroes/_v1/.*\.png|enemies/_v1/.*\.png", "Archive du dessin procédural · tools/gen_sprites.py"),
+    (r"heroes/_v2/[^/]+/[^/]+_regions\.png", "Masque de régions V2 · tools/gen_clan_regions_v2.py"),
+    (r"heroes/[^/]+/[^/]+_regions\.png", "Masque de régions V3 · tools/gen_clan_regions_v3.py"),
+    (r"heroes/_v2/mage/.*\.png", IMAGEGEN + " + V1 → tools/gen_heros_v2_mage.py"),
+    (r"heroes/_v2/sabreur/.*\.png", IMAGEGEN + " + V1 → tools/gen_heros_v2_sabreur.py"),
+    (r"heroes/mage/.*\.png", IMAGEGEN + " → tools/gen_heros_v3_mage.py"),
+    (r"heroes/sabreur/.*\.png", IMAGEGEN + " → tools/gen_heros_v3_sabreur.py"),
+    (r"enemies/_sources/atlas\.png", IMAGEGEN + " · 5c14699"),
+    (r"enemies/[^/]+/.*\.png", IMAGEGEN + " + V1 → tools/gen_ennemis_v2.py"),
+    (r"props/_sources/atlas\.png", IMAGEGEN + " · art/environment/STYLE.md, 36f2c14"),
+    (r"props/_sources/ambre\.png", "Planche source · tools/gen_ambre.py, b4bbdcc · génération initiale à confirmer"),
+    (r"props/(ambre\.png|AMBRE_MANIFEST\.json)", "Planche source et dessin scripté → tools/gen_ambre.py"),
+    (r"props/(guide_bag\.png|training_dummy\.png|GUIDE_MANIFEST\.json)",
+     "Dessin du guide et manifeste · 49a7e17, art/props/GUIDE_MANIFEST.json · méthode à confirmer"),
+    (r"props/(cretes|puits)_(carrier|defender|raider)\.png", IMAGEGEN + " + V1 → tools/gen_ennemis_v2.py"),
+    (r"props/_v1/(cretes|puits)_(carrier|defender|raider)\.png", IMAGEGEN + " → tools/gen_props.py (archive)"),
+    (r"props/(breakable_(basses_terres|carrefour|cracks|escarpement|repaire)|heal_icon|heal_source|lair_decor|lair_notch|reward_pedestal|sector_gate|water_reserve)\.png|props/MANIFEST\.json",
+     IMAGEGEN + " → tools/gen_props.py"),
+]
+
+
+def provenance(rel):
+    if rel.endswith(".import"):
+        return f"Fiche d’import Godot de `{rel.removesuffix('.import')}`", "Métadonnées"
+    if rel.endswith(".gdignore"):
+        return "Marqueur Godot pour les planches sources", "Métadonnées"
+    if rel.endswith(".md"):
+        return "Documentation du dépôt", "Documentation"
+    for pattern, origin in RULES:
+        if re.fullmatch(pattern, rel):
+            return origin, CC if rel.endswith((".png", ".ttf", ".txt")) else "Métadonnées"
+    return "Origine à documenter", CC if rel.endswith((".png", ".ttf")) else "À documenter"
+
+
+def render():
+    lines = ["# Provenance des visuels", "",
+             "Inventaire généré par `tools/gen_provenance_visuels.py`.",
+             "Crédit des visuels et des polices · **Roguelite Branches**.",
+             "Les fiches techniques et les documents sont recensés pour assurer l’exhaustivité.",
+             "Les mentions « à confirmer » signalent les étapes dont la provenance reste à vérifier.", "",
+             "| Fichier | Origine | Licence ou type |", "| --- | --- | --- |"]
+    unknown = []
+    for path in sorted((ROOT / "art").rglob("*")):
+        if path.is_file():
+            rel = path.relative_to(ROOT / "art").as_posix()
+            origin, license_or_type = provenance(rel)
+            if origin == "Origine à documenter":
+                unknown.append(f"art/{rel}")
+            lines.append(f"| `art/{rel}` | {origin} | {license_or_type} |")
+    return "\n".join(lines) + "\n", unknown
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    output, unknown = render()
+    if args.check:
+        if unknown:
+            parser.exit(1, "Origines manquantes : " + ", ".join(unknown) + "\n")
+        if not OUT.exists() or OUT.read_text(encoding="utf-8") != output:
+            parser.exit(1, "Inventaire à régénérer.\n")
+    else:
+        OUT.write_text(output, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
