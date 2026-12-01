@@ -161,3 +161,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
   - **Latence « Internet »** : 80 et 150 ms sont comptés **par sens** (aller-retour 160 et 300 ms), cas le plus sévère ; pertes 2 % et 5 %. Seuils de réactivité de l'invité (prédiction active) : commande -> mouvement affiché <= 120 ms en moyenne et <= 300 ms au pire ; RTT moyen <= 2 x latence + 120 ms.
   - **Versions PC** : le workflow `release.yml` ne publie plus que sur un tag (ou un tag demandé) du dépôt public ; sur le dépôt de travail il exécute seulement la fumée (binaire Linux exporté en headless jusqu'au refuge, archive Windows contrôlée en structure ; démarrage Windows non vérifiable sans Windows).
 
+- **01/12 [D] délégué — Équilibrage du bot Mage contre les Crêtes** (`docs/EQUILIBRAGE_RAPPORT.md`). En solo avec le Grimoire des réactions et la zone de base, le bot tourne le Mage avant de lancer une zone à portée du chef, puis maintient le tir pour exploiter la marque malgré l’immunité au feu. Portée, rayon et délai repris du sort existant. Les seuils de parité et les valeurs de jeu sont conservés. Preuve attendue sur 20 graines en mode strict.
+

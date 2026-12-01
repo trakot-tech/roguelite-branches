@@ -803,6 +803,9 @@ func _attack() -> void:
 				_out.zone_pressed = true
 			last_action = "combo"
 	else:
+		var grimoire_zone: bool = _uses_grimoire_zone(target)
+		if grimoire_zone and _try_grimoire_zone(target, toward):
+			return
 		if dist > MAGE_MAX:
 			_out.move = 0.0 if _hazard_ahead(toward) else toward
 			last_action = "approche"
@@ -814,9 +817,40 @@ func _attack() -> void:
 			_out.move = toward * 0.25
 			_out.attack_held = true
 			_out.attack_pressed = true
-			if hero.zone_cd.is_ready() and dist > 30.0 and dist < 85.0 and _zone_is_safe():
+			if not grimoire_zone and hero.zone_cd.is_ready() and dist > 30.0 and dist < 85.0 and _zone_is_safe():
 				_out.zone_pressed = true
 			last_action = "tir"
+
+
+func _uses_grimoire_zone(target: Enemy) -> bool:
+	return target is BossCretes and not (target as BossCretes).coop \
+		and hero.loadout.has(&"grimoire_reactions") and hero.loadout.technique == &"" and Synergies._solo(hero)
+
+
+## Les Crêtes refusent la brûlure : toucher avec la zone ouvre la réaction à un prochain trait.
+func _try_grimoire_zone(target: Enemy, toward: float) -> bool:
+	if not hero.zone_cd.is_ready() or target.phase == Enemy.Phase.ACTIVE or not _zone_is_safe():
+		return false
+	var offset: float = MageKit.ZONE_OFFSET
+	if hero.loadout.has(&"lentille_du_puits"):
+		offset += MageKit.WELL_LENS_OFFSET
+	var center := hero.global_position + Vector2(toward * offset, -14.0)
+	var box := target.body_rect()
+	var future_motion: Vector2 = target.velocity * MageKit.ZONE_DELAY
+	box.position += future_motion
+	var closest := center.clamp(box.position, box.end)
+	if center.distance_squared_to(closest) >= MageKit.ZONE_RADIUS * MageKit.ZONE_RADIUS:
+		return false
+	_out.attack_held = true
+	if float(hero.facing) != toward:
+		# La zone lit l'orientation courante. Le tir peut orienter le héros avant le prochain essai.
+		_out.move = toward * 0.25
+		_out.attack_pressed = true
+		last_action = "vise (grimoire)"
+	else:
+		_out.zone_pressed = true
+		last_action = "zone (grimoire)"
+	return true
 
 
 ## Un joueur prudent n'avance pas dans des braises (danger temporaire) pour attaquer :

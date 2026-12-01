@@ -88,6 +88,12 @@ func _fight(data: HeroData, chief: StringName, gear: String, s: int) -> Dictiona
 	arena.add_child(bot)
 	var causes: Dictionary = {}
 	h.hurt.connect(func(info: DamageInfo) -> void: causes[String(info.ability_id)] = int(causes.get(String(info.ability_id), 0)) + info.amount)
+	var mage_hits: Dictionary = {&"mage_burst": 0, &"relique_reaction": 0}
+	if data == MAGE:
+		arena.tier_boss.damaged.connect(func(info: DamageInfo) -> void:
+			if mage_hits.has(info.ability_id):
+				mage_hits[info.ability_id] += 1
+		)
 	var won: Array[bool] = [false]
 	arena.encounter_cleared.connect(func(_e: StringName) -> void: won[0] = true)
 	var frames: int = 0
@@ -98,6 +104,8 @@ func _fight(data: HeroData, chief: StringName, gear: String, s: int) -> Dictiona
 			break
 	var r: Dictionary = {"won": won[0], "time": frames / 60.0, "damage": h.damage_taken, "hp": h.health.hp, "causes": causes}
 	print("%s %s %s graine %d : %s en %.1f s, degats %d %s" % [chief, data.display_name, gear, s, "VICTOIRE" if won[0] else "echec", r["time"], h.damage_taken, str(causes)])
+	if data == MAGE:
+		print("  Mage : %d zones touchées, %d réactions touchées" % [mage_hits[&"mage_burst"], mage_hits[&"relique_reaction"]])
 	arena.queue_free()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
