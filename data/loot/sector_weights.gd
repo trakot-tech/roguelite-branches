@@ -10,15 +10,18 @@ const BY_SECTOR: Dictionary = {
 	&"repaire": {&"sel_des_cretes": 2, &"lentille_du_puits": 2, &"echo_frappe": 2},
 }
 
-## Proposition Q190. Aucun émetteur de récompense d'élite dans le jeu actuel.
-## Si la règle est validée, appliquer ces poids à un tirage de relique d'élite dédié.
-const ELITE_ENABLED: bool = false
-const ELITE_PROPOSAL: Dictionary = {
+## Q190 : poids planchers pour la récompense existante de nettoyage de route.
+## Le Protecteur est réservé à un futur archétype distinct.
+const BY_ELITE: Dictionary = {
 	&"protecteur": {&"fer_leste": 3, &"sel_des_cretes": 2},
 	&"lanceur": {&"pas_de_vent": 3, &"lentille_du_puits": 2},
 }
 
 
-static func weight(sector: StringName, id: StringName) -> int:
+static func weight(sector: StringName, id: StringName, elite: StringName = &"") -> int:
 	var overrides: Dictionary = BY_SECTOR.get(sector, {})
-	return int(overrides.get(id, 0 if REGIONAL.has(id) else 1))
+	var regional_weight := int(overrides.get(id, 0 if REGIONAL.has(id) else 1))
+	if regional_weight == 0:
+		return 0
+	var elite_weights: Dictionary = BY_ELITE.get(elite, {})
+	return maxi(regional_weight, int(elite_weights.get(id, 0)))

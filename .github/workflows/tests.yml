@@ -70,7 +70,7 @@ jobs:
         run: |
           python3 tools/gen_provenance_visuels.py --check
           timeout 900 godot --headless --path . --import
-      - name: Mesurer les deux chefs en duo
+      - name: Vérifier la non-régression des trames en duo
         run: |
           mkdir -p out/trames
           lscpu > out/trames/machine.txt

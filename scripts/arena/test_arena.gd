@@ -155,6 +155,7 @@ var conflict_view: Dictionary = {}
 
 var _respawn_timer: float = -1.0
 var _remaining: int = 0
+var _route_reward_elite: StringName = &""
 ## Rencontre déjà résolue (victoire ou défaite) : plus aucun autre résultat jusqu'au rechargement.
 var _resolved: bool = false
 var _last_rejoin_protection: float = -1000.0
@@ -765,6 +766,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		conflict_director.resolve_offscreen()
 		conflict_director = null
 	encounter = id
+	_route_reward_elite = &""
 	sector_version += 1
 	_current_def = {}
 	current_gen = {}
@@ -784,6 +786,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 			def = sdef
 			_current_def = sdef
 			current_gen = (sdef["gen"] as Dictionary).duplicate()
+	if net.is_host() and not current_gen.is_empty():
+		net.host_begin_map_visit()
 	if entry == "" or not def["entries"].has(entry):
 		entry = SectorDefs.default_entry(id)
 	# Retirer de l'arbre tout de suite : un ancien nœud ne doit plus simuler, ni être vu
@@ -910,6 +914,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	# Brume des filets : mêmes postes, même nombre ; les lanceurs se terrent, des rôdeurs myopes sortent.
 	var misty: bool = misty_here()
 	var inhabitants: Dictionary = MistDefs.spawns(def, misty)
+	if def["kind"] == "route" and not inhabitants["lanceurs"].is_empty():
+		_route_reward_elite = &"lanceur"
 	for pos: Vector2 in inhabitants["grunts"]:
 		var grunt: Enemy = _spawn(GRUNT_SCENE, pos)
 		(grunt as Grunt).detect_scale = MistDefs.detect_scale(misty)
@@ -1722,14 +1728,15 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		if kind == "route" and not gates.is_empty():
 			# Combat important (secteur de route nettoyé) : une récompense par joueur, près de la sortie.
 			var foot := RunGraph.gate_foot(gates[0].data)
-			_spawn_rewards(foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0))
+			_spawn_rewards(foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0),
+				true, _route_reward_elite)
 	encounter_cleared.emit(encounter)
 
 
 ## Récompenses INDIVIDUELLES d'un combat important (J5-b) : un piédestal par joueur, offre tirée
 ## par l'hôte (graine d'expédition), sans correction de malchance ; seuls les objets utilisables
 ## par ce héros et non déjà portés sont éligibles (proposition pour le point [O] du cahier).
-func _spawn_rewards(anchor: Vector2, reseed: bool = true) -> void:
+func _spawn_rewards(anchor: Vector2, reseed: bool = true, elite: StringName = &"") -> void:
 	if _is_remote_view():
 		return
 	if reseed:
@@ -1741,7 +1748,7 @@ func _spawn_rewards(anchor: Vector2, reseed: bool = true) -> void:
 		var h := hero_for_slot(slot)
 		if h == null:
 			continue
-		var offer := roll_offer(h)
+		var offer := roll_offer(h, elite)
 		if offer.is_empty():
 			continue
 		_add_reward(slot, offer, anchor + Vector2(-30.0 * i, 0))
@@ -1774,7 +1781,7 @@ func _can_grant_reward(h: Hero, id: StringName, replace_slot: int) -> bool:
 
 
 ## Tirage d'une offre pour un héros : technique débloquée (30 %) ou relique éligible.
-func roll_offer(h: Hero) -> Dictionary:
+func roll_offer(h: Hero, elite: StringName = &"") -> Dictionary:
 	if _is_remote_view():
 		return {}
 	var techs: Array[StringName] = []
@@ -1797,7 +1804,7 @@ func roll_offer(h: Hero) -> Dictionary:
 	for r: StringName in RelicDefs.ORDER:
 		if legacy_guest and LOOT_WEIGHTS.REGIONAL.has(r):
 			continue
-		var weight: int = LOOT_WEIGHTS.weight(encounter, r)
+		var weight: int = LOOT_WEIGHTS.weight(encounter, r, elite)
 		if weight > 0 and RelicDefs.usable_by(r, h.data.hero_id) and not h.loadout.has(r) and not pending.has(r):
 			total += weight
 			relics.append(r)
@@ -2327,6 +2334,7 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 	var reloaded: bool = _client_reload_pending
 	_client_reload_pending = false
 	if snap["e"] != encounter or int(snap.get("sv", 0)) != _client_sector_version:
+		net.client_reset_prediction()
 		_client_sector_version = int(snap.get("sv", 0))
 		var g: Dictionary = snap.get("gen", {})
 		if g != _client_gen:

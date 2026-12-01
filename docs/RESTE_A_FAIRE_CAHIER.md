@@ -81,7 +81,11 @@ Le trajet refuge → A/B → conflit → chef adverse → retour provisoire est 
 | A · [V]/[P] | **Recette du commit et traçabilité par cas incomplètes.** Il existe des assertions sur les routes, l’intro, le butin, l’accessibilité et la reprise. Plusieurs tests passent directement par une porte ou placent le héros dans la situation examinée. La recette du tag regroupe des résultats par clause. Je n’ai pas pu vérifier un relevé complet T/R par commit, seed, héros, route et camp, ni la provenance visuelle exigée par R‑23. `05:44–69,95–102`, `11:7–32` ↔ `tests/suite_v1.gd:116–129,520–560,645–685`, `tests/suite_j3.gd:155–190`, `docs/RECETTE_V1.md:3–22`. | **Majeure · M** · Produire le relevé du commit candidat, compléter les cas critiques par des parcours depuis le menu et joindre l’inventaire de provenance pour R‑23. |
 | A · [V]/[P] | **T‑20 reste ouvert en conditions de jeu.** Les rapports de builds mesurent des combats automatisés et les suites vérifient l’activation des options. Je n’ai pas trouvé de recette avec seuils matériels et jugement humain des silhouettes, télégraphes et performances pendant des effets intenses en coop. `05:67,87` ↔ `tests/build_report.gd:68–98`, `tests/suite_v1.gd:645–685`, `docs/TESTS_HUMAINS_RESTANTS.md:12–15,122–124,134–138`. | **Majeure · M** · Fixer une machine cible et mesurer les temps de trame lors des deux combats en duo, avec revue visuelle. |
 
-## Arbitrages joueur encore ouverts — C
+## Arbitrages du joueur — C
+
+Les choix par défaut décidés le 01/12 sont consignés dans [Arbitrages délégués](ARBITRAGES_DELEGUES.md). Les constats ci-dessus datent de la revue initiale.
+
+### Relevé initial
 
 | Statut | Décision à prendre et valeur déjà en jeu | Gravité · taille |
 |---|---|---|

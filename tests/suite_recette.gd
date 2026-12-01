@@ -10,8 +10,8 @@ func run(t: Node) -> void:
 		probe.add_frame(16.7, i < 30)
 	t.check(probe.result()["ok"], "Recette : trames nominales et effets dans le budget")
 	for i: int in 3:
-		probe.add_frame(60.0, true)
-	t.check(not probe.result()["ok"] and probe.result()["effect_p99_ms"] == 60.0,
+		probe.add_frame(88.0, true)
+	t.check(not probe.result()["ok"] and probe.result()["effect_p99_ms"] == 88.0,
 		"Recette : pointes pendant les effets détectées")
 
 	var rng := RandomNumberGenerator.new()

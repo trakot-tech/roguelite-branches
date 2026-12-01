@@ -25,8 +25,6 @@ func run(t: Node) -> void:
 
 
 func _check_tables(t: Node, arena: TestArena, h: Hero, guest: Hero) -> void:
-	t.check(not WEIGHTS.ELITE_ENABLED and not WEIGHTS.ELITE_PROPOSAL.is_empty(),
-		"Butin : proposition élite présente et désactivée")
 	var counts: Array[Vector2i] = []
 	var valid := true
 	for sector: StringName in [&"a1", &"b1"]:

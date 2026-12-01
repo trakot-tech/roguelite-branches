@@ -130,6 +130,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_preuves_auto.gd")
 	print("--- Équilibrage du bot Mage contre les Crêtes ---")
 	await _suite("res://tests/suite_equilibrage.gd")
+	print("--- Arbitrages délégués ---")
+	await _suite("res://tests/suite_arbitrages.gd")
 
 
 # --- Aides ----------------------------------------------------------------

@@ -215,8 +215,7 @@ func join(address: String, port: int, token: String, hero_id: StringName) -> Err
 	# initialisation, deux lancements identiques obtiennent le MÊME identifiant (constaté en test),
 	# ce qui fait confondre une relance avec l'ancienne connexion.
 	randomize()
-	_pending_reconcile = []
-	_history.clear()
+	client_reset_prediction()
 	_peer = ENetMultiplayerPeer.new()
 	var err := _peer.create_client(address, port)
 	if err != OK:
@@ -238,8 +237,7 @@ func join(address: String, port: int, token: String, hero_id: StringName) -> Err
 
 
 func close() -> void:
-	_pending_reconcile = []
-	_history.clear()
+	client_reset_prediction()
 	if arena != null and arena.hero_for_slot(GUEST_SLOT) != null:
 		arena.hero_for_slot(GUEST_SLOT).input_driven = false  # repasse en simulation normale
 	if mode == Mode.CLIENT:
@@ -427,9 +425,7 @@ func _rpc_input(data: PackedFloat32Array) -> void:
 	_last_seq = seq
 	if _guest_gated():
 		# Carte de l'invité pas confirmée pour cette visite : commandes ignorées (compteurs avancés : aucun front en retard).
-		for i: int in 4:
-			if is_finite(data[4 + i]):
-				_last_counts[i] = maxi(_last_counts[i], int(data[4 + i]))
+		_discard_input_edges(data)
 		inputs_gated += 1
 		return
 	inputs_received += 1
@@ -437,6 +433,22 @@ func _rpc_input(data: PackedFloat32Array) -> void:
 	# File d'attente : l'hôte applique UNE intention par image, comme l'invité qui la prédit
 	# (sinon le rejeu de l'invité diverge dès que les paquets arrivent groupés).
 	_input_queue.append(data)
+
+
+## Les intentions déjà reçues appartiennent à l'ancienne carte. Garder la séquence
+## et les compteurs de fronts, mais ne pas combler le saut de séquence à la reprise.
+func host_begin_map_visit() -> void:
+	if not _input_queue.is_empty():
+		_discard_input_edges(_input_queue.back())
+	_input_queue.clear()
+	_remote_intent = HeroIntent.new()
+	_last_applied_seq = -1
+
+
+func _discard_input_edges(data: PackedFloat32Array) -> void:
+	for i: int in 4:
+		if is_finite(data[4 + i]):
+			_last_counts[i] = maxi(_last_counts[i], int(data[4 + i]))
 
 
 ## Hôte : l'invité n'a pas confirmé sa carte pour la visite en cours (secteurs générés seulement ; J7 inchangé).
@@ -1054,6 +1066,12 @@ func _note_divergence(mine: Array, auth: Array) -> void:
 ## (sinon les déplacements rejoués divergent légèrement de ceux de l'hôte). On ne garde que
 ## le plus récent ; un rechargement/une création (recalage franc) n'est jamais perdu.
 var _pending_reconcile: Array = []
+
+
+## Le prochain état autoritaire initialise le héros dans la nouvelle carte.
+func client_reset_prediction() -> void:
+	_pending_reconcile.clear()
+	_history.clear()
 
 
 func queue_reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool) -> void:

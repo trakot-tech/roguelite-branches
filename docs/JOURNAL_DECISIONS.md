@@ -163,3 +163,13 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 - **01/12 [D] délégué — Équilibrage du bot Mage contre les Crêtes** (`docs/EQUILIBRAGE_RAPPORT.md`). En solo avec le Grimoire des réactions et la zone de base, le bot tourne le Mage avant de lancer une zone à portée du chef, puis maintient le tir pour exploiter la marque malgré l’immunité au feu. Portée, rayon et délai repris du sort existant. Les seuils de parité et les valeurs de jeu sont conservés. Preuve attendue sur 20 graines en mode strict.
 
+
+- **01/12 [D] délégué — Élites.** Profil Lanceur sur le nettoyage de route avec lanceurs réellement présents. Les poids planchers donnent une préférence modeste sans offre supplémentaire. Protecteur réservé à un archétype distinct.
+- **01/12 [D] délégué — T-20.** Contrôle bloquant sur le runner GitHub sans GPU, p95 ≤ 65 ms et p99 ≤ 87 ms. Une marge de 25 % sur les maxima relevés absorbe une partie de la variabilité de CI.
+- **01/12 [D] délégué — Portes en duo.** Regroupement de 0,6 s, car le choix de route et la décision de quitter le secteur doivent rester communs.
+- **01/12 [D] délégué — Graphe.** Cinq secteurs, deux départs visibles, retours locaux et repaire commun. Les repères physiques suffisent pour la boucle courte de la V1.
+- **01/12 [D] délégué — Connexion.** ENet direct et hôte arbitre. Les preuves de coupure et de latence portent sur le transport disponible.
+- **01/12 [D] délégué — Économie.** Cinq slots, kit Mage actuel, soin et relève aux valeurs en jeu. Conserver la rareté et le risque pendant que les comparaisons automatiques se construisent.
+- **01/12 [D] délégué — Canon, connaissance et rendu.** Titres des chefs et clans jouables conservés, faits constatés et monde de l’hôte font foi, présentation actuelle conservée. Ces choix laissent l’écriture des origines ouverte et évitent de mélanger les historiques. Détail dans `docs/ARBITRAGES_DELEGUES.md`.
+
+- **01/12 [D] délégué — Changement de visite et braises en coop.** L'invité initialise sa prédiction à partir de l'état autoritaire de la nouvelle visite. Pour une carte avec identité, l'hôte écarte les intentions encore en file lors du changement de visite. Le chef des Crêtes pose ses braises après le dernier pas résolu par les collisions. Le protocole 5 et les constantes du combat sont conservés. Validation réseau en CI détaillée dans `docs/ARBITRAGES_RAPPORT.md`.

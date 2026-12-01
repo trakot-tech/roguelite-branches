@@ -251,6 +251,15 @@ func _on_active_start(spec: AttackSpec) -> void:
 		Combat.impact(self, lance_rect(), IMPACT_FORCE)
 
 
+func step(delta: float) -> void:
+	var was_charge: bool = phase == Phase.ACTIVE and current == trail
+	super(delta)
+	if was_charge and phase == Phase.RECOVERY:
+		# La traînée dépend du déplacement réellement effectué, après les collisions.
+		velocity.x = 0.0
+		_lay_trail()
+
+
 func _active_process(delta: float) -> void:
 	if current == leap:
 		_leap_clock += delta
@@ -268,7 +277,6 @@ func _active_process(delta: float) -> void:
 		velocity.x = (nx - x0) / delta if delta > 0.0 else 0.0
 		hit_heroes_in(Rect2(global_position.x - SIZE.x / 2.0 - 3.0, global_position.y - SIZE.y, SIZE.x + 6.0, SIZE.y))
 		if absf(nx - _trail_to) < 0.5:
-			_lay_trail()
 			phase_time = 0.0
 	elif current == lance:
 		hit_heroes_in(lance_rect())
@@ -420,14 +428,17 @@ func _surface_width(land: Vector2) -> float:
 	return w
 
 
-## Atterrissage garanti : si la phase de vol se termine avant que le chef n'ait touché terre
-## (compteurs flottants, autre fréquence physique), il est posé sur sa marque et l'éclat a lieu.
 func _enter_recovery() -> void:
+	# Garantir la réception du bond si la phase de vol expire avant son dernier pas.
 	if current == leap and collision_mask == 0:
 		global_position = _leap_to
 		collision_mask = Combat.WORLD_MASK | Combat.PLATFORM_MASK
 		hit_heroes_in(splash_rect())
+	var final_speed: float = velocity.x
 	super()
+	if current == trail:
+		# Le pas de déplacement de cette image vient après le changement de phase.
+		velocity.x = final_speed
 
 
 func _die() -> void:
