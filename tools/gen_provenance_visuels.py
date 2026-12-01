@@ -36,6 +36,8 @@ RULES = [
     (r"heroes/sabreur/.*\.png", IMAGEGEN + " → tools/gen_heros_v3_sabreur.py"),
     (r"enemies/_sources/atlas\.png", IMAGEGEN + " · 5c14699"),
     (r"enemies/[^/]+/.*\.png", IMAGEGEN + " + V1 → tools/gen_ennemis_v2.py"),
+    (r"props/_sources/brume_(piquet|filet|voile)\.png", IMAGEGEN + " · docs/brume_decors_RAPPORT.md"),
+    (r"props/brume_(decors|voile)\.png", IMAGEGEN + " → tools/gen_brume.py"),
     (r"props/_sources/atlas\.png", IMAGEGEN + " · art/environment/STYLE.md, 36f2c14"),
     (r"props/_sources/ambre\.png", "Planche source · tools/gen_ambre.py, b4bbdcc · génération initiale à confirmer"),
     (r"props/(ambre\.png|AMBRE_MANIFEST\.json)", "Planche source et dessin scripté → tools/gen_ambre.py"),

@@ -2,7 +2,12 @@ class_name MistMarker
 extends Node2D
 ## Décors de la piste du filet d'avant (MistMystery) : piquets de pierre (a1, b1) et filet du Refuge.
 ## Sans collision. L'hôte décide de la position et de l'état ; l'invité les reçoit par la méta (« piquet »).
-## Rendu : formes simples, À DESSINER (aucune planche encore ; voir docs/CYCLES_RAPPORT.md).
+## Les sprites sont ancrés au sol, comme le dessin de repli.
+
+const ATLAS_PATH := "res://art/props/brume_decors.png"
+const ATLAS_SIZE := Vector2(155, 40)
+const PEG_SIZE := Vector2(37, 30)
+const NET_REGION := Rect2(111, 0, 44, 40)
 
 const RANGE := Vector2(28, 16)
 ## Écart minimal avec le décor d'ambre et les PNJ : les deux portées d'examen ne se recouvrent jamais.
@@ -14,6 +19,7 @@ var examinable: bool
 var done: bool
 var prompt: String = ""
 var _clock: float
+var _atlas: Texture2D
 
 
 ## Point d'appui du décor, identique à chaque visite d'une même carte (J7 ou carte du réservoir J8).
@@ -82,6 +88,11 @@ func in_reach(h: Hero) -> bool:
 
 func _ready() -> void:
 	z_index = -1
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if ResourceLoader.exists(ATLAS_PATH, "Texture2D"):
+		var atlas := load(ATLAS_PATH) as Texture2D
+		if atlas != null and atlas.get_size() == ATLAS_SIZE:
+			_atlas = atlas
 
 
 func _process(delta: float) -> void:
@@ -89,12 +100,41 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+func sprite_region() -> Rect2:
+	if site == MistMystery.NET:
+		return NET_REGION
+	var cell := 2 if done else int(examinable)
+	return Rect2(Vector2(cell * PEG_SIZE.x, 0), PEG_SIZE)
+
+
 func _draw() -> void:
+	var thread := Color(0.78, 0.80, 0.74)
+	if _atlas != null:
+		var region := sprite_region()
+		var anchor_x := 22.0 if site == MistMystery.NET else 14.0
+		draw_texture_rect_region(_atlas, Rect2(Vector2(-anchor_x, -region.size.y), region.size), region)
+	else:
+		_draw_fallback(thread)
+	if site == MistMystery.NET:
+		var bead: float = fmod(_clock * 0.8, 1.0)
+		draw_rect(Rect2(-1, -15 + bead * 7.0, 2, 2), Color(0.70, 0.84, 0.90, 0.9))
+	elif examinable:
+		var glint := Color(0.86, 0.90, 0.92, 0.35 + 0.25 * sin(_clock * 2.2))
+		draw_rect(Rect2(-3, -14, 4, 1), glint)
+	if prompt != "":
+		var font := GameSettings.BODY_FONT
+		var width := font.get_string_size(prompt, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettings.FONT_NATIVE).x
+		draw_string_outline(font, Vector2(-width * 0.5, -38), prompt, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			GameSettings.FONT_NATIVE, 3, Color(0.12, 0.10, 0.09))
+		draw_string(font, Vector2(-width * 0.5, -38), prompt, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			GameSettings.FONT_NATIVE, thread)
+
+
+
+func _draw_fallback(thread: Color) -> void:
 	var stone := Color(0.42, 0.40, 0.36)
 	var groove := Color(0.24, 0.22, 0.20)
-	var thread := Color(0.78, 0.80, 0.74)
 	if site == MistMystery.NET:
-		# À DESSINER : deux perches, un filet en losanges, un grand bol dessous.
 		draw_rect(Rect2(-22, -40, 3, 40), stone.darkened(0.2))
 		draw_rect(Rect2(19, -40, 3, 40), stone.darkened(0.2))
 		for i: int in 5:
@@ -104,25 +144,12 @@ func _draw() -> void:
 		draw_line(Vector2(-19, -38), Vector2(19, -38), thread, 1.0)
 		draw_line(Vector2(-19, -16), Vector2(19, -16), thread, 1.0)
 		draw_colored_polygon(PackedVector2Array([Vector2(-10, -8), Vector2(10, -8), Vector2(7, 0), Vector2(-7, 0)]), Color(0.55, 0.42, 0.30))
-		var bead: float = fmod(_clock * 0.8, 1.0)
-		draw_rect(Rect2(-1, -15 + bead * 7.0, 2, 2), Color(0.70, 0.84, 0.90, 0.9))
 	else:
-		# À DESSINER : piquet de pierre taillé, rainure polie à hauteur de genou.
 		draw_colored_polygon(PackedVector2Array([Vector2(-5, 0), Vector2(-4, -26), Vector2(0, -30), Vector2(4, -26), Vector2(5, 0)]), stone)
 		draw_rect(Rect2(-5, -14, 10, 2), groove)
 		if done:
 			draw_line(Vector2(5, -13), Vector2(22, -10), thread, 1.0)
 			draw_line(Vector2(-5, -13), Vector2(-14, -9), Color(thread, 0.6), 1.0)
-		if examinable:
-			var glint := Color(0.86, 0.90, 0.92, 0.35 + 0.25 * sin(_clock * 2.2))
-			draw_rect(Rect2(-3, -14, 4, 1), glint)
-	if prompt != "":
-		var font := GameSettings.BODY_FONT
-		var width := font.get_string_size(prompt, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettings.FONT_NATIVE).x
-		draw_string_outline(font, Vector2(-width * 0.5, -38), prompt, HORIZONTAL_ALIGNMENT_LEFT, -1,
-			GameSettings.FONT_NATIVE, 3, Color(0.12, 0.10, 0.09))
-		draw_string(font, Vector2(-width * 0.5, -38), prompt, HORIZONTAL_ALIGNMENT_LEFT, -1,
-			GameSettings.FONT_NATIVE, thread)
 
 
 func state() -> Dictionary:

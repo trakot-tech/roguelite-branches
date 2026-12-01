@@ -124,6 +124,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_finition.gd")
 	print("--- Recette candidate ---")
 	await _suite("res://tests/suite_recette.gd")
+	print("--- Décors de la brume ---")
+	await _suite("res://tests/suite_brume_decors.gd")
 
 
 # --- Aides ----------------------------------------------------------------

@@ -6,8 +6,8 @@ Chantier « Cycles tardifs limités à la géométrie » et « Mystères et cons
 
 | Point | Fait | Preuve |
 | --- | --- | --- |
-| Variation observable sur une rencontre | Dans la brume, les lanceurs se terrent. Un rôdeur au contact (grunt) tient chacun de leurs postes, avec le même nombre d'ennemis. Les grunts du secteur avancent à tâtons : détection 190 → 104 px, alerte doublée conservée. Une bannière décrit le phénomène à l'arrivée et un voile pâle couvre le secteur. | `scripts/world/mist_defs.gd:66`, `scripts/arena/test_arena.gd:908`, `scripts/enemies/grunt.gd:68`, `scripts/world/mist_veil.gd:37` |
-| Superposition avec un second phénomène | La brume ne touche que les habitants et l'affleurement que les appuis. Les deux phénomènes peuvent tenir le même secteur, a1 ou b1. Pendant un affleurement, la brume se déchire dans sa zone. | `scripts/world/mist_veil.gd:26`, `scripts/arena/test_arena.gd:1068` |
+| Variation observable sur une rencontre | Dans la brume, les lanceurs se terrent. Un rôdeur au contact (grunt) tient chacun de leurs postes, avec le même nombre d'ennemis. Les grunts du secteur avancent à tâtons : détection 190 → 104 px, alerte doublée conservée. Une bannière décrit le phénomène à l'arrivée et un voile pâle couvre le secteur. | `scripts/world/mist_defs.gd:66`, `scripts/arena/test_arena.gd:908`, `scripts/enemies/grunt.gd:68`, `scripts/world/mist_veil.gd:58` |
+| Superposition avec un second phénomène | La brume ne touche que les habitants et l'affleurement que les appuis. Les deux phénomènes peuvent tenir le même secteur, a1 ou b1. Pendant un affleurement, la brume se déchire dans sa zone. | `scripts/world/mist_veil.gd:41`, `scripts/arena/test_arena.gd:1068` |
 | Cycle tardif, déterministe | Le tirage dépend de la graine du monde et du numéro d'expédition. Rien n'apparaît avant la première victoire de palier ni à la première expédition. Les chances sont de 30 % par route, et de 65 % pendant la saison des brumes, une expédition sur trois. | `scripts/world/mist_defs.gd:39`, `scripts/arena/test_arena.gd:1321` |
 | Combinaisons et accès au chef | Le test couvre 12 combinaisons J7 (2 routes × {aucun, intro, alt} × {sans, avec brume}) avec `RunGraph.validate_sector` et `validate_phenomenon`, ainsi que le graphe complet pour chaque route embrumée. Il vérifie aussi toutes les cartes du réservoir J8. En jeu, il fait traverser b1 avec la brume et l'affleurement, puis rejoint le Carrefour et trouve le chef au repaire. La brume n'est jamais posée au Refuge, au Carrefour ni au repaire. | `tests/suite_cycles.gd` (`test_all_combinations_j7`, `test_combinations_pool`, `test_arena_superposition_and_chief`) |
 | Coop | Seul l'hôte tire le plan (`run["brume"]`) et applique les habitants. L'invité reçoit le plan par le `run` déjà présent dans la méta et pose le voile de son côté. Le **protocole 5 est conservé**. Un ancien hôte n'envoie pas de clé et l'invité n'affiche alors aucune brume. | `scripts/arena/test_arena.gd:2404` |
@@ -51,16 +51,14 @@ Pour la narration, les Fontainiers ont taillé l'eau et les filets à brume nour
 
 Dernière exécution GitHub du code (`claude/cycles`, commit « Test cycles : retirer aussi les tirs en vol… ») : hors ligne `RESULTAT : 4425 ok, 0 echec(s)` (dont la suite cycles) et `RÉSULTAT RÉSEAU : TOUT PASSE` — run 46625632377 du dépôt de développement. Rien n'a été exécuté localement.
 
-## À dessiner (formes simples en place)
+## Décors provisoires
 
-- Piquet de pierre taillée, 10 × 30 px, rainure à hauteur de genou. Prévoir les états « examinable » (reflet) et « avec brin ». `scripts/world/mist_marker.gd` (`_draw`)
-- Filet du Refuge, environ 44 × 40 px : deux perches, mailles en losange, grand bol, goutte animée.
-- Voile de brume : couches de texture en remplacement des bandes translucides. `scripts/world/mist_veil.gd`
+- Le piquet de pierre (10 × 30 px) a trois états. Le filet du Refuge (44 × 40 px) comporte deux perches, des mailles et un bol de cuivre sous la goutte animée.
+- Deux nappes de brume se déplacent à des vitesses différentes, avec une légère parallaxe horizontale. Elles sont dessinées sous les acteurs et leurs télégraphes. La déchirure de l'affleurement découpe les deux nappes et l'option « effets réduits » les fige.
+- [Planche de contrôle](controles/brume_planche.png) et [rapport du chantier](brume_decors_RAPPORT.md).
 
-## À juger par un humain
+## Preuves automatiques prévues
 
-- Vérifier la lisibilité de la brume (bandes et bannière) et la perception des rôdeurs myopes. Juger si la brume se lit bien comme un temps et non comme un défaut de rendu.
-- Évaluer l'équilibrage de b1 embrumé (trois rôdeurs au contact au lieu d'un rôdeur et deux lanceurs) et le choix de 0,55 pour la détection.
-- Dire si le lien « rainure sèche → revenir par temps de brume » se découvre sans aide, et si la garantie d'une brume à chaque départ pair est trop visible.
-- Vérifier en duo réel l'examen d'un piquet par l'invité, l'affichage du voile et du piquet chez lui, puis le même essai avec un ancien pair.
-- Valider le ton des trois répliques et des textes de piquet.
+- La suite `suite_brume_decors.gd` vérifie le chargement des textures, les états du piquet, l'ancre et les données de l'hôte, l'ordre de rendu et les offsets de parallaxe.
+- `suite_cycles.gd` couvre déjà les combinaisons brume et affleurement, l'examen par l'invité, les anciennes sauvegardes et la reprise.
+- La perception de la météo et la lisibilité en situation restent à documenter par des captures automatisées sur une carte avec rôdeurs et télégraphes. Le ressenti d'équilibre, la découverte spontanée du lien entre brume et rainure, et le ton du texte restent des appréciations. Les suites vérifient les règles et les répliques déclenchées.

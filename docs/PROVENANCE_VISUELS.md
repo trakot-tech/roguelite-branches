@@ -219,6 +219,9 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/props/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/props/_sources/ambre.png` | Planche source · tools/gen_ambre.py, b4bbdcc · génération initiale à confirmer | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_sources/atlas.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, 36f2c14 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_sources/brume_filet.png` | Génération ChatGPT / ImageGen · docs/brume_decors_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_sources/brume_piquet.png` | Génération ChatGPT / ImageGen · docs/brume_decors_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_sources/brume_voile.png` | Génération ChatGPT / ImageGen · docs/brume_decors_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_v1/cretes_carrier.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_v1/cretes_defender.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_v1/cretes_raider.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
@@ -237,6 +240,10 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/props/breakable_escarpement.png.import` | Fiche d’import Godot de `props/breakable_escarpement.png` | Métadonnées |
 | `art/props/breakable_repaire.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/breakable_repaire.png.import` | Fiche d’import Godot de `props/breakable_repaire.png` | Métadonnées |
+| `art/props/brume_decors.png` | Génération ChatGPT / ImageGen → tools/gen_brume.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/brume_decors.png.import` | Fiche d’import Godot de `props/brume_decors.png` | Métadonnées |
+| `art/props/brume_voile.png` | Génération ChatGPT / ImageGen → tools/gen_brume.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/brume_voile.png.import` | Fiche d’import Godot de `props/brume_voile.png` | Métadonnées |
 | `art/props/cretes_carrier.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/cretes_carrier.png.import` | Fiche d’import Godot de `props/cretes_carrier.png` | Métadonnées |
 | `art/props/cretes_defender.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
