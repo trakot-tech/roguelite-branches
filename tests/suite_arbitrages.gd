@@ -15,6 +15,15 @@ func run(t: Node) -> void:
 		slow.add_frame(66.0 if i < 7 else 20.0, i < 30)
 	t.check(not slow.result()["ok"] and slow.result()["p95_ms"] == 66.0,
 		"T-20 : refus d'une régression p95 sous la borne p99")
+	slow.cpu = "AMD EPYC 7763 64-Core Processor"
+	t.check(slow.result()["ok"], "T-20 : limites élargies sur un processeur GitHub lent connu")
+	slow.cpu = "Processeur inconnu"
+	t.check(not slow.result()["ok"], "T-20 : limites strictes sur tout autre processeur")
+	var worse := Trames.new()
+	worse.cpu = "AMD EPYC 7763 64-Core Processor"
+	for i: int in 120:
+		worse.add_frame(103.0, i < 30)
+	t.check(not worse.result()["ok"], "T-20 : régression refusée même sur un processeur lent")
 
 	t.check(Weights.weight(&"b1", &"pas_de_vent", &"lanceur") == 3
 		and Weights.weight(&"b1", &"lentille_du_puits", &"lanceur") == 3

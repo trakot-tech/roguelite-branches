@@ -132,6 +132,11 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_equilibrage.gd")
 	print("--- Arbitrages délégués ---")
 	await _suite("res://tests/suite_arbitrages.gd")
+	print("--- Manette V2 ---")
+	await _suite("res://tests/suite_manette_v2.gd")
+	await _suite("res://tests/suite_manette_menus.gd")
+	print("--- Sabreur V2 ---")
+	await _suite("res://tests/suite_sabreur_v2.gd")
 
 
 # --- Aides ----------------------------------------------------------------
@@ -285,7 +290,11 @@ func test_sabreur_zone_cooldown() -> void:
 	await _frames(230)
 	hero.intent.zone_pressed = true
 	await _frames(2)
-	check(front.total_damage == 2 * SabreurKit.ZONE_DAMAGE, "Sabreur : zone disponible apres 4 s")
+	check(front.total_damage == SabreurKit.ZONE_DAMAGE, "Sabreur : zone encore refusee apres 4 s (recharge V2 : 5 s)")
+	await _frames(60)
+	hero.intent.zone_pressed = true
+	await _frames(2)
+	check(front.total_damage == 2 * SabreurKit.ZONE_DAMAGE, "Sabreur : zone disponible apres 5 s")
 	await _cleanup(world)
 
 

@@ -101,9 +101,9 @@ func test_input_loss_tolerance() -> void:
 	net.mode = NetSync.Mode.HOST
 	net._guest_peer = 0  # hors RPC, l'expéditeur vaut 0
 	net._reset_input_tracking()
-	var p1 := PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 1])
-	var lost := PackedFloat32Array([0, 0, 0, 0, 0, 1, 0, 0, 2])  # appui attaque… perdu
-	var p3 := PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 3])  # compteur toujours à 1
+	var p1 := PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+	var lost := PackedFloat32Array([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2])  # appui attaque… perdu
+	var p3 := PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3])  # compteur toujours à 1
 	net._rpc_input(p1)
 	net._rpc_input(p3)
 	drain_inputs(net)
@@ -112,7 +112,7 @@ func test_input_loss_tolerance() -> void:
 	net._rpc_input(lost)
 	drain_inputs(net)
 	t.check(not net._remote_intent.attack_pressed and net._remote_intent.move == 1.0, "Reseau : paquet en retard ignore (pas de double appui)")
-	net._rpc_input(PackedFloat32Array([0, 0, 0, 0, 0, NAN, 0, 0, 4]))
+	net._rpc_input(PackedFloat32Array([0, 0, 0, 0, 0, NAN, 0, 0, 0, 0, 0, 0, 4]))
 	drain_inputs(net)
 	t.check(not net._remote_intent.attack_pressed, "Reseau : compteur NaN ignore")
 	net._rpc_input(PackedFloat32Array([0, 0, 0]))
@@ -131,9 +131,9 @@ func test_swap_rules() -> void:
 	g.intent.zone_pressed = true
 	await frames(2)
 	await frames(15)  # fin du verrou de la zone : changement autorisé seulement à l'état normal
-	var zone_left: float = g.zone_cd.remaining
+	var zone_frac: float = g.zone_cd.remaining / g.data.zone_cooldown
 	t.check(arena.swap_hero_for_slot(2), "Changement de heros : accepte debout")
-	t.check(g.data == SABREUR and g.health.hp == 50 and absf(g.zone_cd.remaining - zone_left) < 0.05,
+	t.check(g.data == SABREUR and g.health.hp == 50 and absf(g.zone_cd.remaining / g.data.zone_cooldown - zone_frac) < 0.02,
 		"Changement de heros : aucun soin ni recharge offerts (PV %d, zone %.1f s)" % [g.health.hp, g.zone_cd.remaining])
 	t.check(not arena.swap_hero_for_slot(2) and g.data == SABREUR, "Changement de heros : refuse s'il est repete trop vite")
 	await free_arena(arena)

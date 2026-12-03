@@ -9,6 +9,8 @@ extends CharacterBody2D
 
 signal hero_changed(data: HeroData)
 signal hurt(info: DamageInfo)
+## Geste du héros (&"attack", &"heavy", &"dash") : vibrations du joueur local, y compris l'invité qui prédit.
+signal gesture(id: StringName)
 signal died
 signal revived
 
@@ -24,6 +26,19 @@ const REVIVE_HP_RATIO: float = 0.3
 const REVIVE_IFRAMES: float = 1.0
 
 const ATTACK_BUFFER: float = 0.2
+## Appui sur l'attaque lourde gardé en mémoire (cahier V2 §2).
+const HEAVY_BUFFER: float = 0.12
+## Action tenue par le kit pendant un verrou (V2.2) ; CHARGE = coup lourd armé, PLUNGE = attaque plongeante.
+enum Act { NONE, CHARGE, PLUNGE, GUARD, QUICK, ULTIMATE }
+## Parade (V2.2) : fenêtre parfaite du début, courte protection ensuite (attaque à plusieurs images), riposte offerte.
+const PARRY_PERFECT: float = 0.15
+const PARRY_TIME: float = 0.3
+const PARRY_IFRAMES: float = 0.15
+const PERFECT_IFRAMES: float = 0.3
+const RIPOSTE_TIME: float = 0.8
+const PARRY_STAGGER: float = 0.7
+## Verrou « jusqu'à la fin de l'action » : le kit y met fin lui-même.
+const ACT_LOCK: float = 9.0
 ## Invulnérabilité après un coup reçu (évite l'enchaînement de dégâts) [T].
 const HURT_IFRAMES: float = 0.7
 ## Perte de contrôle après un coup [T].
@@ -58,6 +73,9 @@ var combo_step: int = 0
 var primary_cd := Cooldown.new()
 var zone_cd := Cooldown.new()
 var dodge_cd := Cooldown.new()
+var guard_cd := Cooldown.new()
+var tech_cd := Cooldown.new()
+var ultimate_cd := Cooldown.new()
 var kit: HeroKit
 
 var _coyote: float = 0.0
@@ -71,6 +89,15 @@ var _dodge_dir: Vector2 = Vector2.ZERO
 var _air_dodge_used: bool = false
 var _hurt_time: float = 0.0
 var _drop_time: float = 0.0
+var _heavy_buffer: float = 0.0
+var act: Act = Act.NONE
+var act_time: float = 0.0
+## Temps restant pour lancer la riposte (après une parade parfaite).
+var riposte_time: float = 0.0
+## Parades réussies, parfaites comptées à part : l'invité en déduit ses retours (son, éclat, vibration).
+var parries: int = 0
+var perfect_parries: int = 0
+var _seen_parries: Array = []
 
 ## Statistiques de session (équilibrage, rapports de bots).
 var damage_taken: int = 0
@@ -108,6 +135,12 @@ func apply_data(new_data: HeroData) -> void:
 	zone_cd.reset()
 	dodge_cd.reset()
 	state = State.NORMAL
+	guard_cd.reset()
+	tech_cd.reset()
+	ultimate_cd.reset()
+	act = Act.NONE
+	riposte_time = 0.0
+	_heavy_buffer = 0.0
 	art.play_pose(&"", 0.0)
 	combo_step = 0
 	_lock_time = 0.0
@@ -127,6 +160,7 @@ func swap_data(new_data: HeroData) -> void:
 	var zone_frac: float = zone_cd.remaining / maxf(data.zone_cooldown, 0.001)
 	var dodge_frac: float = dodge_cd.remaining / maxf(data.dodge_cooldown, 0.001)
 	var primary_left: float = primary_cd.remaining
+	var extra: Array[float] = extra_cooldowns()
 	var inv: float = health.invulnerable_time
 	apply_data(new_data)
 	# Arrondi au désavantage du joueur : aucun PV gagné en changeant de héros.
@@ -137,6 +171,7 @@ func swap_data(new_data: HeroData) -> void:
 	dodge_cd.start(data.dodge_cooldown)
 	dodge_cd.remaining = clampf(dodge_frac, 0.0, 1.0) * data.dodge_cooldown
 	primary_cd.remaining = primary_left
+	restore_extra_cooldowns(extra)
 	# Équipement : reliques réservées à l'autre héros et technique incompatible retirées (pas de
 	# transfert, pas de duplication : c'est le même équipement, filtré).
 	loadout.strip_incompatible(data.hero_id)
@@ -146,6 +181,23 @@ func swap_data(new_data: HeroData) -> void:
 func revive(at: Vector2) -> void:
 	global_position = at
 	apply_data(data)
+
+
+## Recharges V2 restantes [défense, technique rapide, ultime] : gardées au changement de héros ou de secteur.
+func extra_cooldowns() -> Array[float]:
+	return [guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining]
+
+
+## Tolère une sauvegarde plus ancienne ou invalide (aucune recharge en cours).
+func restore_extra_cooldowns(raw: Variant) -> void:
+	var cds: Array[Cooldown] = [guard_cd, tech_cd, ultimate_cd]
+	var full: Array[float] = [data.guard_cooldown, data.tech_cooldown, data.ultimate_cooldown]
+	for i: int in cds.size():
+		var left: float = 0.0
+		if raw is Array and i < raw.size() and (raw[i] is float or raw[i] is int) and is_finite(float(raw[i])):
+			left = clampf(float(raw[i]), 0.0, full[i])
+		cds[i].start(full[i])
+		cds[i].remaining = left
 
 
 func is_dead() -> bool:
@@ -169,6 +221,7 @@ func set_absent(value: bool) -> void:
 	visible = not value
 	if value:
 		_cancel_revive()
+		cancel_act()
 		remove_from_group(&"heroes")
 		collision_layer = 0
 		process_mode = Node.PROCESS_MODE_DISABLED
@@ -187,6 +240,8 @@ func is_reviving() -> bool:
 func receive_hit(info: DamageInfo, source: Node) -> bool:
 	if state == State.DEAD or absent:
 		return false
+	if act == Act.GUARD and try_parry(info, source):
+		return true  # coup traité : il ne retouchera pas à l'image suivante
 	if not health.apply_damage(info):
 		if _dodge_can_earn_mastery and state == State.DODGE and health.is_invulnerable() \
 				and info.amount > 0 and info.source_slot == 0 and (source is Enemy or source is EnemyProjectile):
@@ -194,8 +249,11 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		return false
 	damage_taken += info.amount
 	hits_taken += 1
+	riposte_time = 0.0
 	reset_combo()
 	_attack_buffer = 0.0
+	_heavy_buffer = 0.0
+	cancel_act()
 	_cancel_revive()
 	hurt.emit(info)
 	if health.is_dead():
@@ -210,6 +268,41 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	_hurt_time = HURT_STUN
 	velocity = info.knockback
 	return true
+
+
+## Parade d'un coup venu de face (mêlée ou projectile ennemi ; jamais le décor ni un état). Parfaite dans les premiers
+## PARRY_PERFECT s : l'ennemi ordinaire est étourdi et une riposte s'ouvre. Décidé par l'hôte.
+func try_parry(info: DamageInfo, source: Node) -> bool:
+	if predicting or predicted or info.amount <= 0 or health.is_invulnerable():
+		return false
+	if not (source is Enemy or source is EnemyProjectile):
+		return false
+	var from := source as Node2D
+	var side: float = from.global_position.x - global_position.x
+	if source is EnemyProjectile and absf((source as EnemyProjectile).velocity.x) > 1.0:
+		side = -(source as EnemyProjectile).velocity.x  # déjà sur le héros : sens de la trajectoire
+	if absf(side) > 2.0 and signf(side) != float(facing):
+		return false
+	var perfect: bool = act_time <= PARRY_PERFECT
+	health.grant_invulnerability(PERFECT_IFRAMES if perfect else PARRY_IFRAMES)
+	parries += 1
+	cancel_act()
+	if perfect:
+		perfect_parries += 1
+		riposte_time = RIPOSTE_TIME
+		if source is Enemy:
+			(source as Enemy).parried.call_deferred(PARRY_STAGGER)  # après son pas : il utilise encore son attaque
+	if source is EnemyProjectile and (source as EnemyProjectile).kind != &"wave":
+		source.queue_free()
+	_parry_feedback(perfect)
+	return true
+
+
+func _parry_feedback(perfect: bool) -> void:
+	_seen_parries = [parries, perfect_parries]
+	kit.parry_fx(perfect)
+	Sfx.play(&"parry", 1.4 if perfect else 1.0)
+	gesture.emit(&"parry" if perfect else &"attack")
 
 
 func _physics_process(delta: float) -> void:
@@ -283,7 +376,8 @@ func movement_state() -> Array:
 	return [global_position, velocity, facing, state, _coyote, _jump_buffer, _attack_buffer,
 		_combo_window, combo_step, _lock_time, _lock_move_factor, _dodge_time, _dodge_dir,
 		_air_dodge_used, _hurt_time, _drop_time, primary_cd.remaining, zone_cd.remaining,
-		dodge_cd.remaining, collision_mask, is_on_floor()]
+		dodge_cd.remaining, collision_mask, is_on_floor(), _heavy_buffer, act, act_time,
+		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time]
 
 
 func set_movement_state(m: Array) -> void:
@@ -308,6 +402,15 @@ func set_movement_state(m: Array) -> void:
 	dodge_cd.remaining = m[18]
 	collision_mask = m[19]
 	_auth_on_floor = bool(m[20]) if m.size() > 20 else true
+	if m.size() > 23:
+		_heavy_buffer = m[21]
+		act = int(m[22]) as Act
+		act_time = m[23]
+	if m.size() > 27:
+		guard_cd.remaining = m[24]
+		tech_cd.remaining = m[25]
+		ultimate_cd.remaining = m[26]
+		riposte_time = m[27]
 
 
 ## Après un déplacement direct : recalcule « au sol » SANS bouger, d'après ce que dit l'hôte
@@ -347,6 +450,12 @@ func step(delta: float) -> void:
 	primary_cd.tick(delta)
 	zone_cd.tick(delta)
 	dodge_cd.tick(delta)
+	guard_cd.tick(delta)
+	tech_cd.tick(delta)
+	var charging: bool = not ultimate_cd.is_ready()
+	ultimate_cd.tick(delta)
+	if charging and ultimate_cd.is_ready() and not replaying:
+		gesture.emit(&"ultimate_ready")
 	if not replaying:
 		kit.tick(self, delta)  # effets visuels : pas vieillis par le rejeu
 	# Sang-froid (relique) : sous 30 % PV, la zone se recharge moitié plus vite. Prédit aussi chez
@@ -365,6 +474,9 @@ func step(delta: float) -> void:
 	if intent.attack_pressed or (intent.attack_held and kit.allows_hold_fire()):
 		_attack_buffer = ATTACK_BUFFER
 
+	if intent.heavy_pressed:
+		_heavy_buffer = HEAVY_BUFFER
+
 	if state == State.DEAD or state == State.HURT:
 		_process_passive(delta)
 	elif state == State.DODGE:
@@ -376,12 +488,22 @@ func step(delta: float) -> void:
 			pass
 		elif intent.dodge_pressed and try_dodge():
 			pass
+		elif intent.guard_pressed and try_guard():
+			pass
+		elif intent.ultimate_pressed and try_ultimate():
+			pass
+		elif intent.tech_pressed and try_tech():
+			pass
 		elif intent.zone_pressed and try_zone():
 			pass
+		elif _heavy_buffer > 0.0 and state == State.NORMAL and kit.heavy(self):
+			_heavy_buffer = 0.0
 		elif _attack_buffer > 0.0 and try_primary():
 			_attack_buffer = 0.0
 		if state != State.DODGE and state != State.REVIVING:
 			_process_move(delta)
+			if act != Act.NONE:
+				kit.tick_act(self, delta)
 	var touchdown := not is_on_floor() and velocity.y > 0.0
 	move_and_slide()
 	if not predicting and not replaying:
@@ -401,6 +523,8 @@ func _freeze_for_dialogue() -> void:
 	intent.talking = flag
 	_jump_buffer = 0.0
 	_attack_buffer = 0.0
+	_heavy_buffer = 0.0
+	cancel_act()
 	velocity.x = 0.0
 
 
@@ -469,6 +593,10 @@ func net_state() -> Dictionary:
 		"zcd": zone_cd.remaining, "zd": zone_cd.duration, "dcd": dodge_cd.remaining,
 		"rv": revive_progress, "ab": absent, "k": kit.net_state(), "lo": loadout.to_net(),
 	}
+	s["cds"] = extra_cooldowns()
+	s["par"] = [parries, perfect_parries]
+	if act != Act.NONE:
+		s["act"] = [act, act_time]
 	var pose := art.pose_snapshot()
 	if state == State.NORMAL and pose != 0:
 		s["pose"] = pose
@@ -499,6 +627,18 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 		velocity = s["v"]
 		facing = s["f"]
 		state = _last_auth_state
+		var held: Variant = s.get("act")
+		act = int(held[0]) as Act if held is Array else Act.NONE
+		act_time = float(held[1]) if held is Array else 0.0
+		restore_extra_cooldowns(s.get("cds"))
+	var seen: Variant = s.get("par")
+	if seen is Array and seen.size() == 2:
+		if not _seen_parries.is_empty() and int(seen[0]) > int(_seen_parries[0]):
+			var was: int = int(_seen_parries[1])
+			parries = int(seen[0])
+			perfect_parries = int(seen[1])
+			_parry_feedback(perfect_parries > was)
+		_seen_parries = [int(seen[0]), int(seen[1])]
 	health.hp = s["hp"]
 	# Mêmes signaux que chez l'hôte, pour les futurs retours visuels/sonores de l'invité.
 	if health.hp < old_hp:
@@ -553,20 +693,78 @@ func try_primary() -> bool:
 	if absf(intent.move) > 0.2 and not strafing:
 		facing = 1 if intent.move > 0.0 else -1
 	var ok: bool = kit.primary(self)
+	if ok and not replaying:
+		gesture.emit(&"attack")
 	if ok and not predicting:
 		Sfx.play(&"swing", 1.15 if data.kind == HeroData.Kind.MAGE else 1.0)
 	return ok
 
 
+## Technique rapide ou ultime en cours : seule l'esquive peut l'interrompre.
+func committed() -> bool:
+	return act == Act.QUICK or act == Act.ULTIMATE
+
+
+## Technique rapide : recharge à l'appui, perdue si elle est interrompue (comme l'ultime).
+func try_tech() -> bool:
+	if committed() or not tech_cd.is_ready():
+		return false
+	cancel_act()
+	if not kit.tech(self):
+		return false
+	tech_cd.start(data.tech_cooldown)
+	_attack_buffer = 0.0
+	_heavy_buffer = 0.0
+	if not replaying:
+		gesture.emit(&"heavy")
+	if not predicting:
+		Sfx.play(&"swing", 1.3)
+	return true
+
+
+func try_ultimate() -> bool:
+	if committed() or not ultimate_cd.is_ready():
+		return false
+	cancel_act()
+	if not kit.ultimate(self):
+		return false
+	ultimate_cd.start(data.ultimate_cooldown)
+	_attack_buffer = 0.0
+	_heavy_buffer = 0.0
+	if not replaying:
+		gesture.emit(&"ultimate")
+	if not predicting:
+		Sfx.play(&"charged", 0.6)
+	return true
+
+
+## La défense peut annuler le verrou d'une attaque, comme l'esquive. La recharge part à l'appui.
+func try_guard() -> bool:
+	if committed() or not guard_cd.is_ready():
+		return false
+	cancel_act()
+	if not kit.guard(self):
+		return false
+	guard_cd.start(data.guard_cooldown)
+	_attack_buffer = 0.0
+	_heavy_buffer = 0.0
+	if not replaying:
+		Sfx.play(&"dodge", 0.7)
+	return true
+
+
 ## La zone peut annuler le verrou d'une attaque de base, pas une esquive.
 func try_zone() -> bool:
-	if state == State.DODGE or not zone_cd.is_ready():
+	if state == State.DODGE or committed() or not zone_cd.is_ready():
 		return false
 	# Le palier éventuellement gagné par cette zone s'applique à la prochaine.
 	var cooldown: float = data.zone_cooldown - 0.12 * mastery_tier(RunMastery.Track.ZONE)
+	cancel_act()
 	if not kit.zone(self):
 		return false
 	zone_cd.start(maxf(cooldown, 0.0))
+	if not replaying:
+		gesture.emit(&"heavy")
 	if not predicting:
 		Sfx.play(&"swing", 0.7)
 	return true
@@ -585,10 +783,13 @@ func try_dodge() -> bool:
 		_air_dodge_used = true
 	if absf(dir.x) > 0.01:
 		facing = 1 if dir.x > 0.0 else -1
+	cancel_act()
+	_heavy_buffer = 0.0
 	state = State.DODGE
 	_dodge_time = data.dodge_duration
 	_dodge_dir = dir
 	if not replaying:
+		gesture.emit(&"dash")
 		Sfx.play(&"dodge")
 	velocity = dir * data.dodge_speed
 	_dodge_can_earn_mastery = mastery_active and not predicted and not predicting and not health.is_invulnerable()
@@ -626,6 +827,24 @@ func lock(duration: float, move_factor: float) -> void:
 	_lock_move_factor = move_factor
 
 
+## Début d'une action tenue : le kit la suit dans tick_act() jusqu'à lock() ou cancel_act().
+func begin_act(id: Act, move_factor: float) -> void:
+	reset_combo()
+	act = id
+	act_time = 0.0
+	lock(ACT_LOCK, move_factor)
+
+
+## Abandonne l'action tenue, sans coup (esquive, coup reçu, dialogue…).
+func cancel_act() -> void:
+	if act == Act.NONE:
+		return
+	act = Act.NONE
+	act_time = 0.0
+	if state == State.LOCKED:
+		state = State.NORMAL
+
+
 func advance_combo(window: float, length: int) -> void:
 	combo_step = (combo_step + 1) % length
 	_combo_window = window
@@ -651,6 +870,7 @@ func _tick_timers(delta: float) -> void:
 	_coyote = maxf(_coyote - delta, 0.0)
 	_jump_buffer = maxf(_jump_buffer - delta, 0.0)
 	_attack_buffer = maxf(_attack_buffer - delta, 0.0)
+	_heavy_buffer = maxf(_heavy_buffer - delta, 0.0)
 	if _combo_window > 0.0:
 		_combo_window -= delta
 		if _combo_window <= 0.0:
@@ -663,6 +883,7 @@ func _tick_timers(delta: float) -> void:
 		_hurt_time -= delta
 		if _hurt_time <= 0.0:
 			state = State.NORMAL
+	riposte_time = maxf(riposte_time - delta, 0.0)
 	if _drop_time > 0.0:
 		_drop_time -= delta
 		if _drop_time <= 0.0:

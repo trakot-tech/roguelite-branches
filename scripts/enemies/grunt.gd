@@ -138,9 +138,13 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		var from_front: bool = signf(sx - global_position.x) == float(facing)
 		# Garde : le gardien lui-même (de face) ET l'allié qu'il couvre (coup venant de son côté).
 		if (is_guarding() and from_front) or EnemyTactics.covered_by_guard(self, sx):
-			var reduced := info.copy()
-			reduced.amount = maxi(1, int(round(info.amount * EnemyTactics.GUARD_DAMAGE_MULT)))
-			info = reduced
+			if info.tag == SabreurKit.GUARD_BREAK:
+				# Coup lourd du Sabreur : la garde (la sienne ou celle qui le couvre) tombe et ne réduit rien.
+				EnemyTactics.break_guard(self)
+			else:
+				var reduced := info.copy()
+				reduced.amount = maxi(1, int(round(info.amount * EnemyTactics.GUARD_DAMAGE_MULT)))
+				info = reduced
 	var applied: bool = super(info, source)
 	# Alerte : par le héros qui frappe, même de loin (projectile du Mage : son auteur).
 	var striker: Hero = source as Hero

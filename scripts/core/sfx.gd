@@ -13,6 +13,8 @@ const MIN_GAP: float = 0.05
 ## Description des sons : [forme, fréquence départ, fréquence fin, durée s, volume, bruit 0..1]
 const SPECS: Dictionary = {
 	&"swing": ["noise_sweep", 900.0, 300.0, 0.09, 0.35, 0.8],
+	&"parry": ["square", 880.0, 1320.0, 0.09, 0.3, 0.1],
+	&"charged": ["sine", 440.0, 990.0, 0.08, 0.2, 0.0],
 	&"hit": ["square", 220.0, 90.0, 0.08, 0.5, 0.35],
 	&"hurt": ["square", 160.0, 70.0, 0.18, 0.4, 0.25],
 	&"dodge": ["noise_sweep", 400.0, 1400.0, 0.12, 0.3, 0.9],

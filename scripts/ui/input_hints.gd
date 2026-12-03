@@ -6,21 +6,26 @@ extends RefCounted
 static var using_pad: bool = false
 ## Dernière manette utilisée reconnue comme Sony (PS5 DualSense, PS4 DualShock…) : noms PlayStation.
 static var sony_pad: bool = false
+## Dernière manette utilisée (-1 : aucune) ; ses vibrations suivent.
+static var last_pad: int = -1
 static var _sony_known: bool = false
 
 const KEY_NAMES: Dictionary = {
 	&"interact": "E", &"jump": "Espace", &"attack": "J", &"zone": "K", &"dodge": "L",
+	&"heavy": "I", &"guard": "U", &"tech": "O", &"ultimate": "P",
 	&"pause": "Échap", &"swap_hero": "Tab", &"up_down": "Haut/Bas", &"accept": "Entrée",
 	&"move": "Flèches/ZQSD", &"down": "Bas",
 }
 const PAD_NAMES: Dictionary = {
 	&"interact": "LB", &"jump": "A", &"attack": "X", &"zone": "Y", &"dodge": "B",
-	&"pause": "Start", &"swap_hero": "Select", &"up_down": "Croix haut/bas", &"accept": "A",
+	&"heavy": "RT", &"guard": "LT", &"tech": "Clic stick G", &"ultimate": "Clic stick D",
+	&"pause": "Start", &"swap_hero": "Start (pause)", &"up_down": "Croix haut/bas", &"accept": "A",
 	&"move": "Stick/croix", &"down": "Bas",
 }
 const PAD_NAMES_PS: Dictionary = {
 	&"interact": "L1", &"jump": "Croix", &"attack": "Carré", &"zone": "Triangle", &"dodge": "Rond",
-	&"pause": "Options", &"swap_hero": "Create", &"up_down": "Flèches haut/bas", &"accept": "Croix",
+	&"heavy": "R2", &"guard": "L2", &"tech": "L3", &"ultimate": "R3",
+	&"pause": "Options", &"swap_hero": "Options (pause)", &"up_down": "Flèches haut/bas", &"accept": "Croix",
 	# « croix » désigne ici le bouton Croix : la croix directionnelle s'appelle « flèches » (comme l'aide F1).
 	&"move": "Stick/flèches", &"down": "Bas",
 }
@@ -39,6 +44,7 @@ static func note_event(event: InputEvent) -> void:
 
 
 static func _note_device(device: int) -> void:
+	last_pad = device
 	sony_pad = is_sony_name(Input.get_joy_name(device))
 	_sony_known = true
 

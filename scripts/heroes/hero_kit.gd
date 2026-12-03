@@ -21,6 +21,35 @@ func zone(_hero: Hero) -> bool:
 	return false
 
 
+## Attaque lourde (V2.2) : au sol ou en l'air. Retourne true si elle a commencé.
+func heavy(_hero: Hero) -> bool:
+	return false
+
+
+## Défense (V2.2 Sabreur, V2.3 Mage). Retourne true si elle a commencé ; la recharge est démarrée par Hero.
+func guard(_hero: Hero) -> bool:
+	return false
+
+
+## Technique rapide et ultime (V2.2 Sabreur, V2.3 Mage) ; recharges démarrées par Hero.
+func tech(_hero: Hero) -> bool:
+	return false
+
+
+func ultimate(_hero: Hero) -> bool:
+	return false
+
+
+## Éclat d'une parade réussie (visuel).
+func parry_fx(_perfect: bool) -> void:
+	pass
+
+
+## Suite d'une action tenue (Hero.act). Aussi appelée en prédiction et en rejeu : aucun dégât dans ces cas.
+func tick_act(hero: Hero, _delta: float) -> void:
+	hero.cancel_act()
+
+
 func dodge_direction(hero: Hero) -> Vector2:
 	var x: float = hero.intent.move
 	return Vector2(signf(x) if absf(x) > 0.2 else float(hero.facing), 0.0)

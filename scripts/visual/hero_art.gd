@@ -79,6 +79,8 @@ func draw(hero: Hero) -> bool:
 	var a: StringName = pick(hero)
 	var restart: bool = hero.state == Hero.State.LOCKED and _lock_key != key_before
 	var t: float = animator.time_in(a, SpriteArt.now(), restart)
+	if hero.act == Hero.Act.CHARGE or hero.act == Hero.Act.GUARD:
+		t = 0.0  # katana levé, en attente
 	if a == &"land" or a == &"get_up":
 		t = (LAND_TIME if a == &"land" else GET_UP_TIME) - _remaining()
 	var tint := Color.WHITE
@@ -125,7 +127,7 @@ func pick(hero: Hero) -> StringName:
 			return &"dodge"
 		Hero.State.LOCKED:
 			# Une action par verrou ; un nouveau coup du combo (combo_step change) relance l'image.
-			var key: int = hero.combo_step
+			var key: int = hero.combo_step + 100 * hero.act
 			if _locked_anim == &"" or key != _lock_key:
 				_locked_anim = _action(hero)
 				_lock_key = key
@@ -149,6 +151,16 @@ func _action(hero: Hero) -> StringName:
 				return &"zone_wave"
 			if fx.has("rect") and (fx["rect"] as Rect2).size == SabreurKit.UPCUT_SIZE:
 				return &"zone_upcut"
+		if hero.act == Hero.Act.PLUNGE:
+			return &"air_attack"
+		if hero.act == Hero.Act.ULTIMATE:
+			return &"zone_wave"
+		if hero.act == Hero.Act.QUICK:
+			return &"attack_2"
+		if hero.act == Hero.Act.GUARD:
+			return &"attack_1"
+		if hero.act == Hero.Act.CHARGE:
+			return &"attack_3"
 		if not _grounded(hero):
 			return &"air_attack"
 		# advance_combo a déjà avancé combo_step : le coup joué est le précédent.

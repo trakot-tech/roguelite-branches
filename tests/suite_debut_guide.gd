@@ -811,7 +811,7 @@ func test_coop() -> void:
 	j.merge_packed(i.pack())
 	var k := HeroIntent.new()
 	k.merge_packed(PackedFloat32Array([0, 0, 0, float(HeroIntent.BIT_GUIDED)]))
-	t.check(j.guided and not j.talking and not j.jump_held and k.guided and NetSync.PROTOCOL == 5,
+	t.check(j.guided and not j.talking and not j.jump_held and k.guided and NetSync.PROTOCOL == 6,
 		"Coop : l'invité signale son guide par un bit de ses intentions (protocole %d)" % NetSync.PROTOCOL)
 	# Hôte expérimenté, invité débutant : le pantin et le sac apparaissent quand même, pour l'invité seul.
 	GameSettings.guide_done = true

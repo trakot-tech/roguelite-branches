@@ -16,6 +16,7 @@ var _back: Button
 var _effects: Button
 var _colorblind: Button
 var _commands: Button
+var _vibration: Button
 var _remap: RemapPanel
 
 
@@ -46,6 +47,13 @@ func _ready() -> void:
 	_effects = _cycler("Secousses et flashs", GameSettings.EFFECTS_LABELS, GameSettings.effects_mode, func(i: int) -> void: GameSettings.effects_mode = i)
 	_colorblind = _cycler("Aide daltonisme", GameSettings.COLORBLIND_LABELS, GameSettings.colorblind_mode, func(i: int) -> void: GameSettings.colorblind_mode = i)
 	_cycler("Noms des boutons de manette", GameSettings.PAD_STYLE_LABELS, GameSettings.pad_style_mode, func(i: int) -> void: GameSettings.pad_style_mode = i)
+	var steps: Array[String] = []
+	for pct: int in range(0, 101, 10):
+		steps.append("%d %%" % pct)
+	_vibration = _cycler("Vibrations de la manette", steps, roundi(GameSettings.vibration / 10.0), func(i: int) -> void:
+		GameSettings.vibration = i * 10
+		Rumble.stop()
+		Rumble.play(&"hurt"))  # aperçu de la force choisie
 	_commands = Button.new()
 	_commands.text = "Commandes (clavier et manette)…"
 	_commands.add_theme_font_size_override("font_size", GameSettings.font(12))

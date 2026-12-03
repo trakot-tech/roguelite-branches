@@ -312,6 +312,20 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 	return true
 
 
+## Attaque parée parfaitement (appelée après le pas de physique) : elle est interrompue et l'ennemi étourdi. Un chef ou
+## un combattant non engagé garde son attaque ; la riposte reste possible.
+func parried(time: float) -> void:
+	if not is_alive() or self is TierBoss or self is BossDraft:
+		return
+	if self is FactionUnit and not (self as FactionUnit).accepts_indirect_damage():
+		return
+	phase = Phase.STAGGER
+	phase_time = time
+	current = null
+	velocity.x = 0.0
+	_on_staggered()
+
+
 func _die() -> void:
 	if phase == Phase.DEAD:
 		return  # garde-fou : jamais deux morts (ni deux « defeated »)

@@ -43,6 +43,9 @@ var _hero_button: Button
 var _terrain_button: Button
 var _address: LineEdit
 var _port: LineEdit
+## Pavé de chiffres (manette) : champ en cours de saisie et boutons.
+var _pad_target: LineEdit
+var _pad_keys: Dictionary = {}
 var _status: Label
 var _first_focus: Dictionary = {}
 var _howto_text: Label
@@ -166,7 +169,7 @@ func _build_join() -> void:
 	var last: String = _load_last_address()
 	if last != "":
 		box.add_child(_button("Rejoindre la dernière adresse : %s" % last, func() -> void: _join(last)))
-	box.add_child(_label("Ou saisir au clavier l'adresse IPv4 LOCALE affichée chez l'hôte :", 11))
+	box.add_child(_label("Ou saisir (clavier ou chiffres ci-dessous) l'adresse IPv4 LOCALE affichée chez l'hôte :", 11))
 	_address = LineEdit.new()
 	_address.placeholder_text = "ex. 192.168.1.20"
 	_address.add_theme_font_size_override("font_size", GameSettings.font(12))
@@ -176,6 +179,7 @@ func _build_join() -> void:
 	_port.text = str(NetSync.DEFAULT_PORT)
 	_port.add_theme_font_size_override("font_size", GameSettings.font(12))
 	box.add_child(_port)
+	_build_keypad(box)
 	_join_error = _label("", 11)
 	_join_error.add_theme_color_override("font_color", Color(1.0, 0.6, 0.5))
 	box.add_child(_join_error)
@@ -191,6 +195,38 @@ func _build_join() -> void:
 	net_note.custom_minimum_size = Vector2(350, 0)
 	box.add_child(net_note)
 	box.add_child(_button("Retour", func() -> void: show_screen(&"main")))
+
+
+## Saisie de l'adresse et du port sans clavier.
+func _build_keypad(box: VBoxContainer) -> void:
+	_pad_target = _address
+	_pad_keys.clear()
+	var field := _button("", func() -> void: pass)
+	var label := func() -> void: field.text = "Chiffres pour : %s   (changer)" % ("le port" if _pad_target == _port else "l'adresse")
+	field.pressed.connect(func() -> void:
+		_pad_target = _address if _pad_target == _port else _port
+		label.call())
+	label.call()
+	_pad_keys["champ"] = field
+	box.add_child(field)
+	for line: String in ["12345", "67890"]:
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		for ch: String in line:
+			row.add_child(_pad_key(ch, ch))
+		row.add_child(_pad_key("." if line == "12345" else "<", "." if line == "12345" else "Effacer"))
+
+
+func _pad_key(code: String, text: String) -> Button:
+	var b := _button(text, func() -> void:
+		if code == "<":
+			_pad_target.text = _pad_target.text.left(-1)
+		elif (code != "." or _pad_target == _address) and _pad_target.text.length() < (15 if _pad_target == _address else 5):
+			_pad_target.text += code)
+	b.autowrap_mode = TextServer.AUTOWRAP_OFF
+	b.custom_minimum_size = Vector2(44, 0)
+	_pad_keys[code] = b
+	return b
 
 
 func _build_options() -> void:

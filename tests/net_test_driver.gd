@@ -30,8 +30,8 @@ var _timeout: float = SAFETY_TIMEOUT
 ## Relais : intention calculée par le bot de l'invité CÔTÉ HÔTE, envoyée à l'instance invitée qui la
 ## renvoie par le vrai canal d'entrée (latence totale = un aller-retour, comme un vrai joueur).
 var _relay: HeroIntent
-var _relay_counts: Array[int] = [0, 0, 0, 0]
-var _relay_last: Array[int] = [0, 0, 0, 0]
+var _relay_counts: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
+var _relay_last: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
 
 
 func _ready() -> void:
@@ -234,7 +234,9 @@ func _finish(code: int) -> void:
 	if _has_arg("--recette-trames"):
 		for chief: StringName in [&"chef_puits", &"chef_cretes"]:
 			var probe: RecetteTrames = _frame_samples.get(chief, RecetteTrames.new())
+			probe.cpu = OS.get_processor_name()
 			var result := probe.result()
+			result["cpu"] = probe.cpu
 			result["chef"] = String(chief)
 			result["seed"] = arena.boss_seed
 			result["role"] = "hôte" if scenario == "chiefs" else "invité"
@@ -657,17 +659,23 @@ func c_crash() -> void:
 
 # --- J3 : relais d'intention (bot de l'invité calculé côté hôte) -------------------
 
+var _relay_still_until: int = 0  # horloge (ms) : ordres de l'invité suspendus jusque-là
+
 func _send_relay() -> void:
 	if _relay == null or not net.is_host() or not net.guest_connected():
 		return
 	var it := _relay
-	if it.jump_pressed: _relay_counts[0] += 1
-	if it.attack_pressed: _relay_counts[1] += 1
-	if it.zone_pressed: _relay_counts[2] += 1
-	if it.dodge_pressed: _relay_counts[3] += 1
+	if Time.get_ticks_msec() < _relay_still_until:
+		# Assistance de porte : l'invité ne reçoit aucun ordre (les vieux ordres encore en route s'épuisent).
+		it.clear_edges()
+		it = HeroIntent.new()
+	var edges: Array[bool] = it.edges()
+	for i: int in HeroIntent.EDGE_COUNT:
+		_relay_counts[i] += 1 if edges[i] else 0
 	var holds := it.pack()
-	var data := PackedFloat32Array([holds[0], holds[1], holds[2], holds[3],
-		_relay_counts[0], _relay_counts[1], _relay_counts[2], _relay_counts[3]])
+	var data := PackedFloat32Array([holds[0], holds[1], holds[2], holds[3]])
+	for c: int in _relay_counts:
+		data.append(float(c))
 	var peer: int = net._guest_peer
 	# Passe par la latence/perte simulée de l'hôte, comme un instantané : le bot de l'invité
 	# subit le délai de perception (hôte → invité) PLUS le délai d'entrée (invité → hôte).
@@ -680,13 +688,12 @@ func c_relay(data: PackedFloat32Array) -> void:
 	net.use_device_input = false
 	var it := net.local_intent
 	it.merge_packed(PackedFloat32Array([data[0], data[1], data[2], float(int(data[3]) & ~HeroIntent.EDGE_BITS)]))
-	var counts: Array[int] = [int(data[4]), int(data[5]), int(data[6]), int(data[7])]
-	it.jump_pressed = it.jump_pressed or counts[0] > _relay_last[0]
-	it.attack_pressed = it.attack_pressed or counts[1] > _relay_last[1]
-	it.zone_pressed = it.zone_pressed or counts[2] > _relay_last[2]
-	it.dodge_pressed = it.dodge_pressed or counts[3] > _relay_last[3]
-	for i: int in 4:
-		_relay_last[i] = maxi(_relay_last[i], counts[i])
+	var edges: Array[bool] = []
+	for i: int in HeroIntent.EDGE_COUNT:
+		var c: int = int(data[4 + i])
+		edges.append(c > _relay_last[i])
+		_relay_last[i] = maxi(_relay_last[i], c)
+	it.add_edges(edges)
 
 
 func _client_types() -> Dictionary:
@@ -746,9 +753,17 @@ func _host_route(route: String, cut: bool = false) -> void:
 				assist_key = akey
 				assist_ms = Time.get_ticks_msec()
 			elif net.guest_connected() and not guest_hero().absent and Time.get_ticks_msec() - assist_ms > 15000:
+				# Hôte dans une porte ouverte : arrêter d'abord les ordres de l'invité et laisser passer ceux déjà en route,
+				# sinon il ressort de la porte aussitôt replacé (cause de l'échec intermittent, docs/v2/V2_0_TESTS_INSTABLES.md).
+				if arena.gates.any(func(g: SectorGate) -> bool: return g.is_open and g.contains(host_hero())):
+					_relay_still_until = Time.get_ticks_msec() + 3000
+					await wait_s(1.0)
+					if not net.guest_connected() or String(arena.encounter) + str(arena.sector_version) != akey:
+						continue
 				guest_hero().global_position = host_hero().global_position + Vector2(-6, 0)
 				guest_hero().velocity = Vector2.ZERO
 				assists += 1
+				_print_stuck(assists)
 				assist_ms = Time.get_ticks_msec()
 		# Une fois par secteur, 1,5 s après l'entrée : l'invité affiche-t-il la même chose ?
 		var key: String = String(arena.encounter) + str(arena.sector_version)
@@ -785,6 +800,8 @@ func _host_route(route: String, cut: bool = false) -> void:
 	check(cut_done or not cut, "Coupure : realisee en cours d'expedition")
 	if net.sim_latency_ms >= 120:
 		print("NET info : %d regroupements de l'invite assistes (bot relaye trop lent a %d ms par sens)" % [assists, net.sim_latency_ms])
+	if not runner.done:
+		_print_stuck(-1)
 	check(runner.done, "Expedition route %s a deux instances : %s" % [route, str(runner.visited)])
 	var all_together: bool = not transitions.is_empty() and transitions.all(func(tr: Dictionary) -> bool: return tr["together"])
 	check(all_together, "Transitions : %d changements de secteur, les deux heros arrivent toujours ensemble" % transitions.size())
@@ -1862,6 +1879,20 @@ func same_map(label: String, v: Dictionary) -> void:
 		if int(ht.get(type, 0)) != int(ct.get(type, 0)):
 			ents_ok = false
 	check(ents_ok and m.get("finds", []) == h["finds"], "%s : memes ennemis (%s) et trouvailles %s" % [label, ht, h["finds"]])
+
+
+## Diagnostic d'un parcours bloqué (V2.0) : où sont les héros, les portes et les ennemis ?
+func _print_stuck(n: int) -> void:
+	var parts: PackedStringArray = []
+	for h: Hero in arena.heroes.values():
+		parts.append("J%d %s etat=%d pv=%d absent=%s" % [h.player_slot, h.global_position.round(), h.state, h.health.hp, h.absent])
+	for g: SectorGate in arena.gates:
+		parts.append("porte %s %s ouverte=%s tenue=%.1f" % [g.data.get("id", "?"), g.global_position.round(), g.is_open, g.hold])
+	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
+		var e := node as Enemy
+		if e != null:
+			parts.append("%s %s phase=%d pv=%d" % [e.name, e.global_position.round(), e.phase, e.health.hp])
+	print("NET blocage %d t=%.0f s %s : %s" % [n, (Time.get_ticks_msec() - _start_ms) / 1000.0, arena.encounter, " | ".join(parts)])
 
 
 func _guest_map_ready(timeout: float) -> Dictionary:

@@ -17,6 +17,10 @@ var _buttons: Dictionary = {}  # "id|k" ou "id|p" -> Button
 var _listen_id: StringName = &""
 var _listen_pad: bool = false
 var _listen_left: float = 0.0
+var _stick: Button
+var _preset: Button
+## Gâchettes déjà enfoncées au début de l'attente (« manette|code ») : ignorées jusqu'à leur relâchement.
+var _held_triggers: Dictionary = {}
 
 
 func _ready() -> void:
@@ -28,8 +32,19 @@ func _ready() -> void:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size = Vector2(430, 0)
 	add_child(hint)
+	var pad_row := HBoxContainer.new()
+	pad_row.add_theme_constant_override("separation", 8)
+	add_child(pad_row)
+	_preset = _button("", func() -> void:
+		cancel_listening()
+		InputRemap.use_preset(InputRemap.next_preset())
+		GameSettings.save_settings()
+		refresh()
+		_say("Boutons de la manette : %s. Clavier inchangé." % PadPresets.LABELS[InputRemap.current_preset()])
+		Sfx.play(&"ui_ok"))
+	pad_row.add_child(_preset)
 	_scroll = ScrollContainer.new()
-	_scroll.custom_minimum_size = Vector2(450, 150 if GameSettings.large_text else 170)
+	_scroll.custom_minimum_size = Vector2(450, 130 if GameSettings.large_text else 190)
 	_scroll.follow_focus = true
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
@@ -65,6 +80,15 @@ func _ready() -> void:
 		_say("Commandes par défaut rétablies.")
 		Sfx.play(&"ui_ok"))
 	row.add_child(_reset)
+	_stick = _button("", func() -> void:
+		cancel_listening()
+		InputRemap.move_right_stick = not InputRemap.move_right_stick
+		InputRemap.apply()
+		GameSettings.save_settings()
+		refresh()
+		_say("Déplacement manette : stick %s. Menus : stick gauche ou croix." % ("droit" if InputRemap.move_right_stick else "gauche"))
+		Sfx.play(&"ui_ok"))
+	pad_row.add_child(_stick)
 	_back = _button("Retour", func() -> void:
 		Sfx.play(&"ui_ok")
 		closed.emit())
@@ -107,6 +131,8 @@ func _label(text: String, size: int) -> Label:
 
 
 func refresh() -> void:
+	_preset.text = "Manette : %s" % PadPresets.LABELS[InputRemap.current_preset()]
+	_stick.text = "Stick : droit" if InputRemap.move_right_stick else "Stick : gauche"
 	for a: Dictionary in InputRemap.ACTIONS:
 		var id: StringName = a["id"]
 		(_buttons["%s|k" % id] as Button).text = InputRemap.keys_text(id)
@@ -125,9 +151,14 @@ func _start_listening(id: StringName, pad: bool) -> void:
 	_listen_id = id
 	_listen_pad = pad
 	_listen_left = LISTEN_TIMEOUT
+	_held_triggers.clear()
+	for d: int in Input.get_connected_joypads():
+		for axis: JoyAxis in [JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
+			if Input.get_joy_axis(d, axis) > 0.3:
+				_held_triggers["%d|%d" % [d, InputRemap.PAD_AXIS_BASE + axis]] = true
 	var b: Button = _buttons["%s|%s" % [id, "p" if pad else "k"]]
 	b.text = "Appuyez sur…"
-	_say("%s : appuyez sur %s (Échap ou %s : annuler)." % [InputRemap.label_of(id), "un bouton de la manette" if pad else "une touche", InputRemap.pad_name(JOY_BUTTON_START)])
+	_say("%s : appuyez sur %s (Échap ou %s : annuler)." % [InputRemap.label_of(id), "un bouton ou une gâchette" if pad else "une touche", InputRemap.pad_name(JOY_BUTTON_START)])
 
 
 func cancel_listening() -> void:
@@ -175,6 +206,14 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventJoypadMotion or event is InputEventMouseButton:
 		# Pendant la capture, le stick ne déplace pas le focus (la case reste armée).
 		get_viewport().set_input_as_handled()
+		var trigger: int = InputRemap.trigger_code(event)
+		if trigger != 0 and _listen_pad:
+			var held: String = "%d|%d" % [event.device, trigger]
+			var value: float = (event as InputEventJoypadMotion).axis_value
+			if value <= 0.3:
+				_held_triggers.erase(held)
+			elif value > 0.6 and not _held_triggers.has(held):
+				commit(trigger)
 		return
 	if event is InputEventKey:
 		var k := event as InputEventKey

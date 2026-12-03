@@ -131,3 +131,11 @@ static func covered_by_guard(target: Grunt, from_x: float) -> bool:
 		if g.global_position.x > lo and g.global_position.x < hi:
 			return true
 	return false
+
+
+## Coup brise-garde (V2.2) : baisse la garde de la cible et de ses gardiens tout proches.
+static func break_guard(target: Grunt) -> void:
+	for node: Node in target.get_tree().get_nodes_in_group(&"enemies"):
+		var g := node as Grunt
+		if g != null and g.is_guarding() and (g == target or g.global_position.distance_to(target.global_position) <= GUARD_RANGE):
+			g.guard_until = -1.0

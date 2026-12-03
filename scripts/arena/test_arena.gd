@@ -218,6 +218,7 @@ func session_note(text: String) -> void:
 
 
 func _ready() -> void:
+	Input.joy_connection_changed.connect(_on_joy_connection)
 	dev_mode = bool(net_config.get("dev", false))
 	add_child(Sfx.new())
 	if net_config.has("mode") and not net_config.has("net_test") and not bool(net_config.get("no_journal", false)):
@@ -551,6 +552,12 @@ func _client_site_def(id: StringName) -> Dictionary:
 	return {}
 
 
+func _failed_keys(retry: bool) -> String:
+	var ok: String = InputRemap.pad_name(JOY_BUTTON_A) if InputHints.using_pad else "R"
+	var quit: String = InputRemap.pad_name(JOY_BUTTON_B) if InputHints.using_pad else "Échap"
+	return ("[%s] Réessayer    " % ok if retry else "") + "[%s] Quitter" % quit
+
+
 ## Réessayer après un délai dépassé : nouvelle attente complète pour la visite courante.
 func client_retry_load() -> void:
 	if not _client_loading:
@@ -824,7 +831,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		hud.encounter_name = def["title"]
 		hud.banner = "Chargement de la carte de l'hôte…"
 		if client_load_failed:
-			hud.banner = "Carte de ce lieu différente de celle de l'hôte (versions du jeu différentes).\n[Échap] Quitter"
+			hud.banner = "Carte de ce lieu différente de celle de l'hôte (versions du jeu différentes).\n%s" % _failed_keys(false)
 		return
 	if _is_remote_view():
 		_client_thaw_heroes()
@@ -1531,7 +1538,7 @@ func _take_gate(gate: SectorGate) -> void:
 	for slot: int in heroes:
 		var h := hero_for_slot(slot)
 		if h != null:
-			keep[slot] = {"hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining}
+			keep[slot] = {"hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns()}
 	if gate.data["to"] == SectorDefs.START:
 		# Retour par le dispositif provisoire après le chef : fin du contenu disponible.
 		_arrival_reason = "fin_contenu" if String(run.get("chief_defeated", "")) != "" else "retour"
@@ -1542,8 +1549,17 @@ func _take_gate(gate: SectorGate) -> void:
 			h.health.hp = clampi(int(keep[slot]["hp"]), 1, h.health.max_hp)
 			h.zone_cd.remaining = keep[slot]["z"]
 			h.dodge_cd.remaining = keep[slot]["d"]
+			h.restore_extra_cooldowns(keep[slot]["cds"])
 	# Entrée validée d'un secteur d'expédition = point de reprise technique cohérent.
 	write_recovery(gate.data["entry"])
+
+
+## Demande du joueur local (touche ou menu pause) ; l'hôte décide pour l'invité.
+func ask_swap_hero() -> void:
+	if _is_remote_view():
+		net.request_swap()
+	else:
+		swap_hero()
 
 
 func swap_hero() -> bool:
@@ -1588,7 +1604,7 @@ func _physics_process(delta: float) -> void:
 			_client_load_elapsed += delta
 			if _client_load_elapsed >= client_load_timeout_s:
 				client_load_failed = true
-				hud.banner = "Carte de l'hôte indisponible (délai de %d s dépassé).\n[R] Réessayer    [Échap] Quitter" % int(client_load_timeout_s)
+				hud.banner = "Carte de l'hôte indisponible (délai de %d s dépassé).\n%s" % [int(client_load_timeout_s), _failed_keys(true)]
 			elif _client_wait >= GRID_RETRY_S:
 				_client_request_grid()  # réponse perdue ou ignorée : on redemande pour la visite courante
 		return
@@ -1640,6 +1656,8 @@ func _process_gates(delta: float) -> void:
 func _process(_delta: float) -> void:
 	_step_pregen()
 	var h := local_hero()
+	if h != _rumble_hero:
+		_bind_rumble(h)
 	if h != null:
 		camera.global_position = h.global_position + h.visual_offset + CAMERA_OFFSET
 	if amber_marker != null:
@@ -1947,7 +1965,7 @@ func _save_world() -> bool:
 
 ## État d'un héros à l'entrée du secteur (identifiants, jamais d'objets).
 func hero_snapshot(h: Hero) -> Dictionary:
-	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining,
+	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns(),
 		"relics": h.loadout.relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
 		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration, "member_seed": h.member.get("seed", -1)}
 
@@ -1976,6 +1994,7 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 	h.health.hp = clampi(int(s.get("hp", h.health.max_hp)), 1, h.health.max_hp)
 	h.zone_cd.remaining = maxf(float(s.get("z", 0.0)), 0.0)
 	h.dodge_cd.remaining = maxf(float(s.get("d", 0.0)), 0.0)
+	h.restore_extra_cooldowns(s.get("cds"))
 	h.echo_count = maxi(int(s.get("echo", 0)), 0)
 	h.mastery.restore(s.get("mastery"), h.data.kind == HeroData.Kind.MAGE)
 	h.zone_cd.duration = clampf(float(s.get("zd", h.data.zone_cooldown)), 0.0, h.data.zone_cooldown)
@@ -2485,6 +2504,8 @@ func _make_predicted(h: Hero) -> void:
 # --- Entrées ------------------------------------------------------------------
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		Rumble.stop()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree():
 		request_quit()
 
@@ -2521,7 +2542,60 @@ func request_quit() -> void:
 	_open_pause(true)
 
 
+## Héros dont les gestes font vibrer la manette : celui du joueur local, jamais l'autre joueur.
+var _rumble_hero: Hero
+
+
+func _bind_rumble(h: Hero) -> void:
+	if _rumble_hero != null and is_instance_valid(_rumble_hero):
+		_rumble_hero.gesture.disconnect(_on_local_gesture)
+		_rumble_hero.hurt.disconnect(_on_local_hurt)
+	_rumble_hero = h
+	if h != null:
+		h.gesture.connect(_on_local_gesture)
+		h.hurt.connect(_on_local_hurt)
+
+
+func _on_local_gesture(id: StringName) -> void:
+	if not pause_menu.visible:
+		Rumble.play(id)
+
+
+func _on_local_hurt(_info: DamageInfo) -> void:
+	_on_local_gesture(&"hurt")
+
+
+## La pause actuelle vient d'une manette débranchée : elle se ferme seule au rebranchement.
+var _pad_lost: bool = false
+
+
+## Manette utilisée débranchée : pause (coop : le menu s'ouvre, le monde continue, comme une pause ordinaire). Au
+## rebranchement, la partie reprend, sauf si le joueur a ouvert un autre écran ou déjà repris au clavier.
+func _on_joy_connection(device: int, connected: bool) -> void:
+	if connected:
+		if _pad_lost:
+			InputHints.last_pad = device
+			InputHints.using_pad = true
+			var waiting: bool = pause_menu.visible and pause_menu.on_main_page()
+			_pad_lost = false
+			if waiting:
+				pause_menu.close()
+		return
+	if device != InputHints.last_pad:
+		return
+	Rumble.stop()
+	if not InputHints.using_pad:
+		return
+	InputHints.last_pad = -1
+	if pause_menu.visible:
+		return
+	_pad_lost = true
+	_open_pause(false)
+	pause_menu.say("Manette débranchée. Rebranchez-la pour reprendre, ou continuez au clavier.")
+
+
 func _open_pause(ask_quit: bool) -> void:
+	Rumble.stop()
 	pause_menu.open(ask_quit)
 	if pause_stops_world():
 		get_tree().paused = true
@@ -2529,6 +2603,7 @@ func _open_pause(ask_quit: bool) -> void:
 
 
 func _on_pause_closed() -> void:
+	_pad_lost = false
 	get_tree().paused = false
 	# Revue J7 : rendre les commandes un court instant APRÈS la fermeture (B ferme la pause et sert
 	# aussi à l'esquive : sans ce délai, la même pression déclencherait une esquive).
@@ -2598,6 +2673,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			request_quit()
 			get_viewport().set_input_as_handled()
 			return
+	if client_load_failed and event is InputEventJoypadButton and (pause_menu == null or not pause_menu.visible):
+		if event.is_action_pressed("ui_accept"):
+			client_retry_load()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("ui_cancel"):
+			request_quit()
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("pause"):
 		toggle_pause()
 		get_viewport().set_input_as_handled()
@@ -2605,10 +2689,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if pause_menu != null and pause_menu.visible:
 		return
 	if event.is_action_pressed("swap_hero"):
-		if _is_remote_view():
-			net.request_swap()
-		else:
-			swap_hero()
+		ask_swap_hero()
 	elif _is_remote_view():
 		return
 	elif (not dev_mode or SectorDefs.is_run_sector(encounter)) and (event.is_action_pressed("encounter_1") or event.is_action_pressed("encounter_2") \
@@ -2705,6 +2786,8 @@ func _is_remote_view() -> bool:
 
 
 func _exit_tree() -> void:
+	if Input.joy_connection_changed.is_connected(_on_joy_connection):
+		Input.joy_connection_changed.disconnect(_on_joy_connection)
 	_free_pregen()
 	# Hors de l'arène (menu), la fenêtre se ferme normalement.
 	if get_tree() != null:

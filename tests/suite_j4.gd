@@ -160,7 +160,7 @@ func test_host_input_queue() -> void:
 	await frames(10)
 	var x0: float = g.global_position.x
 	for s: int in range(1, 6):
-		net._rpc_input(PackedFloat32Array([1, 0, 0, 0, 0, 1 if s >= 2 else 0, 0, 0, s]))
+		net._rpc_input(PackedFloat32Array([1, 0, 0, 0, 0, 1 if s >= 2 else 0, 0, 0, 0, 0, 0, 0, s]))
 	await frames(1)
 	var ack1: int = net._last_applied_seq
 	await frames(1)
@@ -173,7 +173,7 @@ func test_host_input_queue() -> void:
 	await frames(3)
 	var gx: float = g.global_position.x
 	var vx: float = absf(g.velocity.x)
-	net._rpc_input(PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 7]))
+	net._rpc_input(PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7]))
 	await frames(1)
 	var moved: float = g.global_position.x - gx
 	t.check(net._last_applied_seq == 7 and vx > 20.0 and moved > 1.5 * vx / Engine.physics_ticks_per_second,
@@ -214,7 +214,7 @@ func test_extended_input_after_lost_packet() -> void:
 		# Le paquet 2, neutre comme le 1, est perdu. Le 3 change de direction et lance la zone.
 		var move: float = 1.0 if seq >= 3 else 0.0
 		if seq != 2:
-			var packet := PackedFloat32Array([move, 0, 0, 0, 0, 0, 1 if seq >= 3 else 0, 0, seq])
+			var packet := PackedFloat32Array([move, 0, 0, 0, 0, 0, 1 if seq >= 3 else 0, 0, 0, 0, 0, 0, seq])
 			if seq >= 3:
 				packet.append(3.0)
 				packet.append(float(arena.sector_version))
@@ -272,7 +272,7 @@ func test_guest_cannot_accelerate() -> void:
 	for f: int in 60:
 		for k: int in 3:  # 3 paquets par image, dont des sauts de séquence (+3)
 			seq += 3 if k == 2 else 1
-			net._rpc_input(PackedFloat32Array([1, 0, 0, 0, 0, 0, 0, 0, seq]))
+			net._rpc_input(PackedFloat32Array([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, seq]))
 		var before: int = net._step_tokens
 		await frames(1)
 		steps += mini(before + 1, NetSync.MAX_INPUT_QUEUE) - net._step_tokens  # jetons consommés = pas simulés
@@ -298,13 +298,13 @@ func test_guest_invulnerability_uses_host_time() -> void:
 	net._guest_peer = 0
 	net._reset_input_tracking()
 	await frames(2)
-	net._rpc_input(PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 1]))
+	net._rpc_input(PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
 	await frames(1)
 	g.health.invulnerable_time = 0.5
 	# 0,4 s avec une seule intention reçue toutes les 200 ms.
 	for i: int in 24:
 		if i % 12 == 0:
-			net._rpc_input(PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 2 + i]))
+			net._rpc_input(PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2 + i]))
 		await frames(1)
 	t.check(g.health.invulnerable_time < 0.15, "Invulnerabilite de l'invite decomptee au temps de l'hote (reste %.2f s apres 0,4 s, intentions espacees)" % g.health.invulnerable_time)
 	net.mode = NetSync.Mode.SOLO

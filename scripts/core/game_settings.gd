@@ -30,6 +30,8 @@ static var guide_done: bool = false
 static var effects_mode: int = 0
 static var colorblind_mode: int = 0
 static var pad_style_mode: int = 0
+## Force des vibrations, 0 à 100.
+static var vibration: int = 100
 static var _loaded: bool = false
 ## Tests : chemin de remplacement (ne touche jamais les réglages réels).
 static var path_override: String = ""
@@ -53,11 +55,16 @@ static func load_settings() -> void:
 		effects_mode = maxi(EFFECTS_IDS.find(str(cfg.get_value("accessibilite", "effets", "normal"))), 0)
 		colorblind_mode = maxi(COLORBLIND_IDS.find(str(cfg.get_value("accessibilite", "daltonisme", "aucune"))), 0)
 		pad_style_mode = maxi(PAD_STYLE_IDS.find(str(cfg.get_value("manette", "noms_boutons", "auto"))), 0)
+		var vib: Variant = cfg.get_value("manette", "vibrations", 100)
+		vibration = clampi(int(vib), 0, 100) if (vib is int or vib is float) else 100
 		InputRemap.from_cfg(cfg)
 	else:
 		effects_mode = 0
 		colorblind_mode = 0
+		vibration = 100
 		InputRemap.custom.clear()
+		InputRemap.move_right_stick = false
+		InputRemap.saved_pad.clear()
 	InputRemap.apply()
 	_loaded = true
 
@@ -79,6 +86,7 @@ static func save_settings() -> void:
 	cfg.set_value("accessibilite", "effets", EFFECTS_IDS[effects_mode])
 	cfg.set_value("accessibilite", "daltonisme", COLORBLIND_IDS[colorblind_mode])
 	cfg.set_value("manette", "noms_boutons", PAD_STYLE_IDS[pad_style_mode])
+	cfg.set_value("manette", "vibrations", vibration)
 	InputRemap.to_cfg(cfg)
 	cfg.save(path())
 

@@ -30,3 +30,7 @@ enum Kind { SABREUR, MAGE }
 
 @export_group("Capacités")
 @export var zone_cooldown: float = 4.0
+## V2 : défense (parade / bouclier), technique rapide, ultime.
+@export var guard_cooldown: float = 1.5
+@export var tech_cooldown: float = 3.0
+@export var ultimate_cooldown: float = 20.0

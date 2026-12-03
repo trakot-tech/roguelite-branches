@@ -15,7 +15,8 @@ var t: Node
 
 func run(runner: Node) -> void:
 	t = runner
-	await test_prediction_pipeline_exact()
+	await test_prediction_pipeline_exact(&"mage")
+	await test_prediction_pipeline_exact(&"sabreur")
 	await test_single_hit_does_not_decide_battle()
 	await test_perched_hero_is_threatened()
 	await test_boss_follows_alignment_not_territory()
@@ -91,10 +92,13 @@ func wait_until(cond: Callable, seconds: float) -> bool:
 
 ## Chaîne hôte/invité hors réseau avec 12 images de retard par sens : rejeu dans le pas de
 ## physique → la prédiction coïncide avec l'hôte (cause des corrections résiduelles de J4).
-func test_prediction_pipeline_exact() -> void:
+## Sabreur (V2.2) : avec ses nouvelles actions, toutes réellement exécutées chez l'hôte.
+func test_prediction_pipeline_exact(hero_id: StringName) -> void:
 	var arena := await arena_at(&"refuge")
-	var g := arena.spawn_guest(&"mage")
+	var g := arena.spawn_guest(hero_id)
 	g.global_position = Vector2(300, 320)
+	var sabreur: bool = hero_id == &"sabreur"
+	var acts: Dictionary = {}
 	var net := arena.net
 	net.mode = NetSync.Mode.HOST
 	net._guest_peer = 0
@@ -107,7 +111,7 @@ func test_prediction_pipeline_exact() -> void:
 	await frames(30)
 	clone.set_movement_state(g.movement_state())
 	clone.refresh_floor()
-	var counts := [0, 0, 0, 0]
+	var counts := [0, 0, 0, 0, 0, 0, 0, 0]
 	var to_host: Array = []
 	var to_guest: Array = []
 	var corrections: int = 0
@@ -118,14 +122,23 @@ func test_prediction_pipeline_exact() -> void:
 		it.jump_held = f % 45 < 18
 		it.jump_pressed = f % 45 == 0
 		it.dodge_pressed = f % 97 == 50
-		if it.jump_pressed: counts[0] += 1
-		if it.dodge_pressed: counts[3] += 1
+		if sabreur:
+			it.heavy_pressed = f % 110 == 20 or f % 45 == 10
+			it.heavy_held = f % 110 >= 20 and f % 110 < 60
+			it.guard_pressed = f % 130 == 75
+			it.tech_pressed = f % 200 == 130
+			it.ultimate_pressed = f == 300
+		var pressed: Array[bool] = it.edges()
+		for i: int in counts.size():
+			counts[i] += 1 if pressed[i] else 0
 		var holds := it.pack()
-		var data := PackedFloat32Array([holds[0], holds[1], holds[2], float(int(holds[3]) & ~HeroIntent.EDGE_BITS), counts[0], counts[1], counts[2], counts[3], f])
+		var data := PackedFloat32Array([holds[0], holds[1], holds[2], float(int(holds[3]) & ~HeroIntent.EDGE_BITS)])
+		for c: int in counts:
+			data.append(float(c))
+		data.append(float(f))
 		var sim := HeroIntent.new()
 		sim.merge_packed(PackedFloat32Array([data[0], data[1], data[2], data[3]]))
-		sim.jump_pressed = it.jump_pressed
-		sim.dodge_pressed = it.dodge_pressed
+		sim.add_edges(pressed)
 		var entry: Array = [f, sim, []]
 		net._history.append(entry)
 		clone.intent.copy_from(sim)
@@ -136,6 +149,7 @@ func test_prediction_pipeline_exact() -> void:
 		while not to_host.is_empty() and to_host[0][0] <= f:
 			net._rpc_input(to_host.pop_front()[1])
 		await frames(1)
+		acts[g.act] = true
 		to_guest.append([f + delay, g.movement_state(), net._last_applied_seq])
 		while not to_guest.is_empty() and to_guest[0][0] <= f:
 			var s: Array = to_guest.pop_front()
@@ -144,7 +158,9 @@ func test_prediction_pipeline_exact() -> void:
 			if before.distance_to(clone.global_position) > 0.5:
 				corrections += 1
 			clone.visual_offset = Vector2.ZERO
-	t.check(corrections <= 4, "Prediction J5 : 480 images a 12 images de retard par sens -> %d correction(s) > 0,5 px (rejeu dans la physique)" % corrections)
+	if sabreur:
+		t.check(acts.size() == Hero.Act.size(), "Prediction V2.2 : toutes les actions du Sabreur executees chez l'hote (%s)" % [acts.keys()])
+	t.check(corrections <= 4, "Prediction J5 (" + hero_id + ") : 480 images a 12 images de retard par sens -> %d correction(s) > 0,5 px (rejeu dans la physique)" % corrections)
 	net.mode = NetSync.Mode.SOLO
 	await free_arena(arena)
 

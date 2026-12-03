@@ -14,26 +14,44 @@ const ACTIONS: Array[Dictionary] = [
 	{"id": &"move_down", "label": "Bas (descendre)", "pad": false},
 	{"id": &"jump", "label": "Saut", "pad": true},
 	{"id": &"attack", "label": "Attaque", "pad": true},
-	{"id": &"zone", "label": "Attaque de zone", "pad": true},
+	{"id": &"zone", "label": "Technique puissante (zone)", "pad": true},
 	{"id": &"dodge", "label": "Esquive", "pad": true},
+	{"id": &"heavy", "label": "Attaque lourde", "pad": true},
+	{"id": &"guard", "label": "Défense", "pad": true},
+	{"id": &"tech", "label": "Technique rapide", "pad": true},
+	{"id": &"ultimate", "label": "Ultime", "pad": true},
 	{"id": &"interact", "label": "Interagir", "pad": true},
-	{"id": &"swap_hero", "label": "Changer de héros", "pad": true},
+	{"id": &"swap_hero", "label": "Changer de héros", "pad": false},
 ]
+## Actions ajoutées en V2.2 : un fichier de réglages plus ancien ne les connaît pas. Si leur commande y sert déjà,
+## c'est la nouvelle action qui prend une commande libre (les choix du joueur ne changent pas).
+const V2_2_IDS: Array[StringName] = [&"heavy", &"guard", &"tech", &"ultimate"]
+const FREE_KEYS: Array[int] = [KEY_U, KEY_I, KEY_O, KEY_P, KEY_F, KEY_G, KEY_H, KEY_N, KEY_B, KEY_M, KEY_Y, KEY_T, KEY_R]
+const FREE_PAD: Array[int] = [PAD_LT, PAD_RT, JOY_BUTTON_LEFT_STICK, JOY_BUTTON_RIGHT_STICK, JOY_BUTTON_LEFT_SHOULDER,
+	JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_X, JOY_BUTTON_Y, JOY_BUTTON_B, JOY_BUTTON_A]
 ## Commandes qu'on ne peut pas attribuer : menus, pause, aide, plein écran, touches de test 1-4.
 const RESERVED_KEYS: Array[int] = [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER, KEY_F1, KEY_F11, KEY_1, KEY_2, KEY_3, KEY_4]
 const RESERVED_PAD: Array[int] = [JOY_BUTTON_START, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT]
 ## Partages autorisés avec les actions de menu `ui_*` (contextes distincts : jeu / menu) : seulement ceux-ci.
 ## Tout autre code déjà porté par une action `ui_*` est refusé (capture, échange et chargement).
 const UI_SHARED_KEYS: Array[int] = [KEY_SPACE, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]
-const UI_SHARED_PAD: Array[int] = [JOY_BUTTON_A, JOY_BUTTON_B]
+## X et Y : portés par des actions ui_* internes de Godot que le jeu n'utilise pas, alors que ce sont nos boutons d'attaque.
+const UI_SHARED_PAD: Array[int] = [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_Y]
 const KEY_CODE_MAX: int = 0x40FFFF
 const PAD_BUTTON_MAX: int = 21
+## Gâchettes (axes) : codes hors de la plage des boutons, enregistrés comme eux. Une ancienne version du jeu les ignore.
+const PAD_LT: int = 1004
+const PAD_RT: int = 1005
+const PAD_AXIS_BASE: int = 1000
+## Zone morte des sticks (déplacement) et course minimale d'une gâchette pour déclencher une action.
+const STICK_DEADZONE: float = 0.15
+const TRIGGER_THRESHOLD: float = 0.4
 const PAD_LABELS: Dictionary = {
 	JOY_BUTTON_A: "A", JOY_BUTTON_B: "B", JOY_BUTTON_X: "X", JOY_BUTTON_Y: "Y",
 	JOY_BUTTON_BACK: "Select", JOY_BUTTON_START: "Start", JOY_BUTTON_LEFT_STICK: "Clic stick G",
 	JOY_BUTTON_RIGHT_STICK: "Clic stick D", JOY_BUTTON_LEFT_SHOULDER: "LB", JOY_BUTTON_RIGHT_SHOULDER: "RB",
 	JOY_BUTTON_DPAD_UP: "Croix haut", JOY_BUTTON_DPAD_DOWN: "Croix bas", JOY_BUTTON_DPAD_LEFT: "Croix gauche",
-	JOY_BUTTON_DPAD_RIGHT: "Croix droite",
+	JOY_BUTTON_DPAD_RIGHT: "Croix droite", PAD_LT: "LT", PAD_RT: "RT",
 }
 ## Mêmes boutons, noms PlayStation (DualSense PS5 / DualShock 4) : Godot les numérote comme une manette Xbox.
 const PAD_LABELS_PS: Dictionary = {
@@ -42,6 +60,7 @@ const PAD_LABELS_PS: Dictionary = {
 	JOY_BUTTON_RIGHT_STICK: "R3", JOY_BUTTON_LEFT_SHOULDER: "L1", JOY_BUTTON_RIGHT_SHOULDER: "R1",
 	JOY_BUTTON_DPAD_UP: "Flèche haut", JOY_BUTTON_DPAD_DOWN: "Flèche bas", JOY_BUTTON_DPAD_LEFT: "Flèche gauche",
 	JOY_BUTTON_DPAD_RIGHT: "Flèche droite", JOY_BUTTON_GUIDE: "PS", JOY_BUTTON_TOUCHPAD: "Pavé tactile",
+	PAD_LT: "L2", PAD_RT: "R2",
 }
 const KEY_LABELS: Dictionary = {
 	KEY_SPACE: "Espace", KEY_ESCAPE: "Échap", KEY_TAB: "Tab", KEY_SHIFT: "Maj", KEY_CTRL: "Ctrl", KEY_ALT: "Alt",
@@ -53,6 +72,12 @@ const KEY_LABELS: Dictionary = {
 static var _defaults: Dictionary = {}
 ## Personnalisations : id -> {"keys": [int]} et/ou {"pad": [int]} (absent = défaut).
 static var custom: Dictionary = {}
+## Déplacement au stick droit (les menus restent au stick gauche et à la croix).
+static var move_right_stick: bool = false
+
+
+## Manette du joueur avant qu'il n'essaie un préréglage : id -> [codes]. Vide = rien à restaurer.
+static var saved_pad: Dictionary = {}
 
 
 static func _ensure_defaults() -> void:
@@ -67,6 +92,8 @@ static func _ensure_defaults() -> void:
 				keys.append(int((ev as InputEventKey).physical_keycode))
 			elif ev is InputEventJoypadButton:
 				pads.append(int((ev as InputEventJoypadButton).button_index))
+			elif trigger_code(ev) != 0:
+				pads.append(trigger_code(ev))
 		_defaults[id] = {"keys": keys, "pad": pads}
 
 
@@ -128,9 +155,18 @@ static func is_custom() -> bool:
 	return not custom.is_empty()
 
 
+## Code d'un événement de gâchette (LT/RT) ; 0 pour tout autre événement, sticks compris.
+static func trigger_code(ev: InputEvent) -> int:
+	if ev is InputEventJoypadMotion:
+		var axis: int = int((ev as InputEventJoypadMotion).axis)
+		if axis == JOY_AXIS_TRIGGER_LEFT or axis == JOY_AXIS_TRIGGER_RIGHT:
+			return PAD_AXIS_BASE + axis
+	return 0
+
+
 ## Code utilisable : clavier = touche physique 1..KEY_CODE_MAX, manette = bouton 0..PAD_BUTTON_MAX.
 static func valid_code(code: int, pad: bool) -> bool:
-	return (code >= 0 and code <= PAD_BUTTON_MAX) if pad else (code >= 1 and code <= KEY_CODE_MAX)
+	return ((code >= 0 and code <= PAD_BUTTON_MAX) or code == PAD_LT or code == PAD_RT) if pad else (code >= 1 and code <= KEY_CODE_MAX)
 
 
 ## Commande interdite : liste réservée, ou portée par une action `ui_*` sans partage autorisé.
@@ -213,7 +249,56 @@ static func _store(id: StringName, values: Array[int], pad: bool) -> void:
 
 static func reset_all() -> void:
 	custom.clear()
+	move_right_stick = false
 	apply()
+
+
+static func _pad_ids() -> Array[StringName]:
+	var out: Array[StringName] = []
+	for a: Dictionary in ACTIONS:
+		if a["pad"]:
+			out.append(a["id"])
+	return out
+
+
+## Boutons d'un préréglage (action absente = bouton par défaut du projet). &"perso" : boutons mémorisés.
+static func preset_pad(preset: StringName, id: StringName) -> Array[int]:
+	var out: Array[int] = []
+	if preset == &"perso":
+		out.assign(saved_pad.get(id, default_pad(id)))
+	elif PadPresets.MAPS.has(preset) and (PadPresets.MAPS[preset] as Dictionary).has(id):
+		out.append(int(PadPresets.MAPS[preset][id]))
+	else:
+		out = default_pad(id)
+	return out
+
+
+static func current_preset() -> StringName:
+	for p: StringName in PadPresets.ORDER:
+		var same: bool = true
+		for id: StringName in _pad_ids():
+			same = same and preset_pad(p, id) == pad_of(id)
+		if same:
+			return p
+	return &"perso"
+
+
+## Applique un préréglage de manette ; le clavier et le stick choisi ne changent pas.
+static func use_preset(preset: StringName) -> void:
+	if current_preset() == &"perso" and preset != &"perso":
+		saved_pad.clear()
+		for id: StringName in _pad_ids():
+			saved_pad[id] = pad_of(id)
+	for id: StringName in _pad_ids():
+		_store(id, preset_pad(preset, id), true)
+	apply()
+
+
+static func next_preset() -> StringName:
+	var list: Array[StringName] = PadPresets.ORDER.duplicate()
+	if not saved_pad.is_empty() or current_preset() == &"perso":
+		list.append(&"perso")
+	return list[(list.find(current_preset()) + 1) % list.size()]
 
 
 ## Reconstruit les événements de chaque action remappable d'après défauts + personnalisations.
@@ -227,10 +312,16 @@ static func apply() -> void:
 		for ev: InputEvent in InputMap.action_get_events(id):
 			if ev is InputEventKey:
 				continue
-			if ev is InputEventJoypadButton and a["pad"]:
+			if a["pad"] and (ev is InputEventJoypadButton or trigger_code(ev) != 0):
 				continue
+			if ev is InputEventJoypadMotion and not a["pad"]:
+				# Axes 0/1 = stick gauche, 2/3 = stick droit.
+				var m := ev.duplicate() as InputEventJoypadMotion
+				m.axis = ((int(m.axis) % 2) + (2 if move_right_stick else 0)) as JoyAxis
+				ev = m
 			keep.append(ev)
 		InputMap.action_erase_events(id)
+		InputMap.action_set_deadzone(id, TRIGGER_THRESHOLD if a["pad"] else STICK_DEADZONE)
 		for code: int in keys_of(id):
 			var k := InputEventKey.new()
 			k.device = -1
@@ -240,6 +331,13 @@ static func apply() -> void:
 			InputMap.action_add_event(id, ev)
 		if a["pad"]:
 			for b: int in pad_of(id):
+				if b >= PAD_AXIS_BASE:
+					var t := InputEventJoypadMotion.new()
+					t.device = -1
+					t.axis = (b - PAD_AXIS_BASE) as JoyAxis
+					t.axis_value = 1.0
+					InputMap.action_add_event(id, t)
+					continue
 				var e := InputEventJoypadButton.new()
 				e.device = -1
 				e.button_index = b as JoyButton
@@ -249,6 +347,9 @@ static func apply() -> void:
 # --- Persistance (utilisée par GameSettings) ------------------------------------
 
 static func to_cfg(cfg: ConfigFile) -> void:
+	cfg.set_value("manette", "stick_deplacement", "droit" if move_right_stick else "gauche")
+	for id: StringName in saved_pad:
+		cfg.set_value("manette_perso", id, saved_pad[id])
 	for id: StringName in custom:
 		var c: Dictionary = custom[id]
 		if c.has("keys"):
@@ -260,7 +361,9 @@ static func to_cfg(cfg: ConfigFile) -> void:
 ## Lecture tolérante : clés absentes ou invalides = commande par défaut. Une action ne reste jamais sans touche.
 static func from_cfg(cfg: ConfigFile) -> void:
 	custom.clear()
+	move_right_stick = str(cfg.get_value("manette", "stick_deplacement", "gauche")) == "droit"
 	_ensure_defaults()
+	_read_saved_pad(cfg)
 	for a: Dictionary in ACTIONS:
 		var id: StringName = a["id"]
 		for pad: bool in [false, true]:
@@ -281,6 +384,7 @@ static func from_cfg(cfg: ConfigFile) -> void:
 					vals.append(int(x))
 			if ok:
 				_store(id, vals, pad)
+	_place_new_actions(cfg)
 	# Deux actions ne partagent pas une commande (fichier édité à la main) : retour aux défauts.
 	for pad: bool in [false, true]:
 		var seen: Array[int] = []
@@ -298,6 +402,57 @@ static func from_cfg(cfg: ConfigFile) -> void:
 					(custom[a["id"]] as Dictionary).erase("pad" if pad else "keys")
 					if (custom[a["id"]] as Dictionary).is_empty():
 						custom.erase(a["id"])
+
+
+## Actions V2.2 absentes du fichier : leur commande par défaut si elle est libre, sinon une commande libre.
+static func _place_new_actions(cfg: ConfigFile) -> void:
+	for pad: bool in [false, true]:
+		for id: StringName in V2_2_IDS:
+			if cfg.has_section_key("commandes", "%s_%s" % ["manette" if pad else "clavier", id]):
+				continue
+			var used: Array[int] = []
+			for a: Dictionary in ACTIONS:
+				if a["id"] != id and (a["pad"] or not pad):
+					used.append_array(pad_of(a["id"]) if pad else keys_of(a["id"]))
+			_store(id, _free_codes(id, used, pad), pad)
+
+
+static func _free_codes(id: StringName, used: Array[int], pad: bool) -> Array[int]:
+	var wanted: Array[int] = default_pad(id) if pad else default_keys(id)
+	if not wanted.any(func(c: int) -> bool: return c in used):
+		return wanted
+	for c: int in (FREE_PAD if pad else FREE_KEYS):
+		if c not in used and not is_reserved(c, pad):
+			return [c]
+	return wanted
+
+
+## Boutons mémorisés (hors actions V2.2 absentes d'un ancien fichier) : tout ou rien (fichier modifié à la main : incomplet, invalide ou en double = ignoré).
+static func _read_saved_pad(cfg: ConfigFile) -> void:
+	saved_pad.clear()
+	var found: Dictionary = {}
+	var seen: Array[int] = []
+	for id: StringName in _pad_ids():
+		if not cfg.has_section_key("manette_perso", id):
+			if id in V2_2_IDS:
+				continue
+			return
+		var v: Variant = cfg.get_value("manette_perso", id)
+		if not (v is Array) or (v as Array).is_empty():
+			return
+		var codes: Array[int] = []
+		for x: Variant in v:
+			if not (x is int) or not valid_code(int(x), true) or is_reserved(int(x), true) or int(x) in seen:
+				return
+			seen.append(int(x))
+			codes.append(int(x))
+		found[id] = codes
+	for id: StringName in V2_2_IDS:
+		if not found.has(id):
+			var codes: Array[int] = _free_codes(id, seen, true)
+			seen.append_array(codes)
+			found[id] = codes
+	saved_pad = found
 
 
 # --- Libellés --------------------------------------------------------------------
@@ -328,6 +483,8 @@ static func keys_text(id: StringName) -> String:
 
 
 static func pad_text(id: StringName) -> String:
+	if id == &"swap_hero":
+		return "Menu pause"  # V2.1 : View est réservé à la carte
 	if not pad_remappable(id):
 		return "Stick / flèches" if InputHints.playstation() else "Stick / croix"
 	var names: Array[String] = []

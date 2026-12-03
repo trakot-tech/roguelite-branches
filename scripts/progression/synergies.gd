@@ -19,7 +19,8 @@ const SHARD_FALLBACK_DAMAGE: int = 10
 const SEAL_MULT: float = 1.5
 const SELF_MULT: float = 0.5
 
-const SABREUR_HITS: Array[StringName] = [&"sabreur_slash", &"sabreur_wave", &"sabreur_upcut"]
+const SABREUR_HITS: Array[StringName] = [&"sabreur_slash", &"sabreur_wave", &"sabreur_upcut", &"sabreur_heavy", &"sabreur_charged", &"sabreur_plunge", &"sabreur_riposte",
+	&"sabreur_rush", &"sabreur_ultimate"]
 
 
 static func on_hit(enemy: Enemy, info: DamageInfo, hero: Hero) -> void:

@@ -8,7 +8,7 @@ const HELP_FONT_SIZE: int = 12
 const HELP_AUTO_HIDE: float = 12.0
 ## Début guidé, E8 : taille de l'invite « prendre » / « boire » renforcée (au lieu de HELP_FONT_SIZE).
 const GUIDE_EMPHASIS_FONT_SIZE: int = 14
-const HELP_TEXT := "Flèches/ZQSD : bouger · Espace : saut · Bas + Espace : descendre\nJ ou X : attaque · K ou C : zone · L, V ou Maj : esquive · E : prendre / relever\nÉchap : pause (aide, options) · Tab : héros (refuge) · F1 : aide\nManette : A saut · X attaque · Y zone · B esquive · LB interagir · Start pause"
+const HELP_TEXT := "Flèches/ZQSD : bouger · Espace : saut · Bas + Espace : descendre\nJ ou X : attaque · K ou C : zone · L, V ou Maj : esquive · E : prendre / relever\nSabreur : I lourde · U défense · O technique rapide · P ultime\nÉchap : pause (aide, options) · Tab : héros (refuge) · F1 : aide\nManette : A saut · X attaque · Y zone · B esquive · LB interagir · Start pause\nSabreur : RT lourde · LT défense · clic stick G rapide · clic stick D ultime"
 const BOSS_BAR_WIDTH: float = 190.0
 const RIGHT_X: float = 332.0
 const RIGHT_WIDTH: float = 300.0
@@ -214,13 +214,15 @@ static func help_text() -> String:
 	if not InputRemap.is_custom():
 		if not InputHints.playstation():
 			return HELP_TEXT
-		return HELP_TEXT.get_slice("\nManette", 0) + "\nManette PS : Croix saut · Carré attaque · Triangle zone · Rond/R1 esquive · L1 interagir · Options pause"
+		return HELP_TEXT.get_slice("\nManette", 0) + "\nManette PS : Croix saut · Carré attaque · Triangle zone · Rond/R1 esquive · L1 interagir · Options pause\nSabreur : R2 lourde · L2 défense · L3 rapide · R3 ultime"
 	var mv: String = "/".join([InputRemap.keys_text(&"move_left"), InputRemap.keys_text(&"move_right")])
-	return "Bouger : %s · Saut : %s · Descendre : %s\nAttaque : %s · Zone : %s · Esquive : %s · Interagir : %s\nÉchap : pause (aide, options) · Héros (refuge) : %s · F1 : aide\nManette : %s saut · %s attaque · %s zone · %s esquive · %s interagir · %s pause" % [
+	return "Bouger : %s · Saut : %s · Descendre : %s\nAttaque : %s · Zone : %s · Esquive : %s · Interagir : %s\nSabreur : %s lourde · %s défense · %s technique rapide · %s ultime\nÉchap : pause (aide, options) · Héros (refuge) : %s · F1 : aide\nManette : %s saut · %s attaque · %s zone · %s esquive · %s interagir · %s pause\nSabreur : %s lourde · %s défense · %s rapide · %s ultime" % [
 		mv, InputRemap.keys_text(&"jump"), InputRemap.keys_text(&"move_down"),
 		InputRemap.keys_text(&"attack"), InputRemap.keys_text(&"zone"), InputRemap.keys_text(&"dodge"), InputRemap.keys_text(&"interact"),
+		InputRemap.keys_text(&"heavy"), InputRemap.keys_text(&"guard"), InputRemap.keys_text(&"tech"), InputRemap.keys_text(&"ultimate"),
 		InputRemap.keys_text(&"swap_hero"),
-		InputRemap.pad_text(&"jump"), InputRemap.pad_text(&"attack"), InputRemap.pad_text(&"zone"), InputRemap.pad_text(&"dodge"), InputRemap.pad_text(&"interact"), InputRemap.pad_name(JOY_BUTTON_START)]
+		InputRemap.pad_text(&"jump"), InputRemap.pad_text(&"attack"), InputRemap.pad_text(&"zone"), InputRemap.pad_text(&"dodge"), InputRemap.pad_text(&"interact"), InputRemap.pad_name(JOY_BUTTON_START),
+		InputRemap.pad_text(&"heavy"), InputRemap.pad_text(&"guard"), InputRemap.pad_text(&"tech"), InputRemap.pad_text(&"ultimate")]
 
 
 func toggle_help() -> void:
@@ -346,7 +348,7 @@ func _update_team(right_bottom: float) -> float:
 	if local_visible:
 		var tag := "J%d · " % hero.player_slot if coop_visible else ""
 		_status.text = "%s%s · PV %d/%d\n%s" % [
-			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active)]
+			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active) + _techniques(hero)]
 		if hero.mastery_active:
 			var action := "Tir" if hero.data.kind == HeroData.Kind.MAGE else "Attaque"
 			_status.text += "\n%s [%d/3]" % [action, _mastery_tiers[RunMastery.Track.PRIMARY]]
@@ -386,6 +388,13 @@ func _cooldowns(h: Hero, show_mastery: bool = false) -> String:
 		zone += " [%d/3]" % _mastery_tiers[RunMastery.Track.ZONE]
 		dodge += " [%d/3]" % _mastery_tiers[RunMastery.Track.DODGE]
 	return "Zone : %s · Esquive : %s" % [zone, dodge]
+
+
+## Recharges V2 du joueur local : le Sabreur seulement (celles du Mage arrivent en V2.3).
+func _techniques(h: Hero) -> String:
+	if h.data.kind != HeroData.Kind.SABREUR:
+		return ""
+	return "\nDéfense : %s · Rapide : %s · Ultime : %s" % [_cd_text(h.guard_cd), _cd_text(h.tech_cd), _cd_text(h.ultimate_cd)]
 
 
 func _update_mastery(delta: float) -> void:

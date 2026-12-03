@@ -18,6 +18,8 @@ static func text() -> String:
 		lines.append("CLAVIER : flèches ou ZQSD pour bouger · Espace saut (bas + Espace : descendre) · J ou X attaque (maintenir avec le Mage : tir continu) · K ou C attaque de zone (recharge) · L, V ou Maj esquive · E maintenir : prendre, boire, relever · Échap : pause · Tab : changer de héros au refuge · F1 : aide · F11 : plein écran.")
 	lines.append("")
 	lines.append("COMBAT : les ennemis annoncent leurs coups (zone qui se remplit, « ! » jaune) : esquivez ou sortez de la zone. Ils attendent leur tour, s'alertent (signal bleu) et peuvent se protéger (bouclier) : contournez-les.")
+	lines.append("SABREUR : %s attaque lourde (maintenir : coup chargé ; en l'air : plongeon ; brise les gardes) · %s défense juste avant un coup de face : rien n'est perdu, et au tout début de la défense une riposte s'ouvre (attaquez aussitôt) · %s technique rapide (percée) · %s ultime." % [
+		InputHints.key(&"heavy"), InputHints.key(&"guard"), InputHints.key(&"tech"), InputHints.key(&"ultimate")])
 	lines.append("CAMP : au carrefour, votre PREMIER coup volontaire décide du camp que vous soutenez ; ne frapper personne compte aussi. Le chef du camp adverse vous attendra au repaire.")
 	lines.append("SOIN : une source par route (vasque verte), une seule fois par héros : %s pour boire (25 %% des PV)." % (InputHints.key(&"interact") + " maintenu"))
 	lines.append("RÉCOMPENSES : reliques et techniques d'expédition sur les piédestaux et dans les trouvailles ; elles sont perdues au retour au refuge.")

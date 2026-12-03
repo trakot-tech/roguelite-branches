@@ -56,7 +56,7 @@ func free_arena(arena: Node) -> void:
 # --- Planches ---------------------------------------------------------------------------------
 
 func test_sheets() -> void:
-	t.check(NetSync.PROTOCOL == 5, "Réseau : protocole 5 (entité « npc », drapeau de conversation et profil invité)")
+	t.check(NetSync.PROTOCOL == 6, "Réseau : protocole 6 (entité « npc », drapeau de conversation et profil invité)")
 	var rows_expected: Dictionary = {&"vernelle": 5, &"cabre": 4, &"lisandre": 4, &"neve": 4, &"tracelin": 4}
 	for id: StringName in NpcDefs.ORDER:
 		var sheet: Texture2D = NpcDefs.texture(NpcDefs.sheet_path(id))

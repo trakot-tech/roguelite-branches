@@ -16,8 +16,17 @@ const BIT_TALKING: int = 128
 ## Début guidé actif pour ce joueur (DEBUT_GUIDE.md §6) : l'hôte arme le sac lesté du Refuge aussi pour l'invité
 ## débutant. Aucun effet sur la simulation ; un hôte d'une version sans guide ignore ce bit (protocole inchangé).
 const BIT_GUIDED: int = 256
+## V2.2 (protocole 6) : attaque lourde, défense, technique rapide, ultime. Un drapeau flottant 32 bits reste exact.
+const BIT_HEAVY_PRESSED: int = 512
+const BIT_HEAVY_HELD: int = 1024
+const BIT_GUARD_PRESSED: int = 2048
+const BIT_TECH_PRESSED: int = 4096
+const BIT_ULTIMATE_PRESSED: int = 8192
 ## Fronts (« pressed ») : à ne consommer qu'une fois côté hôte.
-const EDGE_BITS: int = BIT_JUMP_PRESSED | BIT_ATTACK_PRESSED | BIT_ZONE_PRESSED | BIT_DODGE_PRESSED
+const EDGE_BITS: int = BIT_JUMP_PRESSED | BIT_ATTACK_PRESSED | BIT_ZONE_PRESSED | BIT_DODGE_PRESSED \
+	| BIT_HEAVY_PRESSED | BIT_GUARD_PRESSED | BIT_TECH_PRESSED | BIT_ULTIMATE_PRESSED
+## Nombre de fronts, dans l'ordre fixe de edges() (compteurs cumulés du paquet réseau).
+const EDGE_COUNT: int = 8
 
 var move: float = 0.0
 var aim: Vector2 = Vector2.ZERO
@@ -27,6 +36,11 @@ var attack_pressed: bool = false
 var attack_held: bool = false
 var zone_pressed: bool = false
 var dodge_pressed: bool = false
+var heavy_pressed: bool = false
+var heavy_held: bool = false
+var guard_pressed: bool = false
+var tech_pressed: bool = false
+var ultimate_pressed: bool = false
 ## Maintenir « interagir » près d'un allié à terre pour le relever.
 var interact_held: bool = false
 var talking: bool = false
@@ -42,6 +56,11 @@ func read_device() -> void:
 	attack_held = Input.is_action_pressed("attack")
 	zone_pressed = Input.is_action_just_pressed("zone")
 	dodge_pressed = Input.is_action_just_pressed("dodge")
+	heavy_pressed = Input.is_action_just_pressed("heavy")
+	heavy_held = Input.is_action_pressed("heavy")
+	guard_pressed = Input.is_action_just_pressed("guard")
+	tech_pressed = Input.is_action_just_pressed("tech")
+	ultimate_pressed = Input.is_action_just_pressed("ultimate")
 	interact_held = Input.is_action_pressed("interact")
 
 
@@ -51,6 +70,27 @@ func clear_edges() -> void:
 	attack_pressed = false
 	zone_pressed = false
 	dodge_pressed = false
+	heavy_pressed = false
+	guard_pressed = false
+	tech_pressed = false
+	ultimate_pressed = false
+
+
+## Fronts dans l'ordre du paquet réseau.
+func edges() -> Array[bool]:
+	return [jump_pressed, attack_pressed, zone_pressed, dodge_pressed, heavy_pressed, guard_pressed, tech_pressed, ultimate_pressed]
+
+
+## Ajoute des fronts (même ordre que edges()) à ceux pas encore consommés.
+func add_edges(e: Array[bool]) -> void:
+	jump_pressed = jump_pressed or e[0]
+	attack_pressed = attack_pressed or e[1]
+	zone_pressed = zone_pressed or e[2]
+	dodge_pressed = dodge_pressed or e[3]
+	heavy_pressed = heavy_pressed or e[4]
+	guard_pressed = guard_pressed or e[5]
+	tech_pressed = tech_pressed or e[6]
+	ultimate_pressed = ultimate_pressed or e[7]
 
 
 func flags() -> int:
@@ -61,6 +101,11 @@ func flags() -> int:
 	if attack_held: f |= BIT_ATTACK_HELD
 	if zone_pressed: f |= BIT_ZONE_PRESSED
 	if dodge_pressed: f |= BIT_DODGE_PRESSED
+	if heavy_pressed: f |= BIT_HEAVY_PRESSED
+	if heavy_held: f |= BIT_HEAVY_HELD
+	if guard_pressed: f |= BIT_GUARD_PRESSED
+	if tech_pressed: f |= BIT_TECH_PRESSED
+	if ultimate_pressed: f |= BIT_ULTIMATE_PRESSED
 	if interact_held: f |= BIT_INTERACT_HELD
 	if talking: f |= BIT_TALKING
 	if guided: f |= BIT_GUIDED
@@ -83,13 +128,13 @@ func merge_packed(data: PackedFloat32Array) -> void:
 	var f: int = int(_finite(data[3]))
 	jump_held = (f & BIT_JUMP_HELD) != 0
 	attack_held = (f & BIT_ATTACK_HELD) != 0
+	heavy_held = (f & BIT_HEAVY_HELD) != 0
 	interact_held = (f & BIT_INTERACT_HELD) != 0
 	talking = (f & BIT_TALKING) != 0
 	guided = (f & BIT_GUIDED) != 0
-	jump_pressed = jump_pressed or (f & BIT_JUMP_PRESSED) != 0
-	attack_pressed = attack_pressed or (f & BIT_ATTACK_PRESSED) != 0
-	zone_pressed = zone_pressed or (f & BIT_ZONE_PRESSED) != 0
-	dodge_pressed = dodge_pressed or (f & BIT_DODGE_PRESSED) != 0
+	add_edges([(f & BIT_JUMP_PRESSED) != 0, (f & BIT_ATTACK_PRESSED) != 0, (f & BIT_ZONE_PRESSED) != 0,
+		(f & BIT_DODGE_PRESSED) != 0, (f & BIT_HEAVY_PRESSED) != 0, (f & BIT_GUARD_PRESSED) != 0,
+		(f & BIT_TECH_PRESSED) != 0, (f & BIT_ULTIMATE_PRESSED) != 0])
 
 
 static func _finite(x: float) -> float:
@@ -105,6 +150,11 @@ func copy_from(other: HeroIntent) -> void:
 	attack_held = other.attack_held
 	zone_pressed = other.zone_pressed
 	dodge_pressed = other.dodge_pressed
+	heavy_pressed = other.heavy_pressed
+	heavy_held = other.heavy_held
+	guard_pressed = other.guard_pressed
+	tech_pressed = other.tech_pressed
+	ultimate_pressed = other.ultimate_pressed
 	interact_held = other.interact_held
 	talking = other.talking
 	guided = other.guided

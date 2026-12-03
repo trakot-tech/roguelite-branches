@@ -19,6 +19,33 @@ const UPCUT_SIZE := Vector2(56, 60)
 const UPCUT_LAUNCH: float = 320.0
 const ZONE_DAMAGE: int = 22
 const ZONE_LOCK: float = 0.28
+## Coup lourd (V2.2, valeurs [T]) : part au relâchement, jamais avant HEAVY_WINDUP ; chargé après CHARGE_TIME ;
+## part seul à CHARGE_MAX. Il brise la garde (étiquette « guard_break »).
+const HEAVY_WINDUP: float = 0.16
+const CHARGE_TIME: float = 0.6
+const CHARGE_MAX: float = 1.2
+const CHARGE_MOVE_FACTOR: float = 0.3
+const HEAVY_HIT: Dictionary = {"damage": 20, "size": Vector2(42, 26), "lock": 0.34, "knockback": 180.0}
+const CHARGED_HIT: Dictionary = {"damage": 38, "size": Vector2(54, 30), "lock": 0.42, "knockback": 260.0}
+const GUARD_BREAK: StringName = &"guard_break"
+## Attaque plongeante : chute rapide, choc autour des pieds à l'arrivée.
+const PLUNGE_SPEED: float = 380.0
+const PLUNGE_DRIFT: float = 0.4
+const PLUNGE_MAX: float = 2.0
+const PLUNGE_HIT: Dictionary = {"damage": 24, "size": Vector2(68, 28), "lock": 0.26, "knockback": 140.0}
+## Riposte : prochaine attaque (légère ou lourde) après une parade parfaite, dans Hero.RIPOSTE_TIME.
+const RIPOSTE_HIT: Dictionary = {"damage": 32, "size": Vector2(50, 26), "lock": 0.28, "knockback": 200.0}
+## Percée (technique rapide) : ruée horizontale, le coup touche tout le trajet à l'arrivée. Aucune invulnérabilité.
+const QUICK_SPEED: float = 420.0
+const QUICK_TIME: float = 0.18
+const QUICK_HIT: Dictionary = {"damage": 18, "size": Vector2(90, 26), "lock": 0.16, "knockback": 60.0}
+## Tempête de lames (ultime) : coups autour de soi à ces instants, le dernier plus fort ; intouchable jusqu'à la fin.
+const ULT_TIMES: Array[float] = [0.15, 0.3, 0.45, 0.6, 0.8]
+const ULT_RADIUS: float = 66.0
+const ULT_DAMAGE: int = 12
+const ULT_FINAL_DAMAGE: int = 30
+const ULT_LOCK: float = 0.25
+const GUARD_MOVE_FACTOR: float = 0.3
 const FX_TIME: float = 0.1
 const BLADE_COLOR := Color(0.86, 0.89, 0.94)
 
@@ -35,6 +62,8 @@ var _fx: Array[Dictionary] = []
 
 
 func primary(hero: Hero) -> bool:
+	if hero.riposte_time > 0.0:
+		return _riposte(hero)
 	var grounded: bool = hero.is_on_floor()
 	var hit: Dictionary = COMBO[hero.combo_step] if grounded else AIR_HIT
 	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
@@ -55,6 +84,139 @@ func primary(hero: Hero) -> bool:
 	if not hero.replaying:
 		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME})
 	return true
+
+
+func _riposte(hero: Hero) -> bool:
+	hero.riposte_time = 0.0
+	hero.reset_combo()
+	var size: Vector2 = RIPOSTE_HIT["size"]
+	_end_act(hero, RIPOSTE_HIT, Vector2(hero.facing * (4.0 + size.x / 2.0), -15.0), DamageInfo.from_player(hero.player_slot,
+		RIPOSTE_HIT["damage"], &"sabreur_riposte", Vector2(hero.facing * float(RIPOSTE_HIT["knockback"]), -40.0)))
+	return true
+
+
+func guard(hero: Hero) -> bool:
+	if absf(hero.intent.move) > 0.2:
+		hero.facing = 1 if hero.intent.move > 0.0 else -1
+	hero.begin_act(Hero.Act.GUARD, GUARD_MOVE_FACTOR)
+	return true
+
+
+func tech(hero: Hero) -> bool:
+	if absf(hero.intent.move) > 0.2:
+		hero.facing = 1 if hero.intent.move > 0.0 else -1
+	hero.begin_act(Hero.Act.QUICK, 0.0)
+	return true
+
+
+func ultimate(hero: Hero) -> bool:
+	hero.begin_act(Hero.Act.ULTIMATE, 0.0)
+	hero.health.grant_invulnerability(ULT_TIMES[-1] + 0.1)
+	return true
+
+
+func _tick_quick(hero: Hero) -> void:
+	if hero.act_time < QUICK_TIME:
+		hero.velocity = Vector2(hero.facing * QUICK_SPEED, 0.0)
+		return
+	var size: Vector2 = QUICK_HIT["size"]
+	hero.velocity.x = 0.0
+	_end_act(hero, QUICK_HIT, Vector2(-hero.facing * (size.x / 2.0 - 14.0), -15.0), DamageInfo.from_player(hero.player_slot,
+		QUICK_HIT["damage"], &"sabreur_rush", Vector2(hero.facing * float(QUICK_HIT["knockback"]), -30.0)), &"")
+
+
+func _tick_ultimate(hero: Hero, before: float) -> void:
+	hero.velocity.y = minf(hero.velocity.y, 30.0)  # en l'air : presque suspendu
+	for i: int in ULT_TIMES.size():
+		if before >= ULT_TIMES[i] or hero.act_time < ULT_TIMES[i]:
+			continue
+		var last: bool = i == ULT_TIMES.size() - 1
+		var info := DamageInfo.from_player(hero.player_slot, ULT_FINAL_DAMAGE if last else ULT_DAMAGE, &"sabreur_ultimate",
+			Vector2(hero.facing * (240.0 if last else 10.0), -80.0 if last else -10.0))
+		if not hero.predicting:
+			Combat.hit_circle(hero, hero.global_position + Vector2(0, -14), ULT_RADIUS, info, Combat.ENEMY_MASK)
+			Sfx.play(&"swing", 0.7 if last else 1.2)
+		if not hero.replaying:
+			_fx.append({"radius": ULT_RADIUS, "t": FX_TIME * (2.0 if last else 1.0)})
+		if last:
+			hero.cancel_act()
+			hero.lock(ULT_LOCK, 0.0)
+
+
+func parry_fx(perfect: bool) -> void:
+	_fx.append({"spark": perfect, "t": FX_TIME * (2.0 if perfect else 1.0)})
+
+
+func heavy(hero: Hero) -> bool:
+	if hero.riposte_time > 0.0:
+		return _riposte(hero)
+	if hero.is_on_floor():
+		if absf(hero.intent.move) > 0.2:
+			hero.facing = 1 if hero.intent.move > 0.0 else -1
+		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
+	else:
+		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
+	return true
+
+
+func tick_act(hero: Hero, delta: float) -> void:
+	var before: float = hero.act_time
+	hero.act_time += delta
+	if hero.act == Hero.Act.GUARD:
+		if hero.act_time >= Hero.PARRY_TIME:
+			hero.cancel_act()
+		return
+	if hero.act == Hero.Act.QUICK:
+		_tick_quick(hero)
+		return
+	if hero.act == Hero.Act.ULTIMATE:
+		_tick_ultimate(hero, before)
+		return
+	if hero.act == Hero.Act.CHARGE:
+		if not hero.is_on_floor():
+			hero.cancel_act()
+			return
+		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
+			Sfx.play(&"charged")
+		if hero.act_time >= CHARGE_MAX or (hero.act_time >= HEAVY_WINDUP and not hero.intent.heavy_held):
+			_heavy_strike(hero, hero.act_time >= CHARGE_TIME)
+	elif hero.is_on_floor():
+		_plunge_impact(hero)
+	elif hero.act_time >= PLUNGE_MAX:
+		hero.cancel_act()
+	else:
+		hero.velocity.y = PLUNGE_SPEED
+
+
+func _heavy_strike(hero: Hero, charged: bool) -> void:
+	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
+	var size: Vector2 = hit["size"]
+	var center := Vector2(hero.facing * (6.0 + size.x / 2.0), -15.0)
+	var info := DamageInfo.from_player(hero.player_slot, hit["damage"], &"sabreur_charged" if charged else &"sabreur_heavy",
+		Vector2(hero.facing * float(hit["knockback"]), -40.0))
+	_end_act(hero, hit, center, info)
+
+
+func _plunge_impact(hero: Hero) -> void:
+	var size: Vector2 = PLUNGE_HIT["size"]
+	var center := Vector2(0, -size.y / 2.0)
+	_end_act(hero, PLUNGE_HIT, center, DamageInfo.from_player(hero.player_slot, PLUNGE_HIT["damage"], &"sabreur_plunge",
+		Vector2(hero.facing * float(PLUNGE_HIT["knockback"]), -80.0)))
+
+
+func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK) -> void:
+	var size: Vector2 = hit["size"]
+	info.tag = tag
+	hero.cancel_act()
+	hero.lock(hit["lock"], 0.0)
+	if not hero.predicting:  # prédiction : jamais de dégâts (décidés par l'hôte)
+		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
+	if not hero.replaying:
+		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5})
+		if tag == GUARD_BREAK:  # la percée a déjà vibré à l'appui
+			hero.gesture.emit(&"heavy")
+	if not hero.predicting:
+		Sfx.play(&"swing", 0.75)
 
 
 func zone(hero: Hero) -> bool:
@@ -102,13 +264,36 @@ func draw(hero: Hero) -> void:
 	var f: float = hero.facing
 	if not hero.sprite_drawn:  # katana géométrique (repli sans planche)
 		hero.draw_line(Vector2(f * 5, -13), Vector2(f * 17, -22), BLADE_COLOR, 2.0)
+	if hero.act == Hero.Act.CHARGE:
+		# Jauge de charge : arc clair qui se ferme, plein et plus épais quand le coup chargé est prêt.
+		var ratio: float = clampf(hero.act_time / CHARGE_TIME, 0.0, 1.0)
+		draw_charge(hero, ratio)
+	elif hero.act == Hero.Act.GUARD:
+		# Garde : arc devant le héros, épais et clair tant que la parade parfaite est possible.
+		var sharp: bool = hero.act_time <= Hero.PARRY_PERFECT
+		var mid: float = 0.0 if f > 0 else PI
+		hero.draw_arc(Vector2(0, -15), 18.0, mid - 1.1, mid + 1.1, 12, Color(BLADE_COLOR, 1.0 if sharp else 0.5), 4.0 if sharp else 2.0)
+	elif hero.act == Hero.Act.PLUNGE:
+		hero.draw_line(Vector2(0, -6), Vector2(0, -40), Color(BLADE_COLOR, 0.55), 3.0)
+	if hero.riposte_time > 0.0:
+		hero.draw_arc(Vector2(0, -38), 3.0, 0.0, TAU, 8, BLADE_COLOR, 2.0)
 	for fx: Dictionary in _fx:
-		if fx.has("rect"):
+		if fx.has("spark"):
+			var at := Vector2(f * 16.0, -17.0)
+			var reach: float = 14.0 if fx["spark"] else 7.0
+			for k: int in 6:
+				hero.draw_line(at, at + Vector2.from_angle(TAU * k / 6.0) * reach, Color(1, 1, 1, 0.9), 2.0)
+		elif fx.has("rect"):
 			var r: Rect2 = fx["rect"]
 			hero.draw_rect(r, Color(1, 1, 1, 0.35))
 			hero.draw_rect(r, Color(1, 1, 1, 0.9), false, 1.0)
 		else:
 			hero.draw_arc(Vector2(0, -14), fx["radius"], 0.0, TAU, 32, Color(1, 0.9, 0.8, 0.9), 2.0)
+
+
+func draw_charge(hero: Hero, ratio: float) -> void:
+	var full: bool = ratio >= 1.0
+	hero.draw_arc(Vector2(0, -15), 20.0, -PI / 2.0, -PI / 2.0 + TAU * ratio, 24, Color(BLADE_COLOR, 1.0 if full else 0.6), 3.0 if full else 1.0)
 
 
 func net_state() -> Dictionary:

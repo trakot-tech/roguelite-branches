@@ -34,6 +34,8 @@ jobs:
           mkdir -p out
           XDG_DATA_HOME=$PWD/out/data timeout 2400 godot --headless --path . --fixed-fps 60 res://tests/test_runner.tscn > out/hors_ligne.log 2>&1 || { tail -50 out/hors_ligne.log; exit 1; }
           grep -aE "^RESULTAT : [0-9]+ ok, 0 echec" out/hors_ligne.log
+          # Objets restés en mémoire à la fermeture (information seulement) : suite des menus à la manette, seule.
+          XDG_DATA_HOME=$PWD/out/data_mem timeout 300 godot --verbose --headless --path . --fixed-fps 60 res://tests/test_runner.tscn -- --only=res://tests/suite_manette_menus.gd > out/memoire.log 2>&1 || true
       - name: Suite réseau
         if: always()
         timeout-minutes: 60

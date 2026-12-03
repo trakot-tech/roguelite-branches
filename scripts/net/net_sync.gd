@@ -31,7 +31,7 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 5  # Catalogue personnel et gains permanents de l’invité
+const PROTOCOL: int = 6  # V2.2 : attaque lourde, défense, technique rapide, ultime
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -47,8 +47,10 @@ const PEER_TIMEOUT_MIN_MS: int = 2000
 const PEER_TIMEOUT_MAX_MS: int = 5000
 const TOKEN_MIN: int = 8
 const TOKEN_MAX: int = 64
-## Indices du paquet d'intention : [move, aim.x, aim.y, maintiens, saut, attaque, zone, esquive, séquence].
-const INPUT_SIZE: int = 9
+## Indices du paquet d'intention : [move, aim.x, aim.y, maintiens, 8 fronts cumulés (HeroIntent.edges), séquence].
+const INPUT_EDGES: int = 4
+const INPUT_SEQ: int = INPUT_EDGES + HeroIntent.EDGE_COUNT
+const INPUT_SIZE: int = INPUT_SEQ + 1
 ## Extension facultative après accord implicite de l'hôte (décor reçu dans les métadonnées).
 const AMBER_TAP_FRAMES: int = 30
 ## Pas du héros invité simulés au plus par image chez l'hôte (rattrapage après un à-coup).
@@ -138,7 +140,7 @@ var correction_max: float = 0.0
 ## pour la même intention accusée (indice du champ → nombre de fois).
 var divergent_fields: Dictionary = {}
 var replayed_steps: int = 0
-var _last_counts: Array[int] = [0, 0, 0, 0]
+var _last_counts: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
 var _tick: int = 0
 var _next_net_id: int = 1
 var _sent_meta_hash: int = 0
@@ -154,7 +156,7 @@ var _client_entities: Dictionary = {}
 var _join_token: String = ""
 var _join_hero: StringName = &"mage"
 var _seq: int = 0
-var _edge_counts: Array[int] = [0, 0, 0, 0]
+var _edge_counts: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
 var _last_snapshot_ms: int = 0
 var _server_lost_emitted: bool = false
 
@@ -409,7 +411,7 @@ func _reset_input_tracking() -> void:
 	_last_applied_seq = -1
 	_step_tokens = 1
 	_input_queue.clear()
-	_last_counts = [0, 0, 0, 0]
+	_last_counts = [0, 0, 0, 0, 0, 0, 0, 0]
 	_last_input_ms = Time.get_ticks_msec()
 
 
@@ -418,7 +420,7 @@ func _reset_input_tracking() -> void:
 func _rpc_input(data: PackedFloat32Array) -> void:
 	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer or (data.size() != INPUT_SIZE and data.size() != INPUT_SIZE + 2):
 		return
-	var seq: int = int(data[8])
+	var seq: int = int(data[INPUT_SEQ])
 	# Séquence ancienne (doublon, retard) ou saut absurde (paquet forgé) : ignorée.
 	if seq <= _last_seq or (_last_seq > 0 and seq > _last_seq + MAX_SEQ_JUMP):
 		return
@@ -446,9 +448,9 @@ func host_begin_map_visit() -> void:
 
 
 func _discard_input_edges(data: PackedFloat32Array) -> void:
-	for i: int in 4:
-		if is_finite(data[4 + i]):
-			_last_counts[i] = maxi(_last_counts[i], int(data[4 + i]))
+	for i: int in HeroIntent.EDGE_COUNT:
+		if is_finite(data[INPUT_EDGES + i]):
+			_last_counts[i] = maxi(_last_counts[i], int(data[INPUT_EDGES + i]))
 
 
 ## Hôte : l'invité n'a pas confirmé sa carte pour la visite en cours (secteurs générés seulement ; J7 inchangé).
@@ -481,28 +483,25 @@ func request_amber_exam(visit: int) -> void:
 
 
 func _apply_amber_tap(data: PackedFloat32Array, guest: Hero) -> void:
-	if data.size() != INPUT_SIZE + 2 or not is_finite(data[9]) or not is_finite(data[10]):
+	if data.size() != INPUT_SIZE + 2 or not is_finite(data[INPUT_SIZE]) or not is_finite(data[INPUT_SIZE + 1]):
 		return
-	var tap: int = int(data[9])
-	if tap <= _last_amber_tap or tap > int(data[8]) or int(data[8]) - tap >= AMBER_TAP_FRAMES:
+	var tap: int = int(data[INPUT_SIZE])
+	if tap <= _last_amber_tap or tap > int(data[INPUT_SEQ]) or int(data[INPUT_SEQ]) - tap >= AMBER_TAP_FRAMES:
 		return
 	_last_amber_tap = tap
-	if int(data[10]) == arena.sector_version:
+	if int(data[INPUT_SIZE + 1]) == arena.sector_version:
 		arena.examine_amber(guest)
 
 
 func _apply_input_packet(data: PackedFloat32Array) -> void:
 	_remote_intent.merge_packed(PackedFloat32Array([data[0], data[1], data[2], data[3]]))
 	var edges: Array[bool] = []
-	for i: int in 4:
-		var c: int = int(data[4 + i]) if is_finite(data[4 + i]) else _last_counts[i]
+	for i: int in HeroIntent.EDGE_COUNT:
+		var c: int = int(data[INPUT_EDGES + i]) if is_finite(data[INPUT_EDGES + i]) else _last_counts[i]
 		edges.append(c > _last_counts[i])
 		_last_counts[i] = maxi(_last_counts[i], c)
-	_remote_intent.jump_pressed = _remote_intent.jump_pressed or edges[0]
-	_remote_intent.attack_pressed = _remote_intent.attack_pressed or edges[1]
-	_remote_intent.zone_pressed = _remote_intent.zone_pressed or edges[2]
-	_remote_intent.dodge_pressed = _remote_intent.dodge_pressed or edges[3]
-	_last_applied_seq = int(data[8])
+	_remote_intent.add_edges(edges)
+	_last_applied_seq = int(data[INPUT_SEQ])
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -767,7 +766,7 @@ func _physics_process(delta: float) -> void:
 					inputs_merged += 1
 				while not _input_queue.is_empty() and _step_tokens > 0:
 					var data: PackedFloat32Array = _input_queue.pop_front()
-					var gap: int = 1 if _last_applied_seq <= 0 else clampi(int(data[8]) - _last_applied_seq, 1, mini(MAX_GAP_FILL, _step_tokens))
+					var gap: int = 1 if _last_applied_seq <= 0 else clampi(int(data[INPUT_SEQ]) - _last_applied_seq, 1, mini(MAX_GAP_FILL, _step_tokens))
 					for i: int in range(1, gap):
 						# Les fronts éventuellement fusionnés restent en attente du pas accusé.
 						guest.intent.copy_from(_remote_intent)
@@ -802,24 +801,22 @@ func _physics_process(delta: float) -> void:
 ## (mêmes valeurs flottantes 32 bits, mêmes fronts) : c'est elle que l'invité prédit.
 func _send_input() -> HeroIntent:
 	var it := local_intent
-	if it.jump_pressed: _edge_counts[0] += 1
-	if it.attack_pressed: _edge_counts[1] += 1
-	if it.zone_pressed: _edge_counts[2] += 1
-	if it.dodge_pressed: _edge_counts[3] += 1
+	var edges: Array[bool] = it.edges()
+	for i: int in HeroIntent.EDGE_COUNT:
+		_edge_counts[i] += 1 if edges[i] else 0
 	_seq += 1
 	var holds: PackedFloat32Array = it.pack()
-	var data := PackedFloat32Array([holds[0], holds[1], holds[2], float(int(holds[3]) & ~HeroIntent.EDGE_BITS),
-		_edge_counts[0], _edge_counts[1], _edge_counts[2], _edge_counts[3], _seq])
+	var data := PackedFloat32Array([holds[0], holds[1], holds[2], float(int(holds[3]) & ~HeroIntent.EDGE_BITS)])
+	for c: int in _edge_counts:
+		data.append(float(c))
+	data.append(float(_seq))
 	if _amber_tap_seq >= 0 and _seq - _amber_tap_seq < AMBER_TAP_FRAMES \
 			and _amber_tap_visit == arena._client_sector_version and not arena._client_loading:
 		data.append(float(_amber_tap_seq))
 		data.append(float(_amber_tap_visit))
 	var sim := HeroIntent.new()
 	sim.merge_packed(PackedFloat32Array([data[0], data[1], data[2], data[3]]))
-	sim.jump_pressed = it.jump_pressed
-	sim.attack_pressed = it.attack_pressed
-	sim.zone_pressed = it.zone_pressed
-	sim.dodge_pressed = it.dodge_pressed
+	sim.add_edges(edges)
 	_sent_times[_seq] = Time.get_ticks_msec()
 	if _sent_times.size() > 512:
 		_sent_times.erase(_sent_times.keys()[0])

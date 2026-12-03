@@ -13,7 +13,9 @@ const PS5: Array = [
 	["Triangle", JOY_BUTTON_Y, [&"zone"]],
 	["R1", JOY_BUTTON_RIGHT_SHOULDER, [&"dodge"]],
 	["L1", JOY_BUTTON_LEFT_SHOULDER, [&"interact"]],
-	["Create", JOY_BUTTON_BACK, [&"swap_hero"]],
+	["L3", JOY_BUTTON_LEFT_STICK, [&"tech"]],
+	["R3", JOY_BUTTON_RIGHT_STICK, [&"ultimate"]],
+	["Create", JOY_BUTTON_BACK, []],
 	["Options", JOY_BUTTON_START, [&"pause"]],
 	["Flèche haut", JOY_BUTTON_DPAD_UP, [&"move_up"]],
 	["Flèche bas", JOY_BUTTON_DPAD_DOWN, [&"move_down"]],
@@ -21,7 +23,7 @@ const PS5: Array = [
 	["Flèche droite", JOY_BUTTON_DPAD_RIGHT, [&"move_right"]],
 ]
 const GAME_ACTIONS: Array[StringName] = [&"move_left", &"move_right", &"move_up", &"move_down", &"jump", &"attack", &"zone",
-	&"dodge", &"interact", &"swap_hero", &"pause"]
+	&"dodge", &"heavy", &"guard", &"tech", &"ultimate", &"interact", &"swap_hero", &"pause"]
 
 
 func run(runner: Node) -> void:

@@ -29,6 +29,8 @@ var _btn_help: Button
 var _btn_menu: Button
 ## « Passer le guide » : seulement pendant le début guidé (DEBUT_GUIDE.md §5).
 var _btn_guide: Button
+## « Changer de héros » : seulement au refuge (et en rencontre de test), comme la touche Tab.
+var _btn_swap: Button
 ## Écran courant : aide affichée ; confirmation de retour au menu (plutôt que de quitter le jeu).
 var helping: bool = false
 var to_menu: bool = false
@@ -77,8 +79,9 @@ func _ready() -> void:
 	_btn_help = Button.new()
 	_btn_menu = Button.new()
 	_btn_guide = Button.new()
+	_btn_swap = Button.new()
 	_btn_b = Button.new()
-	for b: Button in [_btn_a, _btn_guide, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+	for b: Button in [_btn_a, _btn_swap, _btn_guide, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.add_theme_font_size_override("font_size", GameSettings.font(12))
 		b.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
@@ -88,6 +91,10 @@ func _ready() -> void:
 	_btn_menu.text = "Menu principal…"
 	_btn_guide.text = "Passer le guide"
 	_btn_guide.pressed.connect(skip_guide)
+	_btn_swap.text = "Changer de héros"
+	_btn_swap.pressed.connect(func() -> void:
+		close()
+		arena.ask_swap_hero())
 	_btn_a.pressed.connect(_on_a)
 	_btn_b.pressed.connect(_on_b)
 	_btn_opt.pressed.connect(_show_options)
@@ -132,6 +139,7 @@ func skip_guide() -> void:
 
 func _show_options() -> void:
 	_btn_guide.visible = false
+	_btn_swap.visible = false
 	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = false
 	_options.visible = true
@@ -142,6 +150,7 @@ func _show_options() -> void:
 func _show_help() -> void:
 	helping = true
 	_btn_guide.visible = false
+	_btn_swap.visible = false
 	for c: Control in [_btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = false
 	_title.text = "Comment jouer"
@@ -154,6 +163,7 @@ func _show_pause() -> void:
 	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = true
 	_btn_guide.visible = guide_running()
+	_btn_swap.visible = arena != null and arena.can_swap_here()
 	_options.visible = false
 	confirming = false
 	helping = false
@@ -165,9 +175,19 @@ func _show_pause() -> void:
 	_btn_a.grab_focus()
 
 
+## Message ajouté au-dessus du texte de pause.
+func say(text: String) -> void:
+	_text.text = text + "\n" + _text.text
+
+
+func on_main_page() -> bool:
+	return not confirming and not helping and not _options.visible
+
+
 func _show_confirm() -> void:
 	confirming = true
 	_btn_guide.visible = false
+	_btn_swap.visible = false
 	for c: Control in [_btn_opt, _btn_help, _btn_menu]:
 		c.visible = false
 	_title.text = "Revenir au menu ?" if to_menu else "Quitter ?"
