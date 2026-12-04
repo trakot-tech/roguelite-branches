@@ -57,7 +57,7 @@ jobs:
   # Exporte Windows et Linux, lance le binaire Linux exporté en headless jusqu'au refuge (terrain classique puis creusé),
   # vérifie la structure de l'archive Windows (impossible de la démarrer sans Windows : documenté dans le rapport).
   fumee:
-    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    if: github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/essais-v2'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
