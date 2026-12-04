@@ -34,6 +34,8 @@ RULES = [
     (r"heroes/_v2/sabreur/.*\.png", IMAGEGEN + " + V1 → tools/gen_heros_v2_sabreur.py"),
     (r"heroes/mage/.*\.png", IMAGEGEN + " → tools/gen_heros_v3_mage.py"),
     (r"heroes/sabreur/.*\.png", IMAGEGEN + " → tools/gen_heros_v3_sabreur.py"),
+    (r"heroes/_sources/faucheuse/voies\.png", IMAGEGEN + " · motifs détourés → tools/gen_faucheuse_voies.py"),
+    (r"heroes/faucheuse/faucheuse_voie_mask\.png", IMAGEGEN + " · masque aligné par pose → tools/gen_faucheuse_voies.py"),
     (r"heroes/faucheuse/.*\.png", "Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex → tools/gen_heros_v3_faucheuse.py"),
     (r"enemies/_sources/atlas\.png", IMAGEGEN + " · 5c14699"),
     (r"enemies/[^/]+/.*\.png", IMAGEGEN + " + V1 → tools/gen_ennemis_v2.py"),

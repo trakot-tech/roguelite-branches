@@ -146,6 +146,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_progression_v2.gd")
 	print("--- Faucheuse V3 ---")
 	await _suite("res://tests/suite_faucheuse.gd")
+	print("--- Masque des voies de la Faucheuse ---")
+	await _suite("res://tests/suite_faucheuse_voies.gd")
 
 
 # --- Aides ----------------------------------------------------------------

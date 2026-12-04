@@ -67,6 +67,14 @@ static func region_mask(id: StringName) -> Texture2D:
 	return null
 
 
+static func voie_mask() -> Texture2D:
+	var mask := _texture(&"faucheuse", "voie")
+	var sheet := _texture(&"faucheuse", "tex")
+	if mask != null and sheet != null and mask.get_size() == sheet.get_size():
+		return mask
+	return null
+
+
 static func frame_source(id: StringName, anim: StringName, t: float) -> Rect2:
 	var fs: Vector2i = SpriteCatalog.SHEETS[id]["frame"]
 	var info := anim_info(id, anim)

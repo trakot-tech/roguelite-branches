@@ -8,6 +8,9 @@ const LAND_TIME := 0.08
 const GET_UP_TIME := 0.25
 
 const PALETTE = preload("res://scripts/visual/clan_palette.gdshader")
+const VOIES = preload("res://scripts/visual/faucheuse_voies.gdshader")
+const VOIE_NORMAL := 0.74
+const VOIE_AWAKE := 1.0
 const SKIN := [Color("#ffffff"), Color("#e3c2a8"), Color("#bb937c"), Color("#a07668")]
 const HAIR := [Color("#ffffff"), Color("#c8c0a9"), Color("#bbd9ff"), Color("#edc2c1")]
 const TEAL := [Color("#ffffff"), Color("#c4ffea"), Color("#eaffcf"), Color("#b5e0ff")]
@@ -16,6 +19,7 @@ const ACCENT := [Color("#ffffff"), Color("#c7dbaf"), Color("#bdd3ff"), Color("#d
 
 var _layer: Node2D
 var _material: ShaderMaterial
+var _voie_material: ShaderMaterial
 var _member_key: Array = []
 var _frame: Array = []
 var animator := SpriteAnimator.new()
@@ -91,24 +95,51 @@ func draw(hero: Hero) -> bool:
 		tint = Color(1, 1, 1, 0.55)
 		overlay = Color(1, 1, 1, 0.25 * GameSettings.effects_scale())
 	var flip := hero.facing < 0
-	var mask := SpriteArt.region_mask(id) if not hero.member.is_empty() else null
-	if _layer == null or mask == null:
-		if _layer != null:
-			_layer.hide()
+	if _layer == null:
 		return SpriteArt.draw(hero, id, a, t, flip, tint, overlay)
-	var key := [id, hero.member["seed"]]
-	if key != _member_key:
-		_member_key = key
-		_material.set_shader_parameter("regions", mask)
-		_material.set_shader_parameter("skin", SKIN[hero.member["skin"]])
-		_material.set_shader_parameter("hair", HAIR[hero.member["hair"]])
-		_material.set_shader_parameter("cloth", (TEAL if id == &"sabreur" else BLUE)[hero.member["cloth"]])
-		_material.set_shader_parameter("accent", ACCENT[hero.member["accent"]])
+	var voie := _prepare_voie(hero) if id == &"faucheuse" else false
+	var mask := SpriteArt.region_mask(id) if not voie and not hero.member.is_empty() else null
+	if not voie and mask == null:
+		_layer.hide()
+		return SpriteArt.draw(hero, id, a, t, flip, tint, overlay)
+	_layer.material = _voie_material if voie else _material
+	if mask != null:
+		var key := [id, hero.member["seed"]]
+		if key != _member_key:
+			_member_key = key
+			_material.set_shader_parameter("regions", mask)
+			_material.set_shader_parameter("skin", SKIN[hero.member["skin"]])
+			_material.set_shader_parameter("hair", HAIR[hero.member["hair"]])
+			_material.set_shader_parameter("cloth", (TEAL if id == &"sabreur" else BLUE)[hero.member["cloth"]])
+			_material.set_shader_parameter("accent", ACCENT[hero.member["accent"]])
 	_frame = [id, a, t, flip, tint]
 	_layer.position = hero.visual_offset
 	_layer.show()
 	_layer.queue_redraw()
 	SpriteArt.draw_flash(hero, id, SpriteArt.dest_rect(id, flip), SpriteArt.frame_source(id, a, t), overlay)
+	return true
+
+
+## Prépare le matériau de voie à partir du même état local ou répliqué que le kit.
+func _prepare_voie(hero: Hero) -> bool:
+	var kit := hero.kit as FaucheuseKit
+	if kit == null or ProgressDefs.PATHS.get(kit.path_id(hero), {}).get("hero") != &"faucheuse":
+		return false
+	var stage := kit.path_stage(hero)
+	if stage <= 0:
+		return false
+	if _voie_material == null:
+		var mask := SpriteArt.voie_mask()
+		if mask == null:
+			return false
+		_voie_material = ShaderMaterial.new()
+		_voie_material.shader = VOIES
+		_voie_material.set_shader_parameter("voie_mask", mask)
+	var awake := kit.gauge.awakened
+	var color := kit.path_color(hero).lightened(0.18) if awake else kit.path_color(hero)
+	_voie_material.set_shader_parameter("stage", stage)
+	_voie_material.set_shader_parameter("voie_color", color)
+	_voie_material.set_shader_parameter("intensity", VOIE_AWAKE if awake else VOIE_NORMAL)
 	return true
 
 

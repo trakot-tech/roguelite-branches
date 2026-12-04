@@ -737,12 +737,6 @@ func tick(hero: Hero, delta: float) -> void:
 ## Murmure environ 1,5 fois sa taille (manche de bois, lame spectrale, crâne au talon de la lame).
 func draw(hero: Hero) -> void:
 	var f: float = hero.facing
-	var stage: int = path_stage(hero)
-	if path_id(hero) != &"":
-		# V3.4 : stade de voie — liseré à la couleur de la voie, plus marqué à chaque stade (dessins définitifs en V3.8).
-		var pc := path_color(hero)
-		var a: float = 0.25 + 0.2 * stage
-		hero.draw_arc(Vector2(0, -16), 16.0 + 2.0 * stage, 0.0, TAU, 20, Color(pc, a * (1.3 if gauge.awakened else 1.0)), 1.0 + stage)
 	if ult_time > 0.0:
 		# Légion spectrale : le Dévoreur plane au-dessus d'elle (gueule ouverte), offensif seulement pendant l'ultime.
 		var dv := Vector2(-f * 14.0, -58.0)

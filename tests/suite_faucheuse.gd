@@ -31,6 +31,7 @@ func run(runner: Node) -> void:
 	await _check_legion()
 	_check_paths_data()
 	await _check_path_skills()
+	await _check_voie_rendu()
 
 
 func _setup(data: HeroData = FAUCHEUSE) -> void:
@@ -559,3 +560,61 @@ func _check_path_skills() -> void:
 	t.check(kit.capacity(h) == 2, "Nécromancienne : changer de voie coupe Armée éternelle (2 places)")
 	await t._cleanup(world)
 	Servant.clear_corpses()
+
+
+## Passe par le rendu normal du héros. Le test lit les paramètres, sans lire d'image du GPU.
+func _check_voie_rendu() -> void:
+	var mask := SpriteArt.voie_mask()
+	var sheet: Texture2D = load(SpriteCatalog.SHEETS[&"faucheuse"]["tex"]) as Texture2D
+	t.check(mask != null and sheet != null and mask.get_size() == sheet.get_size(),
+		"Faucheuse : masque de voie chargé aux dimensions de la planche")
+	if mask == null:
+		return
+	await _setup()
+	h.set_physics_process(false)
+	h.state = Hero.State.NORMAL
+	h.velocity = Vector2.ZERO
+	var kit := h.kit as FaucheuseKit
+	for path: StringName in [&"necromancienne", &"moissonneuse", &"revenante"]:
+		var stages_ok := true
+		for awake: bool in [false, true]:
+			kit.gauge.reset()
+			if awake:
+				kit.gauge.add(100.0)
+			for stage: int in range(4):
+				var count: int = [0, 3, 6, 10][stage]
+				h.progress_summary = _skills(path, count)
+				h.facing = -1 if awake else 1
+				h.sprite_drawn = false
+				h.queue_redraw()
+				await t._frames(2)
+				stages_ok = stages_ok and h.sprite_drawn and kit.path_stage(h) == stage
+				var layer: Node2D = h.art._layer
+				if stage == 0:
+					stages_ok = stages_ok and not layer.visible
+				else:
+					var mat := layer.material as ShaderMaterial
+					var color: Color = ProgressDefs.PATHS[path]["color"]
+					if awake:
+						color = color.lightened(0.18)
+					stages_ok = stages_ok and layer.visible and mat != null and mat.shader == HeroArt.VOIES
+					if mat != null and mat.shader == HeroArt.VOIES:
+						stages_ok = stages_ok and mat.get_shader_parameter("stage") == stage
+						stages_ok = stages_ok and (mat.get_shader_parameter("voie_color") as Color).is_equal_approx(color)
+						stages_ok = stages_ok and is_equal_approx(mat.get_shader_parameter("intensity"),
+							HeroArt.VOIE_AWAKE if awake else HeroArt.VOIE_NORMAL)
+					stages_ok = stages_ok and h.art._frame[1] == (&"awake_idle" if awake else &"idle")
+					stages_ok = stages_ok and h.art._frame[3] == awake
+		t.check(stages_ok, "Faucheuse : rendu %s, quatre stades × normal/éveillé" % path)
+
+	h.progress_summary = {}
+	kit.apply_net_state({"pa": &"revenante", "st": 3})
+	h.queue_redraw()
+	await t._frames(2)
+	t.check(h.art._layer.visible and kit.path_stage(h) == 3,
+		"Faucheuse : le matériau suit la voie et le stade répliqués")
+	kit.apply_net_state({})
+	h.queue_redraw()
+	await t._frames(2)
+	t.check(not h.art._layer.visible, "Faucheuse : une ancienne trame sans voie retire le calque")
+	await t._cleanup(world)

@@ -133,6 +133,8 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/fonts/taille_deau_texte.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_texte.ttf` | Métadonnées |
 | `art/fonts/taille_deau_titres.ttf` | Police Taille d’Eau · tools/gen_polices.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/taille_deau_titres.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_titres.ttf` | Métadonnées |
+| `art/heroes/_sources/faucheuse/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
+| `art/heroes/_sources/faucheuse/voies.png` | Génération ChatGPT / ImageGen · motifs détourés → tools/gen_faucheuse_voies.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_sources/finition.png` | Génération ChatGPT / ImageGen · poses atterrissage/relevé → tools/gen_heros_v3_*.py (finition) | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_sources/heros_concepts.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_sources/mage/bolt.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
@@ -157,6 +159,7 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/heroes/_v2/sabreur/sabreur_sheet_regions.png` | Masque de régions V2 · tools/gen_clan_regions_v2.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/faucheuse/faucheuse_sheet.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/faucheuse/faucheuse_sheet_mask.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_voie_mask.png` | Génération ChatGPT / ImageGen · masque aligné par pose → tools/gen_faucheuse_voies.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet.png.import` | Fiche d’import Godot de `heroes/mage/mage_sheet.png` | Métadonnées |
 | `art/heroes/mage/mage_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |

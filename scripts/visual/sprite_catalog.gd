@@ -46,6 +46,7 @@ const SHEETS: Dictionary = {
 	},
 	&"faucheuse": {
 		"tex": "res://art/heroes/faucheuse/faucheuse_sheet.png", "mask": "res://art/heroes/faucheuse/faucheuse_sheet_mask.png",
+		"voie": "res://art/heroes/faucheuse/faucheuse_voie_mask.png",
 		"frame": Vector2i(96, 64), "pivot": Vector2i(48, 56),
 		"anims": {
 			&"idle": {"row": 0, "frames": 4, "fps": 5.0, "loop": true},
