@@ -98,15 +98,16 @@ func _fight(kind: StringName, variant: int, data: HeroData, s: int) -> Dictionar
 		frames += 1
 		if h.is_dead():
 			break
-		won = group.all(func(b: Beast) -> bool: return not is_instance_valid(b) or not b.is_alive())
+		# Paramètre non typé : une créature morte est libérée, et un objet libéré ferait échouer un paramètre typé.
+		won = group.all(func(b: Variant) -> bool: return not is_instance_valid(b) or not (b as Beast).is_alive())
 		if won:
 			break
 	var r := {"won": won, "time": frames / 60.0, "lost": hp0 - h.health.hp if not h.is_dead() else hp0}
 	if not won and not h.is_dead():
 		# Diagnostic d'un combat trop long : où sont le héros et les créatures, que font-elles ?
 		var parts: Array[String] = []
-		for b: Beast in group:
-			if is_instance_valid(b) and b.is_alive():
+		for b: Variant in group:
+			if is_instance_valid(b) and (b as Beast).is_alive():
 				parts.append("%s x=%.0f y=%.0f pv=%d phase=%d engage=%s cible=%s" % [b.species, b.global_position.x, b.global_position.y,
 					b.health.hp, b.phase, str(b._engaged), str(b.target != null)])
 		print("  TEMPS ÉCOULÉ %s %s graine %d : héros x=%.0f y=%.0f pv=%d ; %s" % [kind, data.display_name, s, h.global_position.x,
