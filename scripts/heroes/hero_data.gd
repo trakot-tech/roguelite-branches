@@ -2,7 +2,7 @@ class_name HeroData
 extends Resource
 ## Paramètres d'un héros jouable. Toutes les valeurs numériques sont [T] (prototype J1-a).
 
-enum Kind { SABREUR, MAGE }
+enum Kind { SABREUR, MAGE, FAUCHEUSE }
 
 @export var hero_id: StringName = &""
 @export var display_name: String = ""
@@ -21,6 +21,8 @@ enum Kind { SABREUR, MAGE }
 @export var jump_velocity: float = 345.0
 @export var coyote_time: float = 0.1
 @export var jump_buffer: float = 0.12
+## V3 : sauts supplémentaires en l'air (Faucheuse : double saut).
+@export var air_jumps: int = 0
 
 @export_group("Esquive")
 @export var dodge_speed: float = 340.0

@@ -7,6 +7,8 @@ static func create(kind: HeroData.Kind) -> HeroKit:
 	match kind:
 		HeroData.Kind.MAGE:
 			return MageKit.new()
+		HeroData.Kind.FAUCHEUSE:
+			return FaucheuseKit.new()
 		_:
 			return SabreurKit.new()
 
@@ -91,3 +93,12 @@ func net_state() -> Dictionary:
 
 func apply_net_state(_state: Dictionary) -> void:
 	pass
+
+
+## V3 — exécution (bouton d'interaction, Faucheuse) : vrai si une cible peut être achevée maintenant.
+func can_execute(_hero: Hero) -> bool:
+	return false
+
+
+func execute(_hero: Hero) -> bool:
+	return false

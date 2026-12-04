@@ -365,7 +365,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		guest_returned.emit(GUEST_SLOT)
 	else:
 		_guest_token = token
-		arena.spawn_guest(hero_id if hero_id in [&"sabreur", &"mage"] else &"mage")
+		var allowed: bool = hero_id in [&"sabreur", &"mage"] or (hero_id == &"faucheuse" and arena.faucheuse_allowed())
+		arena.spawn_guest(hero_id if allowed else &"mage")
 		guest_joined.emit(GUEST_SLOT)
 	_accept_guest(peer)
 

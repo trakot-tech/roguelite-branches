@@ -21,10 +21,11 @@ const THREAT_GROUP: StringName = &"threats"
 const NET_ENTITY_GROUP: StringName = &"net_entities"
 
 
-static func hit_rect(source: Node2D, center: Vector2, size: Vector2, info: DamageInfo, mask: int = ENEMY_MASK, mastery_track: int = -1) -> int:
+## `adjust` (facultatif, V3) : appelé pour chaque cible, retourne le coup à lui appliquer (ex. tranchant extérieur).
+static func hit_rect(source: Node2D, center: Vector2, size: Vector2, info: DamageInfo, mask: int = ENEMY_MASK, mastery_track: int = -1, adjust: Callable = Callable()) -> int:
 	var shape := RectangleShape2D.new()
 	shape.size = size
-	return hit_shape(source, shape, Transform2D(0.0, center), info, mask, mastery_track)
+	return hit_shape(source, shape, Transform2D(0.0, center), info, mask, mastery_track, adjust)
 
 
 static func hit_circle(source: Node2D, center: Vector2, radius: float, info: DamageInfo, mask: int = ENEMY_MASK, mastery_track: int = -1) -> int:
@@ -34,7 +35,7 @@ static func hit_circle(source: Node2D, center: Vector2, radius: float, info: Dam
 
 
 ## Applique le coup une fois par cible touchée ; retourne le nombre de cibles affectées.
-static func hit_shape(source: Node2D, shape: Shape2D, xform: Transform2D, info: DamageInfo, mask: int, mastery_track: int = -1) -> int:
+static func hit_shape(source: Node2D, shape: Shape2D, xform: Transform2D, info: DamageInfo, mask: int, mastery_track: int = -1, adjust: Callable = Callable()) -> int:
 	var query := PhysicsShapeQueryParameters2D.new()
 	query.shape = shape
 	query.transform = xform
@@ -50,7 +51,8 @@ static func hit_shape(source: Node2D, shape: Shape2D, xform: Transform2D, info: 
 		if target == null or seen.has(target):
 			continue
 		seen[target] = true
-		if target.has_method("receive_hit") and target.receive_hit(info, source):
+		var used: DamageInfo = adjust.call(target, info) if adjust.is_valid() else info
+		if target.has_method("receive_hit") and target.receive_hit(used, source):
 			hits += 1
 			hit_enemy = hit_enemy or (mastery_track >= 0 and target is Enemy)
 	if hit_enemy and not info.derived and source is Hero:

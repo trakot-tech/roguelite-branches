@@ -198,3 +198,8 @@ static func load_or_migrate(path: String, world_dict: Dictionary) -> PlayerProfi
 
 func save(path: String) -> bool:
 	return SaveStore.write(path, KIND, to_dict())
+
+
+## V3 : la Faucheuse est-elle débloquée pour ce joueur ? (quête du Sanctuaire, étape V3.6 ; d'ici là : non)
+func faucheuse_unlocked() -> bool:
+	return false

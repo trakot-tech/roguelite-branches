@@ -18,6 +18,7 @@ signal sector_entered(sector: StringName, entry: String)
 
 const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 const MAGE: HeroData = preload("res://data/heroes/mage.tres")
+const FAUCHEUSE: HeroData = preload("res://data/heroes/faucheuse.tres")
 const HERO_SCENE: PackedScene = preload("res://scenes/heroes/hero.tscn")
 const DUMMY_SCENE: PackedScene = preload("res://scenes/enemies/training_dummy.tscn")
 const GRUNT_SCENE: PackedScene = preload("res://scenes/enemies/grunt.tscn")
@@ -385,6 +386,8 @@ static func hero_data_by_id(id: StringName) -> HeroData:
 			return SABREUR
 		&"mage":
 			return MAGE
+		&"faucheuse":
+			return FAUCHEUSE
 	return null
 
 
@@ -782,6 +785,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	encounter = id
 	_route_reward_elite = &""
 	sector_version += 1
+	if not _is_remote_view():
+		_enforce_hero_locks()
 	_current_def = {}
 	current_gen = {}
 	_client_loading = false
@@ -1612,6 +1617,32 @@ func swap_hero() -> bool:
 ## Le héros se choisit au refuge et se garde pendant l'expédition (le cahier range le héros dans
 ## l'état de run ; le changement libre est un outil de test, journal J1-b/J2). Autorisé seulement
 ## au refuge (choix avant le départ) et dans les rencontres de test.
+## V3 : la Faucheuse n'est jouable que dans les secteurs d'essai tant que la quête n'est pas gagnée (décision du créateur).
+func faucheuse_allowed() -> bool:
+	if ENCOUNTERS.has(encounter) and String(ENCOUNTERS[encounter]["kind"]) == "test":
+		return true
+	return profile != null and profile.faucheuse_unlocked()
+
+
+## Héros suivant au changement : Sabreur → Mage → Faucheuse (si permise) → Sabreur.
+func next_hero(current: HeroData) -> HeroData:
+	if current == SABREUR:
+		return MAGE
+	if current == MAGE and faucheuse_allowed():
+		return FAUCHEUSE
+	return SABREUR
+
+
+## En quittant un secteur d'essai : une Faucheuse non débloquée redevient Sabreur.
+func _enforce_hero_locks() -> void:
+	if faucheuse_allowed():
+		return
+	for h: Hero in heroes.values():
+		if h != null and h.data == FAUCHEUSE:
+			h.swap_data(SABREUR)
+			_assign_member(h)
+
+
 func can_swap_here() -> bool:
 	if not ENCOUNTERS.has(encounter):
 		return false  # secteur inconnu : refus par défaut
@@ -1633,7 +1664,7 @@ func swap_hero_for_slot(slot: int) -> bool:
 	if now - int(_last_swap_ms.get(slot, -100000)) < SWAP_COOLDOWN_MS:
 		return false
 	_last_swap_ms[slot] = now
-	h.swap_data(MAGE if h.data == SABREUR else SABREUR)
+	h.swap_data(next_hero(h.data))
 	_assign_member(h)
 	return true
 
@@ -2123,6 +2154,7 @@ func restore_recovery(snap: Dictionary) -> void:
 		hud.banner += "\n" + _resume_warning
 		_resume_warning = ""
 	save_log.append("reprise restaurée : %s" % sector)
+	_enforce_hero_locks()  # une reprise ne rend jamais une Faucheuse non débloquée
 
 
 func _world_from_recovery(snap: Dictionary) -> WorldState:

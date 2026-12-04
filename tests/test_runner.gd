@@ -144,6 +144,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_bestiaire.gd")
 	print("--- Progression V2 ---")
 	await _suite("res://tests/suite_progression_v2.gd")
+	print("--- Faucheuse V3 ---")
+	await _suite("res://tests/suite_faucheuse.gd")
 
 
 # --- Aides ----------------------------------------------------------------

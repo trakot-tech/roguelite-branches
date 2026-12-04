@@ -86,7 +86,15 @@ var _lock_time: float = 0.0
 var _lock_move_factor: float = 1.0
 var _dodge_time: float = 0.0
 var _dodge_dir: Vector2 = Vector2.ZERO
+const AIR_JUMP_FACTOR: float = 0.9
 var _air_dodge_used: bool = false
+## V3 : sauts en l'air déjà faits depuis le dernier appui au sol (double saut de la Faucheuse).
+var _air_jumps_used: int = 0
+## V3 : bouton d'interaction tenu à l'image précédente (l'exécution part à l'appui, pas en le tenant).
+var _interact_was_held: bool = false
+## V3 : destination d'une action qui déplace le héros (crochet vers un ennemi massif). Répliquée avec le mouvement,
+## pour que l'invité qui prédit son héros rejoue la même propulsion que l'hôte.
+var act_target: Vector2 = Vector2.INF
 var _hurt_time: float = 0.0
 var _drop_time: float = 0.0
 var _heavy_buffer: float = 0.0
@@ -405,7 +413,8 @@ func movement_state() -> Array:
 		_combo_window, combo_step, _lock_time, _lock_move_factor, _dodge_time, _dodge_dir,
 		_air_dodge_used, _hurt_time, _drop_time, primary_cd.remaining, zone_cd.remaining,
 		dodge_cd.remaining, collision_mask, is_on_floor(), _heavy_buffer, act, act_time,
-		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time, slow_time, dodge_spare]
+		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time, slow_time, dodge_spare, _air_jumps_used,
+		act_target, _interact_was_held]
 
 
 func set_movement_state(m: Array) -> void:
@@ -443,6 +452,11 @@ func set_movement_state(m: Array) -> void:
 		slow_time = m[28]
 	if m.size() > 29:
 		dodge_spare = int(m[29])
+	if m.size() > 30:
+		_air_jumps_used = int(m[30])
+	if m.size() > 32:
+		act_target = m[31]
+		_interact_was_held = bool(m[32])
 
 
 ## Après un déplacement direct : recalcule « au sol » SANS bouger, d'après ce que dit l'hôte
@@ -501,6 +515,7 @@ func step(delta: float) -> void:
 	if is_on_floor():
 		_coyote = data.coyote_time
 		_air_dodge_used = false
+		_air_jumps_used = 0
 	if intent.jump_pressed:
 		_jump_buffer = data.jump_buffer
 	if intent.attack_pressed or (intent.attack_held and kit.allows_hold_fire()):
@@ -516,7 +531,10 @@ func step(delta: float) -> void:
 	elif state == State.REVIVING:
 		_process_reviving(delta)
 	else:
-		if state == State.NORMAL and intent.interact_held and absf(intent.move) <= 0.5 and try_start_revive():
+		var interact_tap: bool = intent.interact_held and not _interact_was_held
+		if state == State.NORMAL and interact_tap and kit.can_execute(self) and kit.execute(self):
+			pass  # V3 : B exécute un ennemi achevable ; sinon B garde son rôle habituel
+		elif state == State.NORMAL and intent.interact_held and absf(intent.move) <= 0.5 and try_start_revive():
 			pass
 		elif intent.dodge_pressed and try_dodge():
 			pass
@@ -543,6 +561,7 @@ func step(delta: float) -> void:
 			art.play_pose(&"", 0.0)
 		elif touchdown and is_on_floor() and art.pose_snapshot() >= 0:
 			art.play_pose(&"land", HeroArt.LAND_TIME)
+	_interact_was_held = intent.interact_held
 	queue_redraw()
 
 
@@ -1011,6 +1030,13 @@ func _process_move(delta: float) -> void:
 		velocity.y = -data.jump_velocity
 		_jump_buffer = 0.0
 		_coyote = 0.0
+	elif _jump_buffer > 0.0 and can_jump and not is_on_floor() and _air_jumps_used < data.air_jumps:
+		# V3 : double saut (un peu moins haut que le premier).
+		velocity.y = -data.jump_velocity * AIR_JUMP_FACTOR
+		_jump_buffer = 0.0
+		_air_jumps_used += 1
+		if not replaying:
+			gesture.emit(&"jump")
 
 
 func _process_dodge(delta: float) -> void:
