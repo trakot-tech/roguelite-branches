@@ -1289,7 +1289,7 @@ func test_u9_collisions_unchanged() -> void:
 ## Planches : présentes, ancrées aux pieds, animations jamais plus longues que les actions,
 ## choix de l'animation d'après l'état, repli géométrique quand la planche est coupée.
 func test_u9_sprite_sheets() -> void:
-	for id: StringName in [&"sabreur", &"mage", &"grunt", &"lanceur", &"boss_puits", &"boss_cretes"]:
+	for id: StringName in [&"sabreur", &"mage", &"faucheuse", &"grunt", &"lanceur", &"boss_puits", &"boss_cretes"]:
 		var sheet: Dictionary = SpriteCatalog.SHEETS.get(id, {})
 		var tex: Texture2D = load(sheet.get("tex", "")) if not sheet.is_empty() else null
 		var fs: Vector2i = sheet.get("frame", Vector2i.ZERO)
@@ -1301,6 +1301,8 @@ func test_u9_sprite_sheets() -> void:
 		&"sabreur": {&"attack_1": 0.20, &"attack_2": 0.20, &"attack_3": 0.30, &"air_attack": 0.22, &"zone_wave": 0.28,
 			&"zone_upcut": 0.28, &"dodge": 0.18, &"hurt": 0.25},
 		&"mage": {&"cast": 0.08, &"zone_cast": 0.12, &"dodge": 0.15, &"hurt": 0.25},
+		# Faucheuse : verrous du kit divisés par sa vitesse d'attaque (×1,1) ; heavy = le plus court qui la réutilise (plongée).
+		&"faucheuse": {&"attack_1": 0.182, &"attack_2": 0.182, &"attack_3": 0.273, &"air_attack": 0.20, &"heavy": 0.236, &"dodge": 0.18, &"hurt": 0.25},
 	}
 	for id: StringName in limits:
 		for a: StringName in limits[id]:

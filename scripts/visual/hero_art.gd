@@ -173,4 +173,24 @@ func _action(hero: Hero) -> StringName:
 			if float(b["t"]) > MageKit.ZONE_DELAY - MageKit.ZONE_LOCK - 0.01:
 				return &"zone_cast"
 		return &"cast"
+	if kit is FaucheuseKit:
+		# L'action en cours d'abord, puis l'effet le PLUS RÉCENT (un effet plus ancien, comme la chaîne du
+		# Crochet qui dure un peu plus que son verrou, ne doit pas imposer sa pose au coup suivant).
+		match hero.act:
+			Hero.Act.CHARGE, Hero.Act.PLUNGE:
+				return &"heavy"
+			Hero.Act.QUICK:
+				return &"attack_2"
+			Hero.Act.GUARD:
+				return &"attack_1"
+		var fxs: Array = kit.get("_fx")
+		if not fxs.is_empty():
+			var fx: Dictionary = fxs.back()
+			if fx.has("soul") or (fx.has("rect") and not fx.has("arc")):
+				return &"heavy"  # exécution, Guillotine, riposte
+			if fx.has("chain"):
+				return &"attack_2"  # Crochet
+		if not _grounded(hero):
+			return &"air_attack"
+		return StringName("attack_%d" % (posmod(hero.combo_step - 1, FaucheuseKit.COMBO.size()) + 1))
 	return &"idle"

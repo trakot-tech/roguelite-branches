@@ -24,6 +24,7 @@ func run(runner: Node) -> void:
 	await _check_hook()
 	await _check_hero_choice()
 	await _check_review_fixes()
+	await _check_sprite_poses()
 
 
 func _setup(data: HeroData = FAUCHEUSE) -> void:
@@ -217,4 +218,20 @@ func _check_review_fixes() -> void:
 	h.act_target = Vector2.INF
 	h.set_movement_state(m)
 	t.check(h.act_target == Vector2(321, 320), "Coop : la destination du crochet voyage avec le mouvement (rejouée chez l'invité)")
+	await t._cleanup(world)
+
+
+## Planche dessinée par ChatGPT (relue par Claude) : chaque action choisit sa propre animation, jamais le repos.
+func _check_sprite_poses() -> void:
+	await _setup()
+	t.check(SpriteArt.has_sheet(&"faucheuse"), "Faucheuse : planche de sprites chargée")
+	await _press("attack_pressed")
+	var first: StringName = h.art.pick(h)
+	await t._frames(20)
+	h.health.hp = h.health.max_hp
+	await _press("heavy_pressed")
+	await t._frames(1)
+	var heavy: StringName = h.art.pick(h)
+	t.check(first == &"attack_1" and heavy == &"heavy",
+		"Faucheuse : le 1er coup montre attack_1 et la Guillotine montre heavy (et non la pose de repos) [%s, %s]" % [first, heavy])
 	await t._cleanup(world)
