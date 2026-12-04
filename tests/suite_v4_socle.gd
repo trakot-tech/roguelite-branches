@@ -101,8 +101,8 @@ func _check_biome_flow() -> void:
 	t.check(back.world.water(WorldState.PUITS) == water_before[0] and back.world.water(WorldState.CRETES) == water_before[1]
 		and back.world.corruption == corruption_before,
 		"V4 socle : le nouveau déroulé ne touche ni à l'eau des communautés ni à la corruption")
-	t.check(back.recovery_problem(snap) == "perime" and not back.biome_run and back.conflict != null,
-		"V4 socle : l'ancienne reprise est périmée et le refuge repart dans l'ancien déroulé")
+	t.check(back.recovery_problem(snap) == "perime" and back.biome_mode and back.biome_run and back.conflict == null,
+		"V4 socle : l'ancienne reprise est périmée et l'expédition suivante reste dans le nouveau déroulé")
 	back.queue_free()
 	await _frames(2)
 
@@ -113,7 +113,8 @@ func _check_biome_flow() -> void:
 	other.abandon_recovery(snap)
 	await _frames(2)
 	var last2: Dictionary = other.world.expedition_log[-1] if not other.world.expedition_log.is_empty() else {}
-	t.check(other.encounter == SectorDefs.START and String(last2.get("outcome", "")) == "abandon" and not other.biome_run,
+	t.check(other.encounter == SectorDefs.START and String(last2.get("outcome", "")) == "abandon" and other.biome_run
+		and other.conflict == null,
 		"V4 socle : reprise refusée dans le nouveau déroulé = abandon compté, sans plantage")
 	other.queue_free()
 	await _frames(2)

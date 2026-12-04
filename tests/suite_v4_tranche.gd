@@ -92,7 +92,8 @@ func _check_slice() -> void:
 	var last: Dictionary = arena.world.expedition_log[-1] if not arena.world.expedition_log.is_empty() else {}
 	t.check(arena.encounter == SectorDefs.START and String(last.get("outcome", "")) == "fin_contenu"
 		and "FIN DU CONTENU DISPONIBLE" in arena.hud.banner and "pas la fin du jeu" in arena.hud.banner
-		and String(arena._arrival_report.get("title", "")) == "FIN DU CONTENU DISPONIBLE",
+		and String((arena._clan_report.get("report", {}) as Dictionary).get("title", "")) == "FIN DU CONTENU DISPONIBLE"
+		and arena.hud.report_panel != null,
 		"V4 tranche : retour = fin du contenu disponible, jamais présentée comme une victoire finale")
 	t.check(arena.biome_run and arena.conflict == null,
 		"V4 tranche : l'expédition suivante repart dans le nouveau déroulé")
