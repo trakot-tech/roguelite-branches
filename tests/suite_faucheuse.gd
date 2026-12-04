@@ -320,8 +320,8 @@ func _check_soul_in_play() -> void:
 	t.check(not victim.is_alive() and victim.killer_slot == h.player_slot, "Âmes : l'auteur du coup fatal est retenu (une seule attribution)")
 	g.value = 100.0
 	g.awakened = true
-	t.check(kit._d(1.0) == roundi(FaucheuseKit.STD * 1.3) and is_equal_approx(kit.move_mult(h), 1.15),
-		"Âmes : Éveillée = dégâts +30 %%, déplacement +15 %% (%d, ×%.2f)" % [kit._d(1.0), kit.move_mult(h)])
+	t.check(kit._d(h, 1.0) == roundi(FaucheuseKit.STD * 1.3) and is_equal_approx(kit.move_mult(h), 1.15),
+		"Âmes : Éveillée = dégâts +30 %%, déplacement +15 %% (%d, ×%.2f)" % [kit._d(h, 1.0), kit.move_mult(h)])
 	await t._cleanup(world)
 	await _setup()
 	kit = h.kit as FaucheuseKit
