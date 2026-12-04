@@ -38,6 +38,11 @@ func tech(_hero: Hero) -> bool:
 	return false
 
 
+## V3.4b — bouton de voie : seule la Faucheuse s'en sert. Retourne true si une compétence est partie.
+func voie(_hero: Hero) -> bool:
+	return false
+
+
 func ultimate(_hero: Hero) -> bool:
 	return false
 

@@ -206,6 +206,8 @@ func servant_damage_mult(hero: Hero) -> float:
 		m += 0.15
 	if gauge.awakened and has_skill(hero, &"souveraine_des_morts"):
 		m += 0.25
+	if _ritual_time > 0.0:
+		m += RITUAL_BONUS  # V3.4b : Rituel funéraire
 	return m
 
 
@@ -374,6 +376,8 @@ func reset_run(_hero: Hero) -> void:
 	_echoes.clear()
 	ult_time = 0.0
 	_bites_left = 0
+	_voie_cd.clear()
+	_clear_voie()
 
 
 func clear_pending() -> void:
@@ -381,6 +385,14 @@ func clear_pending() -> void:
 	ult_time = 0.0  # le Dévoreur ne mord pas dans la salle suivante
 	_bites_left = 0
 	_fx.clear()
+	_clear_voie()
+
+
+## Changement de salle : le double de Permutation et la Tempête restent dans l'ancienne salle (recharges et bonus gardés).
+func _clear_voie() -> void:
+	_storm_left = 0
+	_anchor = Vector2.INF
+	_anchor_time = 0.0
 
 
 ## +1 âme par coup accepté sur un chef (Moisson, Guillotine, Crochet…), au plus une fois par seconde ; pas pour un double.
@@ -399,7 +411,8 @@ func move_mult(hero: Hero) -> float:
 ## Le rang de Murmure et l'état de la jauge multiplient indépendamment les dégâts de base.
 func _d(hero: Hero, pct: float) -> int:
 	var rank: Dictionary = ProgressDefs.MURMURE_STAGES[hero.weapon_stage()]
-	return roundi(STD * pct * (1.0 + float(rank["damage"])) * (1.0 + gauge.bonus("damage")))
+	var pact: float = PACT_BONUS if pact_time > 0.0 else 0.0  # V3.4b : Pacte sanguinaire
+	return roundi(STD * pct * (1.0 + float(rank["damage"])) * (1.0 + gauge.bonus("damage")) * (1.0 + pact))
 
 
 ## Vitesse d'attaque : base ×1,1, puis bonus d'état.
@@ -711,6 +724,220 @@ func execute(hero: Hero) -> bool:
 	return true
 
 
+# --- V3.4b : compétences actives (bouton de voie) ---------------------------------------------
+## Bouton « voie » seul = compétence de rang 8 de la voie active ; haut + voie = rang 9 (rang 8 si le 9 manque).
+## Nécromancienne : la Prison des âmes (rang 8) n'a pas de bouton, le bouton lance donc le Rituel funéraire (rang 9).
+## Chaque compétence a sa propre recharge, réduite par les bonus de recharge. Valeurs [B] à mesurer en V3.10.
+## Coop : l'hôte décide et applique ; l'invité voit le résultat à l'instantané suivant (prédiction en V3.9).
+
+const VOIE_CD: Dictionary = {
+	&"rituel_funeraire": 18.0, &"tempete_de_sang": 10.0, &"pacte_sanguinaire": 20.0,
+	&"permutation_spectrale": 8.0, &"traversee_des_mondes": 9.0,
+}
+const VOIE_SKILLS: Dictionary = {
+	&"necromancienne": [&"rituel_funeraire", &"rituel_funeraire"],
+	&"moissonneuse": [&"tempete_de_sang", &"pacte_sanguinaire"],
+	&"revenante": [&"permutation_spectrale", &"traversee_des_mondes"],
+}
+## Rituel funéraire : +30 % des PV max de chaque serviteur, +20 % de dégâts des serviteurs pendant 6 s.
+const RITUAL_HEAL: float = 0.30
+const RITUAL_TIME: float = 6.0
+const RITUAL_BONUS: float = 0.20
+## Tempête de sang : 3 tours de faux autour d'elle, 60 % de l'attaque de base chacun.
+const STORM_HITS: int = 3
+const STORM_GAP: float = 0.2
+const STORM_PCT: float = 0.6
+const STORM_RADIUS: float = 56.0
+## Pacte sanguinaire : coûte 10 % des PV max (jamais mortel), +35 % de dégâts pendant 8 s.
+const PACT_COST: float = 0.10
+const PACT_TIME: float = 8.0
+const PACT_BONUS: float = 0.35
+## Permutation spectrale : 1er appui = elle laisse un double sur place (4 s) ; 2e appui = elle échange sa place avec
+## lui, et le double frappe (40 %) là où elle était.
+const ANCHOR_TIME: float = 4.0
+const ANCHOR_REARM: float = 0.4
+const SWAP_PCT: float = 0.4
+## Traversée des mondes : saut de 120 px au plus vers l'avant, à travers les ennemis (pas les murs), 90 % sur le trajet.
+const CROSS_RANGE: float = 120.0
+const CROSS_MIN: float = 24.0
+const CROSS_STEP: float = 8.0
+const CROSS_PCT: float = 0.9
+const PATH_COLOR_BLOOD := Color(0.86, 0.16, 0.2)
+
+var _voie_cd: Dictionary = {}
+var _ritual_time: float = 0.0
+var pact_time: float = 0.0
+var _storm_left: int = 0
+var _storm_t: float = 0.0
+var _anchor: Vector2 = Vector2.INF
+var _anchor_time: float = 0.0
+
+
+## Compétence que lancerait le bouton de voie maintenant (&"" : aucune).
+func voie_skill(hero: Hero) -> StringName:
+	var pair: Array = VOIE_SKILLS.get(path_id(hero), [])
+	if pair.is_empty():
+		return &""
+	var up: bool = hero.intent.aim.y < -0.5
+	var first: StringName = pair[0]
+	var second: StringName = pair[1]
+	if up and has_skill(hero, second):
+		return second
+	return first if has_skill(hero, first) else &""
+
+
+func voie_cooldown(id: StringName) -> float:
+	return float(_voie_cd.get(id, 0.0))
+
+
+## Bouton de voie. Refusé (rien n'est consommé) sans compétence, en recharge, ou si elle n'a pas d'effet possible.
+func voie(hero: Hero) -> bool:
+	if hero.predicting or hero.predicted or hero.replaying:
+		return false  # l'hôte décide (voir en-tête)
+	var id := voie_skill(hero)
+	if id == &"" or voie_cooldown(id) > 0.0:
+		return false
+	var ok: bool = false
+	var cd: float = float(VOIE_CD[id]) * hero.cd_factor()
+	match id:
+		&"rituel_funeraire":
+			ok = _ritual(hero)
+		&"tempete_de_sang":
+			ok = _storm(hero)
+		&"pacte_sanguinaire":
+			ok = _pact(hero)
+		&"permutation_spectrale":
+			if _anchor_time <= 0.0:
+				ok = _plant_anchor(hero)
+				cd = ANCHOR_REARM  # le 2e appui est l'échange : recharge complète à ce moment-là
+			else:
+				ok = _swap(hero)
+		&"traversee_des_mondes":
+			ok = _cross(hero)
+	if ok:
+		_voie_cd[id] = cd
+		Sfx.play(&"charged", 0.7)
+	return ok
+
+
+func _ritual(hero: Hero) -> bool:
+	var mine := Servant.of_slot(hero.get_tree(), hero.player_slot)
+	if mine.is_empty():
+		return false
+	for sv: Servant in mine:
+		sv.health.hp = mini(sv.health.max_hp, sv.health.hp + maxi(1, roundi(sv.health.max_hp * RITUAL_HEAL)))
+		_fx.append({"raise": sv.global_position - hero.global_position, "t": FX_TIME * 4.0})
+	_ritual_time = RITUAL_TIME
+	hero.lock(0.3, 0.0)
+	return true
+
+
+func _storm(hero: Hero) -> bool:
+	_storm_left = STORM_HITS
+	_storm_t = 0.0
+	hero.cancel_act()
+	hero.reset_combo()
+	hero.lock(STORM_HITS * STORM_GAP, 0.3)
+	return true
+
+
+func _tick_storm(hero: Hero, delta: float) -> void:
+	if _storm_left <= 0:
+		return
+	_storm_t -= delta
+	if _storm_t > 0.0:
+		return
+	_storm_t = STORM_GAP
+	_storm_left -= 1
+	var info := DamageInfo.from_player(hero.player_slot, _d(hero, STORM_PCT), &"faucheuse_tempete", Vector2(hero.facing * 60.0, -30.0))
+	Combat.hit_circle(hero, hero.global_position + Vector2(0, -14), STORM_RADIUS, info, Combat.ENEMY_MASK)
+	_fx.append({"storm": true, "t": FX_TIME * 1.5})
+
+
+func _pact(hero: Hero) -> bool:
+	var cost: int = maxi(1, roundi(hero.health.max_hp * PACT_COST))
+	if hero.health.hp <= cost:
+		return false  # jamais mortel : refusé si elle n'a pas assez de PV
+	hero.health.hp -= cost  # sacrifice : pas un coup reçu (ni perte d'âmes, ni défi « sans être touchée » perdu)
+	pact_time = PACT_TIME
+	hero.lock(0.25, 0.0)
+	return true
+
+
+func _plant_anchor(hero: Hero) -> bool:
+	_anchor = hero.global_position
+	_anchor_time = ANCHOR_TIME
+	return true
+
+
+func _swap(hero: Hero) -> bool:
+	var from := hero.global_position
+	var to := _anchor
+	_anchor = Vector2.INF
+	_anchor_time = 0.0
+	if not to.is_finite():
+		return false
+	hero.cancel_act()
+	hero.global_position = to
+	hero.velocity = Vector2.ZERO
+	hero.health.grant_invulnerability(0.2)
+	# Le double prend la place qu'elle quitte et frappe (compté comme un coup de double).
+	var info := DamageInfo.from_player(hero.player_slot, _d(hero, SWAP_PCT), &"faucheuse_permutation", Vector2.ZERO)
+	info.tag = &"double"
+	Combat.hit_circle(hero, from + Vector2(0, -14), STORM_RADIUS, info, Combat.ENEMY_MASK)
+	_fx.append({"echo": Rect2(from - to + Vector2(-10, -32), Vector2(20, 32)), "t": FX_TIME * 3.0})
+	hero.lock(0.15, 0.0)
+	return true
+
+
+## Distance de la Traversée : le plus loin possible sans traverser un mur et, au sol, sans finir au-dessus du vide.
+func cross_distance(hero: Hero, f: int) -> float:
+	var xf := hero.global_transform
+	var need_floor: bool = hero.is_on_floor()
+	var best: float = 0.0
+	var d: float = CROSS_STEP
+	while d <= CROSS_RANGE:
+		if hero.test_move(xf, Vector2(f * d, 0.0)):
+			break  # mur
+		if not need_floor or hero.test_move(xf.translated(Vector2(f * d, 0.0)), Vector2(0.0, 24.0)):
+			best = d
+		d += CROSS_STEP
+	return best
+
+
+func _cross(hero: Hero) -> bool:
+	if absf(hero.intent.move) > 0.2:
+		hero.facing = 1 if hero.intent.move > 0.0 else -1
+	var f: int = hero.facing
+	var dist: float = cross_distance(hero, f)
+	if dist < CROSS_MIN:
+		return false
+	var start := hero.global_position
+	hero.cancel_act()
+	hero.global_position = start + Vector2(f * dist, 0.0)
+	hero.velocity = Vector2.ZERO
+	hero.health.grant_invulnerability(0.25)
+	var info := DamageInfo.from_player(hero.player_slot, _d(hero, CROSS_PCT), &"faucheuse_traversee", Vector2(f * 120.0, -40.0))
+	Combat.hit_rect(hero, start + Vector2(f * dist / 2.0, -14.0), Vector2(dist + 20.0, 30.0), info, Combat.ENEMY_MASK)
+	_fx.append({"cross": Vector2(-f * dist, 0.0), "t": FX_TIME * 3.0})
+	hero.lock(0.2, 0.0)
+	return true
+
+
+func _tick_voie(hero: Hero, delta: float) -> void:
+	for id: Variant in _voie_cd.keys():
+		_voie_cd[id] = maxf(0.0, float(_voie_cd[id]) - delta)
+	_ritual_time = maxf(0.0, _ritual_time - delta)
+	pact_time = maxf(0.0, pact_time - delta)
+	if _anchor_time > 0.0:
+		_anchor_time = maxf(0.0, _anchor_time - delta)
+		if _anchor_time <= 0.0:
+			_anchor = Vector2.INF
+			_voie_cd[&"permutation_spectrale"] = float(VOIE_CD[&"permutation_spectrale"]) * hero.cd_factor()  # double perdu sans échange
+	if not hero.predicting and not hero.predicted:
+		_tick_storm(hero, delta)
+
+
 # --- Dessin et réseau ---------------------------------------------------------------------
 
 func tick(hero: Hero, delta: float) -> void:
@@ -718,6 +945,7 @@ func tick(hero: Hero, delta: float) -> void:
 	var was_awake: bool = gauge.awakened
 	gauge.tick(delta)
 	_tick_devourer(hero, delta)
+	_tick_voie(hero, delta)
 	if not hero.predicted and not hero.predicting and places_used(hero) > capacity(hero):
 		_trim_servants(hero)  # fin de l'Éveil, ou voie changée (Armée éternelle perdue)
 	_last_awake = gauge.awakened
@@ -756,6 +984,13 @@ func draw(hero: Hero) -> void:
 		# Éveil : aura bleu glacier qui respire autour d'elle (pas de minuterie : elle dure tant que la jauge tient).
 		var pulse: float = 0.5 + 0.5 * sin(Time.get_ticks_msec() / 260.0)
 		hero.draw_circle(Vector2(0, -16), 22.0 + 2.0 * pulse, Color(path_color(hero), 0.10 + 0.06 * pulse * GameSettings.effects_scale()))
+	if _anchor.is_finite():
+		# Double de Permutation qui attend l'échange : silhouette spectrale à sa place.
+		var ap: Vector2 = _anchor - hero.global_position
+		hero.draw_rect(Rect2(ap + Vector2(-7, -30), Vector2(14, 30)), Color(path_color(hero), 0.22))
+		hero.draw_rect(Rect2(ap + Vector2(-7, -30), Vector2(14, 30)), Color(path_color(hero), 0.7), false, 1.0)
+	if pact_time > 0.0:
+		hero.draw_arc(Vector2(0, -16), 18.0, 0.0, TAU, 18, Color(PATH_COLOR_BLOOD, 0.45), 1.5)
 	if not hero.sprite_drawn:
 		hero.draw_colored_polygon(PackedVector2Array([Vector2(-8, 0), Vector2(8, 0), Vector2(6, -22), Vector2(0, -32), Vector2(-6, -22)]), CLOTH_COLOR)
 		for k: int in 3:
@@ -816,6 +1051,11 @@ func draw(hero: Hero) -> void:
 			var o: float = 10.0 * float(fx["t"]) / (FX_TIME * 2.0)
 			hero.draw_arc(bp + Vector2(0, -o), 12.0, PI * 0.15, PI * 0.85, 10, Color(BLADE_COLOR, 0.9), 3.0)
 			hero.draw_arc(bp + Vector2(0, o), 12.0, PI * 1.15, PI * 1.85, 10, Color(BLADE_COLOR, 0.9), 3.0)
+		elif fx.has("storm"):
+			var ks: float = float(fx["t"]) / (FX_TIME * 1.5)
+			hero.draw_arc(Vector2(0, -14), STORM_RADIUS * (1.0 - 0.3 * ks), 0.0, TAU, 24, Color(PATH_COLOR_BLOOD, 0.8 * ks), 3.0)
+		elif fx.has("cross"):
+			hero.draw_line(Vector2(0, -16), (fx["cross"] as Vector2) + Vector2(0, -16), Color(path_color(hero), 0.8), 3.0)
 		elif fx.has("soul"):
 			var p: Vector2 = fx["soul"]
 			hero.draw_circle(p + Vector2(0, -12.0 - (1.0 - float(fx["t"]) / (FX_TIME * 4.0)) * 20.0), 4.0, Color(BLADE_COLOR, 0.8))
@@ -835,6 +1075,10 @@ func net_state() -> Dictionary:
 	for c: Dictionary in Servant.live_corpses():
 		cp.append(c["pos"])
 	var s := {"fx": _fx.duplicate(true), "sg": gauge.snapshot(), "ult": ult_time, "cp": cp}
+	if not _voie_cd.is_empty() or pact_time > 0.0 or _anchor.is_finite():
+		s["vc"] = _voie_cd.duplicate()  # V3.4b : recharges et effets de voie, pour l'affichage chez l'invité
+		s["pt"] = pact_time
+		s["an"] = _anchor
 	if _net_hero != null and is_instance_valid(_net_hero) and path_id(_net_hero) != &"":
 		s["pa"] = path_id(_net_hero)  # voie et stade, pour le dessin chez l'autre joueur
 		s["st"] = path_stage(_net_hero)
@@ -849,3 +1093,14 @@ func apply_net_state(state: Dictionary) -> void:
 	_remote_corpses = state.get("cp", [])
 	_remote_path = StringName(str(state.get("pa", "")))
 	_remote_stage = clampi(int(state.get("st", 0)), 0, 3)
+	var vc: Variant = state.get("vc", {})
+	_voie_cd.clear()
+	if vc is Dictionary:
+		for id: Variant in vc:
+			if VOIE_CD.has(StringName(str(id))):
+				_voie_cd[StringName(str(id))] = clampf(float(vc[id]), 0.0, 60.0)
+	pact_time = clampf(float(state.get("pt", 0.0)), 0.0, PACT_TIME)
+	var an: Variant = state.get("an", Vector2.INF)
+	_anchor = Vector2.INF
+	if an is Vector2:
+		_anchor = an

@@ -32,6 +32,7 @@ func run(runner: Node) -> void:
 	_check_paths_data()
 	await _check_path_skills()
 	await _check_voie_rendu()
+	await _check_voie_actives()
 
 
 func _setup(data: HeroData = FAUCHEUSE) -> void:
@@ -617,4 +618,96 @@ func _check_voie_rendu() -> void:
 	h.queue_redraw()
 	await t._frames(2)
 	t.check(not h.art._layer.visible, "Faucheuse : une ancienne trame sans voie retire le calque")
+	await t._cleanup(world)
+
+
+## V3.4b — bouton de voie : 5 compétences actives, recharges propres, refus sans effet possible.
+func _check_voie_actives() -> void:
+	# Sans compétence de rang 8 ou 9 : le bouton ne fait rien.
+	await _setup()
+	var kit := h.kit as FaucheuseKit
+	h.progress_summary = _skills(&"moissonneuse", 7)
+	t.check(kit.voie_skill(h) == &"" and not h.try_voie(), "Voie : sans compétence active, le bouton ne fait rien")
+	await t._cleanup(world)
+	# Moissonneuse : Tempête de sang (voie seule), Pacte sanguinaire (haut + voie).
+	await _setup()
+	kit = h.kit as FaucheuseKit
+	h.progress_summary = _skills(&"moissonneuse", 9)
+	var g := _grunt(140.0, 1000)
+	await t._frames(2)
+	var hp0: int = g.health.hp
+	h.intent.voie_pressed = true
+	await t._frames(1)
+	h.intent.voie_pressed = false
+	var storm_cd: float = kit.voie_cooldown(&"tempete_de_sang")
+	await t._frames(40)
+	var dealt: int = hp0 - g.health.hp
+	t.check(storm_cd > 0.0 and dealt >= 3 * FaucheuseKit.dmg(FaucheuseKit.STORM_PCT) * 0.9,
+		"Moissonneuse : Tempête de sang, 3 tours de faux (%d dégâts, recharge %.1f s)" % [dealt, storm_cd])
+	t.check(not h.try_voie(), "Voie : en recharge, le bouton est refusé")
+	h.intent.aim = Vector2(0, -1)
+	t.check(kit.voie_skill(h) == &"pacte_sanguinaire", "Voie : haut + voie = compétence de rang 9")
+	var base_dmg: int = kit._d(h, 1.0)
+	h.health.hp = h.health.max_hp
+	t.check(h.try_voie() and h.health.hp == h.health.max_hp - roundi(h.health.max_hp * 0.10) and kit._d(h, 1.0) == roundi(base_dmg * 1.35),
+		"Moissonneuse : Pacte sanguinaire, -10 %% PV et +35 %% dégâts (%d → %d)" % [base_dmg, kit._d(h, 1.0)])
+	kit._voie_cd.clear()
+	kit.pact_time = 0.0
+	h.health.hp = roundi(h.health.max_hp * 0.10)
+	t.check(not h.try_voie() and h.health.hp == roundi(h.health.max_hp * 0.10), "Moissonneuse : le Pacte n'est jamais mortel (refusé à 10 % des PV)")
+	h.intent.aim = Vector2.ZERO
+	await t._cleanup(world)
+	# Nécromancienne : Rituel funéraire (soin 30 %, +20 % dégâts des serviteurs) ; refusé sans serviteur.
+	await _setup()
+	Servant.clear_corpses()
+	kit = h.kit as FaucheuseKit
+	h.progress_summary = _skills(&"necromancienne", 9)
+	t.check(kit.voie_skill(h) == &"rituel_funeraire" and not h.try_voie() and kit.voie_cooldown(&"rituel_funeraire") == 0.0,
+		"Nécromancienne : Rituel refusé sans serviteur (recharge non consommée)")
+	await _dead_grunt(140.0, 100)
+	kit.zone(h)
+	await t._frames(1)
+	var mine := Servant.of_slot(h.get_tree(), h.player_slot)
+	var mult0: float = kit.servant_damage_mult(h)
+	if not mine.is_empty():
+		mine[0].health.hp = 10
+	h.cancel_act()
+	h.state = Hero.State.NORMAL
+	var ok: bool = h.try_voie()
+	t.check(ok and not mine.is_empty() and mine[0].health.hp == 10 + roundi(mine[0].health.max_hp * 0.30)
+		and is_equal_approx(kit.servant_damage_mult(h), mult0 + 0.20),
+		"Nécromancienne : Rituel funéraire, serviteurs soignés de 30 %% et +20 %% de dégâts")
+	await t._cleanup(world)
+	Servant.clear_corpses()
+	# Revenante : Permutation (double posé, puis échange) et Traversée (à travers les ennemis, pas les murs).
+	await _setup()
+	kit = h.kit as FaucheuseKit
+	h.progress_summary = _skills(&"revenante", 9)
+	var start := h.global_position
+	t.check(h.try_voie() and kit._anchor == start, "Revenante : 1er appui, un double reste sur place")
+	h.global_position = start + Vector2(60, 0)
+	await t._frames(30)
+	h.cancel_act()
+	h.state = Hero.State.NORMAL
+	t.check(h.try_voie() and h.global_position.distance_to(start) < 1.0 and not kit._anchor.is_finite()
+		and kit.voie_cooldown(&"permutation_spectrale") > 1.0,
+		"Revenante : 2e appui, elle reprend la place du double (recharge complète)")
+	await t._cleanup(world)
+	await _setup()
+	kit = h.kit as FaucheuseKit
+	h.progress_summary = _skills(&"revenante", 9)
+	var foe := _grunt(150.0, 1000)
+	await t._frames(2)
+	var x0: float = h.global_position.x
+	var foe_hp: int = foe.health.hp
+	h.intent.aim = Vector2(0, -1)
+	var crossed: bool = h.try_voie()
+	h.intent.aim = Vector2.ZERO
+	t.check(crossed and h.global_position.x > foe.global_position.x and h.global_position.x - x0 <= FaucheuseKit.CROSS_RANGE + 0.5
+		and foe.health.hp < foe_hp,
+		"Revenante : Traversée des mondes, elle passe derrière l'ennemi et le frappe (%.0f px)" % (h.global_position.x - x0))
+	await t._cleanup(world)
+	# Les autres héros : le bouton ne fait rien.
+	await _setup(SABREUR)
+	t.check(not h.try_voie(), "Voie : le Sabreur n'a pas de compétence de voie")
 	await t._cleanup(world)

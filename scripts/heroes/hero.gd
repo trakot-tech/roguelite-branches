@@ -551,6 +551,8 @@ func step(delta: float) -> void:
 			pass
 		elif intent.tech_pressed and try_tech():
 			pass
+		elif intent.voie_pressed and try_voie():
+			pass
 		elif intent.zone_pressed and try_zone():
 			pass
 		elif _heavy_buffer > 0.0 and state == State.NORMAL and kit.heavy(self):
@@ -800,6 +802,19 @@ func try_tech() -> bool:
 		gesture.emit(&"heavy")
 	if not predicting:
 		Sfx.play(&"swing", 1.3)
+	return true
+
+
+## V3.4b — bouton de voie (compétences actives de la Faucheuse) : le kit gère ses propres recharges.
+func try_voie() -> bool:
+	if committed():
+		return false
+	if not kit.voie(self):
+		return false
+	_attack_buffer = 0.0
+	_heavy_buffer = 0.0
+	if not replaying:
+		gesture.emit(&"heavy")
 	return true
 
 

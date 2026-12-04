@@ -398,7 +398,21 @@ func _cooldowns(h: Hero, show_mastery: bool = false) -> String:
 
 ## Recharges V2 du joueur local.
 func _techniques(h: Hero) -> String:
-	return "\nDéfense : %s · Rapide : %s · Ultime : %s" % [_cd_text(h.guard_cd), _cd_text(h.tech_cd), _cd_text(h.ultimate_cd)]
+	var line: String = "\nDéfense : %s · Rapide : %s · Ultime : %s" % [_cd_text(h.guard_cd), _cd_text(h.tech_cd), _cd_text(h.ultimate_cd)]
+	return line + _voie_text(h)
+
+
+## V3.4b : compétence du bouton de voie (Faucheuse avec une compétence de rang 8 ou 9) et sa recharge.
+func _voie_text(h: Hero) -> String:
+	var k := h.kit as FaucheuseKit
+	if k == null:
+		return ""
+	var id := k.voie_skill(h)
+	if id == &"":
+		return ""
+	var cd: float = k.voie_cooldown(id)
+	var label: String = str(ProgressDefs.node(&"faucheuse", id).get("label", id))
+	return "\nVoie (%s) : %s %s" % [InputRemap.keys_text(&"voie"), label, "prête" if cd <= 0.0 else "%.1f s" % cd]
 
 
 func _update_mastery(delta: float) -> void:

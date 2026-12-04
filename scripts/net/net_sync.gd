@@ -31,7 +31,7 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 8  # V2.4 : bestiaire, ralentissement du héros (état de mouvement)
+const PROTOCOL: int = 9  # V3.4b : 9e appui transmis (bouton de voie). V2.4 : bestiaire, ralentissement du héros
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -47,7 +47,7 @@ const PEER_TIMEOUT_MIN_MS: int = 2000
 const PEER_TIMEOUT_MAX_MS: int = 5000
 const TOKEN_MIN: int = 8
 const TOKEN_MAX: int = 64
-## Indices du paquet d'intention : [move, aim.x, aim.y, maintiens, 8 fronts cumulés (HeroIntent.edges), séquence].
+## Indices du paquet d'intention : [move, aim.x, aim.y, maintiens, 9 fronts cumulés (HeroIntent.edges), séquence].
 const INPUT_EDGES: int = 4
 const INPUT_SEQ: int = INPUT_EDGES + HeroIntent.EDGE_COUNT
 const INPUT_SIZE: int = INPUT_SEQ + 1
