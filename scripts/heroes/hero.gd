@@ -281,7 +281,7 @@ func try_parry(info: DamageInfo, source: Node) -> bool:
 	var side: float = from.global_position.x - global_position.x
 	if source is EnemyProjectile and absf((source as EnemyProjectile).velocity.x) > 1.0:
 		side = -(source as EnemyProjectile).velocity.x  # déjà sur le héros : sens de la trajectoire
-	if absf(side) > 2.0 and signf(side) != float(facing):
+	if not kit.guards_all_sides() and absf(side) > 2.0 and signf(side) != float(facing):
 		return false
 	var perfect: bool = act_time <= PARRY_PERFECT
 	health.grant_invulnerability(PERFECT_IFRAMES if perfect else PARRY_IFRAMES)
@@ -293,6 +293,8 @@ func try_parry(info: DamageInfo, source: Node) -> bool:
 		if source is Enemy:
 			(source as Enemy).parried.call_deferred(PARRY_STAGGER)  # après son pas : il utilise encore son attaque
 	if source is EnemyProjectile and (source as EnemyProjectile).kind != &"wave":
+		if perfect:
+			kit.deflect(self, source as EnemyProjectile)
 		source.queue_free()
 	_parry_feedback(perfect)
 	return true
@@ -690,7 +692,10 @@ func try_primary() -> bool:
 	if state != State.NORMAL:
 		return false
 	var strafing: bool = intent.attack_held and kit.allows_hold_fire() and not intent.attack_pressed
-	if absf(intent.move) > 0.2 and not strafing:
+	var aimed: Vector2 = intent.shoot_dir() if kit.uses_aim() else Vector2.ZERO
+	if absf(aimed.x) > 0.1:
+		facing = 1 if aimed.x > 0.0 else -1
+	elif absf(intent.move) > 0.2 and not strafing:
 		facing = 1 if intent.move > 0.0 else -1
 	var ok: bool = kit.primary(self)
 	if ok and not replaying:

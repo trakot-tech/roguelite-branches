@@ -166,6 +166,8 @@ func _action(hero: Hero) -> StringName:
 		# advance_combo a déjà avancé combo_step : le coup joué est le précédent.
 		return StringName("attack_%d" % (posmod(hero.combo_step - 1, SabreurKit.COMBO.size()) + 1))
 	if kit is MageKit:
+		if hero.act == Hero.Act.PLUNGE or hero.act == Hero.Act.GUARD:
+			return &"zone_cast"
 		# Explosion différée encore « fraîche » (< durée du verrou) : c'est l'incantation de zone.
 		for b: Dictionary in kit.get("_pending"):
 			if float(b["t"]) > MageKit.ZONE_DELAY - MageKit.ZONE_LOCK - 0.01:

@@ -137,6 +137,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_manette_menus.gd")
 	print("--- Sabreur V2 ---")
 	await _suite("res://tests/suite_sabreur_v2.gd")
+	print("--- Mage V2 ---")
+	await _suite("res://tests/suite_mage_v2.gd")
 
 
 # --- Aides ----------------------------------------------------------------

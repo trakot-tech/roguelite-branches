@@ -25,11 +25,16 @@ const BIT_ULTIMATE_PRESSED: int = 8192
 ## Fronts (« pressed ») : à ne consommer qu'une fois côté hôte.
 const EDGE_BITS: int = BIT_JUMP_PRESSED | BIT_ATTACK_PRESSED | BIT_ZONE_PRESSED | BIT_DODGE_PRESSED \
 	| BIT_HEAVY_PRESSED | BIT_GUARD_PRESSED | BIT_TECH_PRESSED | BIT_ULTIMATE_PRESSED
+## Visée au second stick (V2.3), dans les bits 14 à 21 : 0 = stick au repos, 1 à 255 = direction (pas de 1,4°). L'hôte et la
+## prédiction lisent la même valeur arrondie.
+const AIM_SHIFT: int = 14
+const AIM_STEPS: int = 255
 ## Nombre de fronts, dans l'ordre fixe de edges() (compteurs cumulés du paquet réseau).
 const EDGE_COUNT: int = 8
 
 var move: float = 0.0
 var aim: Vector2 = Vector2.ZERO
+var shoot: int = 0
 var jump_pressed: bool = false
 var jump_held: bool = false
 var attack_pressed: bool = false
@@ -50,6 +55,7 @@ var guided: bool = false
 func read_device() -> void:
 	move = Input.get_axis("move_left", "move_right")
 	aim = Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	shoot = encode_aim(Input.get_vector("aim_left", "aim_right", "aim_up", "aim_down", 0.15))
 	jump_pressed = Input.is_action_just_pressed("jump")
 	jump_held = Input.is_action_pressed("jump")
 	attack_pressed = Input.is_action_just_pressed("attack")
@@ -62,6 +68,17 @@ func read_device() -> void:
 	tech_pressed = Input.is_action_just_pressed("tech")
 	ultimate_pressed = Input.is_action_just_pressed("ultimate")
 	interact_held = Input.is_action_pressed("interact")
+
+
+static func encode_aim(v: Vector2) -> int:
+	if not v.is_finite() or v.length() < 0.01:
+		return 0
+	return 1 + posmod(roundi(v.angle() / TAU * AIM_STEPS), AIM_STEPS)
+
+
+## Direction visée au second stick, ou zéro s'il est au repos.
+func shoot_dir() -> Vector2:
+	return Vector2.ZERO if shoot <= 0 else Vector2.from_angle(TAU * float(shoot - 1) / AIM_STEPS)
 
 
 ## Les fronts (« pressed ») ne valent que pour une frame.
@@ -109,6 +126,7 @@ func flags() -> int:
 	if interact_held: f |= BIT_INTERACT_HELD
 	if talking: f |= BIT_TALKING
 	if guided: f |= BIT_GUIDED
+	f |= clampi(shoot, 0, AIM_STEPS) << AIM_SHIFT
 	return f
 
 
@@ -132,6 +150,7 @@ func merge_packed(data: PackedFloat32Array) -> void:
 	interact_held = (f & BIT_INTERACT_HELD) != 0
 	talking = (f & BIT_TALKING) != 0
 	guided = (f & BIT_GUIDED) != 0
+	shoot = (f >> AIM_SHIFT) & 0xFF
 	add_edges([(f & BIT_JUMP_PRESSED) != 0, (f & BIT_ATTACK_PRESSED) != 0, (f & BIT_ZONE_PRESSED) != 0,
 		(f & BIT_DODGE_PRESSED) != 0, (f & BIT_HEAVY_PRESSED) != 0, (f & BIT_GUARD_PRESSED) != 0,
 		(f & BIT_TECH_PRESSED) != 0, (f & BIT_ULTIMATE_PRESSED) != 0])
@@ -144,6 +163,7 @@ static func _finite(x: float) -> float:
 func copy_from(other: HeroIntent) -> void:
 	move = other.move
 	aim = other.aim
+	shoot = other.shoot
 	jump_pressed = other.jump_pressed
 	jump_held = other.jump_held
 	attack_pressed = other.attack_pressed

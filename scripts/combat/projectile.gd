@@ -9,6 +9,7 @@ var info: DamageInfo
 var mastery_owner: Hero
 var lifetime: float = 1.0
 var color: Color = Color(0.6, 0.85, 1.0)
+var radius: float = RADIUS
 
 var _shape := CircleShape2D.new()
 var _query := PhysicsShapeQueryParameters2D.new()
@@ -25,7 +26,7 @@ func _ready() -> void:
 	z_index = 5
 	process_physics_priority = Combat.PRIORITY_PROJECTILE
 	add_to_group(Combat.NET_ENTITY_GROUP)
-	_shape.radius = RADIUS
+	_shape.radius = radius
 	_query.shape = _shape
 	_query.collision_mask = Combat.WORLD_MASK | Combat.ENEMY_MASK
 	_query.collide_with_bodies = true
@@ -50,8 +51,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _draw() -> void:
-	draw_circle(Vector2.ZERO, RADIUS, color)
-	draw_circle(Vector2.ZERO, RADIUS - 2.0, Color.WHITE)
+	draw_circle(Vector2.ZERO, radius, color)
+	draw_circle(Vector2.ZERO, radius - 2.0, Color.WHITE)
 
 
 func net_type() -> StringName:
@@ -59,10 +60,11 @@ func net_type() -> StringName:
 
 
 func net_state() -> Dictionary:
-	return {"p": global_position, "c": color}
+	return {"p": global_position, "c": color, "r": radius}
 
 
 func apply_net_state(s: Dictionary) -> void:
 	global_position = s["p"]
 	color = s["c"]
+	radius = clampf(float(s.get("r", RADIUS)), RADIUS, 16.0)
 	queue_redraw()

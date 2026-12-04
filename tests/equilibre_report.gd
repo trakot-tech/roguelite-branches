@@ -28,6 +28,7 @@ const RELIC_OWN: Dictionary = {&"sabreur": &"lame_remanente", &"mage": &"grimoir
 var _out_path: String = "user://equilibre_auto.md"
 var _seeds: int = 20
 var _strict: bool = false
+var _techniques: bool = false
 var _lines: Array[String] = []
 var _violations: Array[String] = []
 ## clé "chef|equipement|heros" -> {wins, n, time, damage, hp, causes}
@@ -42,6 +43,8 @@ func _ready() -> void:
 			_seeds = maxi(1, int(arg.substr(8)))
 		elif arg == "--strict":
 			_strict = true
+		elif arg == "--techniques":
+			_techniques = true
 	var t0: int = Time.get_ticks_msec()
 	for chief: StringName in CHIEFS:
 		for gear: String in ["sans", "avec"]:
@@ -85,6 +88,7 @@ func _fight(data: HeroData, chief: StringName, gear: String, s: int) -> Dictiona
 	bot.hero = h
 	bot.reaction_delay = 0.25
 	bot.noise_seed = s * 10 + h.player_slot
+	bot.use_techniques = _techniques
 	arena.add_child(bot)
 	var causes: Dictionary = {}
 	h.hurt.connect(func(info: DamageInfo) -> void: causes[String(info.ability_id)] = int(causes.get(String(info.ability_id), 0)) + info.amount)

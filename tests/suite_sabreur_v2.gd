@@ -17,7 +17,6 @@ func run(runner: Node) -> void:
 	await _check_heavy()
 	await _check_cancel()
 	await _check_plunge()
-	await _check_mage()
 	await _check_parry()
 	await _check_guard_cooldown()
 	await _check_cooldown_store()
@@ -150,17 +149,6 @@ func _check_plunge() -> void:
 	h.cancel_act()
 	h.set_movement_state(m)
 	t.check(h.act == Hero.Act.CHARGE and is_equal_approx(h.act_time, 0.2) and h.state == Hero.State.LOCKED, "Sabreur V2 : action en cours transportée par l'état de mouvement")
-	await t._cleanup(world)
-
-
-## Le Mage ne change pas (ses nouvelles actions sont prévues en V2.3).
-func _check_mage() -> void:
-	var world: Node2D = t._make_world()
-	var h: Hero = t._spawn_hero(world, preload("res://data/heroes/mage.tres"), 100.0)
-	await t._frames(5)
-	h.intent.heavy_pressed = true
-	await t._frames(2)
-	t.check(h.act == Hero.Act.NONE and h.state == Hero.State.NORMAL, "Sabreur V2 : l'attaque lourde ne bloque pas le Mage")
 	await t._cleanup(world)
 
 
@@ -312,6 +300,6 @@ func _check_hud() -> void:
 	t.check("Défense : 1.2 s · Rapide : prête · Ultime : 12.0 s" in hud._status.text, "Sabreur V2 : recharges affichées (%s)" % hud._status.text.replace("\n", " / "))
 	h.swap_data(preload("res://data/heroes/mage.tres"))
 	hud._process(0.0)
-	t.check(not "Ultime" in hud._status.text, "Sabreur V2 : pas de recharges inutiles chez le Mage")
+	t.check("Ultime" in hud._status.text, "Sabreur V2 : recharges aussi affichées pour le Mage")
 	t.check("ultime" in Hud.help_text() and "SABREUR" in HowToPlay.text(), "Sabreur V2 : aide et « Comment jouer » complétées")
 	await t._cleanup(world)

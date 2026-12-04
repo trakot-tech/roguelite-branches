@@ -40,6 +40,16 @@ func ultimate(_hero: Hero) -> bool:
 	return false
 
 
+## Défense de tous les côtés (bouclier du Mage) ou de face seulement (parade du Sabreur).
+func guards_all_sides() -> bool:
+	return false
+
+
+## Projectile ennemi arrêté par une défense parfaite (hôte et solo), juste avant sa disparition.
+func deflect(_hero: Hero, _shot: EnemyProjectile) -> void:
+	pass
+
+
 ## Éclat d'une parade réussie (visuel).
 func parry_fx(_perfect: bool) -> void:
 	pass
@@ -53,6 +63,11 @@ func tick_act(hero: Hero, _delta: float) -> void:
 func dodge_direction(hero: Hero) -> Vector2:
 	var x: float = hero.intent.move
 	return Vector2(signf(x) if absf(x) > 0.2 else float(hero.facing), 0.0)
+
+
+## Le second stick oriente les attaques.
+func uses_aim() -> bool:
+	return false
 
 
 ## Tir maintenu autorisé (bouton gardé enfoncé).

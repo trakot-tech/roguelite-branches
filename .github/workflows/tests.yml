@@ -15,7 +15,7 @@ env:
 
 jobs:
   suites:
-    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    if: github.repository == 'trakot-tech/roguelite-branches'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -56,7 +56,7 @@ jobs:
 
 
   trames:
-    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    if: github.repository == 'trakot-tech/roguelite-branches'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

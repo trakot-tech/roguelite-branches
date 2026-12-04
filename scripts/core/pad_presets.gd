@@ -4,9 +4,9 @@ extends RefCounted
 ## Ultime : un bouton à lui (clic du stick droit) plutôt que LB+RB. Une combinaison déclencherait aussi la défense et
 ## l'esquive, ou les retarderait. « classique » = commandes V1, plus LT défense, RT lourde, L3 rapide, R3 ultime.
 
-const ORDER: Array[StringName] = [&"classique", &"equilibree", &"action", &"souls"]
+const ORDER: Array[StringName] = [&"classique", &"equilibree", &"action", &"souls", &"visee"]
 const LABELS: Dictionary = {
-	&"classique": "Classique", &"equilibree": "Équilibrée", &"action": "Action", &"souls": "Souls", &"perso": "Personnalisée",
+	&"classique": "Classique", &"equilibree": "Équilibrée", &"action": "Action", &"souls": "Souls", &"visee": "Visée", &"perso": "Personnalisée",
 }
 const MAPS: Dictionary = {
 	&"equilibree": {
@@ -18,6 +18,12 @@ const MAPS: Dictionary = {
 		&"jump": JOY_BUTTON_A, &"attack": JOY_BUTTON_X, &"interact": JOY_BUTTON_RIGHT_SHOULDER,
 		&"dodge": JOY_BUTTON_B, &"zone": InputRemap.PAD_LT,
 		&"heavy": JOY_BUTTON_Y, &"guard": JOY_BUTTON_LEFT_SHOULDER, &"tech": InputRemap.PAD_RT, &"ultimate": JOY_BUTTON_RIGHT_STICK,
+	},
+	# Viser et tirer en même temps : tout ce qui sert en visant est sous les index, le pouce droit reste sur le stick.
+	&"visee": {
+		&"jump": JOY_BUTTON_A, &"attack": InputRemap.PAD_RT, &"interact": JOY_BUTTON_B,
+		&"dodge": JOY_BUTTON_LEFT_SHOULDER, &"zone": InputRemap.PAD_LT,
+		&"heavy": JOY_BUTTON_RIGHT_SHOULDER, &"guard": JOY_BUTTON_X, &"tech": JOY_BUTTON_Y, &"ultimate": JOY_BUTTON_RIGHT_STICK,
 	},
 	&"souls": {
 		&"jump": JOY_BUTTON_A, &"attack": JOY_BUTTON_RIGHT_SHOULDER, &"interact": JOY_BUTTON_B,
