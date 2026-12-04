@@ -3,6 +3,12 @@ extends RefCounted
 ## Base générée par tools/gen_sprites.py. Planches live des héros maintenues par tools/gen_heros_v*.py.
 ## Planches pixel art V1 : cadre (taille), pivot (pieds, en pixels dans le cadre), animations.
 
+const BRANCH_ALTAR := {
+	"tex": "res://art/props/autel_branches.png",
+	"frame": Vector2i(32, 32),
+	"pivot": Vector2i(16, 32),
+}
+
 const SHEETS: Dictionary = {
 	&"sabreur": {
 		"tex": "res://art/heroes/sabreur/sabreur_sheet.png", "mask": "res://art/heroes/sabreur/sabreur_sheet_mask.png",

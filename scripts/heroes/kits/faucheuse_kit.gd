@@ -377,6 +377,8 @@ func reset_run(_hero: Hero) -> void:
 	ult_time = 0.0
 	_bites_left = 0
 	_voie_cd.clear()
+	_ritual_time = 0.0
+	pact_time = 0.0
 	_clear_voie()
 
 
@@ -728,7 +730,8 @@ func execute(hero: Hero) -> bool:
 ## Bouton « voie » seul = compétence de rang 8 de la voie active ; haut + voie = rang 9 (rang 8 si le 9 manque).
 ## Nécromancienne : la Prison des âmes (rang 8) n'a pas de bouton, le bouton lance donc le Rituel funéraire (rang 9).
 ## Chaque compétence a sa propre recharge, réduite par les bonus de recharge. Valeurs [B] à mesurer en V3.10.
-## Coop : l'hôte décide et applique ; l'invité voit le résultat à l'instantané suivant (prédiction en V3.9).
+## Coop : l'hôte décide et applique. L'invité prédit seulement le verrou (pas d'attaque fantôme pendant la compétence) ;
+## position, PV et dégâts lui arrivent avec l'instantané suivant (prédiction complète des déplacements en V3.9).
 
 const VOIE_CD: Dictionary = {
 	&"rituel_funeraire": 18.0, &"tempete_de_sang": 10.0, &"pacte_sanguinaire": 20.0,
@@ -773,15 +776,14 @@ var _anchor: Vector2 = Vector2.INF
 var _anchor_time: float = 0.0
 
 
-## Compétence que lancerait le bouton de voie maintenant (&"" : aucune).
-func voie_skill(hero: Hero) -> StringName:
+## Compétence que lancerait le bouton de voie (high : haut + voie) ; &"" : aucune.
+func voie_skill(hero: Hero, high: bool = false) -> StringName:
 	var pair: Array = VOIE_SKILLS.get(path_id(hero), [])
 	if pair.is_empty():
 		return &""
-	var up: bool = hero.intent.aim.y < -0.5
 	var first: StringName = pair[0]
 	var second: StringName = pair[1]
-	if up and has_skill(hero, second):
+	if high and has_skill(hero, second):
 		return second
 	return first if has_skill(hero, first) else &""
 
@@ -791,12 +793,16 @@ func voie_cooldown(id: StringName) -> float:
 
 
 ## Bouton de voie. Refusé (rien n'est consommé) sans compétence, en recharge, ou si elle n'a pas d'effet possible.
-func voie(hero: Hero) -> bool:
-	if hero.predicting or hero.predicted or hero.replaying:
-		return false  # l'hôte décide (voir en-tête)
-	var id := voie_skill(hero)
+func voie(hero: Hero, high: bool = false) -> bool:
+	if hero.predicted:
+		return false
+	var id := voie_skill(hero, high)
 	if id == &"" or voie_cooldown(id) > 0.0:
 		return false
+	if hero.predicting or hero.replaying:
+		# Invité : même verrou que chez l'hôte, rien d'autre (voir en-tête).
+		hero.lock(STORM_HITS * STORM_GAP if id == &"tempete_de_sang" else 0.2, 0.3 if id == &"tempete_de_sang" else 0.0)
+		return true
 	var ok: bool = false
 	var cd: float = float(VOIE_CD[id]) * hero.cd_factor()
 	match id:
@@ -865,6 +871,8 @@ func _pact(hero: Hero) -> bool:
 
 
 func _plant_anchor(hero: Hero) -> bool:
+	if not hero.is_on_floor():
+		return false  # le double reste au sol : l'échange ne ramène jamais au-dessus du vide
 	_anchor = hero.global_position
 	_anchor_time = ANCHOR_TIME
 	return true
@@ -875,8 +883,9 @@ func _swap(hero: Hero) -> bool:
 	var to := _anchor
 	_anchor = Vector2.INF
 	_anchor_time = 0.0
-	if not to.is_finite():
-		return false
+	if not to.is_finite() or not floor_under(hero, Transform2D(0.0, to)):
+		_voie_cd[&"permutation_spectrale"] = float(VOIE_CD[&"permutation_spectrale"]) * hero.cd_factor()
+		return false  # sol disparu sous le double : il s'efface, recharge complète
 	hero.cancel_act()
 	hero.global_position = to
 	hero.velocity = Vector2.ZERO
@@ -890,16 +899,23 @@ func _swap(hero: Hero) -> bool:
 	return true
 
 
-## Distance de la Traversée : le plus loin possible sans traverser un mur et, au sol, sans finir au-dessus du vide.
+## Sol sous une position (contact par le dessous seulement, pas le flanc d'un mur).
+func floor_under(hero: Hero, at: Transform2D) -> bool:
+	var col := KinematicCollision2D.new()
+	return hero.test_move(at, Vector2(0.0, 24.0), col) and col.get_normal().y < -0.5
+
+
+## Distance de la Traversée (au sol seulement) : le plus loin possible sans traverser un mur ni finir au-dessus du vide.
 func cross_distance(hero: Hero, f: int) -> float:
+	if not hero.is_on_floor():
+		return 0.0
 	var xf := hero.global_transform
-	var need_floor: bool = hero.is_on_floor()
 	var best: float = 0.0
 	var d: float = CROSS_STEP
 	while d <= CROSS_RANGE:
 		if hero.test_move(xf, Vector2(f * d, 0.0)):
 			break  # mur
-		if not need_floor or hero.test_move(xf.translated(Vector2(f * d, 0.0)), Vector2(0.0, 24.0)):
+		if floor_under(hero, xf.translated(Vector2(f * d, 0.0))):
 			best = d
 		d += CROSS_STEP
 	return best

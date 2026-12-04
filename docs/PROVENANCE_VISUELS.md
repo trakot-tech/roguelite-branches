@@ -224,6 +224,7 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/props/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/props/_sources/ambre.png` | Planche source · tools/gen_ambre.py, b4bbdcc · génération initiale à confirmer | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_sources/atlas.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, 36f2c14 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_sources/autel_branches.png` | Génération ChatGPT / ImageGen · docs/AUTEL_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_sources/brume_filet.png` | Génération ChatGPT / ImageGen · docs/brume_decors_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_sources/brume_piquet.png` | Génération ChatGPT / ImageGen · docs/brume_decors_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_sources/brume_voile.png` | Génération ChatGPT / ImageGen · docs/brume_decors_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
@@ -235,6 +236,7 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/props/_v1/puits_raider.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/ambre.png` | Planche source et dessin scripté → tools/gen_ambre.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/ambre.png.import` | Fiche d’import Godot de `props/ambre.png` | Métadonnées |
+| `art/props/autel_branches.png` | Génération ChatGPT / ImageGen → tools/gen_autel.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/breakable_basses_terres.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/breakable_basses_terres.png.import` | Fiche d’import Godot de `props/breakable_basses_terres.png` | Métadonnées |
 | `art/props/breakable_carrefour.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |

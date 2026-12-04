@@ -111,7 +111,7 @@ func test_prediction_pipeline_exact(hero_id: StringName) -> void:
 	await frames(30)
 	clone.set_movement_state(g.movement_state())
 	clone.refresh_floor()
-	var counts := [0, 0, 0, 0, 0, 0, 0, 0]
+	var counts := NetSync.zero_counts()
 	var to_host: Array = []
 	var to_guest: Array = []
 	var corrections: int = 0

@@ -39,6 +39,8 @@ RULES = [
     (r"heroes/faucheuse/.*\.png", "Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex → tools/gen_heros_v3_faucheuse.py"),
     (r"enemies/_sources/atlas\.png", IMAGEGEN + " · 5c14699"),
     (r"enemies/[^/]+/.*\.png", IMAGEGEN + " + V1 → tools/gen_ennemis_v2.py"),
+    (r"props/_sources/autel_branches\.png", IMAGEGEN + " · docs/AUTEL_RAPPORT.md"),
+    (r"props/autel_branches\.png", IMAGEGEN + " → tools/gen_autel.py"),
     (r"props/_sources/brume_(piquet|filet|voile)\.png", IMAGEGEN + " · docs/brume_decors_RAPPORT.md"),
     (r"props/brume_(decors|voile)\.png", IMAGEGEN + " → tools/gen_brume.py"),
     (r"props/_sources/atlas\.png", IMAGEGEN + " · art/environment/STYLE.md, 36f2c14"),

@@ -407,12 +407,19 @@ func _voie_text(h: Hero) -> String:
 	var k := h.kit as FaucheuseKit
 	if k == null:
 		return ""
-	var id := k.voie_skill(h)
-	if id == &"":
+	var parts: Array[String] = []
+	var seen: Array[StringName] = []
+	for high: bool in [false, true]:
+		var id := k.voie_skill(h, high)
+		if id == &"" or id in seen:
+			continue
+		seen.append(id)
+		var cd: float = k.voie_cooldown(id)
+		var label: String = str(ProgressDefs.node(&"faucheuse", id).get("label", id))
+		parts.append("%s%s : %s" % ["haut + " if high else "", label, "prête" if cd <= 0.0 else "%.1f s" % cd])
+	if parts.is_empty():
 		return ""
-	var cd: float = k.voie_cooldown(id)
-	var label: String = str(ProgressDefs.node(&"faucheuse", id).get("label", id))
-	return "\nVoie (%s) : %s %s" % [InputRemap.keys_text(&"voie"), label, "prête" if cd <= 0.0 else "%.1f s" % cd]
+	return "\nVoie (%s) : %s" % [InputRemap.keys_text(&"voie"), " · ".join(parts)]
 
 
 func _update_mastery(delta: float) -> void:

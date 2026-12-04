@@ -30,8 +30,8 @@ var _timeout: float = SAFETY_TIMEOUT
 ## Relais : intention calculée par le bot de l'invité CÔTÉ HÔTE, envoyée à l'instance invitée qui la
 ## renvoie par le vrai canal d'entrée (latence totale = un aller-retour, comme un vrai joueur).
 var _relay: HeroIntent
-var _relay_counts: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
-var _relay_last: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
+var _relay_counts: Array[int] = NetSync.zero_counts()
+var _relay_last: Array[int] = NetSync.zero_counts()
 
 
 func _ready() -> void:

@@ -197,6 +197,9 @@ var recovered_from: Dictionary = {}
 var pause_menu: PauseMenu
 ## PNJ : conversations du joueur local (boîte de dialogue locale, chaque machine la sienne).
 var npc_talk: NpcTalk
+var branch_altar: BranchAltar
+var _altar_request: int = 0
+var _altar_reply: Dictionary = {}
 var amber_marker: AmberMarker
 var faction_post: FactionPost
 ## Piste du filet d'avant (MistMystery) : piquet du secteur ou filet du Refuge, sinon null.
@@ -832,6 +835,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	tier_boss = null
 	imprint = null
 	amber_marker = null
+	branch_altar = null
 	faction_post = null
 	mist_marker = null
 	mist_veil = null
@@ -1065,6 +1069,95 @@ func _show_amber(state: Dictionary) -> void:
 	amber_marker.opened = state.get("open", false)
 	if new_marker:
 		level.add_child(amber_marker)
+
+
+func _spawn_branch_altar() -> void:
+	var reserved := NpcPlacer.placements(encounter, sector_def(), _tracelin_route()).values()
+	for node: Node in actors.get_children():
+		if node is RewardPedestal:
+			reserved.append(node.position)
+	for marker: Node2D in [amber_marker, mist_marker]:
+		if marker != null:
+			reserved.append(marker.position)
+	var point := BranchAltar.placement(sector_def(), reserved)
+	if NpcPlacer.valid(point):
+		_show_branch_altar(point)
+
+
+func _show_branch_altar(point: Vector2) -> void:
+	if branch_altar == null:
+		branch_altar = BranchAltar.new()
+		branch_altar.position = point
+		level.add_child(branch_altar)
+
+
+func _altar_next() -> StringName:
+	var h := local_hero()
+	if profile == null or h == null or h.data == null or h.data.hero_id != BranchAltar.HERO:
+		return &""
+	var record := ProgressBook.hero(profile.progress, BranchAltar.HERO)
+	return BranchAltar.next_path(record["path"], record["paths"])
+
+
+func _altar_can_use(h: Hero) -> bool:
+	return branch_altar != null and branch_altar.in_reach(h) and npc_talk.can_start(h) \
+		and h.state == Hero.State.NORMAL and not h.dialogue_lock and not h.intent.talking
+
+
+func request_branch_altar(h: Hero) -> bool:
+	if branch_altar == null or not branch_altar.in_reach(h):
+		return false
+	if not _altar_can_use(h):
+		return true
+	if h.data == null or h.data.hero_id != BranchAltar.HERO:
+		hud.banner = "L'autel répond seulement à la Faucheuse."
+		return true
+	var next := _altar_next()
+	if next == &"":
+		hud.banner = "Aucune autre voie débloquée."
+	elif _is_remote_view():
+		if _altar_request == 0:
+			_altar_request = randi_range(1, 2147483647)
+			net.send_progress_summary({"id": _altar_request, "visit": _client_sector_version, "path": next})
+	elif ProgressBook.choose_path(profile.progress, BranchAltar.HERO, next):
+		progress_changed()
+		_sync_progress()
+		hud.banner = "Voie active · %s" % ProgressDefs.PATHS[next]["label"]
+	return true
+
+
+## Le résumé expose les voies du profil invité. La position et la visite sont celles de l'hôte.
+func arbitrate_branch_altar(request: Dictionary, summary: Dictionary) -> void:
+	var id: Variant = request.get("id")
+	if not id is int or id <= 0 or id == _altar_reply.get("id"):
+		return
+	_altar_reply = {"id": id}
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	if request.get("visit") != sector_version or _respawn_timer >= 0.0 or not _altar_can_use(guest) \
+			or guest.data == null or guest.data.hero_id != BranchAltar.HERO:
+		return
+	var current: Dictionary = net.guest_progress.get(BranchAltar.HERO, {})
+	if current.is_empty():
+		return
+	var next := BranchAltar.next_path(current["path"], summary.get("paths", []))
+	if next == &"" or request.get("path") != next:
+		return
+	var updated := current.duplicate()
+	updated["path"] = next
+	net.guest_progress[BranchAltar.HERO] = updated
+	_progress_dirty = true
+	_sync_progress()
+	_altar_reply["path"] = next
+
+
+func _apply_altar_reply(raw: Variant) -> void:
+	if _altar_request == 0 or not raw is Dictionary or raw.get("id") != _altar_request:
+		return
+	_altar_request = 0
+	var path := StringName(str(raw.get("path", "")))
+	if profile != null and path != &"" and ProgressBook.choose_path(profile.progress, BranchAltar.HERO, path):
+		_progress_dirty = true
+		_save_guest_profile()
 
 
 ## Invite d'examen commune aux deux pistes (ambre d'abord, puis piquet) : même appui court, même paquet réseau.
@@ -1752,6 +1845,13 @@ func _process(_delta: float) -> void:
 		mist_marker.prompt = amber_invite(h) if _mist_in_reach(h) and not _amber_in_reach(h) else ""
 		if mist_marker.prompt != "" and (npc_talk.is_open() or npc_talk._blocked() or npc_talk.nearest_npc(h) != null):
 			mist_marker.prompt = ""
+	if branch_altar != null:
+		var caption := "Autel des branches"
+		if branch_altar.in_reach(h) and not npc_talk.is_open() and not npc_talk._blocked():
+			var next := _altar_next()
+			var action: String = ProgressDefs.PATHS[next]["label"] if next != &"" else "examiner"
+			caption = "%s · %s" % [InputHints.key(&"interact"), action]
+		branch_altar.set_caption(caption)
 	hud.hero = h
 	hud.partner = hero_for_slot(NetSync.GUEST_SLOT if local_slot == NetSync.HOST_SLOT else NetSync.HOST_SLOT)
 	hud.gate_hint = gate_hint if gate_hint != "" or host_line == "" or net.guest_connected() else host_line
@@ -1835,6 +1935,7 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 			_spawn_rewards(foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0),
 				true, _route_reward_elite)
 			_offer_upgrades(foot + Vector2(-110.0 if foot.x > float(sector_def()["width"]) / 2.0 else 110.0, 0))
+			_spawn_branch_altar()
 			if String(run.get("horde_sector", "")) == String(encounter):
 				run["horde_sector"] = ""
 				hud.banner = "Horde vaincue : +%d essence" % HORDE_ESSENCE
@@ -2417,6 +2518,7 @@ func remove_guest() -> void:
 	heroes.erase(NetSync.GUEST_SLOT)
 	guest_members.clear()
 	_guest_successions.clear()
+	_altar_reply.clear()
 	_guest_roster_received = false
 	if guide != null:
 		guide.forget_slot(NetSync.GUEST_SLOT)  # place libérée (réservation expirée)
@@ -2451,6 +2553,10 @@ func meta() -> Dictionary:
 		data["post_owner"] = faction_post.faction
 	if mist_marker != null:
 		data["piquet"] = mist_marker.state()
+	if branch_altar != null:
+		data["altar"] = branch_altar.position
+	if not _altar_reply.is_empty():
+		data["altar_reply"] = _altar_reply.duplicate()
 	return data
 
 
@@ -2552,6 +2658,7 @@ func client_receive_grid(sector: StringName, visit: int, gen: Dictionary, data: 
 ## Méta et instantanés voyagent sur des canaux différents : une méta d'un secteur que l'invité
 ## n'a pas encore chargé est mise en attente, puis appliquée au chargement de ce secteur.
 func client_apply_meta(m: Dictionary) -> void:
+	_apply_altar_reply(m.get("altar_reply"))
 	_apply_guest_successions(m.get("clan_successions"))
 	_client_announced_visit = maxi(_client_announced_visit, int(m.get("sv", -1)))
 	var visit: int = int(m.get("sv", -1))
@@ -2580,6 +2687,8 @@ func _apply_meta_now(m: Dictionary) -> void:
 		_show_amber(m["amber"])
 	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("piquet") is Dictionary:
 		_show_mist_marker(m["piquet"])
+	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("altar") is Vector2:
+		_show_branch_altar(m["altar"])
 	hud.banner = m.get("b", "")
 	if _save_alert != "":
 		hud.banner += ("\n" if hud.banner != "" else "") + _save_alert
@@ -2919,6 +3028,8 @@ func progress_summaries() -> Dictionary:
 		return out
 	for h: StringName in ProgressDefs.TREES:
 		out[h] = ProgressBook.combat_summary(profile.progress, h)
+		if h == BranchAltar.HERO:
+			out[h]["paths"] = ProgressBook.hero(profile.progress, h)["paths"].duplicate()
 	return out
 
 
@@ -2939,8 +3050,12 @@ func _sync_progress() -> void:
 			summary = ProgressBook.combat_summary(profile.progress, h.data.hero_id)
 		elif net.is_host() and slot == NetSync.GUEST_SLOT:
 			summary = net.guest_progress.get(h.data.hero_id, {})
+		var kit := h.kit as FaucheuseKit
+		var had_army := kit != null and kit.has_skill(h, &"armee_eternelle")
 		h.progress_summary = summary
 		h.refresh_stats()
+		if had_army and not _is_remote_view() and not kit.has_skill(h, &"armee_eternelle"):
+			kit._trim_servants(h)
 		h.set_meta(&"prog_for", h.data.hero_id)
 	_progress_dirty = false
 

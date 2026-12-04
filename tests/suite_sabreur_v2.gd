@@ -26,8 +26,8 @@ func run(runner: Node) -> void:
 
 
 func _check_intent() -> void:
-	var names: Array[String] = ["jump", "attack", "zone", "dodge", "heavy", "guard", "tech", "ultimate", "voie"]
-	t.check(names.size() == HeroIntent.EDGE_COUNT and NetSync.INPUT_SIZE == 14, "Sabreur V2 : neuf fronts dans le paquet de l'invité (V3.4b : voie)")
+	var names: Array[String] = ["jump", "attack", "zone", "dodge", "heavy", "guard", "tech", "ultimate", "voie", "voie_haut"]
+	t.check(names.size() == HeroIntent.EDGE_COUNT and NetSync.INPUT_SIZE == 15, "Sabreur V2 : dix fronts dans le paquet de l'invité (V3.4b : voie, haut + voie)")
 	for i: int in names.size():
 		var a := HeroIntent.new()
 		a.set(names[i] + "_pressed", true)

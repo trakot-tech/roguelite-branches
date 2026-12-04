@@ -420,14 +420,36 @@ static func from_cfg(cfg: ConfigFile) -> void:
 ## Actions V2.2 absentes du fichier : leur commande par défaut si elle est libre, sinon une commande libre.
 static func _place_new_actions(cfg: ConfigFile) -> void:
 	for pad: bool in [false, true]:
+		var missing: Array[StringName] = []
 		for id: StringName in V2_2_IDS:
-			if cfg.has_section_key("commandes", "%s_%s" % ["manette" if pad else "clavier", id]):
-				continue
+			if not cfg.has_section_key("commandes", "%s_%s" % ["manette" if pad else "clavier", id]):
+				missing.append(id)
+		# Manette : si les autres boutons forment un préréglage connu, l'action nouvelle prend son bouton dans ce
+		# préréglage (ex. « voie » sur L3 en Équilibrée) et le préréglage reste reconnu.
+		var preset: StringName = _preset_without(missing) if pad else &""
+		for id: StringName in missing:
 			var used: Array[int] = []
 			for a: Dictionary in ACTIONS:
 				if a["id"] != id and (a["pad"] or not pad):
 					used.append_array(pad_of(a["id"]) if pad else keys_of(a["id"]))
-			_store(id, _free_codes(id, used, pad), pad)
+			var codes: Array[int] = _free_codes(id, used, pad)
+			if preset != &"":
+				var from_preset := preset_pad(preset, id)
+				if not from_preset.any(func(c: int) -> bool: return c in used):
+					codes = from_preset
+			_store(id, codes, pad)
+
+
+## Préréglage reconnu sur les seules actions présentes dans le fichier ; &"" s'il n'y en a pas.
+static func _preset_without(missing: Array[StringName]) -> StringName:
+	for p: StringName in PadPresets.ORDER:
+		var same: bool = true
+		for id: StringName in _pad_ids():
+			if id not in missing:
+				same = same and preset_pad(p, id) == pad_of(id)
+		if same:
+			return p
+	return &""
 
 
 static func _free_codes(id: StringName, used: Array[int], pad: bool) -> Array[int]:

@@ -645,17 +645,19 @@ func _check_voie_actives() -> void:
 	t.check(storm_cd > 0.0 and dealt >= 3 * FaucheuseKit.dmg(FaucheuseKit.STORM_PCT) * 0.9,
 		"Moissonneuse : Tempête de sang, 3 tours de faux (%d dégâts, recharge %.1f s)" % [dealt, storm_cd])
 	t.check(not h.try_voie(), "Voie : en recharge, le bouton est refusé")
-	h.intent.aim = Vector2(0, -1)
-	t.check(kit.voie_skill(h) == &"pacte_sanguinaire", "Voie : haut + voie = compétence de rang 9")
+	t.check(kit.voie_skill(h, true) == &"pacte_sanguinaire" and kit.voie_skill(h) == &"tempete_de_sang", "Voie : haut + voie = compétence de rang 9")
 	var base_dmg: int = kit._d(h, 1.0)
 	h.health.hp = h.health.max_hp
-	t.check(h.try_voie() and h.health.hp == h.health.max_hp - roundi(h.health.max_hp * 0.10) and kit._d(h, 1.0) == roundi(base_dmg * 1.35),
+	t.check(h.try_voie(true) and h.health.hp == h.health.max_hp - roundi(h.health.max_hp * 0.10) and kit._d(h, 1.0) == roundi(base_dmg * 1.35),
 		"Moissonneuse : Pacte sanguinaire, -10 %% PV et +35 %% dégâts (%d → %d)" % [base_dmg, kit._d(h, 1.0)])
 	kit._voie_cd.clear()
 	kit.pact_time = 0.0
 	h.health.hp = roundi(h.health.max_hp * 0.10)
-	t.check(not h.try_voie() and h.health.hp == roundi(h.health.max_hp * 0.10), "Moissonneuse : le Pacte n'est jamais mortel (refusé à 10 % des PV)")
-	h.intent.aim = Vector2.ZERO
+	t.check(not h.try_voie(true) and h.health.hp == roundi(h.health.max_hp * 0.10), "Moissonneuse : le Pacte n'est jamais mortel (refusé à 10 % des PV)")
+	kit.pact_time = 5.0
+	kit._voie_cd[&"tempete_de_sang"] = 3.0
+	kit.reset_run(h)
+	t.check(kit.pact_time == 0.0 and kit.voie_cooldown(&"tempete_de_sang") == 0.0, "Voie : retour au refuge, bonus et recharges effacés ensemble")
 	await t._cleanup(world)
 	# Nécromancienne : Rituel funéraire (soin 30 %, +20 % dégâts des serviteurs) ; refusé sans serviteur.
 	await _setup()
@@ -700,12 +702,15 @@ func _check_voie_actives() -> void:
 	await t._frames(2)
 	var x0: float = h.global_position.x
 	var foe_hp: int = foe.health.hp
-	h.intent.aim = Vector2(0, -1)
-	var crossed: bool = h.try_voie()
-	h.intent.aim = Vector2.ZERO
+	var crossed: bool = h.try_voie(true)
 	t.check(crossed and h.global_position.x > foe.global_position.x and h.global_position.x - x0 <= FaucheuseKit.CROSS_RANGE + 0.5
 		and foe.health.hp < foe_hp,
 		"Revenante : Traversée des mondes, elle passe derrière l'ennemi et le frappe (%.0f px)" % (h.global_position.x - x0))
+	kit._voie_cd.clear()
+	h.velocity = Vector2(0, -300)
+	await t._frames(3)
+	var airborne: bool = not h.is_on_floor()
+	t.check(airborne and not h.try_voie(true) and not h.try_voie(), "Revenante : en l'air, ni Traversée ni double posé (jamais de retour au-dessus du vide)")
 	await t._cleanup(world)
 	# Les autres héros : le bouton ne fait rien.
 	await _setup(SABREUR)

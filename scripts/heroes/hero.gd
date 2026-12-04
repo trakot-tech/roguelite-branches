@@ -551,7 +551,7 @@ func step(delta: float) -> void:
 			pass
 		elif intent.tech_pressed and try_tech():
 			pass
-		elif intent.voie_pressed and try_voie():
+		elif (intent.voie_pressed or intent.voie_haut_pressed) and try_voie(intent.voie_haut_pressed):
 			pass
 		elif intent.zone_pressed and try_zone():
 			pass
@@ -806,10 +806,10 @@ func try_tech() -> bool:
 
 
 ## V3.4b — bouton de voie (compétences actives de la Faucheuse) : le kit gère ses propres recharges.
-func try_voie() -> bool:
+func try_voie(high: bool = false) -> bool:
 	if committed():
 		return false
-	if not kit.voie(self):
+	if not kit.voie(self, high):
 		return false
 	_attack_buffer = 0.0
 	_heavy_buffer = 0.0

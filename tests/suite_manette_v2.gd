@@ -100,6 +100,18 @@ func run(runner: Node) -> void:
 			t.check(not InputRemap.is_reserved(c, false), "Manette V2 : touche par défaut de %s réattribuable" % id)
 	old.clear()
 	InputRemap.saved_pad.clear()
+	# V3.4b : fichier enregistré en préréglage Équilibrée avant le bouton de voie : le préréglage reste reconnu.
+	for id: StringName in InputRemap._pad_ids():
+		if id != &"voie":
+			old.set_value("commandes", "manette_%s" % id, InputRemap.preset_pad(&"equilibree", id))
+	old.save(GameSettings.path())
+	GameSettings.load_settings()
+	t.check(InputRemap.current_preset() == &"equilibree" and _only(&"voie", JOY_BUTTON_LEFT_STICK),
+		"Manette V3.4b : ancien fichier en Équilibrée, la voie prend L3 et le préréglage reste reconnu")
+	old.clear()
+	InputRemap.reset_all()
+	InputRemap.saved_pad.clear()
+	GameSettings.save_settings()  # le fichier d'essai ne déborde pas sur les tests suivants
 
 	# Écran « Commandes ».
 	InputRemap.reset_all()
