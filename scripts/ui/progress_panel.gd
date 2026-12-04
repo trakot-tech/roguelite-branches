@@ -66,7 +66,7 @@ func refresh() -> void:
 	var lv: int = ProgressBook.level(book, h)
 	var next_xp: String = "niveau maximal" if lv >= ProgressDefs.MAX_LEVEL else "%d / %d XP" % [int(hr["xp"]), ProgressDefs.LEVEL_XP[lv]]
 	_info.text = "%s — niveau %d (%s) · points libres : %d\nOr : %d · Essence : %d\nLes talents et l'arme restent acquis ; la voie se choisit avant chaque expédition." % [
-		"Sabreur" if h == &"sabreur" else "Mage", lv, next_xp, ProgressBook.free_points(book, h), int(book["gold"]), int(book["essence"])]
+		{&"sabreur": "Sabreur", &"mage": "Mage", &"faucheuse": "Faucheuse"}.get(h, String(h)), lv, next_xp, ProgressBook.free_points(book, h), int(book["gold"]), int(book["essence"])]
 	_section("TALENTS")
 	for n: Dictionary in ProgressDefs.TREES[h]:
 		var block := ProgressBook.node_block(book, h, n["id"])
@@ -83,8 +83,11 @@ func refresh() -> void:
 	for p: StringName in ProgressDefs.paths_of(h):
 		var d: Dictionary = ProgressDefs.PATHS[p]
 		var open_: bool = (hr["paths"] as Array).has(p)
-		var ch: Dictionary = d["challenge"]
-		var status: String = "[active]" if hr["path"] == p else ("choisir" if open_ else "défi : %s (%d / %d)" % [ch["text"], mini(int(hr["stats"].get(ch["stat"], 0)), int(ch["goal"])), int(ch["goal"])])
+		var parts: PackedStringArray = []
+		for ch: Dictionary in ProgressDefs.challenges_of(p):
+			parts.append("%s (%d / %d)" % [ch["text"], mini(int(hr["stats"].get(ch["stat"], 0)), int(ch["goal"])), int(ch["goal"])])
+		var chs: String = ("un défi au choix : " if parts.size() > 1 else "défi : ") + " · ".join(parts)
+		var status: String = ("[active] · " if hr["path"] == p else ("choisir · " if open_ else "")) + chs
 		_button("path:" + String(p), "%s — %s  [%s]" % [d["label"], d["text"], status], open_ and hr["path"] != p,
 			func() -> void: _act(ProgressBook.choose_path(book, h, p)))
 	_section("ARME")

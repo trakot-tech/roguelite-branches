@@ -27,6 +27,9 @@ const SPECTRAL := Color(0.55, 0.85, 1.0, 0.85)
 static var corpses: Array[Dictionary] = []
 
 var owner_slot: int = 1
+## Hôte : la Faucheuse qui l'a relevé (compétences de voie) ; multiplicateur propre (Résurrection supérieure).
+var owner_hero: Hero
+var base_mult: float = 1.0
 var art: StringName = &""
 var species: StringName = &""
 var cat: Cat = Cat.NORMAL
@@ -173,7 +176,10 @@ func _find_target() -> Hero:
 func receive_hit(info: DamageInfo, source: Node) -> bool:
 	if info.source_slot > 0 or source is Hero or source is Servant:
 		return false
-	return super(info, source)
+	var landed: bool = super(info, source)
+	if landed and not is_alive() and (source is Enemy or source is EnemyProjectile) and is_instance_valid(owner_hero) and owner_hero.kit is FaucheuseKit:
+		(owner_hero.kit as FaucheuseKit).on_servant_slain(owner_hero, self)  # tué par un ennemi
+	return landed
 
 
 func _think(delta: float) -> void:
@@ -257,7 +263,10 @@ func _active_process(_delta: float) -> void:
 		var e := n as Enemy
 		if e == null or not e.is_alive() or _hit_targets.has(e) or not e.body_rect().intersects(rect):
 			continue
-		var info := DamageInfo.from_player(owner_slot, current.damage, &"servant_strike",
+		var mult: float = base_mult
+		if is_instance_valid(owner_hero) and owner_hero.kit is FaucheuseKit:
+			mult *= (owner_hero.kit as FaucheuseKit).servant_damage_mult(owner_hero)
+		var info := DamageInfo.from_player(owner_slot, maxi(1, roundi(current.damage * mult)), &"servant_strike",
 			Vector2(current.knockback.x * (1 if e.global_position.x >= global_position.x else -1), current.knockback.y))
 		info.derived = true
 		info.tag = &"servant"

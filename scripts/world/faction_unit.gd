@@ -561,8 +561,8 @@ func _draw() -> void:
 
 ## Geler (ou tout état hostile posé par un joueur) une unité est un acte hostile volontaire :
 ## il compte comme un coup pour l'engagement de l'équipe (pas de soutien « sans prendre parti »).
-func apply_status(id: StringName, duration: float, src_slot: int) -> bool:
-	var applied: bool = super(id, duration, src_slot)
+func apply_status(id: StringName, duration: float, src_slot: int, extra: Dictionary = {}) -> bool:
+	var applied: bool = super(id, duration, src_slot, extra)
 	if applied and src_slot > 0 and id == &"givre":
 		struck_by_player.emit(self, src_slot, director.witnesses_to(self) if director != null else {})
 	return applied

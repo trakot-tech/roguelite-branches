@@ -18,6 +18,8 @@ var tag: StringName = &""
 ## Action d'origine d'un coup secondaire (ex. &"mage_bolt" pour un éclat, &"sabreur_slash" pour
 ## un écho) : attribution fiable à l'auteur (source_slot) ET à son action.
 var origin: StringName = &""
+## V3.4 : coup porté par le tranchant extérieur de la faux (défi de la Moissonneuse).
+var edge: bool = false
 
 
 static func make(p_amount: int, p_ability_id: StringName, p_knockback: Vector2 = Vector2.ZERO, p_element: StringName = &"") -> DamageInfo:
@@ -47,4 +49,5 @@ func copy() -> DamageInfo:
 	c.derived = derived
 	c.tag = tag
 	c.origin = origin
+	c.edge = edge
 	return c

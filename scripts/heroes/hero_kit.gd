@@ -142,3 +142,13 @@ func reset_run(_hero: Hero) -> void:
 ## Multiplicateur de déplacement (bonus d'état de la Faucheuse).
 func move_mult(_hero: Hero) -> float:
 	return 1.0
+
+
+## V3.4 — secondes ajoutées à la fenêtre de défense parfaite (Voile intangible).
+func perfect_guard_bonus(_hero: Hero) -> float:
+	return 0.0
+
+
+## V3.4 — recharge d'esquive (Pas de l'Abîme la raccourcit).
+func dodge_cooldown(_hero: Hero, base: float) -> float:
+	return base

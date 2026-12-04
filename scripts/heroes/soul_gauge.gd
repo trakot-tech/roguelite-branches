@@ -63,7 +63,7 @@ func lose(amount: float) -> void:
 
 
 ## Perte d'après les dégâts reçus (montant réellement retiré des PV).
-func lose_for_damage(amount: int, max_hp: int) -> float:
+func lose_for_damage(amount: int, max_hp: int, mult: float = 1.0) -> float:
 	if amount <= 0:
 		return 0.0
 	var share: float = float(amount) / float(maxi(1, max_hp))
@@ -72,6 +72,7 @@ func lose_for_damage(amount: int, max_hp: int) -> float:
 		loss = LOSS_MAJOR
 	elif share > HEAVY_SHARE:
 		loss = LOSS_HEAVY
+	loss *= mult  # V3.4 : Âme résistante (-25 %)
 	lose(loss)
 	return loss
 

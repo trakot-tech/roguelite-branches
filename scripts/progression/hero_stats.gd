@@ -24,8 +24,12 @@ static func empty() -> Dictionary:
 ## summary : {"nodes", "path", "weapon"} (ProgressBook.combat_summary) ; upgrades : améliorations d'expédition.
 static func compute(hero_id: StringName, summary: Dictionary, upgrades: Array = []) -> Dictionary:
 	var s := empty()
+	var active_path := StringName(str(summary.get("path", "")))
 	for id: Variant in summary.get("nodes", []):
-		_add(s, ProgressDefs.node(hero_id, StringName(str(id))).get("fx", {}))
+		var n := ProgressDefs.node(hero_id, StringName(str(id)))
+		if n.get("path", &"") != &"" and n["path"] != active_path:
+			continue  # V3.4 : compétence d'une autre voie que la voie active : sans effet
+		_add(s, n.get("fx", {}))
 	var w: int = clampi(int(summary.get("weapon", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
 	for i: int in w + 1:
 		_add(s, ProgressDefs.WEAPON_STAGES[i]["fx"])

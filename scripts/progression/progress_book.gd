@@ -5,7 +5,10 @@ extends RefCounted
 ## Tout passe par des fonctions qui valident (coût, prérequis, défi) : le carnet reste cohérent même lu d'un
 ## fichier abîmé ou reçu d'un pair. Les améliorations d'expédition n'y sont PAS (perdues au retour).
 
-const STATS: Array[StringName] = [&"kills", &"perfect_guards", &"dodges", &"ultimates", &"elites"]
+const STATS: Array[StringName] = [&"kills", &"perfect_guards", &"dodges", &"ultimates", &"elites",
+	# V3.4 — défis de la Faucheuse (anciens profils : 0).
+	&"raises", &"servant_kills", &"chief_with_servant", &"executions", &"edge_kills", &"chief_low_hp",
+	&"perfect_dodges", &"double_kills", &"chief_flawless"]
 const MAX_GOLD: int = 999999
 const MAX_ESSENCE: int = 9999
 const MAX_XP: int = 999999
@@ -46,11 +49,7 @@ static func sanitize(raw: Variant) -> Dictionary:
 		if st is Dictionary:
 			for s: StringName in STATS:
 				hr["stats"][s] = clampi(int((st as Dictionary).get(s, (st as Dictionary).get(String(s), 0))), 0, MAX_XP)
-		# Talents : dans l'ordre de l'arbre, seulement si prérequis présent et points suffisants.
-		var wanted: Array = src.get("nodes", []) if src.get("nodes", []) is Array else []
-		for n: Dictionary in ProgressDefs.TREES[h]:
-			if wanted.has(n["id"]) or wanted.has(String(n["id"])):
-				unlock_node(out, h, n["id"])
+		# Voies d'abord (V3.4 : un talent de la Faucheuse exige sa voie débloquée).
 		_refresh_paths(out, h)
 		var paths: Variant = src.get("paths", [])
 		if paths is Array:
@@ -58,6 +57,11 @@ static func sanitize(raw: Variant) -> Dictionary:
 				var pid := StringName(str(p))
 				if ProgressDefs.PATHS.has(pid) and ProgressDefs.PATHS[pid]["hero"] == h and not hr["paths"].has(pid):
 					hr["paths"].append(pid)  # déblocage déjà acquis (défi réussi auparavant)
+		# Talents : dans l'ordre de l'arbre, seulement si prérequis présent et points suffisants.
+		var wanted: Array = src.get("nodes", []) if src.get("nodes", []) is Array else []
+		for n: Dictionary in ProgressDefs.TREES[h]:
+			if wanted.has(n["id"]) or wanted.has(String(n["id"])):
+				unlock_node(out, h, n["id"])
 		choose_path(out, h, StringName(str(src.get("path", ""))))
 		hr["weapon"] = clampi(int(src.get("weapon", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
 	return out
@@ -90,6 +94,9 @@ static func node_block(book: Dictionary, h: StringName, id: StringName) -> Strin
 	var hr := hero(book, h)
 	if hr["nodes"].has(id):
 		return "acquis"
+	var path: StringName = n.get("path", &"")
+	if path != &"" and not hr["paths"].has(path):
+		return "voie « %s » à débloquer" % ProgressDefs.PATHS[path]["label"]
 	if n["req"] != &"" and not hr["nodes"].has(n["req"]):
 		return "exige « %s »" % ProgressDefs.node(h, n["req"])["label"]
 	if free_points(book, h) < int(n["cost"]):
@@ -154,10 +161,13 @@ static func _refresh_paths(book: Dictionary, h: StringName) -> Array[StringName]
 	var hr := hero(book, h)
 	var fresh_paths: Array[StringName] = []
 	for p: StringName in ProgressDefs.paths_of(h):
-		var ch: Dictionary = ProgressDefs.PATHS[p]["challenge"]
-		if not hr["paths"].has(p) and int(hr["stats"].get(ch["stat"], 0)) >= int(ch["goal"]):
-			hr["paths"].append(p)
-			fresh_paths.append(p)
+		if hr["paths"].has(p):
+			continue
+		for ch: Dictionary in ProgressDefs.challenges_of(p):  # V3.4 : un défi réussi suffit
+			if int(hr["stats"].get(ch["stat"], 0)) >= int(ch["goal"]):
+				hr["paths"].append(p)
+				fresh_paths.append(p)
+				break
 	return fresh_paths
 
 

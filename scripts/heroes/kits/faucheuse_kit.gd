@@ -86,15 +86,139 @@ func soul_gauge() -> SoulGauge:
 
 
 ## Nombre de doubles par coup : 0 normalement, 1 pendant l'Éveil, 2 pendant l'ultime, 3 avec les deux.
-func double_count(_hero: Hero) -> int:
-	return (1 if gauge.awakened else 0) + (2 if ult_time > 0.0 else 0)
+func double_count(hero: Hero) -> int:
+	var n: int = (1 if gauge.awakened else 0) + (2 if ult_time > 0.0 else 0)
+	if gauge.awakened and has_skill(hero, &"omnipresence"):
+		n += 1  # Omniprésence : un double de plus pendant l'Éveil
+	return n
 
 
-func on_kill(_hero: Hero, enemy: Enemy) -> void:
+## Hôte : appelé pour le joueur qui a porté le coup fatal (un seul crédit par ennemi).
+func on_kill(hero: Hero, enemy: Enemy) -> void:
 	var gain: float = SoulGauge.kill_gain(enemy)
-	if enemy.killer_tag == &"servant":
-		gain *= SERVANT_GAIN  # tué par un serviteur : moitié du gain
+	match enemy.killer_tag:
+		&"servant":
+			gain *= SERVANT_GAIN_BOOSTED if has_skill(hero, &"recolte_collective") else SERVANT_GAIN  # 75 % ou 50 %
+			_stat(hero, &"servant_kills")
+		&"double":
+			_stat(hero, &"double_kills")
+		BLAST_TAG:
+			gain = 0.0  # une explosion ne rapporte pas d'âmes (pas de boucle)
+	if enemy.killer_edge:
+		_stat(hero, &"edge_kills")
 	gauge.add(gain)
+	if is_chief(enemy):
+		if not Servant.of_slot(hero.get_tree(), hero.player_slot).is_empty():
+			_stat(hero, &"chief_with_servant")
+		if hero.health.hp < hero.health.max_hp * 0.2:
+			_stat(hero, &"chief_low_hp")
+		if hero.last_hurt_frame < enemy.born_frame:
+			_stat(hero, &"chief_flawless")
+	# Contagion écarlate : un ennemi qui meurt en saignant fait saigner ses voisins (une seule fois, pas en chaîne).
+	# Pas après une explosion ; le saignement propagé garde son auteur ; un voisin qui saigne déjà n'est pas touché.
+	if enemy.killer_tag != BLAST_TAG and has_skill(hero, &"contagion_ecarlate") and enemy.has_status(&"saignement") \
+			and not bool(enemy.statuses[&"saignement"].get("spread", false)):
+		var src: int = int(enemy.statuses[&"saignement"]["src"])
+		var around := Rect2(enemy.global_position - Vector2(CONTAGION_RADIUS, CONTAGION_RADIUS + 12.0), Vector2(CONTAGION_RADIUS, CONTAGION_RADIUS) * 2.0)
+		for e: Enemy in enemies_in(hero, around):
+			if e != enemy and not e.has_status(&"saignement"):
+				_bleed_from(src, e, true)
+
+
+# --- V3.4 : voies et compétences ----------------------------------------------------------
+
+const BLAST_TAG: StringName = &"blast"
+const SERVANT_GAIN_BOOSTED: float = 0.75
+const BLEED_TIME: float = 3.0
+const BLEED_SHARE: float = 0.30
+const CONTAGION_RADIUS: float = 60.0
+const WAVE_PCT: float = 0.6
+const WAVE_SIZE := Vector2(90, 20)
+const BLAST_RADIUS: float = 50.0
+
+
+## Compétence prise ET de la voie active (les talents des autres voies restent sans effet).
+func has_skill(hero: Hero, id: StringName) -> bool:
+	return ProgressDefs.active_skills(&"faucheuse", hero.progress_summary).has(id)
+
+
+## Stade visuel : 0 Initiation, 1 Disciple, 2 Maîtrise, 3 Apogée.
+func path_stage(hero: Hero) -> int:
+	if hero.progress_summary.is_empty():
+		return _remote_stage  # chez l'invité : stade reçu de l'hôte
+	return ProgressDefs.stage_for(ProgressDefs.active_skills(&"faucheuse", hero.progress_summary).size())
+
+
+func path_id(hero: Hero) -> StringName:
+	if hero.progress_summary.is_empty():
+		return _remote_path  # chez l'invité : voie reçue de l'hôte
+	return StringName(str(hero.progress_summary.get("path", "")))
+
+
+var _remote_path: StringName = &""
+var _remote_stage: int = 0
+var _net_hero: Hero
+
+
+func path_color(hero: Hero) -> Color:
+	var p := path_id(hero)
+	return ProgressDefs.PATHS[p].get("color", BLADE_COLOR) if ProgressDefs.PATHS.has(p) else BLADE_COLOR
+
+
+## Compteur de défi, crédité par l'hôte au joueur de ce héros (l'invité le reçoit par le réseau).
+func _stat(hero: Hero, stat: StringName) -> void:
+	if not hero.predicting and not hero.predicted:
+		hero.progress_stat.emit(stat)
+
+
+## Lame sanguinaire : 30 % de l'attaque de base en 3 s ; se renouvelle sans se cumuler.
+func _bleed(hero: Hero, e: Enemy, spread: bool) -> void:
+	_bleed_from(hero.player_slot, e, spread)
+
+
+func _bleed_from(slot: int, e: Enemy, spread: bool) -> void:
+	var ticks: float = BLEED_TIME / Enemy.BURN_PERIOD
+	# +0,01 s : le 6e battement tombe avant la fin de l'état.
+	e.apply_status(&"saignement", BLEED_TIME + 0.01, slot, {"dmg": STD * BLEED_SHARE / ticks, "spread": spread})
+
+
+## Explosion (Explosion cadavérique, Carnage absolu) : dégâts sans âmes, ne déclenche rien d'autre.
+func _blast(hero: Hero, at: Vector2, pct: float) -> void:
+	var info := DamageInfo.from_player(hero.player_slot, roundi(STD * pct), &"faucheuse_explosion")
+	info.tag = BLAST_TAG
+	info.derived = true
+	Combat.hit_circle(hero, at + Vector2(0, -12), BLAST_RADIUS, info, Combat.ENEMY_MASK)
+	_fx.append({"blast": at - hero.global_position, "t": FX_TIME * 3.0})
+
+
+## Serviteur achevé par un ENNEMI (jamais au renvoi, en fin de salle ou dans le vide) : Lien funéraire, Explosion cadavérique.
+func on_servant_slain(hero: Hero, s: Servant) -> void:
+	if has_skill(hero, &"lien_funeraire"):
+		gauge.add(3.0)
+	if has_skill(hero, &"explosion_cadaverique"):
+		_blast(hero, s.global_position, 1.0)
+
+
+## Multiplicateur de dégâts des serviteurs (Fureur des morts, Souveraine des morts pendant l'Éveil).
+func servant_damage_mult(hero: Hero) -> float:
+	var m: float = 1.0
+	if has_skill(hero, &"fureur_des_morts"):
+		m += 0.15
+	if gauge.awakened and has_skill(hero, &"souveraine_des_morts"):
+		m += 0.25
+	return m
+
+
+static func is_chief(e: Enemy) -> bool:
+	return is_main_boss(e) or (e is Beast and Bestiary.MINIBOSSES.has((e as Beast).species))
+
+
+func perfect_guard_bonus(hero: Hero) -> float:
+	return 0.05 if has_skill(hero, &"voile_intangible") else 0.0
+
+
+func dodge_cooldown(hero: Hero, base: float) -> float:
+	return 0.5 if has_skill(hero, &"pas_de_l_abime") else base
 
 
 # --- V3.3 : Invocation des morts (bouton de zone) -----------------------------------------
@@ -106,8 +230,8 @@ const AWAKE_PLACES: int = 4
 
 
 ## Places de serviteurs : 2, ou 4 pendant l'Éveil.
-func capacity(_hero: Hero) -> int:
-	return AWAKE_PLACES if gauge.awakened else BASE_PLACES
+func capacity(hero: Hero) -> int:
+	return (AWAKE_PLACES if gauge.awakened else BASE_PLACES) + (1 if has_skill(hero, &"armee_eternelle") else 0)
 
 
 func places_used(hero: Hero) -> int:
@@ -133,10 +257,19 @@ func zone(hero: Hero) -> bool:
 		return false
 	var s := Servant.new()
 	s.configure(corpse, hero.player_slot)
+	s.owner_hero = hero
+	var hp_mult: float = 1.0
+	if has_skill(hero, &"serviteurs_renforces"):
+		hp_mult += 0.20
+	if has_skill(hero, &"resurrection_superieure") and s.cat in [Servant.Cat.ELITE, Servant.Cat.MINIBOSS]:
+		hp_mult += 0.15
+		s.base_mult = 1.15  # +15 % dégâts aussi
+	s.max_hp = maxi(1, roundi(s.max_hp * hp_mult))
 	s.position = corpse["pos"]
 	s.facing = hero.facing
 	var parent: Node = corpse.get("parent") as Node if is_instance_valid(corpse.get("parent")) else hero.get_parent()
 	parent.add_child(s)  # avec les ennemis de la salle : il disparaît avec elle
+	_stat(hero, &"raises")
 	if not hero.replaying:
 		_fx.append({"raise": corpse["pos"] - hero.global_position, "t": FX_TIME * 4.0})
 		Sfx.play(&"charged", 0.6)
@@ -228,11 +361,12 @@ func _tick_devourer(hero: Hero, delta: float) -> void:
 
 
 func on_hurt(hero: Hero, amount: int) -> void:
-	gauge.lose_for_damage(amount, hero.health.max_hp)
+	gauge.lose_for_damage(amount, hero.health.max_hp, 0.75 if has_skill(hero, &"ame_resistante") else 1.0)
 
 
-func on_perfect_dodge(_hero: Hero) -> void:
-	gauge.add(SoulGauge.GAIN_PERFECT_DODGE)
+func on_perfect_dodge(hero: Hero) -> void:
+	gauge.add(4.0 if has_skill(hero, &"instinct_des_morts") else SoulGauge.GAIN_PERFECT_DODGE)
+	_stat(hero, &"perfect_dodges")
 
 
 func reset_run(_hero: Hero) -> void:
@@ -250,13 +384,16 @@ func clear_pending() -> void:
 
 
 ## +1 âme par coup accepté sur un chef (Moisson, Guillotine, Crochet…), au plus une fois par seconde ; pas pour un double.
-func on_hit_landed(_hero: Hero, enemy: Enemy, info: DamageInfo) -> void:
+func on_hit_landed(hero: Hero, enemy: Enemy, info: DamageInfo) -> void:
 	if is_main_boss(enemy) and info.tag != &"double" and not info.derived:
 		gauge.boss_hit()
+	# Lame sanguinaire : coup ACCEPTÉ de la faux (pas une explosion, pas le saignement lui-même).
+	if info.tag != BLAST_TAG and info.origin != &"saignement" and enemy.is_alive() and has_skill(hero, &"lame_sanguinaire"):
+		_bleed(hero, enemy, false)
 
 
-func move_mult(_hero: Hero) -> float:
-	return 1.0 + gauge.bonus("move")
+func move_mult(hero: Hero) -> float:
+	return 1.0 + gauge.bonus("move") + (0.10 if has_skill(hero, &"corps_spectral") else 0.0)
 
 
 ## Dégâts d'un coup avec le bonus d'état de la jauge.
@@ -315,20 +452,22 @@ func _reap(hero: Hero, center: Vector2, size: Vector2, info: DamageInfo, track: 
 	if info.tag != &"double":
 		for i: int in double_count(hero):
 			var echo := info.copy()
-			echo.amount = maxi(1, roundi(info.amount * DOUBLE_SHARE))
+			echo.amount = maxi(1, roundi(info.amount * (0.55 if has_skill(hero, &"echo_renforce") else DOUBLE_SHARE)))
 			echo.tag = &"double"
 			echo.derived = true  # coup secondaire : ne relance ni reliques ni effets de touche
 			_echoes.append({"t": DOUBLE_DELAY * (i + 1), "at": at, "size": size, "info": echo, "origin_x": origin_x, "edge": edge, "f": f})
 
 
 func _strike(hero: Hero, at: Vector2, size: Vector2, info: DamageInfo, origin_x: float, edge: float, f: int, track: int = -1) -> void:
+	var bonus: float = 0.40 if has_skill(hero, &"tranchant_ecarlate") else OUTER_BONUS
 	Combat.hit_rect(hero, at, size, info, Combat.ENEMY_MASK, track,
 		func(target: Object, base: DamageInfo) -> DamageInfo:
 			var node := target as Node2D
 			if node == null or (node.global_position.x - origin_x) * f < edge:
 				return base
 			var outer := base.copy()
-			outer.amount = roundi(base.amount * (1.0 + OUTER_BONUS))
+			outer.amount = roundi(base.amount * (1.0 + bonus))
+			outer.edge = true
 			return outer)
 
 
@@ -362,12 +501,26 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	var info := DamageInfo.from_player(hero.player_slot, _d(hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
 	_end_act(hero, hit, center, info)
+	_blood_wave(hero, size.x)
+
+
+## Guillotine sanglante : toute attaque lourde (Guillotine simple, chargée, plongée) lance une onde de sang au sol, devant.
+func _blood_wave(hero: Hero, blade: float) -> void:
+	if not has_skill(hero, &"guillotine_sanglante") or hero.predicting:
+		return
+	var wc := hero.global_position + Vector2(hero.facing * (blade + WAVE_SIZE.x / 2.0), -WAVE_SIZE.y / 2.0)
+	var wave := DamageInfo.from_player(hero.player_slot, roundi(STD * WAVE_PCT), &"faucheuse_onde", Vector2(hero.facing * 80.0, -20.0))
+	wave.derived = true
+	Combat.hit_rect(hero, wc, WAVE_SIZE, wave, Combat.ENEMY_MASK)
+	if not hero.replaying:
+		_fx.append({"wave": Rect2(wc - hero.global_position - WAVE_SIZE / 2.0, WAVE_SIZE), "t": FX_TIME * 2.0})
 
 
 func _plunge_impact(hero: Hero) -> void:
 	var size: Vector2 = PLUNGE_HIT["size"]
 	_end_act(hero, PLUNGE_HIT, Vector2(0, -size.y / 2.0), DamageInfo.from_player(hero.player_slot, _d(PLUNGE_HIT["pct"]),
 		&"faucheuse_plongee", Vector2(hero.facing * float(PLUNGE_HIT["knockback"]), -80.0)))
+	_blood_wave(hero, size.x / 2.0)
 
 
 func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK) -> void:
@@ -411,7 +564,8 @@ func tech(hero: Hero) -> bool:
 	if absf(hero.intent.move) > 0.2:
 		hero.facing = 1 if hero.intent.move > 0.0 else -1
 	var f: int = hero.facing
-	var rect := Rect2(hero.global_position + Vector2(0.0 if f > 0 else -HOOK_RANGE, -15.0 - HOOK_HEIGHT / 2.0), Vector2(HOOK_RANGE, HOOK_HEIGHT))
+	var hook_range: float = HOOK_RANGE * (1.35 if has_skill(hero, &"crochet_fantomatique") else 1.0)
+	var rect := Rect2(hero.global_position + Vector2(0.0 if f > 0 else -hook_range, -15.0 - HOOK_HEIGHT / 2.0), Vector2(hook_range, HOOK_HEIGHT))
 	var target: Enemy = null
 	var best: float = INF
 	for e: Enemy in enemies_in(hero, rect):
@@ -419,7 +573,7 @@ func tech(hero: Hero) -> bool:
 		if d < best:
 			best = d
 			target = e
-	var tip := Vector2(f * HOOK_RANGE, -15.0)
+	var tip := Vector2(f * hook_range, -15.0)
 	hero.act_target = Vector2.INF
 	if target != null:
 		tip = target.global_position - hero.global_position + Vector2(0, -10)
@@ -497,8 +651,8 @@ static func enemies_in(hero: Hero, rect: Rect2) -> Array[Enemy]:
 	return out
 
 ## Seuil d'exécution (V3.4 : la Moissonneuse écarlate le porte à 15 %).
-func execute_threshold(_hero: Hero) -> float:
-	return EXECUTE_THRESHOLD
+func execute_threshold(hero: Hero) -> float:
+	return 0.15 if has_skill(hero, &"execution_impitoyable") else EXECUTE_THRESHOLD
 
 
 ## Jamais sur un chef de faction ni sur le chef d'essai (« boss principaux ») ; les mini-chefs, oui.
@@ -538,6 +692,14 @@ func execute(hero: Hero) -> bool:
 		if not e.receive_hit(info, hero):
 			return false  # coup refusé (cible devenue intouchable) : rien n'est consommé, B garde son rôle
 		Sfx.play(&"break", 0.8)
+		if not e.is_alive():  # mort confirmée : une seule fois par ennemi
+			_stat(hero, &"executions")
+			if has_skill(hero, &"soif_de_sang"):
+				hero.health.hp = mini(hero.health.max_hp, hero.health.hp + maxi(1, roundi(hero.health.max_hp * 0.03)))
+			if has_skill(hero, &"festin_des_ames"):
+				gauge.add(5.0)
+			if gauge.awakened and has_skill(hero, &"carnage_absolu"):
+				_blast(hero, e.global_position, 1.5)
 	hero.cancel_act()
 	hero.reset_combo()
 	hero.lock(EXECUTE_LOCK, 0.0)
@@ -550,11 +712,12 @@ func execute(hero: Hero) -> bool:
 # --- Dessin et réseau ---------------------------------------------------------------------
 
 func tick(hero: Hero, delta: float) -> void:
+	_net_hero = hero
 	var was_awake: bool = gauge.awakened
 	gauge.tick(delta)
 	_tick_devourer(hero, delta)
-	if not hero.predicted and not hero.predicting and (was_awake or _last_awake) and not gauge.awakened:
-		_trim_servants(hero)
+	if not hero.predicted and not hero.predicting and places_used(hero) > capacity(hero):
+		_trim_servants(hero)  # fin de l'Éveil, ou voie changée (Armée éternelle perdue)
 	_last_awake = gauge.awakened
 	if not _echoes.is_empty():
 		for e: Dictionary in _echoes:
@@ -574,6 +737,12 @@ func tick(hero: Hero, delta: float) -> void:
 ## Murmure environ 1,5 fois sa taille (manche de bois, lame spectrale, crâne au talon de la lame).
 func draw(hero: Hero) -> void:
 	var f: float = hero.facing
+	var stage: int = path_stage(hero)
+	if path_id(hero) != &"":
+		# V3.4 : stade de voie — liseré à la couleur de la voie, plus marqué à chaque stade (dessins définitifs en V3.8).
+		var pc := path_color(hero)
+		var a: float = 0.25 + 0.2 * stage
+		hero.draw_arc(Vector2(0, -16), 16.0 + 2.0 * stage, 0.0, TAU, 20, Color(pc, a * (1.3 if gauge.awakened else 1.0)), 1.0 + stage)
 	if ult_time > 0.0:
 		# Légion spectrale : le Dévoreur plane au-dessus d'elle (gueule ouverte), offensif seulement pendant l'ultime.
 		var dv := Vector2(-f * 14.0, -58.0)
@@ -590,7 +759,7 @@ func draw(hero: Hero) -> void:
 	if gauge.awakened:
 		# Éveil : aura bleu glacier qui respire autour d'elle (pas de minuterie : elle dure tant que la jauge tient).
 		var pulse: float = 0.5 + 0.5 * sin(Time.get_ticks_msec() / 260.0)
-		hero.draw_circle(Vector2(0, -16), 22.0 + 2.0 * pulse, Color(0.56, 0.85, 0.96, 0.10 + 0.06 * pulse * GameSettings.effects_scale()))
+		hero.draw_circle(Vector2(0, -16), 22.0 + 2.0 * pulse, Color(path_color(hero), 0.10 + 0.06 * pulse * GameSettings.effects_scale()))
 	if not hero.sprite_drawn:
 		hero.draw_colored_polygon(PackedVector2Array([Vector2(-8, 0), Vector2(8, 0), Vector2(6, -22), Vector2(0, -32), Vector2(-6, -22)]), CLOTH_COLOR)
 		for k: int in 3:
@@ -633,6 +802,13 @@ func draw(hero: Hero) -> void:
 			var er: Rect2 = fx["echo"]
 			hero.draw_rect(er, Color(0.56, 0.85, 0.96, 0.18))
 			hero.draw_rect(er, Color(0.56, 0.85, 0.96, 0.6), false, 1.0)
+		elif fx.has("blast"):
+			var bp2: Vector2 = fx["blast"] + Vector2(0, -12)
+			var kb: float = float(fx["t"]) / (FX_TIME * 3.0)
+			hero.draw_circle(bp2, BLAST_RADIUS * (1.0 - 0.5 * kb), Color(path_color(hero), 0.35 * kb))
+		elif fx.has("wave"):
+			var wr: Rect2 = fx["wave"]
+			hero.draw_rect(wr, Color(0.95, 0.2, 0.25, 0.45))
 		elif fx.has("raise"):
 			# Cercle de résurrection au sol, là où le monstre se relève.
 			var rp: Vector2 = fx["raise"]
@@ -662,7 +838,11 @@ func net_state() -> Dictionary:
 	var cp: Array = []
 	for c: Dictionary in Servant.live_corpses():
 		cp.append(c["pos"])
-	return {"fx": _fx.duplicate(true), "sg": gauge.snapshot(), "ult": ult_time, "cp": cp}
+	var s := {"fx": _fx.duplicate(true), "sg": gauge.snapshot(), "ult": ult_time, "cp": cp}
+	if _net_hero != null and is_instance_valid(_net_hero) and path_id(_net_hero) != &"":
+		s["pa"] = path_id(_net_hero)  # voie et stade, pour le dessin chez l'autre joueur
+		s["st"] = path_stage(_net_hero)
+	return s
 
 
 func apply_net_state(state: Dictionary) -> void:
@@ -671,3 +851,5 @@ func apply_net_state(state: Dictionary) -> void:
 		gauge.restore(state["sg"])
 	ult_time = float(state.get("ult", 0.0))
 	_remote_corpses = state.get("cp", [])
+	_remote_path = StringName(str(state.get("pa", "")))
+	_remote_stage = clampi(int(state.get("st", 0)), 0, 3)

@@ -29,6 +29,8 @@ func run(runner: Node) -> void:
 	await _check_soul_in_play()
 	await _check_necromancy()
 	await _check_legion()
+	_check_paths_data()
+	await _check_path_skills()
 
 
 func _setup(data: HeroData = FAUCHEUSE) -> void:
@@ -431,3 +433,129 @@ func _check_legion() -> void:
 	await t._frames(120)
 	t.check(kit.ult_time == 0.0 and big.health.hp == hp_before, "Légion spectrale : arrêtée au changement de salle (pas de morsure dans la salle suivante)")
 	await t._cleanup(world)
+
+
+# --- V3.4a : voies et compétences ---------------------------------------------------------
+
+func _skills(path: StringName, upto: int) -> Dictionary:
+	var nodes: Array = []
+	for n: Dictionary in ProgressDefs.TREES[&"faucheuse"]:
+		if n["path"] == path and int(n["rank"]) <= upto:
+			nodes.append(n["id"])
+	return {"nodes": nodes, "path": path, "weapon": 0}
+
+
+func _check_paths_data() -> void:
+	var tree: Array = ProgressDefs.TREES[&"faucheuse"]
+	var per_path: Dictionary = {}
+	var all_cost_one: bool = true
+	for n: Dictionary in tree:
+		per_path[n["path"]] = int(per_path.get(n["path"], 0)) + 1
+		all_cost_one = all_cost_one and int(n["cost"]) == 1
+	t.check(tree.size() == 30 and per_path.size() == 3 and per_path.values().all(func(v: int) -> bool: return v == 10) and all_cost_one,
+		"Voies : 30 compétences, 10 par voie, 1 point chacune")
+	t.check(ProgressDefs.paths_of(&"faucheuse").size() == 3 and ProgressDefs.challenges_of(&"revenante").size() == 3
+		and ProgressDefs.challenges_of(&"berserker").size() == 1, "Voies : 3 voies de la Faucheuse, 3 défis chacune ; le Sabreur garde 1 défi par voie")
+	# Ancien profil (sans Faucheuse) : lu sans erreur, Faucheuse vide.
+	var old := ProgressBook.sanitize({"gold": 5, "heroes": {"sabreur": {"xp": 100, "nodes": ["maitrise_katana"]}}})
+	var fh := ProgressBook.hero(old, &"faucheuse")
+	t.check(not fh.is_empty() and (fh["nodes"] as Array).is_empty() and int(fh["stats"][&"raises"]) == 0
+		and (ProgressBook.hero(old, &"sabreur")["nodes"] as Array).has(&"maitrise_katana"), "Sauvegarde : un ancien profil se lit, Sabreur intact, Faucheuse vierge")
+	# Voie verrouillée : pas de compétence ; un défi sur trois l'ouvre.
+	var book := ProgressBook.fresh()
+	ProgressBook.add_rewards(book, &"faucheuse", ProgressDefs.LEVEL_XP[9], 0, 0)
+	var locked := ProgressBook.unlock_node(book, &"faucheuse", &"corps_spectral")
+	var opened := ProgressBook.add_rewards(book, &"faucheuse", 0, 0, 0, {&"chief_flawless": 1})
+	var first := ProgressBook.unlock_node(book, &"faucheuse", &"corps_spectral")
+	var skip := ProgressBook.unlock_node(book, &"faucheuse", &"instinct_des_morts")
+	t.check(not locked and opened.size() == 1 and opened[0] == &"revenante" and first and not skip,
+		"Voies : compétence refusée tant que la voie est fermée ; un seul défi l'ouvre ; ordre 1 → 10 respecté")
+	for n: Dictionary in tree:
+		if n["path"] == &"revenante":
+			ProgressBook.unlock_node(book, &"faucheuse", n["id"])
+	ProgressBook.choose_path(book, &"faucheuse", &"revenante")
+	var reread := ProgressBook.sanitize(book)
+	t.check((ProgressBook.hero(reread, &"faucheuse")["nodes"] as Array).size() == 10 and ProgressBook.free_points(reread, &"faucheuse") == 0,
+		"Sauvegarde : 10 compétences relues (voie restaurée avant les talents), niveau 10 = une voie complète")
+	t.check(ProgressDefs.stage_for(0) == 0 and ProgressDefs.stage_for(3) == 1 and ProgressDefs.stage_for(6) == 2 and ProgressDefs.stage_for(9) == 2 and ProgressDefs.stage_for(10) == 3,
+		"Stades : Initiation 0, Disciple 3, Maîtrise 6, Apogée 10")
+	var other := {"nodes": _skills(&"revenante", 10)["nodes"], "path": &"moissonneuse"}
+	t.check(ProgressDefs.active_skills(&"faucheuse", other).is_empty(), "Voies : les compétences d'une autre voie que la voie active n'agissent pas")
+
+
+func _check_path_skills() -> void:
+	# Revenante
+	await _setup()
+	var kit := h.kit as FaucheuseKit
+	kit.gauge.reset()
+	var base_move: float = kit.move_mult(h)
+	h.progress_summary = _skills(&"revenante", 10)
+	var skilled_move: float = kit.move_mult(h)
+	kit.gauge.add(50.0)
+	kit.on_hurt(h, 1)
+	t.check(is_equal_approx(skilled_move, base_move + 0.10) and is_equal_approx(50.0 - kit.gauge.value, 7.5),
+		"Revenante : +10 %% déplacement, pertes d'âmes -25 %% (10 → %.1f)" % (50.0 - kit.gauge.value))
+	kit.gauge.reset()
+	kit.on_perfect_dodge(h)
+	t.check(is_equal_approx(kit.gauge.value, 4.0) and is_equal_approx(kit.dodge_cooldown(h, 0.7), 0.5) and is_equal_approx(kit.perfect_guard_bonus(h), 0.05),
+		"Revenante : esquive parfaite +4 âmes, Pas spectral 0,5 s, défense parfaite +50 ms")
+	kit.gauge.add(100.0)
+	t.check(kit.double_count(h) == 2, "Revenante : Omniprésence, 2 doubles pendant l'Éveil (%d)" % kit.double_count(h))
+	await t._cleanup(world)
+	# Moissonneuse
+	await _setup()
+	kit = h.kit as FaucheuseKit
+	h.progress_summary = _skills(&"moissonneuse", 10)
+	var g := _grunt(140.0, 100)
+	await t._frames(2)
+	g.set_physics_process(false)
+	g.health.hp = 14
+	t.check(kit.can_execute(h), "Moissonneuse : exécution possible à 14 %% des PV (seuil 15 %%)")
+	h.health.hp = 50
+	kit.gauge.reset()
+	kit.execute(h)
+	t.check(h.health.hp == 50 + roundi(h.health.max_hp * 0.03) and is_equal_approx(kit.gauge.value, 5.0),
+		"Moissonneuse : exécution = +3 %% PV et +5 âmes (PV %d, âmes %.0f)" % [h.health.hp, kit.gauge.value])
+	await t._cleanup(world)
+	await _setup()
+	kit = h.kit as FaucheuseKit
+	h.progress_summary = _skills(&"moissonneuse", 1)
+	var b := _grunt(140.0, 1000)  # n'attaque pas (repos infini) ; sa physique tourne : le saignement s'écoule
+	await t._frames(2)
+	await _press("attack_pressed")
+	await t._frames(2)
+	var bleeding: bool = b.has_status(&"saignement")
+	var hp_after_hit: int = b.health.hp
+	await t._frames(200)
+	var bled: int = hp_after_hit - b.health.hp
+	t.check(bleeding and bled >= 2 and bled <= 3, "Moissonneuse : Lame sanguinaire, saignement de 30 %% de l'attaque de base en 3 s (%d PV)" % bled)
+	await t._cleanup(world)
+	# Nécromancienne
+	await _setup()
+	Servant.clear_corpses()
+	kit = h.kit as FaucheuseKit
+	h.progress_summary = _skills(&"necromancienne", 7)
+	await _dead_grunt(140.0, 100)
+	kit.zone(h)
+	await t._frames(2)
+	var sv: Array[Servant] = Servant.of_slot(h.get_tree(), h.player_slot)
+	t.check(not sv.is_empty() and sv[0].health.max_hp == 96 and kit.capacity(h) == 3 and is_equal_approx(kit.servant_damage_mult(h), 1.15),
+		"Nécromancienne : serviteur +20 %% PV (%d), +15 %% dégâts, 3 places avec Armée éternelle" % (sv[0].health.max_hp if not sv.is_empty() else -1))
+	kit.gauge.reset()
+	var killer := _grunt(400.0, 50)
+	await t._frames(1)
+	if not sv.is_empty():
+		sv[0].receive_hit(DamageInfo.make(9999, &"test", Vector2.ZERO), killer)
+	t.check(is_equal_approx(kit.gauge.value, 3.0), "Nécromancienne : serviteur tué par un ennemi = +3 âmes (%.0f)" % kit.gauge.value)
+	await _dead_grunt(150.0, 100)
+	kit.zone(h)
+	await t._frames(2)
+	sv = Servant.of_slot(h.get_tree(), h.player_slot)
+	kit.gauge.reset()
+	if not sv.is_empty():
+		sv[0].receive_hit(DamageInfo.make(9999, &"test", Vector2.ZERO), null)
+	t.check(not sv.is_empty() and kit.gauge.value == 0.0, "Nécromancienne : mort sans ennemi (vide, fin de salle) = aucune âme")
+	h.progress_summary = {"nodes": h.progress_summary["nodes"], "path": &"revenante"}
+	t.check(kit.capacity(h) == 2, "Nécromancienne : changer de voie coupe Armée éternelle (2 places)")
+	await t._cleanup(world)
+	Servant.clear_corpses()

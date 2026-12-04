@@ -115,6 +115,8 @@ var slow_time: float = 0.0
 signal progress_stat(stat: StringName)
 var stats: Dictionary = HeroStats.empty()
 var progress_summary: Dictionary = {}
+## V3.4 : image physique de la dernière perte de PV (coup ou affliction) ; -1 = jamais.
+var last_hurt_frame: int = -1
 var run_upgrades: Array[StringName] = []
 ## Esquives supplémentaires disponibles pendant la recharge (talent « double dash »).
 ## Stade d'arme reçu de l'hôte (vue invitée).
@@ -282,6 +284,8 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		return false
 	damage_taken += info.amount
 	hits_taken += 1
+	if health.hp < hp_before:
+		last_hurt_frame = Engine.get_physics_frames()  # V3.4 : défi « sans être touchée »
 	if not predicting:
 		kit.on_hurt(self, hp_before - health.hp)  # PV réellement perdus
 	_afflict(info.element)
@@ -319,7 +323,7 @@ func try_parry(info: DamageInfo, source: Node) -> bool:
 		side = -(source as EnemyProjectile).velocity.x  # déjà sur le héros : sens de la trajectoire
 	if not kit.guards_all_sides() and absf(side) > 2.0 and signf(side) != float(facing):
 		return false
-	var perfect: bool = act_time <= PARRY_PERFECT * (1.0 + float(stats[&"parry_window"]))
+	var perfect: bool = act_time <= PARRY_PERFECT * (1.0 + float(stats[&"parry_window"])) + kit.perfect_guard_bonus(self)
 	health.grant_invulnerability(PERFECT_IFRAMES if perfect else PARRY_IFRAMES)
 	parries += 1
 	cancel_act()
@@ -882,7 +886,7 @@ func try_dodge() -> bool:
 	if spare:
 		dodge_spare -= 1
 	else:
-		dodge_cd.start(data.dodge_cooldown)
+		dodge_cd.start(kit.dodge_cooldown(self, data.dodge_cooldown))
 		dodge_spare = int(stats[&"dodge_charges"])
 	_attack_buffer = 0.0
 	if not predicting:
@@ -1192,6 +1196,7 @@ func _affliction_damage(amount: int, id: StringName) -> void:
 	var info := DamageInfo.make(amount, id)
 	health.hp = maxi(health.hp - amount, 0)
 	damage_taken += amount
+	last_hurt_frame = Engine.get_physics_frames()
 	hurt.emit(info)
 	if health.hp == 0:
 		afflictions.clear()
