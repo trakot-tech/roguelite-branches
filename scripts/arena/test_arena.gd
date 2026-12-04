@@ -2889,7 +2889,7 @@ func _sync_progress() -> void:
 
 ## Poids d'une victoire : celui de la créature (fantassin = 1), doublé pour une élite ; chefs à part.
 static func kill_threat(enemy: Enemy) -> float:
-	if enemy is FactionUnit or enemy is TrainingDummy:
+	if enemy is FactionUnit:
 		return 0.0
 	if enemy is TierBoss:
 		return 6.0
@@ -2909,9 +2909,9 @@ func _award_kill(enemy: Enemy) -> void:
 	var threat: float = kill_threat(enemy)
 	if threat <= 0.0:
 		return
-	var mini: bool = enemy is Beast and Bestiary.MINIBOSSES.has((enemy as Beast).species)
-	var elite: bool = mini or enemy is TierBoss or enemy is BossDraft or (enemy is Beast and (enemy as Beast).variant == Beast.Variant.ELITE)
-	var essence: int = ProgressDefs.ESSENCE_CHIEF if (mini or enemy is TierBoss or enemy is BossDraft) else (ProgressDefs.ESSENCE_ELITE if elite else 0)
+	var is_mini: bool = enemy is Beast and Bestiary.MINIBOSSES.has((enemy as Beast).species)
+	var elite: bool = is_mini or enemy is TierBoss or enemy is BossDraft or (enemy is Beast and (enemy as Beast).variant == Beast.Variant.ELITE)
+	var essence: int = ProgressDefs.ESSENCE_CHIEF if (is_mini or enemy is TierBoss or enemy is BossDraft) else (ProgressDefs.ESSENCE_ELITE if elite else 0)
 	for slot: Variant in enemy.last_hit_by:
 		if enemy._clock - float(enemy.last_hit_by[slot]) > 10.0:
 			continue
