@@ -101,9 +101,9 @@ func test_input_loss_tolerance() -> void:
 	net.mode = NetSync.Mode.HOST
 	net._guest_peer = 0  # hors RPC, l'expéditeur vaut 0
 	net._reset_input_tracking()
-	var p1 := PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
-	var lost := PackedFloat32Array([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2])  # appui attaque… perdu
-	var p3 := PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3])  # compteur toujours à 1
+	var p1 := PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+	var lost := PackedFloat32Array([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2])  # appui attaque… perdu
+	var p3 := PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3])  # compteur toujours à 1
 	net._rpc_input(p1)
 	net._rpc_input(p3)
 	drain_inputs(net)
@@ -112,7 +112,7 @@ func test_input_loss_tolerance() -> void:
 	net._rpc_input(lost)
 	drain_inputs(net)
 	t.check(not net._remote_intent.attack_pressed and net._remote_intent.move == 1.0, "Reseau : paquet en retard ignore (pas de double appui)")
-	net._rpc_input(PackedFloat32Array([0, 0, 0, 0, 0, NAN, 0, 0, 0, 0, 0, 0, 4]))
+	net._rpc_input(PackedFloat32Array([0, 0, 0, 0, 0, NAN, 0, 0, 0, 0, 0, 0, 0, 0, 4]))
 	drain_inputs(net)
 	t.check(not net._remote_intent.attack_pressed, "Reseau : compteur NaN ignore")
 	net._rpc_input(PackedFloat32Array([0, 0, 0]))
