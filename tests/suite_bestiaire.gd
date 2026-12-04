@@ -274,6 +274,8 @@ func _check_rats_flee() -> void:
 	r.receive_hit(DamageInfo.from_player(1, 3, &"t"), h)
 	await t._frames(20)
 	t.check(r.position.x > 185.0 and r.facing == 1, "Bestiaire rat : seul et blessé, il fuit")
+	await t._frames(int(RatGeant.FLEE_MAX * 60.0) + 30)
+	t.check(not r._fleeing, "Bestiaire rat : la fuite ne dure pas (au plus %.1f s), puis il fait face" % RatGeant.FLEE_MAX)
 	await t._cleanup(world)
 
 
@@ -438,7 +440,7 @@ func _check_weapon_stage() -> void:
 	h.refresh_stats()
 	var s: Dictionary = h.net_state()
 	t.check(h.weapon_stage() == 2 and int(s.get("ws", 0)) == 2, "Arme : stade Ascendant visible et transmis en coop")
-	var view := t._spawn_hero(world, SABREUR, 200.0)
+	var view: Hero = t._spawn_hero(world, SABREUR, 200.0)
 	view._weapon_view = 0
 	view.apply_net_state(s, func(_id: StringName) -> HeroData: return SABREUR)
 	t.check(view._weapon_view == 2, "Arme : l'autre joueur voit le même stade")

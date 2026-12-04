@@ -38,7 +38,7 @@ func _pick_attack(d: Vector2) -> AttackSpec:
 
 ## Meute : si un autre loup tient déjà un côté du héros, celui-ci prend l'autre (contournement).
 func _preferred_distance() -> float:
-	return 90.0 if _rest > 0.0 else 24.0
+	return 40.0 if _rest > 0.0 else 24.0
 
 
 func _on_windup_start(spec: AttackSpec) -> void:

@@ -92,7 +92,7 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		var front: bool = signf((source as Node2D).global_position.x - global_position.x) == float(facing)
 		if front and info.tag != SabreurKit.GUARD_BREAK:
 			var reduced := info.copy()
-			reduced.amount = maxi(1, roundi(info.amount * GUARD_MULT))
+			reduced.amount = maxi(1, roundi(info.amount * armor_mult(info, GUARD_MULT)))
 			var ok: bool = super(reduced, source)
 			if ok and is_alive() and phase == Phase.IDLE and source is Hero:
 				start_attack(riposte)  # parade et riposte

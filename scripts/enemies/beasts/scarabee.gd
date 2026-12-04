@@ -58,7 +58,7 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		var front: bool = signf(from_x - global_position.x) == float(facing)
 		var scaled := info.copy()
 		if front and info.tag != SabreurKit.GUARD_BREAK:
-			scaled.amount = maxi(1, roundi(info.amount * FRONT_MULT))
+			scaled.amount = maxi(1, roundi(info.amount * armor_mult(info, FRONT_MULT)))
 		elif not front:
 			scaled.amount = roundi(info.amount * BACK_MULT)
 		info = scaled

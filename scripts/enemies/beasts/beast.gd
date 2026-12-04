@@ -29,6 +29,14 @@ const PREY: Dictionary = {
 const HUNT_REACH: float = 26.0
 const HUNT_DAMAGE: int = 6
 const HUNT_REST: float = 1.4
+## V2.8 (mesure des bots) : la magie traverse en partie les carapaces et les gardes. Sans cela, le Mage ne pouvait
+## presque rien contre un scarabée ou un chevalier qui lui fait face (0 à 12 % de victoires).
+const MAGIC_ARMOR_MULT: float = 0.6
+
+
+## Coefficient d'une protection de face : `armor` contre les coups de mêlée, MAGIC_ARMOR_MULT contre la magie du Mage.
+static func armor_mult(info: DamageInfo, armor: float) -> float:
+	return maxf(armor, MAGIC_ARMOR_MULT) if String(info.ability_id).begins_with("mage_") else armor
 ## V2.8 — cri de chaque espèce quand elle prépare une attaque (en plus du signal discret commun).
 const CRIES: Dictionary = {
 	&"loup": &"growl", &"rat_geant": &"squeak", &"sanglier": &"grunt", &"chauve_souris": &"screech",
