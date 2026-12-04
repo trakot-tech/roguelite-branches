@@ -109,6 +109,8 @@ var stats: Dictionary = HeroStats.empty()
 var progress_summary: Dictionary = {}
 var run_upgrades: Array[StringName] = []
 ## Esquives supplémentaires disponibles pendant la recharge (talent « double dash »).
+## Stade d'arme reçu de l'hôte (vue invitée).
+var _weapon_view: int = 0
 var dodge_spare: int = 0
 var _dodge_struck: Dictionary = {}
 const DODGE_STRIKE_DAMAGE: int = 8
@@ -629,6 +631,8 @@ func net_state() -> Dictionary:
 		s["af"] = affliction_bits()
 	if not run_upgrades.is_empty():
 		s["up"] = run_upgrades.duplicate()
+	if weapon_stage() > 0:
+		s["ws"] = weapon_stage()
 	if act != Act.NONE:
 		s["act"] = [act, act_time]
 	var pose := art.pose_snapshot()
@@ -666,6 +670,7 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 		act_time = float(held[1]) if held is Array else 0.0
 		restore_extra_cooldowns(s.get("cds"))
 	_affliction_view = int(s.get("af", 0))
+	_weapon_view = clampi(int(s.get("ws", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
 	var ups: Variant = s.get("up", [])
 	if ups is Array and str(ups) != str(run_upgrades):
 		run_upgrades.clear()
@@ -1068,7 +1073,31 @@ func _draw() -> void:
 		var p: float = clampf(_revive_target.revive_progress / REVIVE_TIME, 0.0, 1.0)
 		draw_rect(Rect2(-12, -46, 24, 4), Color(0, 0, 0, 0.75))
 		draw_rect(Rect2(-11, -45, 22.0 * p, 2), Color(0.5, 1.0, 0.6))
+	_draw_weapon_stage()
 	kit.draw(self)
+
+
+## Stade de l'arme (V2.5) : 0 Originel … 3 Légendaire. Chez l'invité, celui reçu de l'hôte.
+func weapon_stage() -> int:
+	if process_mode == Node.PROCESS_MODE_DISABLED or (not progress_summary.has("weapon") and _weapon_view > 0):
+		return _weapon_view
+	return clampi(int(progress_summary.get("weapon", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
+
+
+## Évolution visuelle de l'arme (V2.8) : lueur à la main d'arme et étincelles qui tournent, plus nombreuses et plus
+## chaudes à chaque stade (Éveillé bleu, Ascendant or, Légendaire pourpre et or). Discrète, jamais la couleur des dangers.
+func _draw_weapon_stage() -> void:
+	var stage: int = weapon_stage()
+	if stage <= 0 or GameSettings.effects_scale() <= 0.0:
+		return
+	var tints: Array[Color] = [Color.WHITE, Color(0.55, 0.8, 1.0), Color(1.0, 0.85, 0.35), Color(0.85, 0.45, 1.0)]
+	var c: Color = tints[stage]
+	var hand := Vector2(facing * 9.0, -15.0)
+	var now: float = SpriteArt.now()
+	draw_circle(hand, 3.0 + stage, Color(c, 0.18 + 0.06 * sin(now * 4.0)))
+	for i: int in stage * 2:
+		var a: float = now * (2.0 + stage * 0.5) + TAU * float(i) / float(stage * 2)
+		draw_circle(hand + Vector2(cos(a), sin(a)) * (5.0 + stage * 1.5), 1.0, Color(c, 0.85))
 
 
 # --- Effets différés (reliques, synergies ; hôte) -----------------------------

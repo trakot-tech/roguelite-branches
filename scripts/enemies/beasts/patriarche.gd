@@ -40,7 +40,7 @@ func _on_active_start(spec: AttackSpec) -> void:
 	if spec != howl:
 		super(spec)
 		return
-	Sfx.play(&"alert", 0.6)
+	Sfx.play(&"howl")
 	for side: int in [-1, 1]:
 		var w: Beast = Bestiary.create(&"loup")
 		w.position = global_position + Vector2(side * 60.0, -4.0)
@@ -72,7 +72,7 @@ func telegraph_rects() -> Array[Rect2]:
 
 
 func _draw_species(col: Color) -> void:
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.4, 1.4))
+	draw_scaled(Vector2(1.4, 1.4))
 	super(col)
-	draw_set_transform(Vector2.ZERO)
+	draw_unscaled()
 	draw_string(GameSettings.BODY_FONT, Vector2(-24, -body_size.y - 18.0), "Patriarche", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 0.85, 0.5))

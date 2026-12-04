@@ -37,6 +37,12 @@ const ELITE_CHANCE: float = 0.35
 const ELEMENT_CHANCE: float = 0.15
 const CORRUPT_PER_POINT: float = 0.0075
 const PACK_SPREAD: float = 20.0
+## V2.8 — au plus 12 créatures par secteur (lisibilité, performances en horde).
+const MAX_BEASTS: int = 12
+## V2.6/V2.8 — événement de corruption : dans une région corrompue (indice >= 50), une « horde » peut occuper le
+## secteur (presque tous les postes deviennent des créatures). Chance 30 % à 50, jusqu'à 80 % à 100.
+const HORDE_FROM: int = 50
+const HORDE_CHANCE_BASE: float = 0.3
 
 
 static func active() -> bool:
@@ -101,16 +107,19 @@ static func compose(grunt_spots: Array, tier: int, seed_value: int, corruption: 
 	var beasts: Array = []
 	var pool := species_for_tier(tier)
 	var elite_done: bool = false
+	var horde: bool = corruption >= HORDE_FROM and rng.randf() < HORDE_CHANCE_BASE + float(corruption - HORDE_FROM) / 100.0
+	var share: float = 0.95 if horde else CONVERT_SHARE
 	for i: int in grunt_spots.size():
 		var pos: Vector2 = grunt_spots[i]
 		# Toujours au moins un fantassin V1 dans un secteur qui en compte trois ou plus.
 		var last_grunt: bool = kept.is_empty() and grunt_spots.size() >= 3 and i == grunt_spots.size() - 1
-		if last_grunt or rng.randf() >= CONVERT_SHARE or pool.is_empty():
+		if last_grunt or rng.randf() >= share or pool.is_empty() or beasts.size() >= MAX_BEASTS:
 			kept.append(pos)
 			continue
 		var kind: StringName = _pick(pool, tier, rng)
 		var sp: Dictionary = SPECIES[kind]
 		var n: int = clampi(roundi(1.0 / float(sp["threat"])), int(sp["pack"][0]), int(sp["pack"][1]))
+		n = mini(n, MAX_BEASTS - beasts.size())
 		for j: int in n:
 			var v: int = 0
 			var allowed: Array = sp["variants"]
@@ -127,7 +136,7 @@ static func compose(grunt_spots: Array, tier: int, seed_value: int, corruption: 
 					v = int(elems[rng.randi() % elems.size()])
 			var off: float = (j - (n - 1) / 2.0) * PACK_SPREAD
 			beasts.append({"kind": kind, "pos": pos + Vector2(off, 0), "variant": v})
-	return {"grunts": kept, "beasts": beasts}
+	return {"grunts": kept, "beasts": beasts, "horde": horde}
 
 
 ## Les espèces du palier courant sont plus probables (poids 3) que celles des paliers précédents (poids 1).

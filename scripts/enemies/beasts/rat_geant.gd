@@ -7,6 +7,10 @@ const FLEE_PACK: int = 2
 
 var bite := AttackSpec.make(&"rat_morsure", &"melee", 0.3, 0.08, 0.35, 4)
 var _fleeing: bool = false
+## V2.8 : une fuite dure au plus FLEE_MAX secondes, puis le rat fait face (sinon, en terrain ouvert, il fuyait sans fin).
+const FLEE_MAX: float = 2.5
+var _flee_time: float = 0.0
+var _fled: bool = false
 
 
 func _setup_species() -> void:
@@ -25,8 +29,18 @@ func attacks() -> Array[AttackSpec]:
 	return [bite]
 
 
+## La fuite se décompte à chaque image, même quand le héros est hors de vue (sinon elle ne finissait jamais).
+func _think(delta: float) -> void:
+	if _fleeing:
+		_flee_time += delta
+		if _flee_time >= FLEE_MAX:
+			_fleeing = false
+			_fled = true
+	super(delta)
+
+
 func _combat(delta: float, d: Vector2) -> void:
-	if not _fleeing and _pack_size() <= FLEE_PACK and health.hp < health.max_hp:
+	if not _fleeing and not _fled and _pack_size() <= FLEE_PACK and health.hp < health.max_hp:
 		_fleeing = true
 	if _fleeing:
 		facing = -1 if d.x > 0.0 else 1
@@ -34,6 +48,7 @@ func _combat(delta: float, d: Vector2) -> void:
 		if is_on_floor() and not _floor_ahead(facing):
 			want = 0.0
 			_fleeing = false  # acculé : il se retourne et mord
+			_fled = true
 		velocity.x = move_toward(velocity.x, want, 800.0 * delta)
 		return
 	super(delta, d)

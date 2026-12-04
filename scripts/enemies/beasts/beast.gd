@@ -29,6 +29,25 @@ const PREY: Dictionary = {
 const HUNT_REACH: float = 26.0
 const HUNT_DAMAGE: int = 6
 const HUNT_REST: float = 1.4
+## V2.8 (mesure des bots) : la magie traverse en partie les carapaces et les gardes. Sans cela, le Mage ne pouvait
+## presque rien contre un scarabée ou un chevalier qui lui fait face (0 à 12 % de victoires).
+const MAGIC_ARMOR_MULT: float = 0.6
+
+
+## Coefficient d'une protection de face : `armor` contre les coups de mêlée, MAGIC_ARMOR_MULT contre la magie du Mage.
+static func armor_mult(info: DamageInfo, armor: float) -> float:
+	return maxf(armor, MAGIC_ARMOR_MULT) if String(info.ability_id).begins_with("mage_") else armor
+## V2.8 — cri de chaque espèce quand elle prépare une attaque (en plus du signal discret commun).
+const CRIES: Dictionary = {
+	&"loup": &"growl", &"rat_geant": &"squeak", &"sanglier": &"grunt", &"chauve_souris": &"screech",
+	&"araignee": &"hiss", &"scarabee": &"clack", &"cerf_maudit": &"bellow", &"parasite": &"squelch",
+	&"chevalier_dechu": &"clang", &"spectre_abyssal": &"wail", &"patriarche": &"growl",
+	&"reine_profondeurs": &"hiss", &"roi_bois_maudits": &"bellow", &"chevalier_sans_ame": &"clang",
+}
+## Animation dessinée (V2.8) : transformation courante du corps (respiration, pas, ramassé avant le coup, détente).
+var _anim_xf := Transform2D.IDENTITY
+var _anim_last_x: float = NAN
+var _anim_walk: float = 0.0
 
 var species: StringName = &""
 var variant: int = Variant.NORMAL
@@ -326,9 +345,68 @@ func draw_body_art() -> bool:
 		col = col.lerp(Color(0.35, 0.15, 0.45), 0.35)
 	if intangible:
 		col.a = 0.35
+	_anim_xf = _anim_transform()
+	draw_set_transform_matrix(_anim_xf)
 	_draw_species(col)
 	_draw_variant()
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 	return true
+
+
+## Corps plus grand (mini-chefs) sans perdre l'animation ; draw_unscaled() revient à la taille normale.
+func draw_scaled(s: Vector2) -> void:
+	draw_set_transform_matrix(_anim_xf * Transform2D(0.0, s, 0.0, Vector2.ZERO))
+
+
+func draw_unscaled() -> void:
+	draw_set_transform_matrix(_anim_xf)
+
+
+## Respiration au repos, petits bonds en marche, corps qui se ramasse pendant la préparation, détente pendant le coup,
+## secousse quand il est étourdi, affaissement à la mort. Purement visuel (calculé aussi chez l'invité).
+func _anim_transform() -> Transform2D:
+	var fx: float = GameSettings.effects_scale()
+	var now: float = SpriteArt.now()
+	if is_nan(_anim_last_x):
+		_anim_last_x = global_position.x
+	_anim_walk = lerpf(_anim_walk, clampf(absf(global_position.x - _anim_last_x) * 0.6, 0.0, 1.0), 0.25)
+	_anim_last_x = global_position.x
+	var sx: float = 1.0
+	var sy: float = 1.0
+	var lean: float = 0.0
+	var dy: float = 0.0
+	match phase:
+		Phase.WINDUP:
+			var k: float = windup_progress()
+			sx = 1.0 + 0.1 * k * fx
+			sy = 1.0 - 0.1 * k * fx
+			lean = -0.12 * k * facing * fx
+		Phase.ACTIVE:
+			sx = 1.0 + 0.08 * fx
+			sy = 1.0 - 0.06 * fx
+			lean = 0.1 * facing * fx
+		Phase.STAGGER:
+			lean = 0.15 * sin(now * 40.0) * fx
+		Phase.DEAD:
+			var d: float = 1.0 - clampf(phase_time / DEATH_FADE, 0.0, 1.0)
+			sx = 1.0 + 0.2 * d
+			sy = 1.0 - 0.5 * d
+		_:
+			sy = 1.0 + 0.03 * sin(now * 3.0 + float(get_instance_id() % 7)) * fx
+			dy = -absf(sin(now * 14.0)) * 2.0 * _anim_walk * fx
+	return Transform2D(lean, Vector2(sx, sy), 0.0, Vector2(0.0, dy))
+
+
+func start_attack(spec: AttackSpec) -> void:
+	super(spec)
+	Sfx.play(CRIES.get(species, &"growl"), 1.0 / sqrt(maxf(body_size.x / 24.0, 0.5)))
+
+
+func _die() -> void:
+	var was_alive: bool = phase != Phase.DEAD
+	super()
+	if was_alive:
+		Sfx.play(&"beast_die", 1.2 if body_size.x < 22.0 else 0.85)
 
 
 ## Silhouette de l'espèce (origine = pieds, regard vers `facing`).

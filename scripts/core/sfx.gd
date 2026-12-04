@@ -29,6 +29,19 @@ const SPECS: Dictionary = {
 	&"victory": ["arp", 392.0, 1568.0, 0.8, 0.4, 0.0],
 	&"defeat": ["sine", 330.0, 110.0, 0.7, 0.35, 0.0],
 	&"break": ["noise_sweep", 600.0, 120.0, 0.2, 0.45, 1.0],
+	# V2.8 — cris du bestiaire (à la préparation d'une attaque) et mort d'une créature.
+	&"growl": ["square", 140.0, 90.0, 0.22, 0.25, 0.5],
+	&"squeak": ["square", 1200.0, 1600.0, 0.08, 0.18, 0.2],
+	&"grunt": ["square", 110.0, 70.0, 0.2, 0.3, 0.6],
+	&"screech": ["noise_sweep", 2400.0, 1600.0, 0.15, 0.2, 0.6],
+	&"hiss": ["noise_sweep", 3000.0, 2500.0, 0.2, 0.18, 1.0],
+	&"clack": ["square", 600.0, 400.0, 0.05, 0.25, 0.7],
+	&"bellow": ["sine", 180.0, 120.0, 0.4, 0.3, 0.2],
+	&"squelch": ["noise_sweep", 300.0, 150.0, 0.15, 0.25, 0.8],
+	&"clang": ["square", 900.0, 700.0, 0.12, 0.25, 0.3],
+	&"wail": ["shimmer", 500.0, 300.0, 0.5, 0.2, 0.1],
+	&"howl": ["sine", 300.0, 600.0, 0.8, 0.3, 0.1],
+	&"beast_die": ["noise_sweep", 500.0, 80.0, 0.3, 0.3, 0.6],
 }
 
 static var _instance: Sfx

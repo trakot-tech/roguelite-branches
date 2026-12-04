@@ -42,9 +42,9 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 
 
 func _draw_species(col: Color) -> void:
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.25, 1.25))
+	draw_scaled(Vector2(1.25, 1.25))
 	super(col)
-	draw_set_transform(Vector2.ZERO)
+	draw_unscaled()
 	if _spread:
 		draw_arc(Vector2(0, -20), 30.0, 0.0, TAU, 20, Color(0.6, 0.25, 0.8, 0.5), 2.0)
 	draw_string(GameSettings.BODY_FONT, Vector2(-30, -body_size.y - 22.0), "Roi des bois maudits", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 0.85, 0.5))
