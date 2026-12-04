@@ -35,6 +35,9 @@ var _btn_swap: Button
 var helping: bool = false
 var to_menu: bool = false
 var _options: OptionsPanel
+## V2.5 : talents, voie et arme (au refuge seulement, comme le changement de héros).
+var _progress: ProgressPanel
+var _btn_prog: Button
 var _box: VBoxContainer
 
 
@@ -81,7 +84,8 @@ func _ready() -> void:
 	_btn_guide = Button.new()
 	_btn_swap = Button.new()
 	_btn_b = Button.new()
-	for b: Button in [_btn_a, _btn_swap, _btn_guide, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+	_btn_prog = Button.new()
+	for b: Button in [_btn_a, _btn_swap, _btn_prog, _btn_guide, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.add_theme_font_size_override("font_size", GameSettings.font(12))
 		b.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
@@ -91,6 +95,8 @@ func _ready() -> void:
 	_btn_menu.text = "Menu principal…"
 	_btn_guide.text = "Passer le guide"
 	_btn_guide.pressed.connect(skip_guide)
+	_btn_prog.text = "Progression (talents, voie, arme)…"
+	_btn_prog.pressed.connect(_show_progress)
 	_btn_swap.text = "Changer de héros"
 	_btn_swap.pressed.connect(func() -> void:
 		close()
@@ -107,6 +113,10 @@ func _ready() -> void:
 	_options.visible = false
 	box.add_child(_options)
 	_options.closed.connect(_show_pause)
+	_progress = ProgressPanel.new()
+	_progress.visible = false
+	box.add_child(_progress)
+	_progress.closed.connect(_show_pause)
 	_box = box
 
 
@@ -137,9 +147,21 @@ func skip_guide() -> void:
 	close()
 
 
+func _show_progress() -> void:
+	_btn_guide.visible = false
+	_btn_swap.visible = false
+	_btn_prog.visible = false
+	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+		c.visible = false
+	_progress.arena = arena
+	_progress.visible = true
+	_progress.open()
+
+
 func _show_options() -> void:
 	_btn_guide.visible = false
 	_btn_swap.visible = false
+	_btn_prog.visible = false
 	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = false
 	_options.visible = true
@@ -151,6 +173,7 @@ func _show_help() -> void:
 	helping = true
 	_btn_guide.visible = false
 	_btn_swap.visible = false
+	_btn_prog.visible = false
 	for c: Control in [_btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = false
 	_title.text = "Comment jouer"
@@ -164,7 +187,9 @@ func _show_pause() -> void:
 		c.visible = true
 	_btn_guide.visible = guide_running()
 	_btn_swap.visible = arena != null and arena.can_swap_here()
+	_btn_prog.visible = _btn_swap.visible
 	_options.visible = false
+	_progress.visible = false
 	confirming = false
 	helping = false
 	to_menu = false
@@ -181,13 +206,14 @@ func say(text: String) -> void:
 
 
 func on_main_page() -> bool:
-	return not confirming and not helping and not _options.visible
+	return not confirming and not helping and not _options.visible and not _progress.visible
 
 
 func _show_confirm() -> void:
 	confirming = true
 	_btn_guide.visible = false
 	_btn_swap.visible = false
+	_btn_prog.visible = false
 	for c: Control in [_btn_opt, _btn_help, _btn_menu]:
 		c.visible = false
 	_title.text = "Revenir au menu ?" if to_menu else "Quitter ?"
@@ -222,7 +248,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
 		return
 	if event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel"):
-		if confirming or helping:
+		if confirming or helping or _progress.visible:
 			_show_pause()
 		else:
 			close()

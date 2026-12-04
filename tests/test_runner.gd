@@ -13,6 +13,7 @@ var _failed: int = 0
 
 
 func _ready() -> void:
+	Bestiary.enabled = false  # suites V1 : rencontres d'origine ; la suite du bestiaire le réactive
 	await _run_all()
 	print("RESULTAT : %d ok, %d echec(s)" % [_passed, _failed])
 	get_tree().quit(1 if _failed > 0 else 0)
@@ -137,6 +138,12 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_manette_menus.gd")
 	print("--- Sabreur V2 ---")
 	await _suite("res://tests/suite_sabreur_v2.gd")
+	print("--- Mage V2 ---")
+	await _suite("res://tests/suite_mage_v2.gd")
+	print("--- Bestiaire V2 ---")
+	await _suite("res://tests/suite_bestiaire.gd")
+	print("--- Progression V2 ---")
+	await _suite("res://tests/suite_progression_v2.gd")
 
 
 # --- Aides ----------------------------------------------------------------

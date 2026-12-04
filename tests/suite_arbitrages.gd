@@ -64,7 +64,7 @@ func _check_clear_reward(t: Node, arena: TestArena, hero: Hero, elite: StringNam
 	var actual := {}
 	for node: Node in arena.actors.get_children():
 		var pedestal := node as RewardPedestal
-		if pedestal != null and pedestal.owner_slot == hero.player_slot:
+		if pedestal != null and pedestal.owner_slot == hero.player_slot and pedestal.offer_kind != &"upgrade":
 			actual = {"kind": pedestal.offer_kind, "id": pedestal.offer_id}
 			rewards += 1
 	t.check(arena._route_reward_elite == elite and rewards == 1 and actual == expected,

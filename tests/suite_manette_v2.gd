@@ -123,7 +123,7 @@ func run(runner: Node) -> void:
 	InputRemap.saved_pad.clear()
 	t.check(InputRemap.current_preset() == &"classique" and panel._preset.text == "Manette : Classique", "Manette V2 : boutons V1 par défaut (Classique)")
 	InputRemap.rebind(&"jump", KEY_G, false)
-	for p: StringName in [&"equilibree", &"action", &"souls"]:
+	for p: StringName in [&"equilibree", &"action", &"souls", &"visee"]:
 		panel._preset.pressed.emit()
 		t.check(InputRemap.current_preset() == p and panel._preset.text == "Manette : %s" % PadPresets.LABELS[p], "Manette V2 : préréglage %s choisi" % p)
 		var used: Array[int] = []
@@ -147,7 +147,7 @@ func run(runner: Node) -> void:
 	panel._preset.pressed.emit()
 	GameSettings.load_settings()
 	t.check(InputRemap.current_preset() == &"classique" and InputRemap.saved_pad.size() == InputRemap._pad_ids().size(), "Manette V2 : boutons personnels mémorisés")
-	for i: int in 4:
+	for i: int in 5:
 		panel._preset.pressed.emit()
 	t.check(InputRemap.current_preset() == &"perso" and _only(&"dodge", JOY_BUTTON_LEFT_STICK), "Manette V2 : boutons personnels retrouvés")
 	var broken := ConfigFile.new()

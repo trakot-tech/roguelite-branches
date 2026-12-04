@@ -16,6 +16,8 @@ const DANGER_MARGIN: float = 4.0
 @export var reaction_delay: float = 0.25
 @export var offense_enabled: bool = true
 @export var defense_enabled: bool = true
+## V2.3 : le bot utilise aussi la technique rapide et l'ultime. Désactivé par défaut : les mesures V1 restent comparables.
+@export var use_techniques: bool = false
 ## Erreur d'appréciation du timing (± s), tirée une fois par danger : un humain lit une barre
 ## qui se remplit, pas un chronomètre au centième.
 @export var timing_noise: float = 0.08
@@ -801,6 +803,7 @@ func _attack() -> void:
 			_out.attack_pressed = true
 			if hero.zone_cd.is_ready() and dist < 40.0 and _zone_is_safe():
 				_out.zone_pressed = true
+			_use_techniques(dist < 40.0, dist < 60.0 and not _hazard_ahead(toward))
 			last_action = "combo"
 	else:
 		var grimoire_zone: bool = _uses_grimoire_zone(target)
@@ -819,7 +822,17 @@ func _attack() -> void:
 			_out.attack_pressed = true
 			if not grimoire_zone and hero.zone_cd.is_ready() and dist > 30.0 and dist < 85.0 and _zone_is_safe():
 				_out.zone_pressed = true
+			_use_techniques(dist < MageKit.STAR_REACH + 40.0, true)
 			last_action = "tir"
+
+
+func _use_techniques(ultimate_ok: bool, tech_ok: bool) -> void:
+	if not use_techniques:
+		return
+	if ultimate_ok and hero.ultimate_cd.is_ready() and _zone_is_safe():
+		_out.ultimate_pressed = true
+	elif tech_ok and hero.tech_cd.is_ready():
+		_out.tech_pressed = true
 
 
 func _uses_grimoire_zone(target: Enemy) -> bool:

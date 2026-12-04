@@ -301,9 +301,21 @@ static func next_preset() -> StringName:
 	return list[(list.find(current_preset()) + 1) % list.size()]
 
 
+## Visée du Mage : toujours le stick qui ne sert pas au déplacement.
+static func _apply_aim() -> void:
+	for id: StringName in [&"aim_left", &"aim_right", &"aim_up", &"aim_down"]:
+		for ev: InputEvent in InputMap.action_get_events(id):
+			if ev is InputEventJoypadMotion:
+				var m := ev.duplicate() as InputEventJoypadMotion
+				m.axis = ((int(m.axis) % 2) + (0 if move_right_stick else 2)) as JoyAxis
+				InputMap.action_erase_event(id, ev)
+				InputMap.action_add_event(id, m)
+
+
 ## Reconstruit les événements de chaque action remappable d'après défauts + personnalisations.
 static func apply() -> void:
 	_ensure_defaults()
+	_apply_aim()
 	for a: Dictionary in ACTIONS:
 		var id: StringName = a["id"]
 		if not InputMap.has_action(id):

@@ -169,7 +169,7 @@ func test_rewards_are_individual_in_coop() -> void:
 			(n as Enemy).health.hp = 1
 			(n as Enemy).receive_hit(DamageInfo.from_player(1, 5, &"t"), null)
 	await frames(5)
-	var peds: Array = arena.actors.get_children().filter(func(n: Node) -> bool: return n is RewardPedestal)
+	var peds: Array = arena.actors.get_children().filter(func(n: Node) -> bool: return n is RewardPedestal and (n as RewardPedestal).offer_kind != &"upgrade")
 	var owners: Array = peds.map(func(p: RewardPedestal) -> int: return p.owner_slot)
 	owners.sort()
 	t.check(arena.hud.banner.contains("dégagé") and owners == [1, 2], "Butin : secteur de route nettoye -> UNE recompense par joueur (proprietaires %s)" % str(owners))
