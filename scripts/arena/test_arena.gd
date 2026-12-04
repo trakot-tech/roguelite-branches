@@ -2978,6 +2978,9 @@ func progress_changed() -> void:
 func _offer_upgrades(anchor: Vector2) -> void:
 	if _is_remote_view():
 		return
+	# Tirage à part : le butin V1 (loot_rng) garde exactement la même suite.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([world.world_seed, world.expeditions_started, String(encounter), "ameliorations"])
 	var slots: Array = heroes.keys()
 	slots.sort()
 	var row: int = 0
@@ -2988,7 +2991,7 @@ func _offer_upgrades(anchor: Vector2) -> void:
 		var pool: Array[StringName] = []
 		pool.assign(ProgressDefs.upgrades_of(h.data.hero_id).filter(func(u: StringName) -> bool: return not h.run_upgrades.has(u)))
 		for i: int in mini(3, pool.size()):
-			var k: int = loot_rng.randi() % pool.size()
+			var k: int = rng.randi() % pool.size()
 			var p := RewardPedestal.new()
 			p.setup(slot, &"upgrade", pool[k])
 			pool.remove_at(k)
