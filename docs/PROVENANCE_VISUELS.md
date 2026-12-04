@@ -155,6 +155,8 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/heroes/_v2/sabreur/sabreur_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_regions.png` | Masque de régions V2 · tools/gen_clan_regions_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_sheet.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_sheet_mask.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet.png.import` | Fiche d’import Godot de `heroes/mage/mage_sheet.png` | Métadonnées |
 | `art/heroes/mage/mage_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
