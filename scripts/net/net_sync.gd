@@ -1039,6 +1039,7 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"eproj": "res://scripts/combat/enemy_projectile.gd",
 	&"trouvaille": "res://scripts/world/trouvaille.gd",
 	&"faction_unit": "res://scripts/world/faction_unit.gd",
+	&"servant": "res://scripts/heroes/servant.gd",
 	&"reserve": "res://scripts/world/water_reserve.gd",
 	&"breakable": "res://scripts/world/breakable.gd",
 	&"hazard": "res://scripts/world/hazard.gd",

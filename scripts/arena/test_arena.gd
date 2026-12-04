@@ -932,6 +932,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 				h.kit.clear_pending()  # un double en attente ne frappe pas dans la salle suivante
 				if id == SectorDefs.START:
 					h.kit.reset_run(h)  # V3.2 : chaque expédition repart avec une jauge d'âmes vide
+	Servant.clear_corpses()  # V3.3 : les cadavres ne suivent pas d'une salle à l'autre
 	if not _restoring:
 		_track_run(id, def)
 	for pos: Vector2 in def["dummies"]:
@@ -1789,6 +1790,7 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 	if not enemy.is_inside_tree() or enemy.get_parent() != actors:
 		return
 	_award_kill(enemy)
+	Servant.register_corpse(enemy)  # V3.3 : la Faucheuse pourra le relever
 	_remaining -= 1
 	# Une rencontre déjà perdue ne peut plus être gagnée (ex. zone du Mage qui explose après le wipe).
 	if _remaining > 0 or _resolved:

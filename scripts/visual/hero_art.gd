@@ -199,8 +199,8 @@ func _action(hero: Hero) -> StringName:
 		var fxs: Array = kit.get("_fx")
 		if not fxs.is_empty():
 			var fx: Dictionary = fxs.back()
-			if fx.has("soul") or (fx.has("rect") and not fx.has("arc")):
-				return &"heavy"  # exécution, Guillotine, riposte
+			if fx.has("soul") or fx.has("raise") or (fx.has("rect") and not fx.has("arc")):
+				return &"heavy"  # exécution, Guillotine, riposte, résurrection
 			if fx.has("chain"):
 				return &"attack_2"  # Crochet
 		if not _grounded(hero):

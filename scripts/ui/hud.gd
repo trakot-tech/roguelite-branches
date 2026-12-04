@@ -352,6 +352,9 @@ func _update_team(right_bottom: float) -> float:
 		var souls: SoulGauge = hero.kit.soul_gauge() if hero.kit != null else null
 		if souls != null:
 			_status.text += "\n" + soul_line(souls)
+			if hero.kit is FaucheuseKit:
+				var fk := hero.kit as FaucheuseKit
+				_status.text += " · Serviteurs %d/%d" % [fk.places_used(hero), fk.capacity(hero)]
 		if hero.mastery_active:
 			var action := "Tir" if hero.data.kind == HeroData.Kind.MAGE else "Attaque"
 			_status.text += "\n%s [%d/3]" % [action, _mastery_tiers[RunMastery.Track.PRIMARY]]

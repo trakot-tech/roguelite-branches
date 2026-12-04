@@ -78,19 +78,153 @@ var gauge := SoulGauge.new()
 const DOUBLE_SHARE: float = 0.40
 const DOUBLE_DELAY: float = 0.25
 var _echoes: Array[Dictionary] = []
+var _last_awake: bool = false
 
 
 func soul_gauge() -> SoulGauge:
 	return gauge
 
 
-## Nombre de doubles par coup : 1 pendant l'Éveil (l'ultime en ajoutera, V3.3).
+## Nombre de doubles par coup : 0 normalement, 1 pendant l'Éveil, 2 pendant l'ultime, 3 avec les deux.
 func double_count(_hero: Hero) -> int:
-	return 1 if gauge.awakened else 0
+	return (1 if gauge.awakened else 0) + (2 if ult_time > 0.0 else 0)
 
 
 func on_kill(_hero: Hero, enemy: Enemy) -> void:
-	gauge.add(SoulGauge.kill_gain(enemy))
+	var gain: float = SoulGauge.kill_gain(enemy)
+	if enemy.killer_tag == &"servant":
+		gain *= SERVANT_GAIN  # tué par un serviteur : moitié du gain
+	gauge.add(gain)
+
+
+# --- V3.3 : Invocation des morts (bouton de zone) -----------------------------------------
+
+const RAISE_REACH: float = 140.0
+const SERVANT_GAIN: float = 0.5
+const BASE_PLACES: int = 2
+const AWAKE_PLACES: int = 4
+
+
+## Places de serviteurs : 2, ou 4 pendant l'Éveil.
+func capacity(_hero: Hero) -> int:
+	return AWAKE_PLACES if gauge.awakened else BASE_PLACES
+
+
+func places_used(hero: Hero) -> int:
+	var n: int = 0
+	for s: Servant in Servant.of_slot(hero.get_tree(), hero.player_slot):
+		n += Servant.places(s.cat)
+	return n
+
+
+## Relève le cadavre le plus proche (sans dépenser d'âmes). Refusé sans cadavre ou sans place libre :
+## la recharge n'est alors pas consommée.
+func zone(hero: Hero) -> bool:
+	if places_used(hero) >= capacity(hero):
+		return false
+	if hero.predicting:
+		# Invité : même décision que l'hôte d'après les cadavres reçus ; l'hôte consomme le cadavre.
+		if not _near_corpse(hero):
+			return false
+		hero.lock(0.25, 0.0)
+		return true
+	var corpse := Servant.take_corpse(hero.global_position, RAISE_REACH)
+	if corpse.is_empty():
+		return false
+	var s := Servant.new()
+	s.configure(corpse, hero.player_slot)
+	s.position = corpse["pos"]
+	s.facing = hero.facing
+	var parent: Node = corpse.get("parent") as Node if is_instance_valid(corpse.get("parent")) else hero.get_parent()
+	parent.add_child(s)  # avec les ennemis de la salle : il disparaît avec elle
+	if not hero.replaying:
+		_fx.append({"raise": corpse["pos"] - hero.global_position, "t": FX_TIME * 4.0})
+		Sfx.play(&"charged", 0.6)
+	hero.lock(0.25, 0.0)
+	return true
+
+
+## Points des cadavres relevables : liste de l'hôte, ou copie reçue par l'invité.
+var _remote_corpses: Array = []
+
+
+func _corpse_points(hero: Hero) -> Array:
+	if hero.predicting or hero.predicted:
+		return _remote_corpses
+	var out: Array = []
+	for c: Dictionary in Servant.live_corpses():
+		out.append(c["pos"])
+	return out
+
+
+func _near_corpse(hero: Hero) -> bool:
+	for p: Variant in _corpse_points(hero):
+		if (p as Vector2).distance_to(hero.global_position) <= RAISE_REACH:
+			return true
+	return false
+
+
+## Perte de l'Éveil : les serviteurs en trop disparaissent (les plus récents d'abord).
+func _trim_servants(hero: Hero) -> void:
+	var mine := Servant.of_slot(hero.get_tree(), hero.player_slot)
+	var extra: int = places_used(hero) - capacity(hero)
+	var i: int = mine.size() - 1
+	while extra > 0 and i >= 0:
+		extra -= Servant.places(mine[i].cat)
+		mine[i].dismiss()
+		i -= 1
+
+
+# --- V3.3 : Légion spectrale (ultime) et Dévoreur ------------------------------------------
+
+const ULT_TIME: float = 6.0
+## Le Dévoreur mord 4 fois pendant l'ultime : 4 × 100 % = 400 % de l'attaque standard au total.
+const DEVOUR_BITES: int = 4
+const DEVOUR_PCT: float = 1.0
+const DEVOUR_REACH: float = 180.0
+var ult_time: float = 0.0
+var _bites_left: int = 0
+var _bite_cd: float = 0.0
+
+
+func ultimate(hero: Hero) -> bool:
+	ult_time = ULT_TIME
+	_bites_left = DEVOUR_BITES
+	_bite_cd = 0.4
+	hero.lock(0.3, 0.0)
+	if not hero.replaying and not hero.predicting:
+		Sfx.play(&"charged", 0.5)
+	return true
+
+
+## Le Dévoreur n'attaque que pendant l'ultime : il mord l'ennemi le plus proche à portée.
+func _tick_devourer(hero: Hero, delta: float) -> void:
+	if ult_time <= 0.0:
+		return
+	ult_time = maxf(0.0, ult_time - delta)
+	_bite_cd -= delta
+	if _bites_left <= 0 or _bite_cd > 0.0 or hero.predicted or hero.predicting:
+		return
+	var best: Enemy = null
+	var best_d: float = DEVOUR_REACH
+	for n: Node in hero.get_tree().get_nodes_in_group(&"enemies"):
+		var e := n as Enemy
+		if e == null or not e.is_alive():
+			continue
+		var d: float = e.global_position.distance_to(hero.global_position)
+		if d < best_d:
+			best_d = d
+			best = e
+	if best == null:
+		return
+	var info := DamageInfo.from_player(hero.player_slot, _d(DEVOUR_PCT), &"faucheuse_devoreur", Vector2(hero.facing * 120.0, -60.0))
+	info.tag = &"devoreur"
+	if not best.receive_hit(info, hero):
+		_bite_cd = 0.2  # refusée (cible intangible…) : la morsure n'est pas perdue
+		return
+	_bites_left -= 1
+	_bite_cd = (ULT_TIME - 0.8) / DEVOUR_BITES
+	_fx.append({"bite": best.global_position - hero.global_position, "t": FX_TIME * 2.0})
 
 
 func on_hurt(hero: Hero, amount: int) -> void:
@@ -104,10 +238,15 @@ func on_perfect_dodge(_hero: Hero) -> void:
 func reset_run(_hero: Hero) -> void:
 	gauge.reset()
 	_echoes.clear()
+	ult_time = 0.0
+	_bites_left = 0
 
 
 func clear_pending() -> void:
 	_echoes.clear()
+	ult_time = 0.0  # le Dévoreur ne mord pas dans la salle suivante
+	_bites_left = 0
+	_fx.clear()
 
 
 ## +1 âme par coup accepté sur un chef (Moisson, Guillotine, Crochet…), au plus une fois par seconde ; pas pour un double.
@@ -411,7 +550,12 @@ func execute(hero: Hero) -> bool:
 # --- Dessin et réseau ---------------------------------------------------------------------
 
 func tick(hero: Hero, delta: float) -> void:
+	var was_awake: bool = gauge.awakened
 	gauge.tick(delta)
+	_tick_devourer(hero, delta)
+	if not hero.predicted and not hero.predicting and (was_awake or _last_awake) and not gauge.awakened:
+		_trim_servants(hero)
+	_last_awake = gauge.awakened
 	if not _echoes.is_empty():
 		for e: Dictionary in _echoes:
 			e["t"] = float(e["t"]) - delta
@@ -430,6 +574,19 @@ func tick(hero: Hero, delta: float) -> void:
 ## Murmure environ 1,5 fois sa taille (manche de bois, lame spectrale, crâne au talon de la lame).
 func draw(hero: Hero) -> void:
 	var f: float = hero.facing
+	if ult_time > 0.0:
+		# Légion spectrale : le Dévoreur plane au-dessus d'elle (gueule ouverte), offensif seulement pendant l'ultime.
+		var dv := Vector2(-f * 14.0, -58.0)
+		hero.draw_circle(dv, 13.0, Color(0.56, 0.85, 0.96, 0.25))
+		hero.draw_arc(dv, 13.0, 0.0, TAU, 18, Color(BLADE_COLOR, 0.8), 2.0)
+		hero.draw_rect(Rect2(dv + Vector2(-6, -3), Vector2(3, 3)), BLADE_COLOR)
+		hero.draw_rect(Rect2(dv + Vector2(3, -3), Vector2(3, 3)), BLADE_COLOR)
+	if hero.player_slot == RewardPedestal.local_slot:
+		# Cadavres relevables à portée : une petite âme bleue au-dessus de chacun (invité : copie reçue de l'hôte).
+		for p: Variant in _corpse_points(hero):
+			var cp: Vector2 = (p as Vector2) - hero.global_position
+			if cp.length() <= RAISE_REACH:
+				hero.draw_circle(cp + Vector2(0, -8), 3.0, Color(BLADE_COLOR, 0.7))
 	if gauge.awakened:
 		# Éveil : aura bleu glacier qui respire autour d'elle (pas de minuterie : elle dure tant que la jauge tient).
 		var pulse: float = 0.5 + 0.5 * sin(Time.get_ticks_msec() / 260.0)
@@ -476,6 +633,17 @@ func draw(hero: Hero) -> void:
 			var er: Rect2 = fx["echo"]
 			hero.draw_rect(er, Color(0.56, 0.85, 0.96, 0.18))
 			hero.draw_rect(er, Color(0.56, 0.85, 0.96, 0.6), false, 1.0)
+		elif fx.has("raise"):
+			# Cercle de résurrection au sol, là où le monstre se relève.
+			var rp: Vector2 = fx["raise"]
+			var k: float = float(fx["t"]) / (FX_TIME * 4.0)
+			hero.draw_arc(rp + Vector2(0, -2), 14.0 + 8.0 * (1.0 - k), 0.0, TAU, 20, Color(BLADE_COLOR, 0.8 * k), 2.0)
+		elif fx.has("bite"):
+			# Morsure du Dévoreur : deux mâchoires spectrales qui se referment sur la cible.
+			var bp: Vector2 = fx["bite"] + Vector2(0, -14)
+			var o: float = 10.0 * float(fx["t"]) / (FX_TIME * 2.0)
+			hero.draw_arc(bp + Vector2(0, -o), 12.0, PI * 0.15, PI * 0.85, 10, Color(BLADE_COLOR, 0.9), 3.0)
+			hero.draw_arc(bp + Vector2(0, o), 12.0, PI * 1.15, PI * 1.85, 10, Color(BLADE_COLOR, 0.9), 3.0)
 		elif fx.has("soul"):
 			var p: Vector2 = fx["soul"]
 			hero.draw_circle(p + Vector2(0, -12.0 - (1.0 - float(fx["t"]) / (FX_TIME * 4.0)) * 20.0), 4.0, Color(BLADE_COLOR, 0.8))
@@ -491,10 +659,15 @@ func draw(hero: Hero) -> void:
 
 
 func net_state() -> Dictionary:
-	return {"fx": _fx.duplicate(true), "sg": gauge.snapshot()}
+	var cp: Array = []
+	for c: Dictionary in Servant.live_corpses():
+		cp.append(c["pos"])
+	return {"fx": _fx.duplicate(true), "sg": gauge.snapshot(), "ult": ult_time, "cp": cp}
 
 
 func apply_net_state(state: Dictionary) -> void:
 	_fx.assign(state.get("fx", []))
 	if state.has("sg"):
 		gauge.restore(state["sg"])
+	ult_time = float(state.get("ult", 0.0))
+	_remote_corpses = state.get("cp", [])

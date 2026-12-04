@@ -38,6 +38,8 @@ var target: Hero
 var last_hit_by: Dictionary = {}
 ## V3.2 : joueur qui a porté le coup fatal (0 = mort sans joueur : décor, chute…). Les âmes vont à lui seul.
 var killer_slot: int = 0
+## Étiquette du coup fatal (« servant » = tué par un serviteur : la Faucheuse gagne moitié moins d'âmes).
+var killer_tag: StringName = &""
 ## Éléments qui ne blessent pas cette créature (propriété générique : sol brûlant, etc.) [P].
 var element_immunities: Array[StringName] = []
 ## V2.4 : multiplicateur des dégâts infligés (variantes du bestiaire) ; 1 = valeurs d'origine.
@@ -272,6 +274,13 @@ func hit_heroes_in(rect: Rect2) -> int:
 			if hero.receive_hit(DamageInfo.make(damage, current.id, kb, attack_element()), self):
 				_hit_targets[hero] = true
 				hits += 1
+	# V3.3 : les serviteurs de la Faucheuse pris dans le coup sont touchés aussi (les ennemis ne les visent pas exprès).
+	for node: Node in get_tree().get_nodes_in_group(&"servants"):
+		var sv := node as Enemy
+		if sv != null and sv.is_alive() and not _hit_targets.has(sv) and sv.body_rect().intersects(rect):
+			var skb := Vector2(current.knockback.x * (1 if sv.global_position.x >= global_position.x else -1), current.knockback.y)
+			if sv.receive_hit(DamageInfo.make(damage, current.id, skb, attack_element()), self):
+				_hit_targets[sv] = true
 	if damage > 0:
 		for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 			var hero := node as Hero
@@ -314,6 +323,7 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 	var killed: bool = health.is_dead()
 	if killed:
 		killer_slot = info.source_slot
+		killer_tag = info.tag
 	if _source is Hero and info.source_slot > 0:
 		(_source as Hero).kit.on_hit_landed(_source as Hero, self, info)  # touche acceptée (V3.2 : +1 âme sur un chef)
 	if killed:

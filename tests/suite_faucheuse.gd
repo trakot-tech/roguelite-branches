@@ -27,6 +27,8 @@ func run(runner: Node) -> void:
 	await _check_sprite_poses()
 	_check_soul_rules()
 	await _check_soul_in_play()
+	await _check_necromancy()
+	await _check_legion()
 
 
 func _setup(data: HeroData = FAUCHEUSE) -> void:
@@ -334,4 +336,98 @@ func _check_soul_in_play() -> void:
 		"Éveil : un double spectral rejoue 40 %% du coup un peu plus tard, sans double du double (%d puis %d)" % [first, echo])
 	kit.reset_run(h)
 	t.check(kit.gauge.value == 0.0 and not kit.gauge.awakened, "Âmes : nouvelle expédition = jauge vide")
+	await t._cleanup(world)
+
+
+# --- V3.3 : nécromancie et Légion spectrale ------------------------------------------------
+
+func _dead_grunt(x: float, hp: int = 50) -> Grunt:
+	var g := _grunt(x, hp)
+	await t._frames(1)
+	g.receive_hit(DamageInfo.from_player(1, 999, &"test"), h)
+	Servant.register_corpse(g)
+	return g
+
+
+func _check_necromancy() -> void:
+	await _setup()
+	Servant.clear_corpses()
+	var kit := h.kit as FaucheuseKit
+	await _dead_grunt(140.0, 50)
+	t.check(Servant.live_corpses().size() == 1, "Nécromancie : un monstre vaincu laisse un cadavre relevable")
+	await _press("zone_pressed", 2)  # par le bouton du héros (recharge comprise)
+	var raised: bool = Servant.of_slot(h.get_tree(), h.player_slot).size() == 1 and h.zone_cd.remaining > 0.0
+	await t._frames(1)
+	var mine := Servant.of_slot(h.get_tree(), h.player_slot)
+	t.check(not mine.is_empty() and mine[0].collision_layer == 0, "Nécromancie : le serviteur n'a pas de couche de collision (les tirs alliés le traversent)")
+	t.check(not mine.is_empty() and mine[0].strike.damage == 9, "Nécromancie : dégâts = 75 %% de l'attaque d'origine (Grunt 12 → %d)" % (mine[0].strike.damage if not mine.is_empty() else -1))
+	t.check(raised and mine.size() == 1 and mine[0].health.max_hp == 40 and Servant.live_corpses().is_empty(),
+		"Nécromancie : le cadavre se relève en serviteur (80 %% des PV : %d) et ne sert qu'une fois" % (mine[0].health.max_hp if not mine.is_empty() else -1))
+	t.check(not kit.zone(h), "Nécromancie : sans cadavre, rien ne se relève (recharge non consommée)")
+	var servant: Servant = mine[0] if not mine.is_empty() else null
+	var friendly: bool = servant != null and servant.receive_hit(DamageInfo.from_player(1, 10, &"test"), h)
+	t.check(servant != null and not friendly and servant.health.hp == servant.health.max_hp, "Nécromancie : les coups des héros ne blessent pas les serviteurs")
+	for x: float in [150.0, 160.0, 170.0, 175.0, 180.0]:
+		await _dead_grunt(x)
+	var second := kit.zone(h)
+	await t._frames(1)
+	var third := kit.zone(h)
+	t.check(second and not third and kit.places_used(h) == 2, "Nécromancie : 2 places hors Éveil (la 3e résurrection est refusée)")
+	kit.gauge.add(100.0)
+	var awake_raise := kit.zone(h)
+	await t._frames(1)
+	var fourth := kit.zone(h)
+	await t._frames(1)
+	var fifth := kit.zone(h)
+	t.check(awake_raise and fourth and not fifth and kit.capacity(h) == 4 and kit.places_used(h) == 4, "Nécromancie : 4 places pendant l'Éveil, la 5e est refusée")
+	kit.gauge.lose(30.0)
+	await t._frames(2)
+	t.check(kit.places_used(h) == 2, "Nécromancie : à la fin de l'Éveil, les serviteurs en trop disparaissent (%d)" % kit.places_used(h))
+	await t._cleanup(world)
+	# Le serviteur se bat seul ; un ennemi qu'il achève rapporte moitié moins d'âmes.
+	await _setup()
+	Servant.clear_corpses()
+	kit = h.kit as FaucheuseKit
+	await _dead_grunt(140.0, 100)
+	kit.zone(h)
+	var foe := _grunt(190.0, 60)
+	var hp0: int = foe.health.hp
+	await t._frames(150)
+	t.check(foe.health.hp < hp0, "Nécromancie : le serviteur attaque seul les ennemis (%d → %d PV)" % [hp0, foe.health.hp])
+	foe.health.hp = 1
+	foe.killer_tag = &""
+	var info := DamageInfo.from_player(1, 5, &"servant_strike")
+	info.tag = &"servant"
+	info.derived = true
+	kit.gauge.reset()
+	foe.receive_hit(info, null)
+	kit.on_kill(h, foe)
+	t.check(foe.killer_tag == &"servant" and is_equal_approx(kit.gauge.value, 2.5), "Âmes : un ennemi achevé par un serviteur rapporte la moitié (%.1f)" % kit.gauge.value)
+	await t._cleanup(world)
+	Servant.clear_corpses()
+
+
+func _check_legion() -> void:
+	await _setup()
+	var kit := h.kit as FaucheuseKit
+	var big := _grunt(160.0, 1000)
+	await t._frames(2)
+	big.set_physics_process(false)
+	var before: int = kit.double_count(h)
+	kit.ultimate(h)
+	var during: int = kit.double_count(h)
+	kit.gauge.add(100.0)
+	var both: int = kit.double_count(h)
+	kit.gauge.reset()
+	await t._frames(roundi(FaucheuseKit.ULT_TIME * 60.0) + 30)
+	var lost: int = 1000 - big.health.hp
+	var expected: int = FaucheuseKit.DEVOUR_BITES * roundi(FaucheuseKit.STD * FaucheuseKit.DEVOUR_PCT)
+	t.check(before == 0 and during == 2 and both == 3, "Légion spectrale : doubles 0 / 2 pendant l'ultime / 3 avec l'Éveil")
+	t.check(lost == expected and kit.ult_time == 0.0,
+		"Légion spectrale : le Dévoreur mord 4 fois = 400 %% de l'attaque standard (%d PV, attendu %d), puis s'arrête" % [lost, expected])
+	kit.ultimate(h)
+	kit.clear_pending()
+	var hp_before: int = big.health.hp
+	await t._frames(120)
+	t.check(kit.ult_time == 0.0 and big.health.hp == hp_before, "Légion spectrale : arrêtée au changement de salle (pas de morsure dans la salle suivante)")
 	await t._cleanup(world)
