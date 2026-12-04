@@ -175,6 +175,8 @@ func _check_hero_choice() -> void:
 	hero.use_device_input = false
 	t.add_child(arena)
 	await t._frames(3)
+	t.check(arena.next_hero(MAGE) == SABREUR, "Choix : un essai ordinaire (sans « Essayer la Faucheuse ») garde Sabreur ↔ Mage")
+	arena.faucheuse_trial = true
 	t.check(arena.next_hero(MAGE) == FAUCHEUSE and arena.next_hero(FAUCHEUSE) == SABREUR, "Choix : en mode essai, Sabreur → Mage → Faucheuse → Sabreur")
 	hero.swap_data(FAUCHEUSE)
 	arena.load_sector(&"refuge")

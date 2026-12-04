@@ -91,6 +91,8 @@ const INTRO_TEXT: String = "Des contours pâles se densifient… certains appuis
 ## Configuration fournie par le menu avant l'entrée dans l'arbre :
 ## {"mode": "solo"|"host"|"client", "port", "address", "hero", "token", "bind"}.
 var net_config: Dictionary = {}
+## V3 : partie lancée depuis « Essayer la Faucheuse » (config héros = faucheuse en mode développeur).
+var faucheuse_trial: bool = false
 var encounter: StringName = &""
 ## Incrémenté à chaque chargement de secteur (même secteur rejoué) : l'invité recharge alors.
 var sector_version: int = 0
@@ -266,6 +268,7 @@ func _ready() -> void:
 	hero.progress_stat.connect(_on_progress_stat.bind(hero))
 	var mode: String = net_config.get("mode", "solo")
 	var chosen: HeroData = hero_data_by_id(net_config.get("hero", &""))
+	faucheuse_trial = StringName(String(net_config.get("hero", ""))) == &"faucheuse"
 	if chosen != null and mode != "client":
 		hero.data = chosen
 		hero.apply_data(chosen)
@@ -1619,7 +1622,8 @@ func swap_hero() -> bool:
 ## au refuge (choix avant le départ) et dans les rencontres de test.
 ## V3 : la Faucheuse n'est jouable que dans les secteurs d'essai tant que la quête n'est pas gagnée (décision du créateur).
 func faucheuse_allowed() -> bool:
-	if ENCOUNTERS.has(encounter) and String(ENCOUNTERS[encounter]["kind"]) == "test":
+	# Mode essai : seulement si la partie a été lancée pour essayer la Faucheuse (les autres essais gardent Sabreur ↔ Mage).
+	if faucheuse_trial and ENCOUNTERS.has(encounter) and String(ENCOUNTERS[encounter]["kind"]) == "test":
 		return true
 	return profile != null and profile.faucheuse_unlocked()
 
