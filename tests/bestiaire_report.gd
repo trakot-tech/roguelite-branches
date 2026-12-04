@@ -102,6 +102,15 @@ func _fight(kind: StringName, variant: int, data: HeroData, s: int) -> Dictionar
 		if won:
 			break
 	var r := {"won": won, "time": frames / 60.0, "lost": hp0 - h.health.hp if not h.is_dead() else hp0}
+	if not won and not h.is_dead():
+		# Diagnostic d'un combat trop long : où sont le héros et les créatures, que font-elles ?
+		var parts: Array[String] = []
+		for b: Beast in group:
+			if is_instance_valid(b) and b.is_alive():
+				parts.append("%s x=%.0f y=%.0f pv=%d phase=%d engage=%s cible=%s" % [b.species, b.global_position.x, b.global_position.y,
+					b.health.hp, b.phase, str(b._engaged), str(b.target != null)])
+		print("  TEMPS ÉCOULÉ %s %s graine %d : héros x=%.0f y=%.0f pv=%d ; %s" % [kind, data.display_name, s, h.global_position.x,
+			h.global_position.y, h.health.hp, " | ".join(parts)])
 	arena.queue_free()
 	await get_tree().physics_frame
 	await get_tree().physics_frame

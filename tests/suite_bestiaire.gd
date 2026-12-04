@@ -419,10 +419,14 @@ func _check_horde_perf() -> void:
 	_beast(&"patriarche", 760.0)
 	_beast(&"chevalier_sans_ame", 820.0)
 	await t._frames(30)
+	# Les tests tournent sans attente entre les images (--fixed-fps) : l'écart entre deux images = le temps de calcul.
 	var samples: Array[float] = []
+	var last: int = Time.get_ticks_usec()
 	for i: int in 300:
 		await t._frames(1)
-		samples.append((Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) + Performance.get_monitor(Performance.TIME_PROCESS)) * 1000.0)
+		var now: int = Time.get_ticks_usec()
+		samples.append((now - last) / 1000.0)
+		last = now
 	samples.sort()
 	var mean: float = 0.0
 	for v: float in samples:
