@@ -109,6 +109,8 @@ static func ref_damage(e: Enemy) -> int:
 	var n: int = 0
 	for p: Dictionary in e.get_property_list():
 		var v: Variant = e.get(p["name"])
+		if typeof(v) == TYPE_OBJECT and not is_instance_valid(v):
+			continue  # cible ou nœud déjà libéré : rien à lire
 		if v is AttackSpec and (v as AttackSpec).damage > 0:
 			total += (v as AttackSpec).damage
 			n += 1
