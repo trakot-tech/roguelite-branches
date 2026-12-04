@@ -135,11 +135,15 @@ func _build_main() -> void:
 		_first_focus[&"main"] = resume
 		box.add_child(_label("(Jouer ou héberger sans reprendre = abandon, compté comme un échec)", 11))
 	box.add_child(_button("Jouer en solo", func() -> void: _launch({"mode": "solo"})))
+	# V3 (en développement) : la Faucheuse se joue seulement en mode essai, sur les mannequins, sans toucher à la sauvegarde.
 	if coop_available():
 		box.add_child(_button("Héberger une partie (coop)", func() -> void: _launch({"mode": "host"})))
 		box.add_child(_button("Rejoindre une partie (coop)…", func() -> void: show_screen(&"join")))
 	else:
 		box.add_child(_label("Version navigateur : solo uniquement (la coop en ligne est dans la version PC).", 11))
+	# V3 (en développement) : la Faucheuse se joue seulement en mode essai, sur les mannequins, sans toucher à la sauvegarde.
+	# Placé après la coop pour ne pas décaler la navigation au clavier des boutons existants.
+	box.add_child(_button("Essayer la Faucheuse (mode essai, V3 en cours)", func() -> void: _launch(TRIAL_CONFIG.duplicate())))
 	if not storage_persistent():
 		var warn := _label(STORAGE_WARNING, 11)
 		warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -405,6 +409,10 @@ func _button(text: String, action: Callable) -> Button:
 
 
 # --- Lancement ----------------------------------------------------------------
+
+## Mode essai de la Faucheuse : solo, secteurs d'essai (touches 1/2/3), aucune sauvegarde lue ni écrite, sans début guidé.
+const TRIAL_CONFIG: Dictionary = {"mode": "solo", "dev": true, "encounter": &"training", "hero": &"faucheuse", "save_dir": "", "guide": false}
+
 
 ## Coop en ligne (ENet) indisponible dans le navigateur ; « --no-coop » simule ce cas pour les tests.
 static var force_no_coop: bool = false  # tests : simule la version navigateur

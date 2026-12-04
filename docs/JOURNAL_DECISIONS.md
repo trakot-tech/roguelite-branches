@@ -173,3 +173,9 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **01/12 [D] délégué — Canon, connaissance et rendu.** Titres des chefs et clans jouables conservés, faits constatés et monde de l’hôte font foi, présentation actuelle conservée. Ces choix laissent l’écriture des origines ouverte et évitent de mélanger les historiques. Détail dans `docs/ARBITRAGES_DELEGUES.md`.
 
 - **01/12 [D] délégué — Changement de visite et braises en coop.** L'invité initialise sa prédiction à partir de l'état autoritaire de la nouvelle visite. Pour une carte avec identité, l'hôte écarte les intentions encore en file lors du changement de visite. Le chef des Crêtes pose ses braises après le dernier pas résolu par les collisions. Le protocole 5 et les constantes du combat sont conservés. Validation réseau en CI détaillée dans `docs/ARBITRAGES_RAPPORT.md`.
+
+- **04/12 [D] délégué — Apparence des voies de la Faucheuse.** Les trois voies partagent les mêmes broderies et reflets et se distinguent par leur couleur de progression. Le masque RGB cumule les liserés, puis la lame et les yeux, puis les runes et éclats. Le reflet d'Éveil est fixe, plus clair et plus opaque. Il suit les poses et les états de voie locaux ou répliqués. Sur les poses sans Murmure visible, seuls les motifs portés par la Faucheuse apparaissent.
+
+- **04/12 [D] délégué — Murmure.** Les bonus de rang sont appliqués par le kit de la Faucheuse. Ils se combinent multiplicativement avec les états de la jauge. Les six offres d'expédition réutilisent des effets plafonnés. Coûts, persistance et arbitrage reprennent le circuit de progression existant. Voir `docs/v3/DECISIONS_V3.md` et `docs/MURMURE_RAPPORT.md`.
+
+- **04/12 [D] délégué — Autel des branches.** Halte de fin de route sur sol plein. L'appui court active la prochaine voie débloquée. En coop, l'hôte arbitre et l'invité conserve le choix confirmé dans son profil. Voir `docs/v3/DECISIONS_V3.md` et `docs/AUTEL_RAPPORT.md`.

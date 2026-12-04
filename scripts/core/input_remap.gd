@@ -20,12 +20,13 @@ const ACTIONS: Array[Dictionary] = [
 	{"id": &"guard", "label": "Défense", "pad": true},
 	{"id": &"tech", "label": "Technique rapide", "pad": true},
 	{"id": &"ultimate", "label": "Ultime", "pad": true},
+	{"id": &"voie", "label": "Compétence de voie (Faucheuse)", "pad": true},
 	{"id": &"interact", "label": "Interagir", "pad": true},
 	{"id": &"swap_hero", "label": "Changer de héros", "pad": false},
 ]
-## Actions ajoutées en V2.2 : un fichier de réglages plus ancien ne les connaît pas. Si leur commande y sert déjà,
+## Actions ajoutées après la V1 (V2.2, puis « voie » en V3.4b) : un fichier de réglages plus ancien ne les connaît pas. Si leur commande y sert déjà,
 ## c'est la nouvelle action qui prend une commande libre (les choix du joueur ne changent pas).
-const V2_2_IDS: Array[StringName] = [&"heavy", &"guard", &"tech", &"ultimate"]
+const V2_2_IDS: Array[StringName] = [&"heavy", &"guard", &"tech", &"ultimate", &"voie"]
 const FREE_KEYS: Array[int] = [KEY_U, KEY_I, KEY_O, KEY_P, KEY_F, KEY_G, KEY_H, KEY_N, KEY_B, KEY_M, KEY_Y, KEY_T, KEY_R]
 const FREE_PAD: Array[int] = [PAD_LT, PAD_RT, JOY_BUTTON_LEFT_STICK, JOY_BUTTON_RIGHT_STICK, JOY_BUTTON_LEFT_SHOULDER,
 	JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_X, JOY_BUTTON_Y, JOY_BUTTON_B, JOY_BUTTON_A]
@@ -419,14 +420,36 @@ static func from_cfg(cfg: ConfigFile) -> void:
 ## Actions V2.2 absentes du fichier : leur commande par défaut si elle est libre, sinon une commande libre.
 static func _place_new_actions(cfg: ConfigFile) -> void:
 	for pad: bool in [false, true]:
+		var missing: Array[StringName] = []
 		for id: StringName in V2_2_IDS:
-			if cfg.has_section_key("commandes", "%s_%s" % ["manette" if pad else "clavier", id]):
-				continue
+			if not cfg.has_section_key("commandes", "%s_%s" % ["manette" if pad else "clavier", id]):
+				missing.append(id)
+		# Manette : si les autres boutons forment un préréglage connu, l'action nouvelle prend son bouton dans ce
+		# préréglage (ex. « voie » sur L3 en Équilibrée) et le préréglage reste reconnu.
+		var preset: StringName = _preset_without(missing) if pad else &""
+		for id: StringName in missing:
 			var used: Array[int] = []
 			for a: Dictionary in ACTIONS:
 				if a["id"] != id and (a["pad"] or not pad):
 					used.append_array(pad_of(a["id"]) if pad else keys_of(a["id"]))
-			_store(id, _free_codes(id, used, pad), pad)
+			var codes: Array[int] = _free_codes(id, used, pad)
+			if preset != &"":
+				var from_preset := preset_pad(preset, id)
+				if not from_preset.any(func(c: int) -> bool: return c in used):
+					codes = from_preset
+			_store(id, codes, pad)
+
+
+## Préréglage reconnu sur les seules actions présentes dans le fichier ; &"" s'il n'y en a pas.
+static func _preset_without(missing: Array[StringName]) -> StringName:
+	for p: StringName in PadPresets.ORDER:
+		var same: bool = true
+		for id: StringName in _pad_ids():
+			if id not in missing:
+				same = same and preset_pad(p, id) == pad_of(id)
+		if same:
+			return p
+	return &""
 
 
 static func _free_codes(id: StringName, used: Array[int], pad: bool) -> Array[int]:

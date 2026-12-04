@@ -3,6 +3,12 @@ extends RefCounted
 ## Base générée par tools/gen_sprites.py. Planches live des héros maintenues par tools/gen_heros_v*.py.
 ## Planches pixel art V1 : cadre (taille), pivot (pieds, en pixels dans le cadre), animations.
 
+const BRANCH_ALTAR := {
+	"tex": "res://art/props/autel_branches.png",
+	"frame": Vector2i(32, 32),
+	"pivot": Vector2i(16, 32),
+}
+
 const SHEETS: Dictionary = {
 	&"sabreur": {
 		"tex": "res://art/heroes/sabreur/sabreur_sheet.png", "mask": "res://art/heroes/sabreur/sabreur_sheet_mask.png",
@@ -42,6 +48,32 @@ const SHEETS: Dictionary = {
 			&"reviving": {"row": 9, "frames": 2, "fps": 3.0, "loop": true},
 			&"land": {"row": 10, "frames": 1, "fps": 12.5, "loop": false},
 			&"get_up": {"row": 11, "frames": 2, "fps": 8.0, "loop": false},
+		},
+	},
+	&"faucheuse": {
+		"tex": "res://art/heroes/faucheuse/faucheuse_sheet.png", "mask": "res://art/heroes/faucheuse/faucheuse_sheet_mask.png",
+		"voie": "res://art/heroes/faucheuse/faucheuse_voie_mask.png",
+		"frame": Vector2i(96, 64), "pivot": Vector2i(48, 56),
+		"anims": {
+			&"idle": {"row": 0, "frames": 4, "fps": 5.0, "loop": true},
+			&"run": {"row": 1, "frames": 6, "fps": 13.0, "loop": true},
+			&"jump": {"row": 2, "frames": 1, "fps": 1.0, "loop": false},
+			&"fall": {"row": 3, "frames": 1, "fps": 1.0, "loop": true},
+			&"attack_1": {"row": 4, "frames": 3, "fps": 17.0, "loop": false},
+			&"attack_2": {"row": 5, "frames": 3, "fps": 17.0, "loop": false},
+			&"attack_3": {"row": 6, "frames": 4, "fps": 15.0, "loop": false},
+			&"air_attack": {"row": 7, "frames": 3, "fps": 16.0, "loop": false},
+			&"heavy": {"row": 8, "frames": 3, "fps": 13.0, "loop": false},
+			&"dodge": {"row": 9, "frames": 2, "fps": 12.0, "loop": false},
+			&"hurt": {"row": 10, "frames": 1, "fps": 4.0, "loop": false},
+			&"downed": {"row": 11, "frames": 2, "fps": 1.5, "loop": true},
+			&"reviving": {"row": 12, "frames": 2, "fps": 3.0, "loop": true},
+			&"land": {"row": 13, "frames": 1, "fps": 12.0, "loop": false},
+			&"get_up": {"row": 14, "frames": 2, "fps": 8.0, "loop": false},
+			&"awake_idle": {"row": 15, "frames": 4, "fps": 5.0, "loop": true},
+			&"awake_run": {"row": 16, "frames": 6, "fps": 14.0, "loop": true},
+			&"awake_attack": {"row": 17, "frames": 3, "fps": 15.0, "loop": false},
+			&"awake_heavy": {"row": 18, "frames": 3, "fps": 10.0, "loop": false},
 		},
 	},
 	&"grunt": {

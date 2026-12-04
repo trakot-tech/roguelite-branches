@@ -31,7 +31,7 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 8  # V2.4 : bestiaire, ralentissement du héros (état de mouvement)
+const PROTOCOL: int = 9  # V3.4b : 9e et 10e appuis (voie, haut + voie). V2.4 : bestiaire, ralentissement du héros
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -47,7 +47,7 @@ const PEER_TIMEOUT_MIN_MS: int = 2000
 const PEER_TIMEOUT_MAX_MS: int = 5000
 const TOKEN_MIN: int = 8
 const TOKEN_MAX: int = 64
-## Indices du paquet d'intention : [move, aim.x, aim.y, maintiens, 8 fronts cumulés (HeroIntent.edges), séquence].
+## Indices du paquet d'intention : [move, aim.x, aim.y, maintiens, 10 fronts cumulés (HeroIntent.edges), séquence].
 const INPUT_EDGES: int = 4
 const INPUT_SEQ: int = INPUT_EDGES + HeroIntent.EDGE_COUNT
 const INPUT_SIZE: int = INPUT_SEQ + 1
@@ -143,7 +143,7 @@ var correction_max: float = 0.0
 ## pour la même intention accusée (indice du champ → nombre de fois).
 var divergent_fields: Dictionary = {}
 var replayed_steps: int = 0
-var _last_counts: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
+var _last_counts: Array[int] = NetSync.zero_counts()
 var _tick: int = 0
 var _next_net_id: int = 1
 var _sent_meta_hash: int = 0
@@ -159,7 +159,7 @@ var _client_entities: Dictionary = {}
 var _join_token: String = ""
 var _join_hero: StringName = &"mage"
 var _seq: int = 0
-var _edge_counts: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
+var _edge_counts: Array[int] = NetSync.zero_counts()
 var _last_snapshot_ms: int = 0
 var _server_lost_emitted: bool = false
 
@@ -365,7 +365,9 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		guest_returned.emit(GUEST_SLOT)
 	else:
 		_guest_token = token
-		arena.spawn_guest(hero_id if hero_id in [&"sabreur", &"mage"] else &"mage")
+		guest_progress.clear()
+		var allowed: bool = hero_id in [&"sabreur", &"mage"] or (hero_id == &"faucheuse" and arena.faucheuse_allowed())
+		arena.spawn_guest(hero_id if allowed else &"mage")
 		guest_joined.emit(GUEST_SLOT)
 	_accept_guest(peer)
 
@@ -415,7 +417,7 @@ func _reset_input_tracking() -> void:
 	_last_applied_seq = -1
 	_step_tokens = 1
 	_input_queue.clear()
-	_last_counts = [0, 0, 0, 0, 0, 0, 0, 0]
+	_last_counts = zero_counts()
 	_last_input_ms = Time.get_ticks_msec()
 
 
@@ -1038,6 +1040,7 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"eproj": "res://scripts/combat/enemy_projectile.gd",
 	&"trouvaille": "res://scripts/world/trouvaille.gd",
 	&"faction_unit": "res://scripts/world/faction_unit.gd",
+	&"servant": "res://scripts/heroes/servant.gd",
 	&"reserve": "res://scripts/world/water_reserve.gd",
 	&"breakable": "res://scripts/world/breakable.gd",
 	&"hazard": "res://scripts/world/hazard.gd",
@@ -1134,20 +1137,40 @@ static func _ip_rank(a: String) -> int:
 # --- Progression V2.5 -----------------------------------------------------------
 
 ## Invité : envoie à l'hôte ce qui change le combat de ses héros (talents, voie, arme).
-func send_progress_summary() -> void:
+func send_progress_summary(altar: Dictionary = {}) -> void:
 	if is_client() and local_slot == GUEST_SLOT and arena != null:
-		_rpc_guest_progress.rpc_id(1, arena.progress_summaries())
+		var summaries: Dictionary = arena.progress_summaries()
+		if not altar.is_empty():
+			summaries["altar"] = altar
+		_rpc_guest_progress.rpc_id(1, summaries)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_guest_progress(raw: Variant) -> void:
 	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer:
 		return
-	guest_progress = sanitize_summaries(raw)
+	var summaries := sanitize_summaries(raw)
+	var altar: Variant = raw.get("altar") if raw is Dictionary else null
+	var faucheuse: Dictionary = summaries.get(BranchAltar.HERO, {})
+	if altar is Dictionary:
+		arena.arbitrate_branch_altar(altar, faucheuse)
+		return
+	if arena.encounter != SectorDefs.START and guest_progress.has(BranchAltar.HERO):
+		# En expédition, seul un accord de l'autel peut changer la voie déjà appliquée.
+		summaries[BranchAltar.HERO] = guest_progress[BranchAltar.HERO]
+	guest_progress = summaries
 	arena.mark_progress_dirty()
 
 
 ## Résumés reçus : seuls les talents valides et payables au niveau maximal, une voie du bon héros, une arme existante.
+## Compteurs d'appuis à zéro, un par front de HeroIntent.edges() (10 depuis le bouton de voie, V3.4b).
+static func zero_counts() -> Array[int]:
+	var out: Array[int] = []
+	out.resize(HeroIntent.EDGE_COUNT)
+	out.fill(0)
+	return out
+
+
 static func sanitize_summaries(raw: Variant) -> Dictionary:
 	var out: Dictionary = {}
 	if not raw is Dictionary:
@@ -1158,11 +1181,16 @@ static func sanitize_summaries(raw: Variant) -> Dictionary:
 		if not src is Dictionary:
 			continue
 		var path: String = str(src.get("path", ""))
+		var paths: Array = src["paths"].duplicate() if h == BranchAltar.HERO and src.get("paths") is Array else []
+		if path != "":
+			paths.append(path)  # les anciens résumés ne contiennent que la voie choisie
 		heroes[h] = {"xp": ProgressDefs.LEVEL_XP[ProgressDefs.LEVEL_XP.size() - 1], "nodes": src.get("nodes", []),
-			"paths": [path] if path != "" else [], "path": path, "weapon": src.get("weapon", 0)}
+			"paths": paths, "path": path, "weapon": src.get("weapon", 0)}
 	var book := ProgressBook.sanitize({"heroes": heroes})
 	for h: StringName in heroes:
 		out[h] = ProgressBook.combat_summary(book, h)
+		if h == BranchAltar.HERO:
+			out[h]["paths"] = ProgressBook.hero(book, h)["paths"]
 	return out
 
 

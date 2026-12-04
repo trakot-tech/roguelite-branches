@@ -18,6 +18,7 @@ signal sector_entered(sector: StringName, entry: String)
 
 const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 const MAGE: HeroData = preload("res://data/heroes/mage.tres")
+const FAUCHEUSE: HeroData = preload("res://data/heroes/faucheuse.tres")
 const HERO_SCENE: PackedScene = preload("res://scenes/heroes/hero.tscn")
 const DUMMY_SCENE: PackedScene = preload("res://scenes/enemies/training_dummy.tscn")
 const GRUNT_SCENE: PackedScene = preload("res://scenes/enemies/grunt.tscn")
@@ -90,6 +91,8 @@ const INTRO_TEXT: String = "Des contours pâles se densifient… certains appuis
 ## Configuration fournie par le menu avant l'entrée dans l'arbre :
 ## {"mode": "solo"|"host"|"client", "port", "address", "hero", "token", "bind"}.
 var net_config: Dictionary = {}
+## V3 : partie lancée depuis « Essayer la Faucheuse » (config héros = faucheuse en mode développeur).
+var faucheuse_trial: bool = false
 var encounter: StringName = &""
 ## Incrémenté à chaque chargement de secteur (même secteur rejoué) : l'invité recharge alors.
 var sector_version: int = 0
@@ -194,6 +197,9 @@ var recovered_from: Dictionary = {}
 var pause_menu: PauseMenu
 ## PNJ : conversations du joueur local (boîte de dialogue locale, chaque machine la sienne).
 var npc_talk: NpcTalk
+var branch_altar: BranchAltar
+var _altar_request: int = 0
+var _altar_reply: Dictionary = {}
 var amber_marker: AmberMarker
 var faction_post: FactionPost
 ## Piste du filet d'avant (MistMystery) : piquet du secteur ou filet du Refuge, sinon null.
@@ -265,6 +271,7 @@ func _ready() -> void:
 	hero.progress_stat.connect(_on_progress_stat.bind(hero))
 	var mode: String = net_config.get("mode", "solo")
 	var chosen: HeroData = hero_data_by_id(net_config.get("hero", &""))
+	faucheuse_trial = StringName(String(net_config.get("hero", ""))) == &"faucheuse"
 	if chosen != null and mode != "client":
 		hero.data = chosen
 		hero.apply_data(chosen)
@@ -385,6 +392,8 @@ static func hero_data_by_id(id: StringName) -> HeroData:
 			return SABREUR
 		&"mage":
 			return MAGE
+		&"faucheuse":
+			return FAUCHEUSE
 	return null
 
 
@@ -782,6 +791,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	encounter = id
 	_route_reward_elite = &""
 	sector_version += 1
+	if not _is_remote_view():
+		_enforce_hero_locks()
 	_current_def = {}
 	current_gen = {}
 	_client_loading = false
@@ -824,6 +835,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	tier_boss = null
 	imprint = null
 	amber_marker = null
+	branch_altar = null
 	faction_post = null
 	mist_marker = null
 	mist_veil = null
@@ -920,6 +932,11 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		var h := hero_for_slot(slot)
 		if h != null:
 			h.mastery_active = id != SectorDefs.START and SectorDefs.is_run_sector(id)
+			if h.kit != null:
+				h.kit.clear_pending()  # un double en attente ne frappe pas dans la salle suivante
+				if id == SectorDefs.START:
+					h.kit.reset_run(h)  # V3.2 : chaque expédition repart avec une jauge d'âmes vide
+	Servant.clear_corpses()  # V3.3 : les cadavres ne suivent pas d'une salle à l'autre
 	if not _restoring:
 		_track_run(id, def)
 	for pos: Vector2 in def["dummies"]:
@@ -1052,6 +1069,95 @@ func _show_amber(state: Dictionary) -> void:
 	amber_marker.opened = state.get("open", false)
 	if new_marker:
 		level.add_child(amber_marker)
+
+
+func _spawn_branch_altar() -> void:
+	var reserved := NpcPlacer.placements(encounter, sector_def(), _tracelin_route()).values()
+	for node: Node in actors.get_children():
+		if node is RewardPedestal:
+			reserved.append(node.position)
+	for marker: Node2D in [amber_marker, mist_marker]:
+		if marker != null:
+			reserved.append(marker.position)
+	var point := BranchAltar.placement(sector_def(), reserved)
+	if NpcPlacer.valid(point):
+		_show_branch_altar(point)
+
+
+func _show_branch_altar(point: Vector2) -> void:
+	if branch_altar == null:
+		branch_altar = BranchAltar.new()
+		branch_altar.position = point
+		level.add_child(branch_altar)
+
+
+func _altar_next() -> StringName:
+	var h := local_hero()
+	if profile == null or h == null or h.data == null or h.data.hero_id != BranchAltar.HERO:
+		return &""
+	var record := ProgressBook.hero(profile.progress, BranchAltar.HERO)
+	return BranchAltar.next_path(record["path"], record["paths"])
+
+
+func _altar_can_use(h: Hero) -> bool:
+	return branch_altar != null and branch_altar.in_reach(h) and npc_talk.can_start(h) \
+		and h.state == Hero.State.NORMAL and not h.dialogue_lock and not h.intent.talking
+
+
+func request_branch_altar(h: Hero) -> bool:
+	if branch_altar == null or not branch_altar.in_reach(h):
+		return false
+	if not _altar_can_use(h):
+		return true
+	if h.data == null or h.data.hero_id != BranchAltar.HERO:
+		hud.banner = "L'autel répond seulement à la Faucheuse."
+		return true
+	var next := _altar_next()
+	if next == &"":
+		hud.banner = "Aucune autre voie débloquée."
+	elif _is_remote_view():
+		if _altar_request == 0:
+			_altar_request = randi_range(1, 2147483647)
+			net.send_progress_summary({"id": _altar_request, "visit": _client_sector_version, "path": next})
+	elif ProgressBook.choose_path(profile.progress, BranchAltar.HERO, next):
+		progress_changed()
+		_sync_progress()
+		hud.banner = "Voie active · %s" % ProgressDefs.PATHS[next]["label"]
+	return true
+
+
+## Le résumé expose les voies du profil invité. La position et la visite sont celles de l'hôte.
+func arbitrate_branch_altar(request: Dictionary, summary: Dictionary) -> void:
+	var id: Variant = request.get("id")
+	if not id is int or id <= 0 or id == _altar_reply.get("id"):
+		return
+	_altar_reply = {"id": id}
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	if request.get("visit") != sector_version or _respawn_timer >= 0.0 or not _altar_can_use(guest) \
+			or guest.data == null or guest.data.hero_id != BranchAltar.HERO:
+		return
+	var current: Dictionary = net.guest_progress.get(BranchAltar.HERO, {})
+	if current.is_empty():
+		return
+	var next := BranchAltar.next_path(current["path"], summary.get("paths", []))
+	if next == &"" or request.get("path") != next:
+		return
+	var updated := current.duplicate()
+	updated["path"] = next
+	net.guest_progress[BranchAltar.HERO] = updated
+	_progress_dirty = true
+	_sync_progress()
+	_altar_reply["path"] = next
+
+
+func _apply_altar_reply(raw: Variant) -> void:
+	if _altar_request == 0 or not raw is Dictionary or raw.get("id") != _altar_request:
+		return
+	_altar_request = 0
+	var path := StringName(str(raw.get("path", "")))
+	if profile != null and path != &"" and ProgressBook.choose_path(profile.progress, BranchAltar.HERO, path):
+		_progress_dirty = true
+		_save_guest_profile()
 
 
 ## Invite d'examen commune aux deux pistes (ambre d'abord, puis piquet) : même appui court, même paquet réseau.
@@ -1612,6 +1718,33 @@ func swap_hero() -> bool:
 ## Le héros se choisit au refuge et se garde pendant l'expédition (le cahier range le héros dans
 ## l'état de run ; le changement libre est un outil de test, journal J1-b/J2). Autorisé seulement
 ## au refuge (choix avant le départ) et dans les rencontres de test.
+## V3 : la Faucheuse n'est jouable que dans les secteurs d'essai tant que la quête n'est pas gagnée (décision du créateur).
+func faucheuse_allowed() -> bool:
+	# Mode essai : seulement si la partie a été lancée pour essayer la Faucheuse (les autres essais gardent Sabreur ↔ Mage).
+	if faucheuse_trial and ENCOUNTERS.has(encounter) and String(ENCOUNTERS[encounter]["kind"]) == "test":
+		return true
+	return profile != null and profile.faucheuse_unlocked()
+
+
+## Héros suivant au changement : Sabreur → Mage → Faucheuse (si permise) → Sabreur.
+func next_hero(current: HeroData) -> HeroData:
+	if current == SABREUR:
+		return MAGE
+	if current == MAGE and faucheuse_allowed():
+		return FAUCHEUSE
+	return SABREUR
+
+
+## En quittant un secteur d'essai : une Faucheuse non débloquée redevient Sabreur.
+func _enforce_hero_locks() -> void:
+	if faucheuse_allowed():
+		return
+	for h: Hero in heroes.values():
+		if h != null and h.data == FAUCHEUSE:
+			h.swap_data(SABREUR)
+			_assign_member(h)
+
+
 func can_swap_here() -> bool:
 	if not ENCOUNTERS.has(encounter):
 		return false  # secteur inconnu : refus par défaut
@@ -1633,7 +1766,7 @@ func swap_hero_for_slot(slot: int) -> bool:
 	if now - int(_last_swap_ms.get(slot, -100000)) < SWAP_COOLDOWN_MS:
 		return false
 	_last_swap_ms[slot] = now
-	h.swap_data(MAGE if h.data == SABREUR else SABREUR)
+	h.swap_data(next_hero(h.data))
 	_assign_member(h)
 	return true
 
@@ -1712,6 +1845,13 @@ func _process(_delta: float) -> void:
 		mist_marker.prompt = amber_invite(h) if _mist_in_reach(h) and not _amber_in_reach(h) else ""
 		if mist_marker.prompt != "" and (npc_talk.is_open() or npc_talk._blocked() or npc_talk.nearest_npc(h) != null):
 			mist_marker.prompt = ""
+	if branch_altar != null:
+		var caption := "Autel des branches"
+		if branch_altar.in_reach(h) and not npc_talk.is_open() and not npc_talk._blocked():
+			var next := _altar_next()
+			var action: String = ProgressDefs.PATHS[next]["label"] if next != &"" else "examiner"
+			caption = "%s · %s" % [InputHints.key(&"interact"), action]
+		branch_altar.set_caption(caption)
 	hud.hero = h
 	hud.partner = hero_for_slot(NetSync.GUEST_SLOT if local_slot == NetSync.HOST_SLOT else NetSync.HOST_SLOT)
 	hud.gate_hint = gate_hint if gate_hint != "" or host_line == "" or net.guest_connected() else host_line
@@ -1750,6 +1890,7 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 	if not enemy.is_inside_tree() or enemy.get_parent() != actors:
 		return
 	_award_kill(enemy)
+	Servant.register_corpse(enemy)  # V3.3 : la Faucheuse pourra le relever
 	_remaining -= 1
 	# Une rencontre déjà perdue ne peut plus être gagnée (ex. zone du Mage qui explose après le wipe).
 	if _remaining > 0 or _resolved:
@@ -1794,6 +1935,7 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 			_spawn_rewards(foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0),
 				true, _route_reward_elite)
 			_offer_upgrades(foot + Vector2(-110.0 if foot.x > float(sector_def()["width"]) / 2.0 else 110.0, 0))
+			_spawn_branch_altar()
 			if String(run.get("horde_sector", "")) == String(encounter):
 				run["horde_sector"] = ""
 				hud.banner = "Horde vaincue : +%d essence" % HORDE_ESSENCE
@@ -2025,7 +2167,8 @@ func _save_world() -> bool:
 func hero_snapshot(h: Hero) -> Dictionary:
 	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns(),
 		"relics": h.loadout.relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
-		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration, "member_seed": h.member.get("seed", -1)}
+		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration, "member_seed": h.member.get("seed", -1),
+		"souls": h.kit.soul_gauge().snapshot() if h.kit != null and h.kit.soul_gauge() != null else []}
 
 
 ## Applique un état de héros sauvegardé. Données inconnues ou incompatibles ignorées (jamais de
@@ -2055,6 +2198,9 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 	h.restore_extra_cooldowns(s.get("cds"))
 	h.echo_count = maxi(int(s.get("echo", 0)), 0)
 	h.mastery.restore(s.get("mastery"), h.data.kind == HeroData.Kind.MAGE)
+	var souls: Variant = s.get("souls", [])
+	if souls is Array and h.kit != null and h.kit.soul_gauge() != null:
+		h.kit.soul_gauge().restore(souls)  # champ facultatif : les anciennes reprises n'en ont pas
 	h.zone_cd.duration = clampf(float(s.get("zd", h.data.zone_cooldown)), 0.0, h.data.zone_cooldown)
 
 
@@ -2123,6 +2269,7 @@ func restore_recovery(snap: Dictionary) -> void:
 		hud.banner += "\n" + _resume_warning
 		_resume_warning = ""
 	save_log.append("reprise restaurée : %s" % sector)
+	_enforce_hero_locks()  # une reprise ne rend jamais une Faucheuse non débloquée
 
 
 func _world_from_recovery(snap: Dictionary) -> WorldState:
@@ -2371,6 +2518,7 @@ func remove_guest() -> void:
 	heroes.erase(NetSync.GUEST_SLOT)
 	guest_members.clear()
 	_guest_successions.clear()
+	_altar_reply.clear()
 	_guest_roster_received = false
 	if guide != null:
 		guide.forget_slot(NetSync.GUEST_SLOT)  # place libérée (réservation expirée)
@@ -2405,6 +2553,10 @@ func meta() -> Dictionary:
 		data["post_owner"] = faction_post.faction
 	if mist_marker != null:
 		data["piquet"] = mist_marker.state()
+	if branch_altar != null:
+		data["altar"] = branch_altar.position
+	if not _altar_reply.is_empty():
+		data["altar_reply"] = _altar_reply.duplicate()
 	return data
 
 
@@ -2506,6 +2658,7 @@ func client_receive_grid(sector: StringName, visit: int, gen: Dictionary, data: 
 ## Méta et instantanés voyagent sur des canaux différents : une méta d'un secteur que l'invité
 ## n'a pas encore chargé est mise en attente, puis appliquée au chargement de ce secteur.
 func client_apply_meta(m: Dictionary) -> void:
+	_apply_altar_reply(m.get("altar_reply"))
 	_apply_guest_successions(m.get("clan_successions"))
 	_client_announced_visit = maxi(_client_announced_visit, int(m.get("sv", -1)))
 	var visit: int = int(m.get("sv", -1))
@@ -2534,6 +2687,8 @@ func _apply_meta_now(m: Dictionary) -> void:
 		_show_amber(m["amber"])
 	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("piquet") is Dictionary:
 		_show_mist_marker(m["piquet"])
+	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("altar") is Vector2:
+		_show_branch_altar(m["altar"])
 	hud.banner = m.get("b", "")
 	if _save_alert != "":
 		hud.banner += ("\n" if hud.banner != "" else "") + _save_alert
@@ -2873,6 +3028,8 @@ func progress_summaries() -> Dictionary:
 		return out
 	for h: StringName in ProgressDefs.TREES:
 		out[h] = ProgressBook.combat_summary(profile.progress, h)
+		if h == BranchAltar.HERO:
+			out[h]["paths"] = ProgressBook.hero(profile.progress, h)["paths"].duplicate()
 	return out
 
 
@@ -2893,8 +3050,12 @@ func _sync_progress() -> void:
 			summary = ProgressBook.combat_summary(profile.progress, h.data.hero_id)
 		elif net.is_host() and slot == NetSync.GUEST_SLOT:
 			summary = net.guest_progress.get(h.data.hero_id, {})
+		var kit := h.kit as FaucheuseKit
+		var had_army := kit != null and kit.has_skill(h, &"armee_eternelle")
 		h.progress_summary = summary
 		h.refresh_stats()
+		if had_army and not _is_remote_view() and not kit.has_skill(h, &"armee_eternelle"):
+			kit._trim_servants(h)
 		h.set_meta(&"prog_for", h.data.hero_id)
 	_progress_dirty = false
 
@@ -2924,6 +3085,10 @@ func _award_kill(enemy: Enemy) -> void:
 	var is_mini: bool = enemy is Beast and Bestiary.MINIBOSSES.has((enemy as Beast).species)
 	var elite: bool = is_mini or enemy is TierBoss or enemy is BossDraft or (enemy is Beast and (enemy as Beast).variant == Beast.Variant.ELITE)
 	var essence: int = ProgressDefs.ESSENCE_CHIEF if (is_mini or enemy is TierBoss or enemy is BossDraft) else (ProgressDefs.ESSENCE_ELITE if elite else 0)
+	# V3.2 : âmes pour le dernier héros à avoir frappé (une seule attribution par élimination).
+	var kh := hero_for_slot(enemy.killer_slot) if enemy.killer_slot > 0 else null
+	if kh != null and kh.kit != null:
+		kh.kit.on_kill(kh, enemy)
 	for slot: Variant in enemy.last_hit_by:
 		if enemy._clock - float(enemy.last_hit_by[slot]) > 10.0:
 			continue

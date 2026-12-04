@@ -75,7 +75,7 @@ func _check_sanitize() -> void:
 	var hr := ProgressBook.hero(b, &"sabreur")
 	t.check(int(b["gold"]) == 0 and int(b["essence"]) == ProgressBook.MAX_ESSENCE and hr["nodes"] == [&"maitrise_katana"] and hr["path"] == &"" and int(hr["weapon"]) == 3,
 		"Carnet : un fichier abîmé ou trafiqué est ramené à des valeurs possibles")
-	t.check(ProgressBook.sanitize("n'importe quoi")["heroes"].size() == 2, "Carnet : illisible = carnet neuf, sans plantage")
+	t.check(ProgressBook.sanitize("n'importe quoi")["heroes"].size() == ProgressDefs.TREES.size(), "Carnet : illisible = carnet neuf (tous les héros, Faucheuse comprise en V3.4), sans plantage")
 
 
 func _check_stats() -> void:

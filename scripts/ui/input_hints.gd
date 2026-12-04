@@ -12,19 +12,19 @@ static var _sony_known: bool = false
 
 const KEY_NAMES: Dictionary = {
 	&"interact": "E", &"jump": "Espace", &"attack": "J", &"zone": "K", &"dodge": "L",
-	&"heavy": "I", &"guard": "U", &"tech": "O", &"ultimate": "P",
+	&"heavy": "I", &"guard": "U", &"tech": "O", &"ultimate": "P", &"voie": "Y",
 	&"pause": "Échap", &"swap_hero": "Tab", &"up_down": "Haut/Bas", &"accept": "Entrée",
 	&"move": "Flèches/ZQSD", &"down": "Bas",
 }
 const PAD_NAMES: Dictionary = {
 	&"interact": "LB", &"jump": "A", &"attack": "X", &"zone": "Y", &"dodge": "B",
-	&"heavy": "RT", &"guard": "LT", &"tech": "Clic stick G", &"ultimate": "Clic stick D",
+	&"heavy": "RT", &"guard": "LT", &"tech": "Clic stick G", &"ultimate": "Clic stick D", &"voie": "Select",
 	&"pause": "Start", &"swap_hero": "Start (pause)", &"up_down": "Croix haut/bas", &"accept": "A",
 	&"move": "Stick/croix", &"down": "Bas",
 }
 const PAD_NAMES_PS: Dictionary = {
 	&"interact": "L1", &"jump": "Croix", &"attack": "Carré", &"zone": "Triangle", &"dodge": "Rond",
-	&"heavy": "R2", &"guard": "L2", &"tech": "L3", &"ultimate": "R3",
+	&"heavy": "R2", &"guard": "L2", &"tech": "L3", &"ultimate": "R3", &"voie": "Create",
 	&"pause": "Options", &"swap_hero": "Options (pause)", &"up_down": "Flèches haut/bas", &"accept": "Croix",
 	# « croix » désigne ici le bouton Croix : la croix directionnelle s'appelle « flèches » (comme l'aide F1).
 	&"move": "Stick/flèches", &"down": "Bas",

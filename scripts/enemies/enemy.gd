@@ -36,6 +36,13 @@ var target: Hero
 ## Instant du dernier coup reçu de chaque joueur (slot → horloge interne).
 ## Fondation des futures synergies coop (marques, réactions croisées) — non exploitée en J2.
 var last_hit_by: Dictionary = {}
+## V3.2 : joueur qui a porté le coup fatal (0 = mort sans joueur : décor, chute…). Les âmes vont à lui seul.
+var killer_slot: int = 0
+## Étiquette du coup fatal (« servant » = tué par un serviteur : la Faucheuse gagne moitié moins d'âmes).
+var killer_tag: StringName = &""
+## V3.4 : coup fatal porté au tranchant extérieur ; image physique d'apparition (défi « sans être touchée »).
+var killer_edge: bool = false
+var born_frame: int = 0
 ## Éléments qui ne blessent pas cette créature (propriété générique : sol brûlant, etc.) [P].
 var element_immunities: Array[StringName] = []
 ## V2.4 : multiplicateur des dégâts infligés (variantes du bestiaire) ; 1 = valeurs d'origine.
@@ -72,6 +79,7 @@ var _clock: float = 0.0
 
 func _ready() -> void:
 	process_physics_priority = Combat.PRIORITY_ENEMY
+	born_frame = Engine.get_physics_frames()
 	health.auto_tick = false
 	health.max_hp = max_hp
 	health.reset()
@@ -147,7 +155,8 @@ func _step_inner(delta: float, frozen: bool, real_delta: float) -> void:
 # --- États (propriété générique) ---------------------------------------------
 
 ## Applique un état ; refusé si la créature est immunisée contre son élément. Durée prolongée.
-func apply_status(id: StringName, duration: float, src_slot: int) -> bool:
+## `extra` (V3.4) : champs ajoutés à l'état, p. ex. {"dmg": dégâts par battement (fraction cumulée), "spread": déjà propagé}.
+func apply_status(id: StringName, duration: float, src_slot: int, extra: Dictionary = {}) -> bool:
 	if phase == Phase.DEAD or not STATUS_BITS.has(id):
 		return false
 	var el: StringName = STATUS_ELEMENT.get(id, &"")
@@ -156,6 +165,10 @@ func apply_status(id: StringName, duration: float, src_slot: int) -> bool:
 	var prev: Dictionary = statuses.get(id, {"t": 0.0, "src": src_slot})
 	var dur: float = duration * float(status_duration_mult.get(id, 1.0))
 	statuses[id] = {"t": maxf(float(prev["t"]), dur), "src": src_slot}
+	if prev.has("acc"):
+		statuses[id]["acc"] = prev["acc"]  # renouvellement : le reliquat de dégâts n'est pas perdu
+	if not extra.is_empty():
+		statuses[id].merge(extra, true)
 	return true
 
 
@@ -191,10 +204,19 @@ func _tick_statuses(delta: float) -> void:
 		_bleed_clock += delta
 		if _bleed_clock >= BURN_PERIOD:
 			_bleed_clock -= BURN_PERIOD
-			var bleed := DamageInfo.from_player(int(statuses[&"saignement"]["src"]), BLEED_DAMAGE, &"saignement")
+			var st: Dictionary = statuses[&"saignement"]
+			var amount: int = BLEED_DAMAGE
+			if st.has("dmg"):  # V3.4 : saignement dosé (Lame sanguinaire) ; les fractions s'additionnent d'un battement à l'autre
+				st["acc"] = float(st.get("acc", 0.0)) + float(st["dmg"])
+				amount = floori(float(st["acc"]))
+				st["acc"] = float(st["acc"]) - amount
+			var bleed := DamageInfo.from_player(int(st["src"]), amount, &"saignement")
 			bleed.derived = true
 			bleed.origin = &"saignement"
-			receive_hit(bleed, self)
+			if amount > 0:
+				receive_hit(bleed, self)
+	else:
+		_bleed_clock = 0.0
 	if statuses.has(&"brulure") and phase != Phase.DEAD:
 		_burn_clock += delta
 		if _burn_clock >= BURN_PERIOD:
@@ -270,6 +292,13 @@ func hit_heroes_in(rect: Rect2) -> int:
 			if hero.receive_hit(DamageInfo.make(damage, current.id, kb, attack_element()), self):
 				_hit_targets[hero] = true
 				hits += 1
+	# V3.3 : les serviteurs de la Faucheuse pris dans le coup sont touchés aussi (les ennemis ne les visent pas exprès).
+	for node: Node in get_tree().get_nodes_in_group(&"servants"):
+		var sv := node as Enemy
+		if sv != null and sv.is_alive() and not _hit_targets.has(sv) and sv.body_rect().intersects(rect):
+			var skb := Vector2(current.knockback.x * (1 if sv.global_position.x >= global_position.x else -1), current.knockback.y)
+			if sv.receive_hit(DamageInfo.make(damage, current.id, skb, attack_element()), self):
+				_hit_targets[sv] = true
 	if damage > 0:
 		for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 			var hero := node as Hero
@@ -310,6 +339,12 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 	# Mort AVANT les effets secondaires : un effet imbriqué (détonation, réaction) ne peut plus faire
 	# mourir deux fois la cible (une seule émission de « defeated »).
 	var killed: bool = health.is_dead()
+	if killed:
+		killer_slot = info.source_slot
+		killer_tag = info.tag
+		killer_edge = info.edge
+	if _source is Hero and info.source_slot > 0:
+		(_source as Hero).kit.on_hit_landed(_source as Hero, self, info)  # touche acceptée (V3.2 : +1 âme sur un chef)
 	if killed:
 		_die()
 	if info.source_slot > 0 and not info.derived:

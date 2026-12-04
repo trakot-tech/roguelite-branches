@@ -86,7 +86,15 @@ var _lock_time: float = 0.0
 var _lock_move_factor: float = 1.0
 var _dodge_time: float = 0.0
 var _dodge_dir: Vector2 = Vector2.ZERO
+const AIR_JUMP_FACTOR: float = 0.9
 var _air_dodge_used: bool = false
+## V3 : sauts en l'air déjà faits depuis le dernier appui au sol (double saut de la Faucheuse).
+var _air_jumps_used: int = 0
+## V3 : bouton d'interaction tenu à l'image précédente (l'exécution part à l'appui, pas en le tenant).
+var _interact_was_held: bool = false
+## V3 : destination d'une action qui déplace le héros (crochet vers un ennemi massif). Répliquée avec le mouvement,
+## pour que l'invité qui prédit son héros rejoue la même propulsion que l'hôte.
+var act_target: Vector2 = Vector2.INF
 var _hurt_time: float = 0.0
 var _drop_time: float = 0.0
 var _heavy_buffer: float = 0.0
@@ -107,6 +115,8 @@ var slow_time: float = 0.0
 signal progress_stat(stat: StringName)
 var stats: Dictionary = HeroStats.empty()
 var progress_summary: Dictionary = {}
+## V3.4 : image physique de la dernière perte de PV (coup ou affliction) ; -1 = jamais.
+var last_hurt_frame: int = -1
 var run_upgrades: Array[StringName] = []
 ## Esquives supplémentaires disponibles pendant la recharge (talent « double dash »).
 ## Stade d'arme reçu de l'hôte (vue invitée).
@@ -266,6 +276,7 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		return false
 	if act == Act.GUARD and try_parry(info, source):
 		return true  # coup traité : il ne retouchera pas à l'image suivante
+	var hp_before: int = health.hp
 	if not health.apply_damage(info):
 		if _dodge_can_earn_mastery and state == State.DODGE and health.is_invulnerable() \
 				and info.amount > 0 and info.source_slot == 0 and (source is Enemy or source is EnemyProjectile):
@@ -273,6 +284,10 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		return false
 	damage_taken += info.amount
 	hits_taken += 1
+	if health.hp < hp_before:
+		last_hurt_frame = Engine.get_physics_frames()  # V3.4 : défi « sans être touchée »
+	if not predicting:
+		kit.on_hurt(self, hp_before - health.hp)  # PV réellement perdus
 	_afflict(info.element)
 	riposte_time = 0.0
 	reset_combo()
@@ -308,7 +323,7 @@ func try_parry(info: DamageInfo, source: Node) -> bool:
 		side = -(source as EnemyProjectile).velocity.x  # déjà sur le héros : sens de la trajectoire
 	if not kit.guards_all_sides() and absf(side) > 2.0 and signf(side) != float(facing):
 		return false
-	var perfect: bool = act_time <= PARRY_PERFECT * (1.0 + float(stats[&"parry_window"]))
+	var perfect: bool = act_time <= PARRY_PERFECT * (1.0 + float(stats[&"parry_window"])) + kit.perfect_guard_bonus(self)
 	health.grant_invulnerability(PERFECT_IFRAMES if perfect else PARRY_IFRAMES)
 	parries += 1
 	cancel_act()
@@ -405,7 +420,8 @@ func movement_state() -> Array:
 		_combo_window, combo_step, _lock_time, _lock_move_factor, _dodge_time, _dodge_dir,
 		_air_dodge_used, _hurt_time, _drop_time, primary_cd.remaining, zone_cd.remaining,
 		dodge_cd.remaining, collision_mask, is_on_floor(), _heavy_buffer, act, act_time,
-		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time, slow_time, dodge_spare]
+		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time, slow_time, dodge_spare, _air_jumps_used,
+		act_target, _interact_was_held]
 
 
 func set_movement_state(m: Array) -> void:
@@ -443,6 +459,11 @@ func set_movement_state(m: Array) -> void:
 		slow_time = m[28]
 	if m.size() > 29:
 		dodge_spare = int(m[29])
+	if m.size() > 30:
+		_air_jumps_used = int(m[30])
+	if m.size() > 32:
+		act_target = m[31]
+		_interact_was_held = bool(m[32])
 
 
 ## Après un déplacement direct : recalcule « au sol » SANS bouger, d'après ce que dit l'hôte
@@ -501,6 +522,7 @@ func step(delta: float) -> void:
 	if is_on_floor():
 		_coyote = data.coyote_time
 		_air_dodge_used = false
+		_air_jumps_used = 0
 	if intent.jump_pressed:
 		_jump_buffer = data.jump_buffer
 	if intent.attack_pressed or (intent.attack_held and kit.allows_hold_fire()):
@@ -516,7 +538,10 @@ func step(delta: float) -> void:
 	elif state == State.REVIVING:
 		_process_reviving(delta)
 	else:
-		if state == State.NORMAL and intent.interact_held and absf(intent.move) <= 0.5 and try_start_revive():
+		var interact_tap: bool = intent.interact_held and not _interact_was_held
+		if state == State.NORMAL and interact_tap and kit.can_execute(self) and kit.execute(self):
+			pass  # V3 : B exécute un ennemi achevable ; sinon B garde son rôle habituel
+		elif state == State.NORMAL and intent.interact_held and absf(intent.move) <= 0.5 and try_start_revive():
 			pass
 		elif intent.dodge_pressed and try_dodge():
 			pass
@@ -525,6 +550,8 @@ func step(delta: float) -> void:
 		elif intent.ultimate_pressed and try_ultimate():
 			pass
 		elif intent.tech_pressed and try_tech():
+			pass
+		elif (intent.voie_pressed or intent.voie_haut_pressed) and try_voie(intent.voie_haut_pressed):
 			pass
 		elif intent.zone_pressed and try_zone():
 			pass
@@ -543,6 +570,7 @@ func step(delta: float) -> void:
 			art.play_pose(&"", 0.0)
 		elif touchdown and is_on_floor() and art.pose_snapshot() >= 0:
 			art.play_pose(&"land", HeroArt.LAND_TIME)
+	_interact_was_held = intent.interact_held
 	queue_redraw()
 
 
@@ -670,7 +698,7 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 		act_time = float(held[1]) if held is Array else 0.0
 		restore_extra_cooldowns(s.get("cds"))
 	_affliction_view = int(s.get("af", 0))
-	_weapon_view = clampi(int(s.get("ws", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
+	_weapon_view = clampi(int(s.get("ws", 0)), 0, ProgressDefs.weapon_stages(data.hero_id if data != null else &"").size() - 1)
 	var ups: Variant = s.get("up", [])
 	if ups is Array and str(ups) != str(run_upgrades):
 		run_upgrades.clear()
@@ -777,6 +805,19 @@ func try_tech() -> bool:
 	return true
 
 
+## V3.4b — bouton de voie (compétences actives de la Faucheuse) : le kit gère ses propres recharges.
+func try_voie(high: bool = false) -> bool:
+	if committed():
+		return false
+	if not kit.voie(self, high):
+		return false
+	_attack_buffer = 0.0
+	_heavy_buffer = 0.0
+	if not replaying:
+		gesture.emit(&"heavy")
+	return true
+
+
 func try_ultimate() -> bool:
 	if committed() or not ultimate_cd.is_ready():
 		return false
@@ -860,7 +901,7 @@ func try_dodge() -> bool:
 	if spare:
 		dodge_spare -= 1
 	else:
-		dodge_cd.start(data.dodge_cooldown)
+		dodge_cd.start(kit.dodge_cooldown(self, data.dodge_cooldown))
 		dodge_spare = int(stats[&"dodge_charges"])
 	_attack_buffer = 0.0
 	if not predicting:
@@ -876,6 +917,7 @@ func check_melee_evade(rect: Rect2) -> void:
 
 
 func _credit_dodge() -> void:
+	kit.on_perfect_dodge(self)
 	progress_stat.emit(&"dodges")
 	_dodge_can_earn_mastery = false
 	record_mastery(RunMastery.Track.DODGE)
@@ -985,7 +1027,7 @@ func _process_move(delta: float) -> void:
 	if slow_time > 0.0:
 		factor *= SLOW_FACTOR
 	var accel: float = data.ground_accel if is_on_floor() else data.air_accel
-	velocity.x = move_toward(velocity.x, move * data.run_speed * factor, accel * delta)
+	velocity.x = move_toward(velocity.x, move * data.run_speed * factor * kit.move_mult(self), accel * delta)
 	# Tir en mitraillage [P] : un kit à tir maintenu garde son orientation tant que l'attaque est tenue.
 	var strafing: bool = intent.attack_held and kit.allows_hold_fire()
 	if state == State.NORMAL and absf(move) > 0.2 and not strafing:
@@ -1011,6 +1053,13 @@ func _process_move(delta: float) -> void:
 		velocity.y = -data.jump_velocity
 		_jump_buffer = 0.0
 		_coyote = 0.0
+	elif _jump_buffer > 0.0 and can_jump and not is_on_floor() and _air_jumps_used < data.air_jumps:
+		# V3 : double saut (un peu moins haut que le premier).
+		velocity.y = -data.jump_velocity * AIR_JUMP_FACTOR
+		_jump_buffer = 0.0
+		_air_jumps_used += 1
+		if not replaying:
+			gesture.emit(&"jump")
 
 
 func _process_dodge(delta: float) -> void:
@@ -1081,7 +1130,7 @@ func _draw() -> void:
 func weapon_stage() -> int:
 	if process_mode == Node.PROCESS_MODE_DISABLED or (not progress_summary.has("weapon") and _weapon_view > 0):
 		return _weapon_view
-	return clampi(int(progress_summary.get("weapon", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
+	return clampi(int(progress_summary.get("weapon", 0)), 0, ProgressDefs.weapon_stages(data.hero_id if data != null else &"").size() - 1)
 
 
 ## Évolution visuelle de l'arme (V2.8) : lueur à la main d'arme et étincelles qui tournent, plus nombreuses et plus
@@ -1162,6 +1211,7 @@ func _affliction_damage(amount: int, id: StringName) -> void:
 	var info := DamageInfo.make(amount, id)
 	health.hp = maxi(health.hp - amount, 0)
 	damage_taken += amount
+	last_hurt_frame = Engine.get_physics_frames()
 	hurt.emit(info)
 	if health.hp == 0:
 		afflictions.clear()

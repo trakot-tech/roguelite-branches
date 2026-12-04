@@ -349,6 +349,12 @@ func _update_team(right_bottom: float) -> float:
 		var tag := "J%d · " % hero.player_slot if coop_visible else ""
 		_status.text = "%s%s · PV %d/%d\n%s" % [
 			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active) + _techniques(hero)]
+		var souls: SoulGauge = hero.kit.soul_gauge() if hero.kit != null else null
+		if souls != null:
+			_status.text += "\n" + soul_line(souls)
+			if hero.kit is FaucheuseKit:
+				var fk := hero.kit as FaucheuseKit
+				_status.text += " · Serviteurs %d/%d" % [fk.places_used(hero), fk.capacity(hero)]
 		if hero.mastery_active:
 			var action := "Tir" if hero.data.kind == HeroData.Kind.MAGE else "Attaque"
 			_status.text += "\n%s [%d/3]" % [action, _mastery_tiers[RunMastery.Track.PRIMARY]]
@@ -392,7 +398,28 @@ func _cooldowns(h: Hero, show_mastery: bool = false) -> String:
 
 ## Recharges V2 du joueur local.
 func _techniques(h: Hero) -> String:
-	return "\nDéfense : %s · Rapide : %s · Ultime : %s" % [_cd_text(h.guard_cd), _cd_text(h.tech_cd), _cd_text(h.ultimate_cd)]
+	var line: String = "\nDéfense : %s · Rapide : %s · Ultime : %s" % [_cd_text(h.guard_cd), _cd_text(h.tech_cd), _cd_text(h.ultimate_cd)]
+	return line + _voie_text(h)
+
+
+## V3.4b : compétence du bouton de voie (Faucheuse avec une compétence de rang 8 ou 9) et sa recharge.
+func _voie_text(h: Hero) -> String:
+	var k := h.kit as FaucheuseKit
+	if k == null:
+		return ""
+	var parts: Array[String] = []
+	var seen: Array[StringName] = []
+	for high: bool in [false, true]:
+		var id := k.voie_skill(h, high)
+		if id == &"" or id in seen:
+			continue
+		seen.append(id)
+		var cd: float = k.voie_cooldown(id)
+		var label: String = str(ProgressDefs.node(&"faucheuse", id).get("label", id))
+		parts.append("%s%s : %s" % ["haut + " if high else "", label, "prête" if cd <= 0.0 else "%.1f s" % cd])
+	if parts.is_empty():
+		return ""
+	return "\nVoie (%s) : %s" % [InputRemap.keys_text(&"voie"), " · ".join(parts)]
 
 
 func _update_mastery(delta: float) -> void:
@@ -499,3 +526,12 @@ func _reward_text() -> String:
 	if encounter_name == "Refuge" and gate_hint == "" and not guide_active:  # le début guidé a ses propres invites
 		return "%s : changer de héros (ici seulement)\nDeux départs : en hauteur à gauche, ou au sol à droite" % InputHints.key(&"swap_hero")
 	return ""
+
+
+## V3.2 — ligne de la jauge d'âmes (provisoire ; la jauge dessinée arrive en V3.8).
+## Le repère 75 est écrit, et l'état est en toutes lettres (pas seulement une couleur).
+static func soul_line(g: SoulGauge) -> String:
+	var line := "Âmes %d/100 · %s" % [floori(g.value), SoulGauge.stage_label(g.stage())]
+	if g.awakened:
+		line += " (reste éveillée au-dessus de 75)"
+	return line

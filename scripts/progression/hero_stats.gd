@@ -10,7 +10,7 @@ const CAPS: Dictionary = {
 	&"dodge_reach": 0.5, &"dodge_strike": 1.0, &"dodge_charges": 1.0, &"pierce": 2.0, &"kill_blast": 1.0,
 	&"shield_time": 0.6, &"crit": 0.25, &"back_power": 0.5, &"guard_power": 0.6,
 }
-## Puissance PERMANENTE (talents + arme) plafonnée à +20 % : le reste vient de l'expédition.
+## Puissance PERMANENTE dans power (talents et armes communes) plafonnée à +20 %.
 const PERMANENT_POWER_CAP: float = 0.2
 
 
@@ -24,11 +24,16 @@ static func empty() -> Dictionary:
 ## summary : {"nodes", "path", "weapon"} (ProgressBook.combat_summary) ; upgrades : améliorations d'expédition.
 static func compute(hero_id: StringName, summary: Dictionary, upgrades: Array = []) -> Dictionary:
 	var s := empty()
+	var active_path := StringName(str(summary.get("path", "")))
 	for id: Variant in summary.get("nodes", []):
-		_add(s, ProgressDefs.node(hero_id, StringName(str(id))).get("fx", {}))
-	var w: int = clampi(int(summary.get("weapon", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
+		var n := ProgressDefs.node(hero_id, StringName(str(id)))
+		if n.get("path", &"") != &"" and n["path"] != active_path:
+			continue  # V3.4 : compétence d'une autre voie que la voie active : sans effet
+		_add(s, n.get("fx", {}))
+	var stages := ProgressDefs.weapon_stages(hero_id)
+	var w: int = clampi(int(summary.get("weapon", 0)), 0, stages.size() - 1)
 	for i: int in w + 1:
-		_add(s, ProgressDefs.WEAPON_STAGES[i]["fx"])
+		_add(s, stages[i].get("fx", {}))
 	s[&"power"] = minf(s[&"power"], PERMANENT_POWER_CAP)
 	var path := StringName(str(summary.get("path", "")))
 	if ProgressDefs.PATHS.has(path) and ProgressDefs.PATHS[path]["hero"] == hero_id:

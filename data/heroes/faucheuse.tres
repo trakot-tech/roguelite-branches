@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="HeroData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/heroes/hero_data.gd" id="1_data"]
+
+[resource]
+script = ExtResource("1_data")
+hero_id = &"faucheuse"
+display_name = "Faucheuse"
+kind = 2
+color = Color(0.62, 0.86, 0.98, 1)
+max_hp = 90
+run_speed = 142.0
+air_jumps = 1
+dodge_speed = 340.0
+dodge_duration = 0.18
+dodge_iframes = 0.18
+dodge_cooldown = 0.7
+zone_cooldown = 5.0
+guard_cooldown = 1.5
+tech_cooldown = 3.0
+ultimate_cooldown = 20.0

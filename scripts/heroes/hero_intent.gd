@@ -22,15 +22,21 @@ const BIT_HEAVY_HELD: int = 1024
 const BIT_GUARD_PRESSED: int = 2048
 const BIT_TECH_PRESSED: int = 4096
 const BIT_ULTIMATE_PRESSED: int = 8192
+## V3.4b : bouton de voie (compétences actives de la Faucheuse). Bit 22 : après la visée (bits 14 à 21),
+## toujours exact dans un flottant 32 bits.
+const BIT_VOIE_PRESSED: int = 1 << 22
+## Haut + voie (compétence de rang 9) : un appui à part, décidé au moment de l'appui, pour que l'hôte lance la même
+## compétence même si le paquet de l'appui est perdu ou fusionné (relecture ChatGPT V3.4b). 1 << 23 reste exact.
+const BIT_VOIE_HAUT_PRESSED: int = 1 << 23
 ## Fronts (« pressed ») : à ne consommer qu'une fois côté hôte.
 const EDGE_BITS: int = BIT_JUMP_PRESSED | BIT_ATTACK_PRESSED | BIT_ZONE_PRESSED | BIT_DODGE_PRESSED \
-	| BIT_HEAVY_PRESSED | BIT_GUARD_PRESSED | BIT_TECH_PRESSED | BIT_ULTIMATE_PRESSED
+	| BIT_HEAVY_PRESSED | BIT_GUARD_PRESSED | BIT_TECH_PRESSED | BIT_ULTIMATE_PRESSED | BIT_VOIE_PRESSED | BIT_VOIE_HAUT_PRESSED
 ## Visée au second stick (V2.3), dans les bits 14 à 21 : 0 = stick au repos, 1 à 255 = direction (pas de 1,4°). L'hôte et la
 ## prédiction lisent la même valeur arrondie.
 const AIM_SHIFT: int = 14
 const AIM_STEPS: int = 255
 ## Nombre de fronts, dans l'ordre fixe de edges() (compteurs cumulés du paquet réseau).
-const EDGE_COUNT: int = 8
+const EDGE_COUNT: int = 10
 
 var move: float = 0.0
 var aim: Vector2 = Vector2.ZERO
@@ -46,6 +52,8 @@ var heavy_held: bool = false
 var guard_pressed: bool = false
 var tech_pressed: bool = false
 var ultimate_pressed: bool = false
+var voie_pressed: bool = false
+var voie_haut_pressed: bool = false
 ## Maintenir « interagir » près d'un allié à terre pour le relever.
 var interact_held: bool = false
 var talking: bool = false
@@ -67,6 +75,10 @@ func read_device() -> void:
 	guard_pressed = Input.is_action_just_pressed("guard")
 	tech_pressed = Input.is_action_just_pressed("tech")
 	ultimate_pressed = Input.is_action_just_pressed("ultimate")
+	var voie_now: bool = Input.is_action_just_pressed("voie")
+	var up: bool = aim.y < -0.5
+	voie_pressed = voie_now and not up
+	voie_haut_pressed = voie_now and up
 	interact_held = Input.is_action_pressed("interact")
 
 
@@ -91,11 +103,13 @@ func clear_edges() -> void:
 	guard_pressed = false
 	tech_pressed = false
 	ultimate_pressed = false
+	voie_pressed = false
+	voie_haut_pressed = false
 
 
 ## Fronts dans l'ordre du paquet réseau.
 func edges() -> Array[bool]:
-	return [jump_pressed, attack_pressed, zone_pressed, dodge_pressed, heavy_pressed, guard_pressed, tech_pressed, ultimate_pressed]
+	return [jump_pressed, attack_pressed, zone_pressed, dodge_pressed, heavy_pressed, guard_pressed, tech_pressed, ultimate_pressed, voie_pressed, voie_haut_pressed]
 
 
 ## Ajoute des fronts (même ordre que edges()) à ceux pas encore consommés.
@@ -108,6 +122,8 @@ func add_edges(e: Array[bool]) -> void:
 	guard_pressed = guard_pressed or e[5]
 	tech_pressed = tech_pressed or e[6]
 	ultimate_pressed = ultimate_pressed or e[7]
+	voie_pressed = voie_pressed or e[8]
+	voie_haut_pressed = voie_haut_pressed or e[9]
 
 
 func flags() -> int:
@@ -123,6 +139,8 @@ func flags() -> int:
 	if guard_pressed: f |= BIT_GUARD_PRESSED
 	if tech_pressed: f |= BIT_TECH_PRESSED
 	if ultimate_pressed: f |= BIT_ULTIMATE_PRESSED
+	if voie_pressed: f |= BIT_VOIE_PRESSED
+	if voie_haut_pressed: f |= BIT_VOIE_HAUT_PRESSED
 	if interact_held: f |= BIT_INTERACT_HELD
 	if talking: f |= BIT_TALKING
 	if guided: f |= BIT_GUIDED
@@ -153,7 +171,8 @@ func merge_packed(data: PackedFloat32Array) -> void:
 	shoot = (f >> AIM_SHIFT) & 0xFF
 	add_edges([(f & BIT_JUMP_PRESSED) != 0, (f & BIT_ATTACK_PRESSED) != 0, (f & BIT_ZONE_PRESSED) != 0,
 		(f & BIT_DODGE_PRESSED) != 0, (f & BIT_HEAVY_PRESSED) != 0, (f & BIT_GUARD_PRESSED) != 0,
-		(f & BIT_TECH_PRESSED) != 0, (f & BIT_ULTIMATE_PRESSED) != 0])
+		(f & BIT_TECH_PRESSED) != 0, (f & BIT_ULTIMATE_PRESSED) != 0, (f & BIT_VOIE_PRESSED) != 0,
+		(f & BIT_VOIE_HAUT_PRESSED) != 0])
 
 
 static func _finite(x: float) -> float:
@@ -175,6 +194,8 @@ func copy_from(other: HeroIntent) -> void:
 	guard_pressed = other.guard_pressed
 	tech_pressed = other.tech_pressed
 	ultimate_pressed = other.ultimate_pressed
+	voie_pressed = other.voie_pressed
+	voie_haut_pressed = other.voie_haut_pressed
 	interact_held = other.interact_held
 	talking = other.talking
 	guided = other.guided

@@ -133,6 +133,8 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/fonts/taille_deau_texte.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_texte.ttf` | Métadonnées |
 | `art/fonts/taille_deau_titres.ttf` | Police Taille d’Eau · tools/gen_polices.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/taille_deau_titres.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_titres.ttf` | Métadonnées |
+| `art/heroes/_sources/faucheuse/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
+| `art/heroes/_sources/faucheuse/voies.png` | Génération ChatGPT / ImageGen · motifs détourés → tools/gen_faucheuse_voies.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_sources/finition.png` | Génération ChatGPT / ImageGen · poses atterrissage/relevé → tools/gen_heros_v3_*.py (finition) | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_sources/heros_concepts.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_sources/mage/bolt.png` | Génération ChatGPT / ImageGen · 5c14699, 310104d, b08b2d2 | [CC BY 4.0](../art/LICENSE.md) |
@@ -155,6 +157,9 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/heroes/_v2/sabreur/sabreur_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_regions.png` | Masque de régions V2 · tools/gen_clan_regions_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_sheet.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_sheet_mask.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_voie_mask.png` | Génération ChatGPT / ImageGen · masque aligné par pose → tools/gen_faucheuse_voies.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet.png.import` | Fiche d’import Godot de `heroes/mage/mage_sheet.png` | Métadonnées |
 | `art/heroes/mage/mage_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -219,6 +224,7 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/props/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/props/_sources/ambre.png` | Planche source · tools/gen_ambre.py, b4bbdcc · génération initiale à confirmer | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_sources/atlas.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, 36f2c14 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/props/_sources/autel_branches.png` | Génération ChatGPT / ImageGen · docs/AUTEL_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_sources/brume_filet.png` | Génération ChatGPT / ImageGen · docs/brume_decors_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_sources/brume_piquet.png` | Génération ChatGPT / ImageGen · docs/brume_decors_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/_sources/brume_voile.png` | Génération ChatGPT / ImageGen · docs/brume_decors_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
@@ -230,6 +236,7 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/props/_v1/puits_raider.png` | Génération ChatGPT / ImageGen → tools/gen_props.py (archive) | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/ambre.png` | Planche source et dessin scripté → tools/gen_ambre.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/ambre.png.import` | Fiche d’import Godot de `props/ambre.png` | Métadonnées |
+| `art/props/autel_branches.png` | Génération ChatGPT / ImageGen → tools/gen_autel.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/breakable_basses_terres.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/breakable_basses_terres.png.import` | Fiche d’import Godot de `props/breakable_basses_terres.png` | Métadonnées |
 | `art/props/breakable_carrefour.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |

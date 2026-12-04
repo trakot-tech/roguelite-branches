@@ -7,6 +7,8 @@ static func create(kind: HeroData.Kind) -> HeroKit:
 	match kind:
 		HeroData.Kind.MAGE:
 			return MageKit.new()
+		HeroData.Kind.FAUCHEUSE:
+			return FaucheuseKit.new()
 		_:
 			return SabreurKit.new()
 
@@ -33,6 +35,11 @@ func guard(_hero: Hero) -> bool:
 
 ## Technique rapide et ultime (V2.2 Sabreur, V2.3 Mage) ; recharges démarrées par Hero.
 func tech(_hero: Hero) -> bool:
+	return false
+
+
+## V3.4b — bouton de voie (high : haut + voie) : seule la Faucheuse s'en sert. Retourne true si une compétence est partie.
+func voie(_hero: Hero, _high: bool = false) -> bool:
 	return false
 
 
@@ -91,3 +98,62 @@ func net_state() -> Dictionary:
 
 func apply_net_state(_state: Dictionary) -> void:
 	pass
+
+
+## V3 — exécution (bouton d'interaction, Faucheuse) : vrai si une cible peut être achevée maintenant.
+func can_execute(_hero: Hero) -> bool:
+	return false
+
+
+func execute(_hero: Hero) -> bool:
+	return false
+
+
+## V3.2 — jauge d'âmes (Faucheuse). Les autres héros n'en ont pas : null.
+func soul_gauge() -> SoulGauge:
+	return null
+
+
+## Hôte : ce héros a achevé `enemy` (une seule attribution par élimination).
+func on_kill(_hero: Hero, _enemy: Enemy) -> void:
+	pass
+
+
+## Hôte : ce héros vient de perdre `amount` PV.
+func on_hurt(_hero: Hero, _amount: int) -> void:
+	pass
+
+
+## Hôte : un coup de ce héros vient d'être accepté par `enemy` (après garde, invulnérabilité…).
+func on_hit_landed(_hero: Hero, _enemy: Enemy, _info: DamageInfo) -> void:
+	pass
+
+
+## Changement de secteur : les effets en attente (doubles spectraux) ne suivent pas le héros.
+func clear_pending() -> void:
+	pass
+
+
+## Esquive au travers d'un coup (esquive parfaite).
+func on_perfect_dodge(_hero: Hero) -> void:
+	pass
+
+
+## Nouvelle expédition (retour au Refuge).
+func reset_run(_hero: Hero) -> void:
+	pass
+
+
+## Multiplicateur de déplacement (bonus d'état de la Faucheuse).
+func move_mult(_hero: Hero) -> float:
+	return 1.0
+
+
+## V3.4 — secondes ajoutées à la fenêtre de défense parfaite (Voile intangible).
+func perfect_guard_bonus(_hero: Hero) -> float:
+	return 0.0
+
+
+## V3.4 — recharge d'esquive (Pas de l'Abîme la raccourcit).
+func dodge_cooldown(_hero: Hero, base: float) -> float:
+	return base
