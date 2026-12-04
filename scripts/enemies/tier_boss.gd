@@ -31,6 +31,9 @@ const BOSS_FROST_SPEED: float = 0.75
 @export var rng_seed: int = 1
 
 var faction: StringName = &""
+## Refonte V4 : boss de biome (pas de communauté) — titre propre et pas d'étendard de camp.
+var title_override: String = ""
+var show_banner: bool = true
 var boss_phase: int = 1
 var coop: bool = false
 var rng := RandomNumberGenerator.new()
@@ -356,6 +359,8 @@ func _draw() -> void:
 
 ## Étendard de la communauté au-dessus du chef (lecture du camp sans texte).
 func _draw_banner() -> void:
+	if not show_banner:
+		return
 	var c: Color = WorldState.COLORS.get(faction, Color.GRAY)
 	var top: float = -body_size.y - 4.0
 	draw_line(Vector2(-facing * body_size.x / 2.0, -body_size.y * 0.4), Vector2(-facing * body_size.x / 2.0, top - 12.0), Color(0.85, 0.85, 0.8), 1.0)

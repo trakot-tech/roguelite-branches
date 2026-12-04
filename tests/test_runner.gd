@@ -152,6 +152,12 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_murmure.gd")
 	print("--- Autel des branches ---")
 	await _suite("res://tests/suite_autel.gd")
+	print("--- Refonte V4 : socle sans conflit ---")
+	await _suite("res://tests/suite_v4_socle.gd")
+	print("--- V4 (graphe du monde et déroulé) ---")
+	await _suite("res://tests/suite_v4_graphe.gd")
+	print("--- Refonte V4 : première tranche (les Puits) ---")
+	await _suite("res://tests/suite_v4_tranche.gd")
 
 
 # --- Aides ----------------------------------------------------------------

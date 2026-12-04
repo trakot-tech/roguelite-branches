@@ -31,7 +31,11 @@ static func build(reason: String, info: Dictionary) -> Dictionary:
 		"fin_contenu":
 			win = true
 			title = "PALIER 1 FRANCHI"
-			sub = "Fin du contenu disponible : l'expédition n'est pas achevée. Merci d'avoir joué !" if bool(info.get("demo_end", true)) else "Le chef est vaincu. L'expédition n'est pas achevée."
+			if bool(info.get("biomes", false)):
+				title = "FIN DU CONTENU DISPONIBLE"
+				sub = "Boss des Puits vaincu. Ce n'est pas la fin du jeu : la suite arrive plus tard."
+			else:
+				sub = "Fin du contenu disponible : l'expédition n'est pas achevée. Merci d'avoir joué !" if bool(info.get("demo_end", true)) else "Le chef est vaincu. L'expédition n'est pas achevée."
 		"echec":
 			title = "EXPÉDITION ÉCHOUÉE"
 			sub = "L'équipe est tombée : aucun palier franchi cette fois."
@@ -56,6 +60,8 @@ static func build(reason: String, info: Dictionary) -> Dictionary:
 	var chief: String = String(info.get("chief_defeated", ""))
 	var chief_text: String = "%s vaincu (il bat en retraite)" % _up(WorldState.chief_label(StringName(chief))) if chief != "" else "aucun chef vaincu"
 	var world_text: String = "%s · %s\nRéserves d'eau : Puits %d · Crêtes %d" % [camp_text, chief_text, int(info.get("water_puits", 0)), int(info.get("water_cretes", 0))]
+	if bool(info.get("biomes", false)):
+		world_text = "Monde de la refonte (essai) : rien ne change d'une expédition à l'autre"
 	return {"win": win, "title": title, "sub": sub, "kept": kept, "lost": lost, "world": world_text}
 
 

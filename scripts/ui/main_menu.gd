@@ -144,6 +144,9 @@ func _build_main() -> void:
 	# V3 (en développement) : la Faucheuse se joue seulement en mode essai, sur les mannequins, sans toucher à la sauvegarde.
 	# Placé après la coop pour ne pas décaler la navigation au clavier des boutons existants.
 	box.add_child(_button("Essayer la Faucheuse (mode essai, V3 en cours)", func() -> void: _launch(TRIAL_CONFIG.duplicate())))
+	# Refonte V4 (essai, solo) : Refuge → les Puits → boss du biome, sans communautés. Sauvegarde À PART : la partie
+	# normale n'est jamais touchée. Placé en dernier des modes de jeu pour ne pas décaler la navigation existante.
+	box.add_child(_button("Essayer la refonte : les Puits (solo, essai)", func() -> void: _launch(refonte_config())))
 	if not storage_persistent():
 		var warn := _label(STORAGE_WARNING, 11)
 		warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -411,7 +414,20 @@ func _button(text: String, action: Callable) -> Button:
 # --- Lancement ----------------------------------------------------------------
 
 ## Mode essai de la Faucheuse : solo, secteurs d'essai (touches 1/2/3), aucune sauvegarde lue ni écrite, sans début guidé.
+## Refonte V4 (essai) : nouveau déroulé en solo, dans son propre dossier de sauvegarde.
+const REFONTE_SAVE_DIR: String = "user://refonte_v4"
+## Pas de début guidé : ses cartons parlent des communautés, et le marquer « vu » toucherait le jeu normal.
+const REFONTE_CONFIG: Dictionary = {"mode": "solo", "biomes": true, "save_dir": REFONTE_SAVE_DIR, "guide": false}
 const TRIAL_CONFIG: Dictionary = {"mode": "solo", "dev": true, "encounter": &"training", "hero": &"faucheuse", "save_dir": "", "guide": false}
+
+
+## Lancement de l'essai de la refonte : reprend automatiquement une expédition interrompue par une panne
+## (sa reprise vit dans le dossier de la refonte, jamais dans la sauvegarde principale).
+static func refonte_config() -> Dictionary:
+	var cfg: Dictionary = REFONTE_CONFIG.duplicate()
+	if not SaveStore.read(SaveStore.recovery_path(REFONTE_SAVE_DIR), "reprise").is_empty():
+		cfg["recovery"] = "resume"
+	return cfg
 
 
 ## Coop en ligne (ENet) indisponible dans le navigateur ; « --no-coop » simule ce cas pour les tests.
@@ -552,6 +568,7 @@ func _start_arena(cfg: Dictionary) -> void:
 	# J8 : routes générées sur demande (--generated) ; par défaut et dans les scénarios de test, on garde
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.
 	arena.generated_routes = bool(cfg.get("generated", false))
+	arena.biome_mode = bool(cfg.get("biomes", false)) and String(cfg.get("mode", "solo")) == "solo"
 	if cfg.has("net_test"):
 		var driver: Node = load(NET_TEST_DRIVER).new()
 		driver.name = "NetTestDriver"
