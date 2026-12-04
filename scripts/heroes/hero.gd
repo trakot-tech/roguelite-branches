@@ -274,6 +274,7 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		return false
 	if act == Act.GUARD and try_parry(info, source):
 		return true  # coup traité : il ne retouchera pas à l'image suivante
+	var hp_before: int = health.hp
 	if not health.apply_damage(info):
 		if _dodge_can_earn_mastery and state == State.DODGE and health.is_invulnerable() \
 				and info.amount > 0 and info.source_slot == 0 and (source is Enemy or source is EnemyProjectile):
@@ -281,6 +282,8 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		return false
 	damage_taken += info.amount
 	hits_taken += 1
+	if not predicting:
+		kit.on_hurt(self, hp_before - health.hp)  # PV réellement perdus
 	_afflict(info.element)
 	riposte_time = 0.0
 	reset_combo()
@@ -895,6 +898,7 @@ func check_melee_evade(rect: Rect2) -> void:
 
 
 func _credit_dodge() -> void:
+	kit.on_perfect_dodge(self)
 	progress_stat.emit(&"dodges")
 	_dodge_can_earn_mastery = false
 	record_mastery(RunMastery.Track.DODGE)
@@ -1004,7 +1008,7 @@ func _process_move(delta: float) -> void:
 	if slow_time > 0.0:
 		factor *= SLOW_FACTOR
 	var accel: float = data.ground_accel if is_on_floor() else data.air_accel
-	velocity.x = move_toward(velocity.x, move * data.run_speed * factor, accel * delta)
+	velocity.x = move_toward(velocity.x, move * data.run_speed * factor * kit.move_mult(self), accel * delta)
 	# Tir en mitraillage [P] : un kit à tir maintenu garde son orientation tant que l'attaque est tenue.
 	var strafing: bool = intent.attack_held and kit.allows_hold_fire()
 	if state == State.NORMAL and absf(move) > 0.2 and not strafing:

@@ -25,6 +25,8 @@ func run(runner: Node) -> void:
 	await _check_hero_choice()
 	await _check_review_fixes()
 	await _check_sprite_poses()
+	_check_soul_rules()
+	await _check_soul_in_play()
 
 
 func _setup(data: HeroData = FAUCHEUSE) -> void:
@@ -234,4 +236,102 @@ func _check_sprite_poses() -> void:
 	var heavy: StringName = h.art.pick(h)
 	t.check(first == &"attack_1" and heavy == &"heavy",
 		"Faucheuse : le 1er coup montre attack_1 et la Guillotine montre heavy (et non la pose de repos) [%s, %s]" % [first, heavy])
+	await t._cleanup(world)
+
+
+# --- V3.2 : jauge d'âmes ---------------------------------------------------------------
+
+## Règles pures de la jauge (cahier V3 §4).
+func _check_soul_rules() -> void:
+	var g := SoulGauge.new()
+	var labels: Array[String] = []
+	for v: float in [24.0, 25.0, 49.0, 50.0, 75.0, 76.0, 99.0]:
+		g.value = v
+		labels.append(SoulGauge.stage_label(g.stage()))
+	t.check(labels == ["Originelle", "Hantée", "Hantée", "Maudite", "Maudite", "Maudite", "Maudite"] and not g.awakened,
+		"Âmes : seuils 24/25/49/50/75/76/99 → %s" % ", ".join(labels))
+	g.reset()
+	for i: int in 19:
+		g.add(SoulGauge.GAIN_NORMAL)
+	var before: bool = g.awakened
+	g.add(SoulGauge.GAIN_NORMAL)
+	t.check(not before and g.awakened and g.value == 100.0 and g.stage() == SoulGauge.Stage.EVEILLEE,
+		"Âmes : 20 monstres normaux sans être touchée = premier Éveil (à 100)")
+	g.add(50.0)
+	t.check(g.value == 100.0, "Âmes : jauge bornée à 100")
+	g.lose(24.0)
+	var still: bool = g.awakened
+	g.lose(1.0)
+	t.check(still and not g.awakened and g.value == 75.0, "Âmes : l'Éveil tient à 76 et s'arrête à 75")
+	g.add(24.0)
+	var at99: bool = g.awakened
+	g.add(1.0)
+	t.check(not at99 and g.awakened, "Âmes : l'Éveil ne revient qu'à 100 (pas à 99)")
+	g.reset()
+	g.value = 50.0
+	var light := g.lose_for_damage(9, 90)
+	var heavy := g.lose_for_damage(10, 90)
+	g.value = 50.0
+	var major := g.lose_for_damage(19, 90)
+	g.value = 5.0
+	g.lose_for_damage(30, 90)
+	t.check(light == 10.0 and heavy == 20.0 and major == 30.0 and g.value == 0.0,
+		"Âmes : pertes léger −10 / lourd −20 / majeur −30, jamais sous 0 [%s/%s/%s]" % [light, heavy, major])
+	g.reset()
+	var first := g.boss_hit()
+	var again := g.boss_hit()
+	g.tick(1.0)
+	var later := g.boss_hit()
+	t.check(first and not again and later and g.value == 2.0, "Âmes : +1 par coup sur un chef, au plus une fois par seconde")
+	var s := SoulGauge.new()
+	s.restore([88.0, true, 0.0])
+	t.check(s.value == 88.0 and s.awakened, "Coop : la jauge voyage par le réseau (valeur et Éveil)")
+
+
+## Jauge en jeu : gains par élimination, perte quand elle est touchée, bonus d'état, double spectral, remise à zéro.
+func _check_soul_in_play() -> void:
+	await _setup()
+	var kit := h.kit as FaucheuseKit
+	var g := kit.gauge
+	var grunt := _grunt(400.0)
+	await t._frames(1)
+	var gains: Array = [SoulGauge.kill_gain(grunt)]
+	var elite := Bestiary.create(&"loup", Beast.Variant.ELITE)
+	var fire := Bestiary.create(&"loup", Beast.Variant.FEU)
+	var mini := Bestiary.create(&"patriarche")
+	gains.append_array([SoulGauge.kill_gain(elite), SoulGauge.kill_gain(fire), SoulGauge.kill_gain(mini)])
+	for b: Beast in [elite, fire, mini]:
+		b.free()
+	t.check(gains == [5.0, 15.0, 8.0, 30.0], "Âmes : gains normal 5 / élite 15 / élémentaire 8 / mini-chef 30 %s" % str(gains))
+	kit.on_kill(h, grunt)
+	t.check(g.value == 5.0, "Âmes : une élimination crédite la Faucheuse")
+	g.value = 50.0
+	var hit := DamageInfo.from_player(0, 12, &"test")
+	h.receive_hit(hit, grunt)
+	t.check(g.value == 30.0, "Âmes : touchée par un coup lourd (12 PV sur 90), 50 → 30 [%.0f]" % g.value)
+	var victim := _grunt(130.0, 5)
+	await t._frames(2)
+	victim.receive_hit(DamageInfo.from_player(h.player_slot, 50, &"test"), h)
+	t.check(not victim.is_alive() and victim.killer_slot == h.player_slot, "Âmes : l'auteur du coup fatal est retenu (une seule attribution)")
+	g.value = 100.0
+	g.awakened = true
+	t.check(kit._d(1.0) == roundi(FaucheuseKit.STD * 1.3) and is_equal_approx(kit.move_mult(h), 1.15),
+		"Âmes : Éveillée = dégâts +30 %%, déplacement +15 %% (%d, ×%.2f)" % [kit._d(1.0), kit.move_mult(h)])
+	await t._cleanup(world)
+	await _setup()
+	kit = h.kit as FaucheuseKit
+	kit.gauge.value = 100.0
+	kit.gauge.awakened = true
+	var target := _grunt(130.0, 1000)
+	await t._frames(2)
+	target.set_physics_process(false)  # immobile : le double frappe au même endroit que le coup
+	await _press("attack_pressed")
+	await t._frames(2)
+	var first: int = 1000 - target.health.hp
+	await t._frames(24)
+	var echo: int = 1000 - target.health.hp - first
+	t.check(first > 0 and absi(echo - roundi(first * FaucheuseKit.DOUBLE_SHARE)) <= 1 and kit._echoes.is_empty(),
+		"Éveil : un double spectral rejoue 40 %% du coup un peu plus tard, sans double du double (%d puis %d)" % [first, echo])
+	kit.reset_run(h)
+	t.check(kit.gauge.value == 0.0 and not kit.gauge.awakened, "Âmes : nouvelle expédition = jauge vide")
 	await t._cleanup(world)

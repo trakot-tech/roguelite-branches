@@ -112,7 +112,20 @@ func draw(hero: Hero) -> bool:
 	return true
 
 
+## Faucheuse éveillée (V3.2) : mêmes choix, version « éveillée » de la planche quand elle existe.
+const AWAKE_ANIMS: Dictionary = {&"idle": &"awake_idle", &"run": &"awake_run", &"attack_1": &"awake_attack",
+	&"attack_2": &"awake_attack", &"attack_3": &"awake_attack", &"heavy": &"awake_heavy"}
+
+
 func pick(hero: Hero) -> StringName:
+	var a: StringName = _pick_base(hero)
+	var g: SoulGauge = hero.kit.soul_gauge() if hero.kit != null else null
+	if g != null and g.awakened and AWAKE_ANIMS.has(a):
+		return AWAKE_ANIMS[a]
+	return a
+
+
+func _pick_base(hero: Hero) -> StringName:
 	if hero.state != Hero.State.LOCKED:
 		_locked_anim = &""
 		_lock_key = -1

@@ -349,6 +349,9 @@ func _update_team(right_bottom: float) -> float:
 		var tag := "J%d · " % hero.player_slot if coop_visible else ""
 		_status.text = "%s%s · PV %d/%d\n%s" % [
 			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active) + _techniques(hero)]
+		var souls: SoulGauge = hero.kit.soul_gauge() if hero.kit != null else null
+		if souls != null:
+			_status.text += "\n" + soul_line(souls)
 		if hero.mastery_active:
 			var action := "Tir" if hero.data.kind == HeroData.Kind.MAGE else "Attaque"
 			_status.text += "\n%s [%d/3]" % [action, _mastery_tiers[RunMastery.Track.PRIMARY]]
@@ -499,3 +502,12 @@ func _reward_text() -> String:
 	if encounter_name == "Refuge" and gate_hint == "" and not guide_active:  # le début guidé a ses propres invites
 		return "%s : changer de héros (ici seulement)\nDeux départs : en hauteur à gauche, ou au sol à droite" % InputHints.key(&"swap_hero")
 	return ""
+
+
+## V3.2 — ligne de la jauge d'âmes (provisoire ; la jauge dessinée arrive en V3.8).
+## Le repère 75 est écrit, et l'état est en toutes lettres (pas seulement une couleur).
+static func soul_line(g: SoulGauge) -> String:
+	var line := "Âmes %d/100 · %s" % [floori(g.value), SoulGauge.stage_label(g.stage())]
+	if g.awakened:
+		line += " (reste éveillée au-dessus de 75)"
+	return line

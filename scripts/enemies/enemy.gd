@@ -36,6 +36,8 @@ var target: Hero
 ## Instant du dernier coup reçu de chaque joueur (slot → horloge interne).
 ## Fondation des futures synergies coop (marques, réactions croisées) — non exploitée en J2.
 var last_hit_by: Dictionary = {}
+## V3.2 : joueur qui a porté le coup fatal (0 = mort sans joueur : décor, chute…). Les âmes vont à lui seul.
+var killer_slot: int = 0
 ## Éléments qui ne blessent pas cette créature (propriété générique : sol brûlant, etc.) [P].
 var element_immunities: Array[StringName] = []
 ## V2.4 : multiplicateur des dégâts infligés (variantes du bestiaire) ; 1 = valeurs d'origine.
@@ -310,6 +312,10 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 	# Mort AVANT les effets secondaires : un effet imbriqué (détonation, réaction) ne peut plus faire
 	# mourir deux fois la cible (une seule émission de « defeated »).
 	var killed: bool = health.is_dead()
+	if killed:
+		killer_slot = info.source_slot
+	if _source is Hero and info.source_slot > 0:
+		(_source as Hero).kit.on_hit_landed(_source as Hero, self, info)  # touche acceptée (V3.2 : +1 âme sur un chef)
 	if killed:
 		_die()
 	if info.source_slot > 0 and not info.derived:

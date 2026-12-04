@@ -72,6 +72,68 @@ static func combo_total() -> int:
 ## Effets visuels courts : {"rect": Rect2} / {"chain": Vector2 (bout, local)} / {"spark": bool}, + "t".
 var _fx: Array[Dictionary] = []
 
+## V3.2 — jauge d'âmes (états, Éveil) et doubles spectraux en attente (hôte).
+var gauge := SoulGauge.new()
+## Double spectral : reproduit 40 % du coup, 250 ms plus tard, au même endroit. Jamais de double d'un double.
+const DOUBLE_SHARE: float = 0.40
+const DOUBLE_DELAY: float = 0.25
+var _echoes: Array[Dictionary] = []
+
+
+func soul_gauge() -> SoulGauge:
+	return gauge
+
+
+## Nombre de doubles par coup : 1 pendant l'Éveil (l'ultime en ajoutera, V3.3).
+func double_count(_hero: Hero) -> int:
+	return 1 if gauge.awakened else 0
+
+
+func on_kill(_hero: Hero, enemy: Enemy) -> void:
+	gauge.add(SoulGauge.kill_gain(enemy))
+
+
+func on_hurt(hero: Hero, amount: int) -> void:
+	gauge.lose_for_damage(amount, hero.health.max_hp)
+
+
+func on_perfect_dodge(_hero: Hero) -> void:
+	gauge.add(SoulGauge.GAIN_PERFECT_DODGE)
+
+
+func reset_run(_hero: Hero) -> void:
+	gauge.reset()
+	_echoes.clear()
+
+
+func clear_pending() -> void:
+	_echoes.clear()
+
+
+## +1 âme par coup accepté sur un chef (Moisson, Guillotine, Crochet…), au plus une fois par seconde ; pas pour un double.
+func on_hit_landed(_hero: Hero, enemy: Enemy, info: DamageInfo) -> void:
+	if is_main_boss(enemy) and info.tag != &"double" and not info.derived:
+		gauge.boss_hit()
+
+
+func move_mult(_hero: Hero) -> float:
+	return 1.0 + gauge.bonus("move")
+
+
+## Dégâts d'un coup avec le bonus d'état de la jauge.
+func _d(pct: float) -> int:
+	return roundi(STD * pct * (1.0 + gauge.bonus("damage")))
+
+
+## Vitesse d'attaque : base ×1,1, puis bonus d'état.
+func _speed() -> float:
+	return ATTACK_SPEED * (1.0 + gauge.bonus("speed"))
+
+
+## Portée : les zones de coup s'allongent avec le bonus d'état.
+func _reach(size: Vector2) -> Vector2:
+	return Vector2(size.x * (1.0 + gauge.bonus("reach")), size.y)
+
 
 # --- Moisson -----------------------------------------------------------------------
 
@@ -81,14 +143,14 @@ func primary(hero: Hero) -> bool:
 	var grounded: bool = hero.is_on_floor()
 	var hit: Dictionary = COMBO[hero.combo_step] if grounded else AIR_HIT
 	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
-	var size: Vector2 = hit["size"]
+	var size: Vector2 = _reach(hit["size"])
 	size.x += 2.0 * tier
 	var center := Vector2(hero.facing * (6.0 + size.x / 2.0), -15.0 if grounded else -10.0)
-	var info := DamageInfo.from_player(hero.player_slot, dmg(hit["pct"]), &"faucheuse_moisson", Vector2(hero.facing * float(hit["knockback"]), -20.0))
+	var info := DamageInfo.from_player(hero.player_slot, _d(hit["pct"]), &"faucheuse_moisson", Vector2(hero.facing * float(hit["knockback"]), -20.0))
 	if grounded and hero.combo_step == COMBO.size() - 1:
 		info.tag = &"finisher"
 	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY)
-	var lock: float = float(hit["lock"]) / ATTACK_SPEED
+	var lock: float = float(hit["lock"]) / _speed()
 	if grounded:
 		hero.lock(lock, GROUND_MOVE_FACTOR)
 		hero.advance_combo(lock + COMBO_WINDOW + 0.035 * tier, COMBO.size())
@@ -108,7 +170,20 @@ func _reap(hero: Hero, center: Vector2, size: Vector2, info: DamageInfo, track: 
 	var reach: float = absf(center.x) + size.x / 2.0
 	var edge: float = reach * (1.0 - OUTER_SHARE)
 	var f: int = hero.facing
-	Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, track,
+	var at: Vector2 = hero.global_position + center
+	_strike(hero, at, size, info, origin_x, edge, f, track)
+	# Double spectral : rejoue 40 % du coup un peu plus tard, au même endroit (jamais le double d'un double).
+	if info.tag != &"double":
+		for i: int in double_count(hero):
+			var echo := info.copy()
+			echo.amount = maxi(1, roundi(info.amount * DOUBLE_SHARE))
+			echo.tag = &"double"
+			echo.derived = true  # coup secondaire : ne relance ni reliques ni effets de touche
+			_echoes.append({"t": DOUBLE_DELAY * (i + 1), "at": at, "size": size, "info": echo, "origin_x": origin_x, "edge": edge, "f": f})
+
+
+func _strike(hero: Hero, at: Vector2, size: Vector2, info: DamageInfo, origin_x: float, edge: float, f: int, track: int = -1) -> void:
+	Combat.hit_rect(hero, at, size, info, Combat.ENEMY_MASK, track,
 		func(target: Object, base: DamageInfo) -> DamageInfo:
 			var node := target as Node2D
 			if node == null or (node.global_position.x - origin_x) * f < edge:
@@ -123,7 +198,7 @@ func _riposte(hero: Hero) -> bool:
 	hero.reset_combo()
 	var size: Vector2 = RIPOSTE_HIT["size"]
 	_end_act(hero, RIPOSTE_HIT, Vector2(hero.facing * (4.0 + size.x / 2.0), -15.0), DamageInfo.from_player(hero.player_slot,
-		dmg(RIPOSTE_HIT["pct"]), &"faucheuse_riposte", Vector2(hero.facing * float(RIPOSTE_HIT["knockback"]), -40.0)))
+		_d(RIPOSTE_HIT["pct"]), &"faucheuse_riposte", Vector2(hero.facing * float(RIPOSTE_HIT["knockback"]), -40.0)))
 	return true
 
 
@@ -145,22 +220,23 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
 	var size: Vector2 = hit["size"]
 	var center := Vector2(hero.facing * (4.0 + size.x / 2.0), -size.y / 2.0)
-	var info := DamageInfo.from_player(hero.player_slot, dmg(hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
+	var info := DamageInfo.from_player(hero.player_slot, _d(hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
 	_end_act(hero, hit, center, info)
 
 
 func _plunge_impact(hero: Hero) -> void:
 	var size: Vector2 = PLUNGE_HIT["size"]
-	_end_act(hero, PLUNGE_HIT, Vector2(0, -size.y / 2.0), DamageInfo.from_player(hero.player_slot, dmg(PLUNGE_HIT["pct"]),
+	_end_act(hero, PLUNGE_HIT, Vector2(0, -size.y / 2.0), DamageInfo.from_player(hero.player_slot, _d(PLUNGE_HIT["pct"]),
 		&"faucheuse_plongee", Vector2(hero.facing * float(PLUNGE_HIT["knockback"]), -80.0)))
 
 
 func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK) -> void:
-	var size: Vector2 = hit["size"]
+	var size: Vector2 = _reach(hit["size"])
+	center.x *= size.x / maxf(1.0, (hit["size"] as Vector2).x)
 	info.tag = tag
 	hero.cancel_act()
-	hero.lock(float(hit["lock"]) / ATTACK_SPEED, 0.0)
+	hero.lock(float(hit["lock"]) / _speed(), 0.0)
 	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY)
 	if not hero.replaying:
 		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5})
@@ -209,7 +285,7 @@ func tech(hero: Hero) -> bool:
 	if target != null:
 		tip = target.global_position - hero.global_position + Vector2(0, -10)
 		if not hero.predicting:
-			var info := DamageInfo.from_player(hero.player_slot, dmg(HOOK_PCT), &"faucheuse_crochet", Vector2.ZERO)
+			var info := DamageInfo.from_player(hero.player_slot, _d(HOOK_PCT), &"faucheuse_crochet", Vector2.ZERO)
 			target.receive_hit(info, hero)
 		if is_massive(target):
 			# Propulsée vers lui : s'arrête juste devant.
@@ -334,7 +410,15 @@ func execute(hero: Hero) -> bool:
 
 # --- Dessin et réseau ---------------------------------------------------------------------
 
-func tick(_hero: Hero, delta: float) -> void:
+func tick(hero: Hero, delta: float) -> void:
+	gauge.tick(delta)
+	if not _echoes.is_empty():
+		for e: Dictionary in _echoes:
+			e["t"] = float(e["t"]) - delta
+		for e: Dictionary in _echoes.filter(func(x: Dictionary) -> bool: return float(x["t"]) <= 0.0):
+			_strike(hero, e["at"], e["size"], e["info"], e["origin_x"], e["edge"], e["f"])
+			_fx.append({"echo": Rect2(e["at"] - hero.global_position - (e["size"] as Vector2) / 2.0, e["size"]), "t": FX_TIME})
+		_echoes = _echoes.filter(func(x: Dictionary) -> bool: return float(x["t"]) > 0.0)
 	if _fx.is_empty():
 		return
 	for fx: Dictionary in _fx:
@@ -346,6 +430,10 @@ func tick(_hero: Hero, delta: float) -> void:
 ## Murmure environ 1,5 fois sa taille (manche de bois, lame spectrale, crâne au talon de la lame).
 func draw(hero: Hero) -> void:
 	var f: float = hero.facing
+	if gauge.awakened:
+		# Éveil : aura bleu glacier qui respire autour d'elle (pas de minuterie : elle dure tant que la jauge tient).
+		var pulse: float = 0.5 + 0.5 * sin(Time.get_ticks_msec() / 260.0)
+		hero.draw_circle(Vector2(0, -16), 22.0 + 2.0 * pulse, Color(0.56, 0.85, 0.96, 0.10 + 0.06 * pulse * GameSettings.effects_scale()))
 	if not hero.sprite_drawn:
 		hero.draw_colored_polygon(PackedVector2Array([Vector2(-8, 0), Vector2(8, 0), Vector2(6, -22), Vector2(0, -32), Vector2(-6, -22)]), CLOTH_COLOR)
 		for k: int in 3:
@@ -384,6 +472,10 @@ func draw(hero: Hero) -> void:
 				hero.draw_line(at, at + Vector2.from_angle(TAU * k / 6.0) * reach, Color(BLADE_COLOR, 0.9), 2.0)
 		elif fx.has("chain"):
 			hero.draw_dashed_line(Vector2(f * 6, -15), fx["chain"], Color(0.75, 0.75, 0.8), 2.0, 4.0)
+		elif fx.has("echo"):
+			var er: Rect2 = fx["echo"]
+			hero.draw_rect(er, Color(0.56, 0.85, 0.96, 0.18))
+			hero.draw_rect(er, Color(0.56, 0.85, 0.96, 0.6), false, 1.0)
 		elif fx.has("soul"):
 			var p: Vector2 = fx["soul"]
 			hero.draw_circle(p + Vector2(0, -12.0 - (1.0 - float(fx["t"]) / (FX_TIME * 4.0)) * 20.0), 4.0, Color(BLADE_COLOR, 0.8))
@@ -399,8 +491,10 @@ func draw(hero: Hero) -> void:
 
 
 func net_state() -> Dictionary:
-	return {"fx": _fx.duplicate(true)}
+	return {"fx": _fx.duplicate(true), "sg": gauge.snapshot()}
 
 
 func apply_net_state(state: Dictionary) -> void:
 	_fx.assign(state.get("fx", []))
+	if state.has("sg"):
+		gauge.restore(state["sg"])

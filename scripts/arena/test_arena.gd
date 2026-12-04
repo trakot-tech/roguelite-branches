@@ -928,6 +928,10 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		var h := hero_for_slot(slot)
 		if h != null:
 			h.mastery_active = id != SectorDefs.START and SectorDefs.is_run_sector(id)
+			if h.kit != null:
+				h.kit.clear_pending()  # un double en attente ne frappe pas dans la salle suivante
+				if id == SectorDefs.START:
+					h.kit.reset_run(h)  # V3.2 : chaque expédition repart avec une jauge d'âmes vide
 	if not _restoring:
 		_track_run(id, def)
 	for pos: Vector2 in def["dummies"]:
@@ -2060,7 +2064,8 @@ func _save_world() -> bool:
 func hero_snapshot(h: Hero) -> Dictionary:
 	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns(),
 		"relics": h.loadout.relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
-		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration, "member_seed": h.member.get("seed", -1)}
+		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration, "member_seed": h.member.get("seed", -1),
+		"souls": h.kit.soul_gauge().snapshot() if h.kit != null and h.kit.soul_gauge() != null else []}
 
 
 ## Applique un état de héros sauvegardé. Données inconnues ou incompatibles ignorées (jamais de
@@ -2090,6 +2095,9 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 	h.restore_extra_cooldowns(s.get("cds"))
 	h.echo_count = maxi(int(s.get("echo", 0)), 0)
 	h.mastery.restore(s.get("mastery"), h.data.kind == HeroData.Kind.MAGE)
+	var souls: Variant = s.get("souls", [])
+	if souls is Array and h.kit != null and h.kit.soul_gauge() != null:
+		h.kit.soul_gauge().restore(souls)  # champ facultatif : les anciennes reprises n'en ont pas
 	h.zone_cd.duration = clampf(float(s.get("zd", h.data.zone_cooldown)), 0.0, h.data.zone_cooldown)
 
 
@@ -2960,6 +2968,10 @@ func _award_kill(enemy: Enemy) -> void:
 	var is_mini: bool = enemy is Beast and Bestiary.MINIBOSSES.has((enemy as Beast).species)
 	var elite: bool = is_mini or enemy is TierBoss or enemy is BossDraft or (enemy is Beast and (enemy as Beast).variant == Beast.Variant.ELITE)
 	var essence: int = ProgressDefs.ESSENCE_CHIEF if (is_mini or enemy is TierBoss or enemy is BossDraft) else (ProgressDefs.ESSENCE_ELITE if elite else 0)
+	# V3.2 : âmes pour le dernier héros à avoir frappé (une seule attribution par élimination).
+	var kh := hero_for_slot(enemy.killer_slot) if enemy.killer_slot > 0 else null
+	if kh != null and kh.kit != null:
+		kh.kit.on_kill(kh, enemy)
 	for slot: Variant in enemy.last_hit_by:
 		if enemy._clock - float(enemy.last_hit_by[slot]) > 10.0:
 			continue
