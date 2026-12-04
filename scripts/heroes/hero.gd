@@ -101,6 +101,17 @@ const AFFLICTIONS: Dictionary = {&"poison": {"time": 3.0, "damage": 2}, &"feu": 
 const SLOW_TIME: float = 1.5
 const SLOW_FACTOR: float = 0.6
 var slow_time: float = 0.0
+## V2.5 — modificateurs de progression (HeroStats) : talents, voie et arme (résumé du carnet du joueur), plus les
+## améliorations de l'expédition en cours. Recalculés par refresh_stats().
+## Événements qui comptent pour les défis (voies) : émis par l'hôte seulement.
+signal progress_stat(stat: StringName)
+var stats: Dictionary = HeroStats.empty()
+var progress_summary: Dictionary = {}
+var run_upgrades: Array[StringName] = []
+## Esquives supplémentaires disponibles pendant la recharge (talent « double dash »).
+var dodge_spare: int = 0
+var _dodge_struck: Dictionary = {}
+const DODGE_STRIKE_DAMAGE: int = 8
 var afflictions: Dictionary = {}
 var _affliction_clock: float = 0.0
 var _affliction_view: int = 0
@@ -138,6 +149,7 @@ func apply_data(new_data: HeroData) -> void:
 	data = new_data
 	if data == null:
 		return
+	refresh_stats()
 	kit = HeroKit.create(data.kind)
 	health.max_hp = data.max_hp
 	health.reset()
@@ -294,12 +306,13 @@ func try_parry(info: DamageInfo, source: Node) -> bool:
 		side = -(source as EnemyProjectile).velocity.x  # déjà sur le héros : sens de la trajectoire
 	if not kit.guards_all_sides() and absf(side) > 2.0 and signf(side) != float(facing):
 		return false
-	var perfect: bool = act_time <= PARRY_PERFECT
+	var perfect: bool = act_time <= PARRY_PERFECT * (1.0 + float(stats[&"parry_window"]))
 	health.grant_invulnerability(PERFECT_IFRAMES if perfect else PARRY_IFRAMES)
 	parries += 1
 	cancel_act()
 	if perfect:
 		perfect_parries += 1
+		progress_stat.emit(&"perfect_guards")
 		riposte_time = RIPOSTE_TIME
 		if source is Enemy:
 			(source as Enemy).parried.call_deferred(PARRY_STAGGER)  # après son pas : il utilise encore son attaque
@@ -390,7 +403,7 @@ func movement_state() -> Array:
 		_combo_window, combo_step, _lock_time, _lock_move_factor, _dodge_time, _dodge_dir,
 		_air_dodge_used, _hurt_time, _drop_time, primary_cd.remaining, zone_cd.remaining,
 		dodge_cd.remaining, collision_mask, is_on_floor(), _heavy_buffer, act, act_time,
-		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time, slow_time]
+		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time, slow_time, dodge_spare]
 
 
 func set_movement_state(m: Array) -> void:
@@ -426,6 +439,8 @@ func set_movement_state(m: Array) -> void:
 		riposte_time = m[27]
 	if m.size() > 28:
 		slow_time = m[28]
+	if m.size() > 29:
+		dodge_spare = int(m[29])
 
 
 ## Après un déplacement direct : recalcule « au sol » SANS bouger, d'après ce que dit l'hôte
@@ -612,6 +627,8 @@ func net_state() -> Dictionary:
 	s["par"] = [parries, perfect_parries]
 	if affliction_bits() != 0:
 		s["af"] = affliction_bits()
+	if not run_upgrades.is_empty():
+		s["up"] = run_upgrades.duplicate()
 	if act != Act.NONE:
 		s["act"] = [act, act_time]
 	var pose := art.pose_snapshot()
@@ -649,6 +666,13 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 		act_time = float(held[1]) if held is Array else 0.0
 		restore_extra_cooldowns(s.get("cds"))
 	_affliction_view = int(s.get("af", 0))
+	var ups: Variant = s.get("up", [])
+	if ups is Array and str(ups) != str(run_upgrades):
+		run_upgrades.clear()
+		for u: Variant in ups:
+			if ProgressDefs.UPGRADES.has(StringName(str(u))) and run_upgrades.size() < ProgressDefs.UPGRADES_PER_RUN:
+				run_upgrades.append(StringName(str(u)))
+		refresh_stats()
 	var seen: Variant = s.get("par")
 	if seen is Array and seen.size() == 2:
 		if not _seen_parries.is_empty() and int(seen[0]) > int(_seen_parries[0]):
@@ -714,6 +738,11 @@ func try_primary() -> bool:
 	elif absf(intent.move) > 0.2 and not strafing:
 		facing = 1 if intent.move > 0.0 else -1
 	var ok: bool = kit.primary(self)
+	var quick: float = float(stats[&"attack_speed"])
+	if ok and quick > 0.0:
+		primary_cd.remaining *= 1.0 - quick
+		if state == State.LOCKED:
+			_lock_time *= 1.0 - quick * 0.5
 	if ok and not replaying:
 		gesture.emit(&"attack")
 	if ok and not predicting:
@@ -733,7 +762,7 @@ func try_tech() -> bool:
 	cancel_act()
 	if not kit.tech(self):
 		return false
-	tech_cd.start(data.tech_cooldown)
+	tech_cd.start(data.tech_cooldown * cd_factor())
 	_attack_buffer = 0.0
 	_heavy_buffer = 0.0
 	if not replaying:
@@ -749,7 +778,9 @@ func try_ultimate() -> bool:
 	cancel_act()
 	if not kit.ultimate(self):
 		return false
-	ultimate_cd.start(data.ultimate_cooldown)
+	ultimate_cd.start(data.ultimate_cooldown * cd_factor())
+	if not predicting and not predicted and not replaying:
+		progress_stat.emit(&"ultimates")
 	_attack_buffer = 0.0
 	_heavy_buffer = 0.0
 	if not replaying:
@@ -766,7 +797,7 @@ func try_guard() -> bool:
 	cancel_act()
 	if not kit.guard(self):
 		return false
-	guard_cd.start(data.guard_cooldown)
+	guard_cd.start(data.guard_cooldown * maxf(0.3, cd_factor() + float(stats[&"guard_cd"])))
 	_attack_buffer = 0.0
 	_heavy_buffer = 0.0
 	if not replaying:
@@ -783,7 +814,7 @@ func try_zone() -> bool:
 	cancel_act()
 	if not kit.zone(self):
 		return false
-	zone_cd.start(maxf(cooldown, 0.0))
+	zone_cd.start(maxf(cooldown * cd_factor(), 0.0))
 	if not replaying:
 		gesture.emit(&"heavy")
 	if not predicting:
@@ -793,8 +824,11 @@ func try_zone() -> bool:
 
 ## L'esquive peut annuler le verrou d'une attaque. Une seule esquive aérienne par saut.
 func try_dodge() -> bool:
+	var spare: bool = false
 	if not dodge_cd.is_ready():
-		return false
+		if dodge_spare <= 0 or state == State.DODGE:
+			return false
+		spare = true
 	if not is_on_floor() and _air_dodge_used:
 		return false
 	var dir: Vector2 = kit.dodge_direction(self)
@@ -812,12 +846,17 @@ func try_dodge() -> bool:
 	if not replaying:
 		gesture.emit(&"dash")
 		Sfx.play(&"dodge")
-	velocity = dir * data.dodge_speed
+	velocity = dir * data.dodge_speed * dodge_reach()
+	_dodge_struck.clear()
 	_dodge_can_earn_mastery = mastery_active and not predicted and not predicting and not health.is_invulnerable()
 	if _dodge_can_earn_mastery:
 		_dodge_origin_rect = _body_rect()
 	health.grant_invulnerability(data.dodge_iframes + 0.02 * mastery_tier(RunMastery.Track.DODGE))
-	dodge_cd.start(data.dodge_cooldown)
+	if spare:
+		dodge_spare -= 1
+	else:
+		dodge_cd.start(data.dodge_cooldown)
+		dodge_spare = int(stats[&"dodge_charges"])
 	_attack_buffer = 0.0
 	if not predicting:
 		RelicEffects.on_dodge(self)
@@ -832,6 +871,7 @@ func check_melee_evade(rect: Rect2) -> void:
 
 
 func _credit_dodge() -> void:
+	progress_stat.emit(&"dodges")
 	_dodge_can_earn_mastery = false
 	record_mastery(RunMastery.Track.DODGE)
 
@@ -969,7 +1009,9 @@ func _process_move(delta: float) -> void:
 
 
 func _process_dodge(delta: float) -> void:
-	velocity = _dodge_dir * data.dodge_speed
+	velocity = _dodge_dir * data.dodge_speed * dodge_reach()
+	if float(stats[&"dodge_strike"]) > 0.0 and not predicting and not replaying:
+		_dodge_strike()
 	_dodge_time -= delta
 	if _dodge_time <= 0.0:
 		state = State.NORMAL
@@ -1106,3 +1148,44 @@ func affliction_bits() -> int:
 	b |= 2 if afflictions.has(&"feu") else 0
 	b |= 4 if slow_time > 0.0 else 0
 	return b
+
+
+# --- Progression (V2.5) -------------------------------------------------------
+
+func refresh_stats() -> void:
+	stats = HeroStats.compute(data.hero_id if data != null else &"", progress_summary, run_upgrades)
+
+
+## Recharges des techniques : 1 = normal ; les talents et voies peuvent la réduire (plafonnée).
+func cd_factor() -> float:
+	return maxf(0.5, 1.0 + float(stats[&"cooldowns"]))
+
+
+func dodge_reach() -> float:
+	return 1.0 + float(stats[&"dodge_reach"])
+
+
+## Améliore une seule fois par expédition chaque amélioration ; vrai si ajoutée.
+func add_run_upgrade(id: StringName) -> bool:
+	if not ProgressDefs.UPGRADES.has(id) or run_upgrades.has(id) or run_upgrades.size() >= ProgressDefs.UPGRADES_PER_RUN:
+		return false
+	if data != null and ProgressDefs.UPGRADES[id]["hero"] != data.hero_id:
+		return false
+	run_upgrades.append(id)
+	refresh_stats()
+	return true
+
+
+## Esquive offensive (talent, voie ou amélioration) : chaque ennemi traversé est blessé une fois.
+func _dodge_strike() -> void:
+	var shape := RectangleShape2D.new()
+	shape.size = Vector2(BODY_SIZE.x + 12.0, BODY_SIZE.y)
+	var q := PhysicsShapeQueryParameters2D.new()
+	q.shape = shape
+	q.transform = Transform2D(0.0, global_position + Vector2(0, -BODY_SIZE.y / 2.0))
+	q.collision_mask = Combat.ENEMY_MASK
+	for r: Dictionary in get_world_2d().direct_space_state.intersect_shape(q, 8):
+		var e := r.get("collider") as Enemy
+		if e != null and e.is_alive() and not _dodge_struck.has(e):
+			_dodge_struck[e] = true
+			e.receive_hit(DamageInfo.from_player(player_slot, DODGE_STRIKE_DAMAGE, &"esquive_offensive"), self)

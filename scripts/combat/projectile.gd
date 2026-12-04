@@ -10,6 +10,9 @@ var mastery_owner: Hero
 var lifetime: float = 1.0
 var color: Color = Color(0.6, 0.85, 1.0)
 var radius: float = RADIUS
+## V2.5 : ennemis encore traversables, et ceux déjà touchés par ce tir.
+var pierce: int = 0
+var _pierced: Dictionary = {}
 
 var _shape := CircleShape2D.new()
 var _query := PhysicsShapeQueryParameters2D.new()
@@ -42,10 +45,17 @@ func _physics_process(delta: float) -> void:
 	var results := get_world_2d().direct_space_state.intersect_shape(_query, 4)
 	for result: Dictionary in results:
 		var target: Object = result.get("collider")
+		if _pierced.has(target):
+			continue
 		if target != null and target.has_method("receive_hit"):
 			var landed: bool = target.receive_hit(info, self)
 			if landed and not info.derived and target is Enemy and is_instance_valid(mastery_owner):
 				mastery_owner.record_mastery(Hero.RunMastery.Track.PRIMARY)
+			# V2.5 : un tir perçant traverse un ennemi touché (jamais le décor).
+			if landed and pierce > 0:
+				pierce -= 1
+				_pierced[target] = true
+				continue
 		queue_free()
 		return
 

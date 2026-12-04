@@ -1,8 +1,8 @@
 class_name Bestiary
 extends RefCounted
 ## V2.4 — les dix espèces, leurs paliers et la composition des rencontres d'un secteur de route.
-## Une partie des postes de fantassins V1 accueille un groupe d'une espèce du palier courant (même « poids »
-## de menace : jamais plus dur qu'avant en nombre). Tirage reproductible (graine du monde, expédition, secteur).
+## Une partie des postes de fantassins V1 accueille un groupe d'une espèce du palier courant (un groupe pèse environ
+## un fantassin aux premiers paliers ; les espèces des paliers profonds pèsent jusqu'à 1,8 : plus dur en profondeur). Tirage reproductible (graine du monde, expédition, secteur).
 ## Paliers d'ambiance : 0 nature, 1 premières anomalies, 2 corruption, 3 indicible. Valeurs [T].
 
 ## Désactivé par les suites V1 et les scénarios réseau V1 (mesures comparables) ; actif en jeu.
@@ -22,11 +22,20 @@ const SPECIES: Dictionary = {
 	&"chevalier_dechu": {"label": "Chevalier déchu", "tier": 2, "threat": 1.8, "pack": [1, 1], "variants": [1, 2, 5]},
 	&"spectre_abyssal": {"label": "Spectre abyssal", "tier": 3, "threat": 1.5, "pack": [1, 1], "variants": [1, 3, 4]},
 }
+## V2.7 — mini-chefs : un au plus par expédition, à partir du deuxième secteur de route, au dernier poste du secteur.
+const MINIBOSSES: Dictionary = {
+	&"patriarche": {"label": "Le Patriarche", "tier": 0, "threat": 5.0},
+	&"reine_profondeurs": {"label": "La Reine des profondeurs", "tier": 1, "threat": 5.0},
+	&"roi_bois_maudits": {"label": "Le Roi des bois maudits", "tier": 2, "threat": 6.0},
+	&"chevalier_sans_ame": {"label": "Le Chevalier sans âme", "tier": 2, "threat": 6.0},
+}
+const MINIBOSS_CHANCE: float = 0.5
 ## Part des postes de fantassins confiés au bestiaire.
 const CONVERT_SHARE: float = 0.6
 const ELITE_CHANCE: float = 0.35
-const ELEMENT_CHANCE_BASE: float = 0.08
-const ELEMENT_CHANCE_PER_TIER: float = 0.08
+## V2.6 — variantes selon la corruption de la région (cahier, à équilibrer) : élémentaire 15 %, corrompue 0,75 × indice %.
+const ELEMENT_CHANCE: float = 0.15
+const CORRUPT_PER_POINT: float = 0.0075
 const PACK_SPREAD: float = 20.0
 
 
@@ -46,15 +55,34 @@ static func script_path(kind: StringName) -> String:
 	return DIR + String(kind) + ".gd"
 
 
+static func threat_of(kind: StringName) -> float:
+	if MINIBOSSES.has(kind):
+		return float(MINIBOSSES[kind]["threat"])
+	return float(SPECIES.get(kind, {}).get("threat", 1.0))
+
+
+## Mini-chef du secteur, ou &"" : tirage reproductible ; le palier choisit parmi ceux qu'il permet.
+static func pick_miniboss(tier: int, seed_value: int) -> StringName:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	if rng.randf() >= MINIBOSS_CHANCE:
+		return &""
+	var pool: Array[StringName] = []
+	for k: StringName in MINIBOSSES:
+		if int(MINIBOSSES[k]["tier"]) <= tier and int(MINIBOSSES[k]["tier"]) >= tier - 1:
+			pool.append(k)
+	return pool[rng.randi() % pool.size()] if not pool.is_empty() else &""
+
+
 static func create(kind: StringName, variant: int = 0) -> Beast:
 	var b: Beast = (load(script_path(kind)) as GDScript).new()
 	b.set_variant(variant)
 	return b
 
 
-## Palier d'un secteur : profondeur dans l'expédition (1 = premier secteur de route), décalé par la corruption (V2.6).
-static func tier_for(depth: int, shift: int = 0) -> int:
-	return clampi(depth - 1 + shift, 0, 3)
+## Palier d'un secteur : profondeur dans l'expédition (1 = premier secteur de route), +1 dans une région corrompue (V2.6).
+static func tier_for(depth: int, corruption: int = 0) -> int:
+	return clampi(depth - 1 + (1 if corruption >= 50 else 0), 0, 3)
 
 
 static func species_for_tier(tier: int) -> Array[StringName]:
@@ -66,7 +94,7 @@ static func species_for_tier(tier: int) -> Array[StringName]:
 
 
 ## Composition : {"grunts": postes restés aux fantassins, "beasts": [{kind, pos, variant}]}.
-static func compose(grunt_spots: Array, tier: int, seed_value: int) -> Dictionary:
+static func compose(grunt_spots: Array, tier: int, seed_value: int, corruption: int = 0) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var kept: Array = []
@@ -89,9 +117,13 @@ static func compose(grunt_spots: Array, tier: int, seed_value: int) -> Dictionar
 			if not elite_done and tier >= 1 and allowed.has(1) and rng.randf() < ELITE_CHANCE:
 				v = 1
 				elite_done = true
-			elif rng.randf() < ELEMENT_CHANCE_BASE + ELEMENT_CHANCE_PER_TIER * tier:
-				var elems: Array = allowed.filter(func(x: int) -> bool: return x != 1)
-				if not elems.is_empty():
+			else:
+				var r: float = rng.randf()
+				var corrupt_p: float = CORRUPT_PER_POINT * corruption
+				var elems: Array = allowed.filter(func(x: int) -> bool: return x >= 2 and x <= 4)
+				if r < corrupt_p and allowed.has(5):
+					v = 5
+				elif r < corrupt_p + ELEMENT_CHANCE and not elems.is_empty():
 					v = int(elems[rng.randi() % elems.size()])
 			var off: float = (j - (n - 1) / 2.0) * PACK_SPREAD
 			beasts.append({"kind": kind, "pos": pos + Vector2(off, 0), "variant": v})

@@ -11,12 +11,14 @@ extends RefCounted
 
 const KIND: String = "profil"
 ## Version du CONTENU du profil (distincte du format d'enveloppe de SaveStore).
-const VERSION: int = 1
+const VERSION: int = 2  # V2.5 : carnet de progression (ProgressBook)
 const FILE: String = "profil.sav"
 
 var members: Dictionary = {}
 var techniques: Array[StringName] = []
 var expeditions_played: int = 0
+## V2.5 : progression permanente (XP, talents, voies, arme, or, essence) ; absente des profils V1 = carnet neuf.
+var progress: Dictionary = ProgressBook.fresh()
 ## Clés « graine:numéro » des expéditions déjà comptées (dernières seulement) : rejouer la validation
 ## d'une expédition après une panne ne la compte jamais deux fois.
 var counted: Array[String] = []
@@ -56,7 +58,7 @@ func ensure_members() -> bool:
 
 
 func to_dict() -> Dictionary:
-	return {"version": VERSION, "members": members.duplicate(), "techniques": techniques.duplicate(), "expeditions_played": expeditions_played, "counted": counted.duplicate()}
+	return {"version": VERSION, "members": members.duplicate(), "techniques": techniques.duplicate(), "expeditions_played": expeditions_played, "counted": counted.duplicate(), "progress": progress.duplicate(true)}
 
 
 ## Lecture défensive : types invalides, techniques inconnues et doublons ignorés ; version future
@@ -78,6 +80,7 @@ static func from_dict(d: Dictionary) -> PlayerProfile:
 	for k: Variant in (c if c is Array else []):
 		if k is String and not p.counted.has(k):
 			p.counted.append(k)
+	p.progress = ProgressBook.sanitize(d.get("progress", {}))
 	return p
 
 

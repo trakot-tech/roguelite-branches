@@ -109,6 +109,9 @@ var _sent_clan_roster := false
 var _guest_peer: int = 0
 var _guest_token: String = ""
 var guest_techniques: Array[StringName] = []
+## V2.5 : talents, voie et arme de l'invité (un résumé par héros, revalidé ici) ; récompenses en attente pour lui.
+var guest_progress: Dictionary = {}
+var _guest_rewards: Dictionary = {}
 ## Capacité facultative annoncée avec le registre de clans en protocole 5.
 var guest_regional_loot: bool = false
 var _guest_earned: Array[StringName] = []
@@ -370,6 +373,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 func _accept_guest(peer: int) -> void:
 	_rpc_join_accepted.rpc_id(peer, GUEST_SLOT)
 	_send_guest_earned()
+	_flush_guest_rewards()
 	_sent_meta_hash = 0  # renvoyer les méta-données au nouvel invité
 
 
@@ -523,6 +527,7 @@ func _rpc_join_accepted(slot: int) -> void:
 	_sent_clan_roster = false
 	_last_snapshot_ms = Time.get_ticks_msec()
 	joined.emit(slot)
+	send_progress_summary()
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1024,6 +1029,10 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"parasite": "res://scripts/enemies/beasts/parasite.gd",
 	&"chevalier_dechu": "res://scripts/enemies/beasts/chevalier_dechu.gd",
 	&"spectre_abyssal": "res://scripts/enemies/beasts/spectre_abyssal.gd",
+	&"patriarche": "res://scripts/enemies/beasts/patriarche.gd",
+	&"reine_profondeurs": "res://scripts/enemies/beasts/reine_profondeurs.gd",
+	&"roi_bois_maudits": "res://scripts/enemies/beasts/roi_bois_maudits.gd",
+	&"chevalier_sans_ame": "res://scripts/enemies/beasts/chevalier_sans_ame.gd",
 	&"dummy": "res://scenes/enemies/training_dummy.tscn",
 	&"proj": "res://scripts/combat/projectile.gd",
 	&"eproj": "res://scripts/combat/enemy_projectile.gd",
@@ -1120,3 +1129,68 @@ static func _ip_rank(a: String) -> int:
 	if a.begins_with("10."):
 		return 1
 	return 2
+
+
+# --- Progression V2.5 -----------------------------------------------------------
+
+## Invité : envoie à l'hôte ce qui change le combat de ses héros (talents, voie, arme).
+func send_progress_summary() -> void:
+	if is_client() and local_slot == GUEST_SLOT and arena != null:
+		_rpc_guest_progress.rpc_id(1, arena.progress_summaries())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_guest_progress(raw: Variant) -> void:
+	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer:
+		return
+	guest_progress = sanitize_summaries(raw)
+	arena.mark_progress_dirty()
+
+
+## Résumés reçus : seuls les talents valides et payables au niveau maximal, une voie du bon héros, une arme existante.
+static func sanitize_summaries(raw: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if not raw is Dictionary:
+		return out
+	var heroes: Dictionary = {}
+	for h: StringName in ProgressDefs.TREES:
+		var src: Variant = (raw as Dictionary).get(h, (raw as Dictionary).get(String(h), {}))
+		if not src is Dictionary:
+			continue
+		var path: String = str(src.get("path", ""))
+		heroes[h] = {"xp": ProgressDefs.LEVEL_XP[ProgressDefs.LEVEL_XP.size() - 1], "nodes": src.get("nodes", []),
+			"paths": [path] if path != "" else [], "path": path, "weapon": src.get("weapon", 0)}
+	var book := ProgressBook.sanitize({"heroes": heroes})
+	for h: StringName in heroes:
+		out[h] = ProgressBook.combat_summary(book, h)
+	return out
+
+
+## Hôte : récompenses de l'invité regroupées par héros ; envoyées tout de suite s'il est là, sinon à son retour.
+func queue_guest_rewards(hero_id: StringName, xp: int, gold: int, essence: int, stats: Dictionary) -> void:
+	if not is_host() or _guest_token.is_empty():
+		return
+	var r: Dictionary = _guest_rewards.get(hero_id, {"xp": 0, "gold": 0, "essence": 0, "stats": {}})
+	r["xp"] = int(r["xp"]) + xp
+	r["gold"] = int(r["gold"]) + gold
+	r["essence"] = int(r["essence"]) + essence
+	for k: Variant in stats:
+		r["stats"][String(k)] = int(r["stats"].get(String(k), 0)) + int(stats[k])
+	_guest_rewards[hero_id] = r
+	_flush_guest_rewards()
+
+
+func _flush_guest_rewards() -> void:
+	if _guest_peer == 0 or _guest_rewards.is_empty():
+		return
+	var payload: Dictionary = {}
+	for h: StringName in _guest_rewards:
+		payload[String(h)] = _guest_rewards[h]
+	_rpc_guest_rewards.rpc_id(_guest_peer, payload)
+	_guest_rewards.clear()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_guest_rewards(raw: Variant) -> void:
+	if is_client() and local_slot == GUEST_SLOT and multiplayer.get_remote_sender_id() == 1:
+		arena.save_guest_rewards(raw)

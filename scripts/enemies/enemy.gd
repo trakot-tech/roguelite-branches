@@ -43,7 +43,7 @@ var damage_mult: float = 1.0
 
 ## États (propriété générique, J5-b/c) : id -> {"t": durée restante, "src": joueur à l'origine}.
 ## brûlure (dégâts réguliers), givre (ralenti), marque / entaille (synergies entre héros).
-const STATUS_BITS: Dictionary = {&"brulure": 1, &"givre": 2, &"marque": 4, &"entaille": 8}
+const STATUS_BITS: Dictionary = {&"brulure": 1, &"givre": 2, &"marque": 4, &"entaille": 8, &"saignement": 16}
 const STATUS_ELEMENT: Dictionary = {&"brulure": &"feu", &"givre": &"glace"}
 const BURN_DAMAGE: int = 3
 const BURN_PERIOD: float = 0.5
@@ -59,6 +59,8 @@ var frost_speed_factor: float = FROST_SPEED
 var _status_bits_view: int = 0
 var _net_applied: bool = false
 var _burn_clock: float = 0.0
+var _bleed_clock: float = 0.0
+const BLEED_DAMAGE: int = 2
 
 var _poise_damage: int = 0
 var _hit_targets: Dictionary = {}
@@ -185,6 +187,14 @@ func _tick_statuses(delta: float) -> void:
 		statuses[id]["t"] = float(statuses[id]["t"]) - delta
 		if float(statuses[id]["t"]) <= 0.0:
 			statuses.erase(id)
+	if statuses.has(&"saignement") and phase != Phase.DEAD:
+		_bleed_clock += delta
+		if _bleed_clock >= BURN_PERIOD:
+			_bleed_clock -= BURN_PERIOD
+			var bleed := DamageInfo.from_player(int(statuses[&"saignement"]["src"]), BLEED_DAMAGE, &"saignement")
+			bleed.derived = true
+			bleed.origin = &"saignement"
+			receive_hit(bleed, self)
 	if statuses.has(&"brulure") and phase != Phase.DEAD:
 		_burn_clock += delta
 		if _burn_clock >= BURN_PERIOD:
@@ -202,9 +212,9 @@ func _draw_statuses() -> void:
 	var bits: int = status_bits() if not statuses.is_empty() else _status_bits_view
 	if bits == 0:
 		return
-	var colors: Array[Color] = [Color(1, 0.55, 0.15), Color(0.6, 0.9, 1.0), Color(0.75, 0.45, 1.0), Color(0.95, 0.95, 0.95)]
+	var colors: Array[Color] = [Color(1, 0.55, 0.15), Color(0.6, 0.9, 1.0), Color(0.75, 0.45, 1.0), Color(0.95, 0.95, 0.95), Color(0.85, 0.1, 0.15)]
 	var x: float = -10.0
-	for i: int in 4:
+	for i: int in 5:
 		if bits & (1 << i):
 			draw_circle(Vector2(x, -body_size.y - 10.0), 2.5, colors[i])
 			x += 7.0
@@ -287,7 +297,10 @@ func get_threats() -> Array[Dictionary]:
 # --- Dégâts reçus --------------------------------------------------------
 
 func receive_hit(info: DamageInfo, _source: Node) -> bool:
-	if phase == Phase.DEAD or not health.apply_damage(info):
+	if phase == Phase.DEAD:
+		return false
+	info = ProgressEffects.scale_hit(self, info, _source)  # V2.5 : talents, voie, arme, améliorations
+	if not health.apply_damage(info):
 		return false
 	_flash = FLASH_TIME
 	if info.source_slot > 0:
@@ -300,7 +313,8 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 	if killed:
 		_die()
 	if info.source_slot > 0 and not info.derived:
-		RelicEffects.on_enemy_hit(self, info)  # reliques, réactions, synergies (hôte ; profondeur 1)
+		RelicEffects.on_enemy_hit(self, info)
+		ProgressEffects.after_hit(self, info, killed)  # reliques, réactions, synergies (hôte ; profondeur 1)
 	if killed or phase == Phase.DEAD:
 		return true
 	_poise_damage += info.amount

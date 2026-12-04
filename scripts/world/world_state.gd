@@ -67,6 +67,16 @@ var supernatural_intro_seen: bool = false
 ## Graine propre au monde (tirée à la création d'une vraie sauvegarde) : les cycles ordinaires en
 ## dérivent, ainsi que du numéro d'expédition — rien de ce que font les joueurs ne les influence.
 var world_seed: int = 0
+## V2.6 — corruption de chaque région (route), de 0 à 100 : stable < 25, contaminée 25-49, corrompue 50-74,
+## abyssale >= 75. Monte un peu à chaque expédition qui la traverse et beaucoup après un échec ; baisse quand le
+## chef est vaincu. Bornée, et plafonnée pendant les premières expéditions (un débutant n'est jamais bloqué).
+const CORRUPTION_BASE: Dictionary = {"A": 10, "B": 20}
+const CORRUPTION_STEP_VISIT: int = 4
+const CORRUPTION_STEP_FAIL: int = 6
+const CORRUPTION_STEP_CHIEF: int = -12
+const CORRUPTION_BEGINNER_CAP: int = 30
+const CORRUPTION_BEGINNER_RUNS: int = 3
+var corruption: Dictionary = CORRUPTION_BASE.duplicate()
 ## Manifestations réellement observées (indices de progression surnaturelle, jamais expliqués).
 var phenomena_witnessed: int = 0
 var witness_log: Array[Dictionary] = []
@@ -375,7 +385,7 @@ func to_dict() -> Dictionary:
 		"world_seed": world_seed, "phenomena_witnessed": phenomena_witnessed, "witness_log": witness_log.duplicate(true),
 		"content_end_returns": content_end_returns, "expedition_log": expedition_log.duplicate(true),
 		"fallen_members": fallen_members.duplicate(true), "discoveries": discoveries.duplicate(), "amber_progress": amber_progress,
-		"mist_progress": mist_progress}
+		"mist_progress": mist_progress, "corruption": corruption.duplicate()}
 
 
 static func from_dict(d: Dictionary) -> WorldState:
@@ -388,6 +398,9 @@ static func from_dict(d: Dictionary) -> WorldState:
 		w.remember_fallen(entry)
 	w.history.assign(_dicts(d.get("history")))
 	w.expeditions_started = _int(d.get("expeditions_started"))
+	var cor: Dictionary = _dict(d.get("corruption"), CORRUPTION_BASE)
+	for r: String in CORRUPTION_BASE:
+		w.corruption[r] = clampi(_int(cor.get(r, CORRUPTION_BASE[r])), 0, 100)
 	w.conflicts_resolved = _int(d.get("conflicts_resolved"))
 	w.tier_boss_defeats = _int(d.get("tier_boss_defeats"))
 	w.prototype_content_end = d.get("prototype_content_end", false) == true
@@ -478,3 +491,28 @@ func record_discovery(id: String) -> bool:
 		return false
 	discoveries.append(id)
 	return true
+
+
+# --- Corruption régionale (V2.6) ---------------------------------------------------
+
+func corruption_of(route: String) -> int:
+	return int(corruption.get(route, 0))
+
+
+## Variation bornée ; pendant les premières expéditions, la corruption ne dépasse pas le plafond débutant.
+func shift_corruption(route: String, delta: int) -> void:
+	if not CORRUPTION_BASE.has(route):
+		return
+	var cap: int = CORRUPTION_BEGINNER_CAP if expeditions_completed < CORRUPTION_BEGINNER_RUNS else 100
+	var v: int = clampi(corruption_of(route) + delta, 0, 100)
+	corruption[route] = mini(v, maxi(cap, corruption_of(route)))
+
+
+static func corruption_stage(value: int) -> String:
+	if value >= 75:
+		return "abyssale"
+	if value >= 50:
+		return "corrompue"
+	if value >= 25:
+		return "contaminée"
+	return "stable"

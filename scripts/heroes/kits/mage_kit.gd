@@ -147,6 +147,7 @@ func primary(hero: Hero) -> bool:
 		var speed: float = PROJ_SPEED + 12.0 * hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 		var lifetime: float = PROJ_LIFETIME * PROJ_SPEED / speed
 		projectile.mastery_owner = hero
+		projectile.pierce = int(hero.stats[&"pierce"])
 		projectile.setup(dir * speed, DamageInfo.from_player(hero.player_slot, PROJ_DAMAGE, &"mage_bolt"), lifetime, MAGIC_COLOR)
 		hero.get_parent().add_child(projectile)
 		projectile.global_position = _muzzle(hero)
@@ -225,7 +226,7 @@ func tick_act(hero: Hero, delta: float) -> void:
 	var before: float = hero.act_time
 	hero.act_time += delta
 	if hero.act == Hero.Act.GUARD:
-		if hero.act_time >= SHIELD_TIME:
+		if hero.act_time >= SHIELD_TIME * (1.0 + float(hero.stats[&"shield_time"])):
 			hero.cancel_act()
 	elif hero.act == Hero.Act.CHARGE:
 		var aimed: Vector2 = hero.intent.shoot_dir()
@@ -270,6 +271,7 @@ func _heavy_shot(hero: Hero, charged: bool) -> void:
 	info.tag = SabreurKit.GUARD_BREAK
 	var bolt := Projectile.new()
 	bolt.mastery_owner = hero
+	bolt.pierce = int(hero.stats[&"pierce"])
 	bolt.radius = CHARGED_RADIUS if charged else HEAVY_RADIUS
 	bolt.setup(dir * PROJ_SPEED, info, PROJ_LIFETIME, MAGIC_COLOR)
 	hero.get_parent().add_child(bolt)

@@ -66,6 +66,10 @@ var profile_path: String = ""
 var guest_members: Dictionary = {}
 var _guest_roster_received: bool = false
 var _guest_profile_dirty: bool = false
+## V2.5 : or gagné par le joueur local pendant l'expédition (la moitié est perdue si l'équipe tombe).
+var _run_gold: int = 0
+## V2.5 : talents à réappliquer aux héros (carnet modifié, résumé de l'invité reçu, héros changé).
+var _progress_dirty: bool = true
 var _guest_successions: Dictionary = {}
 var _fallen_this_run: Array[Dictionary] = []
 var _clan_report: Dictionary = {}
@@ -256,6 +260,7 @@ func _ready() -> void:
 	hero.player_slot = NetSync.HOST_SLOT
 	heroes[NetSync.HOST_SLOT] = hero
 	hero.died.connect(_on_hero_died)
+	hero.progress_stat.connect(_on_progress_stat.bind(hero))
 	var mode: String = net_config.get("mode", "solo")
 	var chosen: HeroData = hero_data_by_id(net_config.get("hero", &""))
 	if chosen != null and mode != "client":
@@ -926,9 +931,20 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	# V2.4 : une partie des postes de fantassins accueille les espèces du bestiaire (palier de la profondeur).
 	if def["kind"] == "route" and Bestiary.active():
 		var depth: int = maxi(1, (run.get("path", []) as Array).size() - 1)
-		var fauna: Dictionary = Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth),
-			hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)]))
+		var taint: int = world.corruption_of(String(def["route"]))
+		var fauna: Dictionary = Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth, taint),
+			hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)]), taint)
+		if hud.banner == "":
+			hud.banner = "Région %s (corruption %d)" % [WorldState.corruption_stage(taint), taint]
 		inhabitants["grunts"] = fauna["grunts"]
+		# V2.7 : un mini-chef au plus par expédition, à partir du deuxième secteur, au dernier poste du secteur.
+		if depth >= 2 and not bool(run.get("miniboss_done", false)) and not (inhabitants["grunts"] as Array).is_empty():
+			var mb: StringName = Bestiary.pick_miniboss(Bestiary.tier_for(depth, taint), hash([world.world_seed, int(run.get("expedition", 0)), depth, "mini"]))
+			if mb != &"":
+				run["miniboss_done"] = true
+				var spot: Vector2 = (inhabitants["grunts"] as Array).pop_back()
+				fauna["beasts"].append({"kind": mb, "pos": spot, "variant": 0})
+				hud.banner = "%s rôde dans ce secteur" % Bestiary.MINIBOSSES[mb]["label"]
 		for b: Dictionary in fauna["beasts"]:
 			var beast: Beast = Bestiary.create(b["kind"], int(b["variant"]))
 			beast.position = b["pos"]
@@ -1356,6 +1372,9 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 				hh.loadout.clear()
 				hh.mastery.restore(null, false)
 				hh.echo_count = 0
+				hh.run_upgrades.clear()  # V2.5 : améliorations d'expédition perdues au retour
+				hh.refresh_stats()
+		_run_gold = 0
 		conflict = ConflictState.new()
 		conflict.setup(start["conflict"])
 		# Brume des filets : cycle tardif tiré de la graine du monde (MistDefs), avant le choix de la route.
@@ -1391,6 +1410,13 @@ func _end_expedition() -> void:
 		if profile != null:
 			profile.count_expedition(PlayerProfile.expedition_key(world.world_seed, int(run.get("expedition", world.expeditions_started))))
 		var reason: String = _arrival_reason if _arrival_reason != "" else "retour"
+		var walked: String = String(run.get("route", ""))  # V2.6 : corruption de la région traversée
+		world.shift_corruption(walked, WorldState.CORRUPTION_STEP_VISIT + (WorldState.CORRUPTION_STEP_FAIL if reason == "echec" else 0))
+		if String(run.get("chief_defeated", "")) != "":
+			world.shift_corruption(walked, WorldState.CORRUPTION_STEP_CHIEF)
+		if reason == "echec" and profile != null and _run_gold > 0:
+			ProgressBook.lose_run_gold(profile.progress, _run_gold)  # V2.5 : la moitié de l'or de l'expédition
+		_run_gold = 0
 		var members_text := _close_clan_expedition(reason)
 		var tech_before: int = int(run.get("techniques_before", world.techniques_unlocked.size()))
 		world.record_expedition_end(reason, {"route": run.get("route", ""), "boss_faction": run.get("boss_faction", ""),
@@ -1610,6 +1636,7 @@ func swap_hero_for_slot(slot: int) -> bool:
 # --- Équipe et sorties (hôte ou solo) ------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	_sync_progress()
 	if _is_remote_view():
 		if _client_loading and not client_load_failed:
 			_client_wait += delta
@@ -1717,6 +1744,7 @@ func _on_hero_died() -> void:
 func _on_enemy_defeated(enemy: Enemy) -> void:
 	if not enemy.is_inside_tree() or enemy.get_parent() != actors:
 		return
+	_award_kill(enemy)
 	_remaining -= 1
 	# Une rencontre déjà perdue ne peut plus être gagnée (ex. zone du Mage qui explose après le wipe).
 	if _remaining > 0 or _resolved:
@@ -1760,6 +1788,7 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 			var foot := RunGraph.gate_foot(gates[0].data)
 			_spawn_rewards(foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0),
 				true, _route_reward_elite)
+			_offer_upgrades(foot + Vector2(-110.0 if foot.x > float(sector_def()["width"]) / 2.0 else 110.0, 0))
 	encounter_cleared.emit(encounter)
 
 
@@ -1854,6 +1883,11 @@ func roll_offer(h: Hero, elite: StringName = &"") -> Dictionary:
 func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: StringName) -> void:
 	if guide != null:
 		guide.note_reward_taken(slot)
+	if kind == &"upgrade":
+		_close_upgrade_offer(slot)
+		hud.banner = "J%d : amélioration « %s » pour cette expédition" % [slot, ProgressDefs.UPGRADES[id]["label"]]
+		session_note("amélioration J%d : %s" % [slot, id])
+		return
 	var what: String = ("technique " + TechniqueDefs.display_name(id)) if kind == &"technique" else ("relique " + RelicDefs.display_name(id))
 	hud.banner = "J%d : %s%s" % [slot, what, (" — %s détruite" % RelicDefs.display_name(destroyed)) if destroyed != &"" else ""]
 	session_note("récompense J%d : %s%s" % [slot, what, (" (remplace %s)" % RelicDefs.display_name(destroyed)) if destroyed != &"" else ""])
@@ -2288,6 +2322,7 @@ func spawn_guest(hero_id: StringName) -> Hero:
 	h.mastery_active = ENCOUNTERS.has(encounter) and encounter != SectorDefs.START and SectorDefs.is_run_sector(encounter)
 	add_child(h)
 	h.died.connect(_on_hero_died)
+	h.progress_stat.connect(_on_progress_stat.bind(h))
 	heroes[NetSync.GUEST_SLOT] = h
 	_assign_member(h)
 	if guide != null:
@@ -2815,3 +2850,157 @@ func _watch_local_hero(h: Hero) -> void:
 	h.hurt.connect(func(info: DamageInfo) -> void: session_log.damage(info.amount, String(info.ability_id)))
 	h.died.connect(func() -> void: session_log.note("le joueur local est à terre (%s)" % encounter))
 	h.revived.connect(func() -> void: session_log.note("le joueur local est relevé"))
+
+
+# --- Progression V2.5 (talents, voies, arme, récompenses, améliorations d'expédition) --------------
+
+## Résumés de combat du joueur local (un par héros), envoyés à l'hôte par l'invité.
+func progress_summaries() -> Dictionary:
+	var out: Dictionary = {}
+	if profile == null:
+		return out
+	for h: StringName in ProgressDefs.TREES:
+		out[h] = ProgressBook.combat_summary(profile.progress, h)
+	return out
+
+
+func mark_progress_dirty() -> void:
+	_progress_dirty = true
+
+
+## Réapplique talents, voie et arme au héros de chaque joueur (le sien : son profil ; l'invité, chez l'hôte : son résumé).
+func _sync_progress() -> void:
+	for slot: int in heroes:
+		var h := hero_for_slot(slot)
+		if h == null or h.data == null:
+			continue
+		if not _progress_dirty and StringName(h.get_meta(&"prog_for", &"")) == h.data.hero_id:
+			continue
+		var summary: Dictionary = {}
+		if slot == local_slot and profile != null:
+			summary = ProgressBook.combat_summary(profile.progress, h.data.hero_id)
+		elif net.is_host() and slot == NetSync.GUEST_SLOT:
+			summary = net.guest_progress.get(h.data.hero_id, {})
+		h.progress_summary = summary
+		h.refresh_stats()
+		h.set_meta(&"prog_for", h.data.hero_id)
+	_progress_dirty = false
+
+
+## Poids d'une victoire : celui de la créature (fantassin = 1), doublé pour une élite ; chefs à part.
+static func kill_threat(enemy: Enemy) -> float:
+	if enemy is FactionUnit or enemy is TrainingDummy:
+		return 0.0
+	if enemy is TierBoss:
+		return 6.0
+	if enemy is BossDraft:
+		return 4.0
+	if enemy is Beast:
+		var b := enemy as Beast
+		return Bestiary.threat_of(b.species) * (2.0 if b.variant == Beast.Variant.ELITE else 1.0)
+	return 1.0
+
+
+## Récompenses d'une victoire (hôte) : chaque joueur qui a frappé la créature dans les 10 dernières secondes
+## (participation réelle : aucune récompense pour une mort sans lui, V2.6).
+func _award_kill(enemy: Enemy) -> void:
+	if _is_remote_view():
+		return
+	var threat: float = kill_threat(enemy)
+	if threat <= 0.0:
+		return
+	var mini: bool = enemy is Beast and Bestiary.MINIBOSSES.has((enemy as Beast).species)
+	var elite: bool = mini or enemy is TierBoss or enemy is BossDraft or (enemy is Beast and (enemy as Beast).variant == Beast.Variant.ELITE)
+	var essence: int = ProgressDefs.ESSENCE_CHIEF if (mini or enemy is TierBoss or enemy is BossDraft) else (ProgressDefs.ESSENCE_ELITE if elite else 0)
+	for slot: Variant in enemy.last_hit_by:
+		if enemy._clock - float(enemy.last_hit_by[slot]) > 10.0:
+			continue
+		var h := hero_for_slot(int(slot))
+		if h == null or h.data == null:
+			continue
+		var st: Dictionary = {&"kills": 1}
+		if elite:
+			st[&"elites"] = 1
+		award(int(slot), h.data.hero_id, roundi(threat * ProgressDefs.XP_PER_THREAT), roundi(threat * ProgressDefs.GOLD_PER_THREAT), essence, st)
+
+
+func _on_progress_stat(stat: StringName, h: Hero) -> void:
+	if not _is_remote_view() and h.data != null:
+		award(h.player_slot, h.data.hero_id, 0, 0, 0, {stat: 1})
+
+
+## Donne XP, or, essence et compteurs de défis à un joueur : le local dans son profil, l'invité par le réseau.
+func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st: Dictionary) -> void:
+	if slot == local_slot:
+		if profile == null:
+			return
+		var level_before: int = ProgressBook.level(profile.progress, hero_id)
+		var opened := ProgressBook.add_rewards(profile.progress, hero_id, xp, gold, essence, st)
+		_run_gold += gold
+		if ProgressBook.level(profile.progress, hero_id) > level_before:
+			hud.banner = "Niveau %d atteint : un point de talent à placer au refuge" % ProgressBook.level(profile.progress, hero_id)
+		for p: StringName in opened:
+			hud.banner = "Voie débloquée : %s (à choisir au refuge)" % ProgressDefs.PATHS[p]["label"]
+	elif slot == NetSync.GUEST_SLOT and net.is_host():
+		net.queue_guest_rewards(hero_id, xp, gold, essence, st)
+
+
+## Invité : récompenses reçues de l'hôte, ajoutées à SON profil.
+func save_guest_rewards(raw: Variant) -> void:
+	if profile == null or not raw is Dictionary:
+		return
+	for k: Variant in raw:
+		var hero_id := StringName(str(k))
+		var r: Variant = raw[k]
+		if not ProgressDefs.TREES.has(hero_id) or not r is Dictionary:
+			continue
+		var level_before: int = ProgressBook.level(profile.progress, hero_id)
+		var opened := ProgressBook.add_rewards(profile.progress, hero_id, clampi(int(r.get("xp", 0)), 0, 5000),
+			clampi(int(r.get("gold", 0)), 0, 5000), clampi(int(r.get("essence", 0)), 0, 500), r.get("stats", {}) if r.get("stats", {}) is Dictionary else {})
+		if ProgressBook.level(profile.progress, hero_id) > level_before:
+			hud.banner = "Niveau %d atteint : un point de talent à placer au refuge" % ProgressBook.level(profile.progress, hero_id)
+		for p: StringName in opened:
+			hud.banner = "Voie débloquée : %s (à choisir au refuge)" % ProgressDefs.PATHS[p]["label"]
+	if profile_path != "":
+		_guest_profile_dirty = not profile.save(profile_path)
+
+
+## Carnet modifié au refuge (talent, voie, arme) : sauvegardé, réappliqué, et transmis à l'hôte par l'invité.
+func progress_changed() -> void:
+	_progress_dirty = true
+	if profile != null and profile_path != "":
+		if not profile.save(profile_path):
+			_note_save_problem("SAUVEGARDE DU PROFIL ÉCHOUÉE (%s)" % SaveStore.last_error)
+	net.send_progress_summary()
+
+
+## Après un secteur de route vaincu : trois améliorations au choix par joueur (en prendre une retire les autres).
+func _offer_upgrades(anchor: Vector2) -> void:
+	if _is_remote_view():
+		return
+	var slots: Array = heroes.keys()
+	slots.sort()
+	var row: int = 0
+	for slot: int in slots:
+		var h := hero_for_slot(slot)
+		if h == null or h.data == null or h.run_upgrades.size() >= ProgressDefs.UPGRADES_PER_RUN:
+			continue
+		var pool: Array[StringName] = []
+		pool.assign(ProgressDefs.upgrades_of(h.data.hero_id).filter(func(u: StringName) -> bool: return not h.run_upgrades.has(u)))
+		for i: int in mini(3, pool.size()):
+			var k: int = loot_rng.randi() % pool.size()
+			var p := RewardPedestal.new()
+			p.setup(slot, &"upgrade", pool[k])
+			pool.remove_at(k)
+			p.position = anchor + Vector2((i - 1) * 26.0, -34.0 * row)
+			p.can_grant = _can_grant_reward
+			actors.add_child(p)
+			p.taken.connect(_on_reward_taken)
+		row += 1
+
+
+func _close_upgrade_offer(slot: int) -> void:
+	for n: Node in actors.get_children():
+		var p := n as RewardPedestal
+		if p != null and p.owner_slot == slot and p.offer_kind == &"upgrade" and not p.is_taken:
+			p.queue_free()

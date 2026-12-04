@@ -16,7 +16,7 @@ const CONFIRM_TIME: float = 0.8
 static var local_slot: int = 1
 
 var owner_slot: int = 1
-var offer_kind: StringName = &"relic"  # &"relic" ou &"technique"
+var offer_kind: StringName = &"relic"  # &"relic", &"technique" ou &"upgrade" (V2.5 : amélioration d'expédition)
 var offer_id: StringName = &""
 var is_taken: bool = false
 var selecting: bool = false
@@ -69,7 +69,7 @@ func _physics_process(delta: float) -> void:
 		hold = 0.0
 		return
 	var it: HeroIntent = h.intent
-	if offer_kind == &"technique" or not h.loadout.is_full():
+	if offer_kind == &"technique" or offer_kind == &"upgrade" or not h.loadout.is_full():
 		selecting = false
 		hold = hold + delta if it.interact_held else 0.0
 		if hold >= TAKE_TIME:
@@ -105,6 +105,15 @@ func _grant(h: Hero, replace_slot: int) -> void:
 	if offer_kind == &"technique" and TechniqueDefs.ALL[offer_id]["hero"] != h.data.hero_id:
 		_refuse()
 		return
+	if offer_kind == &"upgrade":
+		if not h.add_run_upgrade(offer_id):
+			_refuse()
+			return
+		is_taken = true
+		Sfx.play(&"reward")
+		taken.emit(owner_slot, offer_kind, offer_id, &"")
+		queue_free()
+		return
 	var destroyed: StringName = &""
 	if offer_kind == &"technique":
 		h.loadout.technique = offer_id
@@ -121,10 +130,14 @@ func _grant(h: Hero, replace_slot: int) -> void:
 
 
 func offer_name() -> String:
+	if offer_kind == &"upgrade":
+		return String(ProgressDefs.UPGRADES.get(offer_id, {}).get("label", offer_id))
 	return TechniqueDefs.display_name(offer_id) if offer_kind == &"technique" else RelicDefs.display_name(offer_id)
 
 
 func offer_desc() -> String:
+	if offer_kind == &"upgrade":
+		return String(ProgressDefs.UPGRADES.get(offer_id, {}).get("text", ""))
 	if offer_kind == &"technique":
 		return TechniqueDefs.ALL.get(offer_id, {}).get("desc", "")
 	return RelicDefs.description(offer_id)
@@ -153,7 +166,7 @@ func _draw() -> void:
 	if icon != null:
 		draw_texture(icon, Vector2(left, -24 + bob), tint)
 	else:
-		var gem := Color(0.95, 0.75, 0.3, a) if offer_kind == &"relic" else Color(0.5, 0.95, 0.75, a)
+		var gem := Color(0.95, 0.75, 0.3, a) if offer_kind == &"relic" else Color(0.75, 0.5, 1.0, a) if offer_kind == &"upgrade" else Color(0.5, 0.95, 0.75, a)
 		draw_set_transform(Vector2(0, -16 + bob), PI / 4.0)
 		draw_rect(Rect2(-4, -4, 8, 8), gem)
 		draw_set_transform(Vector2.ZERO)

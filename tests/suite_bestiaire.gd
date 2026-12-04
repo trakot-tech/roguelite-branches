@@ -1,5 +1,6 @@
 extends RefCounted
 ## V2.4 (bestiaire) : dix espèces, variantes, afflictions du héros, composition des rencontres, état réseau.
+## V2.6 (monde vivant) : corruption régionale, chasse entre créatures. V2.7 : quatre mini-chefs.
 
 const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 const MAGE: HeroData = preload("res://data/heroes/mage.tres")
@@ -26,6 +27,11 @@ func run(runner: Node) -> void:
 	await _check_spectre()
 	await _check_parasite()
 	await _check_rats_flee()
+	_check_corruption()
+	await _check_hunt()
+	for mb: StringName in Bestiary.MINIBOSSES:
+		await _check_miniboss(mb)
+	await _check_patriarche_howl()
 	Bestiary.enabled = false
 
 
@@ -71,7 +77,7 @@ func _check_compose() -> void:
 				t.check(false, "Bestiaire : espèce d'un palier trop haut (%s au palier %d)" % [e["kind"], s % 4])
 		worst = maxf(worst, threat / spots.size())
 		grunt_always = grunt_always and not (c["grunts"] as Array).is_empty()
-	t.check(any_beast and worst <= 1.35, "Bestiaire : menace par poste bornée (max x%.2f d'un fantassin)" % worst)
+	t.check(any_beast and worst <= 1.9, "Bestiaire : menace par poste bornée, plus forte en profondeur (max x%.2f d'un fantassin)" % worst)
 	t.check(grunt_always, "Bestiaire : il reste toujours un fantassin V1")
 
 
@@ -137,7 +143,7 @@ func _check_afflictions() -> void:
 	h.health.reset()
 	h.receive_hit(DamageInfo.make(5, &"t", Vector2.ZERO, &"feu"), null)
 	var after_hit: int = h.health.hp
-	await t._frames(80)
+	await t._frames(150)
 	t.check(h.health.hp < after_hit and h.afflictions.is_empty(), "Bestiaire : brûlure, le héros perd des PV peu à peu (%d) puis elle cesse" % (after_hit - h.health.hp))
 	h.receive_hit(DamageInfo.make(5, &"t", Vector2.ZERO, &"glace"), null)
 	t.check(h.slow_time > 1.0 and h.movement_state().size() == 29, "Bestiaire : givre, le héros est ralenti (prédit aussi chez l'invité)")
@@ -264,4 +270,95 @@ func _check_rats_flee() -> void:
 	r.receive_hit(DamageInfo.from_player(1, 3, &"t"), h)
 	await t._frames(20)
 	t.check(r.position.x > 185.0 and r.facing == 1, "Bestiaire rat : seul et blessé, il fuit")
+	await t._cleanup(world)
+
+
+func _check_corruption() -> void:
+	var w := WorldState.new()
+	t.check(w.corruption_of("A") == 10 and w.corruption_of("B") == 20, "Corruption : valeurs de départ par région")
+	for i: int in 30:
+		w.shift_corruption("A", 6)
+	t.check(w.corruption_of("A") == WorldState.CORRUPTION_BEGINNER_CAP, "Corruption : plafonnée pendant les premières expéditions (%d)" % w.corruption_of("A"))
+	w.expeditions_completed = 10
+	for i: int in 30:
+		w.shift_corruption("A", 6)
+	t.check(w.corruption_of("A") == 100, "Corruption : bornée à 100")
+	w.shift_corruption("A", -500)
+	t.check(w.corruption_of("A") == 0, "Corruption : bornée à 0")
+	w.corruption["B"] = 63
+	var back := WorldState.from_dict(w.to_dict())
+	t.check(back.corruption_of("B") == 63 and WorldState.from_dict({}).corruption_of("A") == 10, "Corruption : sauvegardée ; monde V1 = valeurs de départ")
+	t.check(WorldState.corruption_stage(10) == "stable" and WorldState.corruption_stage(30) == "contaminée" and WorldState.corruption_stage(60) == "corrompue" and WorldState.corruption_stage(80) == "abyssale",
+		"Corruption : quatre stades")
+	var spots: Array = []
+	for i: int in 12:
+		spots.append(Vector2(300 + i * 200, 300))
+	var clean: int = 0
+	var tainted: int = 0
+	for s: int in 40:
+		for e: Dictionary in Bestiary.compose(spots, 1, s, 0)["beasts"]:
+			clean += 1 if int(e["variant"]) == Beast.Variant.CORROMPU else 0
+		for e: Dictionary in Bestiary.compose(spots, 1, s, 90)["beasts"]:
+			tainted += 1 if int(e["variant"]) == Beast.Variant.CORROMPU else 0
+	t.check(clean == 0 and tainted > 20, "Corruption : région saine sans créature corrompue, région abyssale qui en compte beaucoup (%d)" % tainted)
+	t.check(Bestiary.tier_for(1, 60) == 1 and Bestiary.tier_for(1, 10) == 0, "Corruption : une région corrompue fait monter le palier")
+
+
+func _check_hunt() -> void:
+	await _setup()
+	h.position.x = -2000.0
+	var wolf := _beast(&"loup", 400.0)
+	var rat := _beast(&"rat_geant", 470.0)
+	var hp0: int = rat.health.hp
+	for i: int in 240:
+		await t._frames(1)
+		if rat.health.hp < hp0:
+			break
+	t.check(rat.health.hp < hp0, "Monde vivant : le loup chasse le rat sans héros en vue")
+	t.check(rat.last_hit_by.is_empty(), "Monde vivant : aucun joueur crédité (pas de récompense sans participation)")
+	t.check(TestArena.kill_threat(rat) > 0.0 and TestArena.kill_threat(wolf) > TestArena.kill_threat(rat), "Récompenses : un loup vaut plus qu'un rat")
+	await t._cleanup(world)
+
+
+func _check_miniboss(kind: StringName) -> void:
+	await _setup()
+	h.health.max_hp = 999
+	h.health.reset()
+	var b := _beast(kind, 160.0)
+	await t._frames(1)
+	t.check(NetSync.ENTITY_REGISTRY.has(kind) and b.health.max_hp >= 250, "Mini-chef %s : créé, répliqué, robuste (%d PV)" % [kind, b.health.max_hp])
+	var hurt: bool = false
+	for i: int in 360:
+		await t._frames(1)
+		if h.health.hp < h.health.max_hp:
+			hurt = true
+			break
+	t.check(hurt, "Mini-chef %s : attaque le héros" % kind)
+	await t._cleanup(world)
+
+
+func _check_patriarche_howl() -> void:
+	await _setup()
+	h.health.max_hp = 999
+	h.health.reset()
+	var p := _beast(&"patriarche", 200.0) as Patriarche
+	await t._frames(2)
+	p.health.hp = int(p.health.max_hp * 0.7)
+	var wolves: int = 0
+	for i: int in 200:
+		await t._frames(1)
+		wolves = 0
+		for n: Node in world.get_children():
+			if n is Loup and n != p:
+				wolves += 1
+		if wolves >= 2:
+			break
+	t.check(wolves == 2, "Mini-chef Patriarche : son hurlement appelle deux loups")
+	p.receive_hit(DamageInfo.from_player(1, 9999, &"t"), h)
+	await t._frames(3)
+	var left: int = 0
+	for n: Node in world.get_children():
+		if n is Loup and n != p and not n.is_queued_for_deletion():
+			left += 1
+	t.check(left == 0, "Mini-chef Patriarche : sa meute appelée fuit à sa chute")
 	await t._cleanup(world)

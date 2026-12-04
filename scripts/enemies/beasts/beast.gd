@@ -20,6 +20,15 @@ const VARIANT_COLORS: Array[Color] = [Color(0, 0, 0, 0), Color(1.0, 0.85, 0.3), 
 ## Corrompu : une seule régénération quand ses PV passent sous ce seuil (mutation).
 const CORRUPT_MEND_AT: float = 0.3
 const CORRUPT_MEND: float = 0.25
+## V2.6 — monde vivant : proies de chaque espèce quand aucun héros n'est en vue (les créatures corrompues s'en prennent
+## aussi aux combattants des communautés). Une mort sans coup d'un joueur ne rapporte rien (Hero.last_hit_by vide).
+const PREY: Dictionary = {
+	&"loup": [&"rat_geant"], &"araignee": [&"rat_geant", &"chauve_souris"], &"sanglier": [&"chevalier_dechu"],
+	&"cerf_maudit": [&"loup", &"sanglier"], &"spectre_abyssal": [&"chevalier_dechu"],
+}
+const HUNT_REACH: float = 26.0
+const HUNT_DAMAGE: int = 6
+const HUNT_REST: float = 1.4
 
 var species: StringName = &""
 var variant: int = Variant.NORMAL
@@ -125,7 +134,47 @@ func _think(delta: float) -> void:
 		_combat(delta, d)
 		return
 	_engaged = false
+	var prey: Enemy = _find_prey()
+	if prey != null:
+		_hunt(delta, prey)
+		return
 	_patrol(delta)
+
+
+func _find_prey() -> Enemy:
+	var kinds: Array = PREY.get(species, [])
+	var corrupt: bool = variant == Variant.CORROMPU
+	if kinds.is_empty() and not corrupt:
+		return null
+	var best: Enemy = null
+	var best_d: float = detect_range
+	for node: Node in get_tree().get_nodes_in_group(&"enemies") + get_tree().get_nodes_in_group(&"faction_units"):
+		var e := node as Enemy
+		if e == null or e == self or not e.is_alive():
+			continue
+		var b := e as Beast
+		var wanted: bool = (b != null and kinds.has(b.species)) or (corrupt and e is FactionUnit)
+		if not wanted:
+			continue
+		var d: float = absf(e.global_position.x - global_position.x)
+		if d < best_d and absf(e.global_position.y - global_position.y) <= vertical_range:
+			best_d = d
+			best = e
+	return best
+
+
+## Chasse : s'approcher de la proie et la mordre (coup sans auteur joueur : aucune récompense).
+func _hunt(delta: float, prey: Enemy) -> void:
+	var d: Vector2 = prey.global_position - global_position
+	if absf(d.x) > 2.0:
+		facing = 1 if d.x > 0.0 else -1
+	if absf(d.x) <= HUNT_REACH and _rest <= 0.0:
+		_rest = HUNT_REST
+		velocity.x = facing * 60.0
+		var info := DamageInfo.make(roundi(HUNT_DAMAGE * damage_mult), &"chasse", Vector2(facing * 80.0, -40.0), attack_element())
+		prey.receive_hit(info, self)
+		return
+	_approach(delta, d, HUNT_REACH * 0.6)
 
 
 func _sees(h: Hero) -> bool:
@@ -139,8 +188,10 @@ func _on_engage() -> void:
 
 ## Combat : par défaut, s'approcher à portée puis frapper (espèces simples).
 func _combat(delta: float, d: Vector2) -> void:
-	var spec: AttackSpec = _pick_attack(d)
-	if spec != null and _rest <= 0.0 and (flying or is_on_floor()):
+	# Le choix n'est fait que lorsqu'une attaque peut vraiment partir (les choix qui comptent — feinte, alternance —
+	# ne doivent pas avancer à chaque image d'attente).
+	var spec: AttackSpec = _pick_attack(d) if _rest <= 0.0 and (flying or is_on_floor()) else null
+	if spec != null:
 		velocity.x = 0.0
 		start_attack(spec)
 		return
