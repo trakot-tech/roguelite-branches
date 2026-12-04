@@ -63,7 +63,7 @@ static func sanitize(raw: Variant) -> Dictionary:
 			if wanted.has(n["id"]) or wanted.has(String(n["id"])):
 				unlock_node(out, h, n["id"])
 		choose_path(out, h, StringName(str(src.get("path", ""))))
-		hr["weapon"] = clampi(int(src.get("weapon", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
+		hr["weapon"] = clampi(int(src.get("weapon", 0)), 0, ProgressDefs.weapon_stages(h).size() - 1)
 	return out
 
 
@@ -129,7 +129,8 @@ static func choose_path(book: Dictionary, h: StringName, id: StringName) -> bool
 
 static func weapon_cost(book: Dictionary, h: StringName) -> int:
 	var next: int = int(hero(book, h)["weapon"]) + 1
-	return -1 if next >= ProgressDefs.WEAPON_STAGES.size() else int(ProgressDefs.WEAPON_STAGES[next]["cost"])
+	var stages := ProgressDefs.weapon_stages(h)
+	return -1 if next >= stages.size() else int(stages[next]["cost"])
 
 
 static func upgrade_weapon(book: Dictionary, h: StringName) -> bool:

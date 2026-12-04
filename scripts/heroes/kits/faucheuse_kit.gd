@@ -350,7 +350,7 @@ func _tick_devourer(hero: Hero, delta: float) -> void:
 			best = e
 	if best == null:
 		return
-	var info := DamageInfo.from_player(hero.player_slot, _d(DEVOUR_PCT), &"faucheuse_devoreur", Vector2(hero.facing * 120.0, -60.0))
+	var info := DamageInfo.from_player(hero.player_slot, _d(hero, DEVOUR_PCT), &"faucheuse_devoreur", Vector2(hero.facing * 120.0, -60.0))
 	info.tag = &"devoreur"
 	if not best.receive_hit(info, hero):
 		_bite_cd = 0.2  # refusée (cible intangible…) : la morsure n'est pas perdue
@@ -396,9 +396,10 @@ func move_mult(hero: Hero) -> float:
 	return 1.0 + gauge.bonus("move") + (0.10 if has_skill(hero, &"corps_spectral") else 0.0)
 
 
-## Dégâts d'un coup avec le bonus d'état de la jauge.
-func _d(pct: float) -> int:
-	return roundi(STD * pct * (1.0 + gauge.bonus("damage")))
+## Le rang de Murmure et l'état de la jauge multiplient indépendamment les dégâts de base.
+func _d(hero: Hero, pct: float) -> int:
+	var rank: Dictionary = ProgressDefs.MURMURE_STAGES[hero.weapon_stage()]
+	return roundi(STD * pct * (1.0 + float(rank["damage"])) * (1.0 + gauge.bonus("damage")))
 
 
 ## Vitesse d'attaque : base ×1,1, puis bonus d'état.
@@ -406,9 +407,10 @@ func _speed() -> float:
 	return ATTACK_SPEED * (1.0 + gauge.bonus("speed"))
 
 
-## Portée : les zones de coup s'allongent avec le bonus d'état.
-func _reach(size: Vector2) -> Vector2:
-	return Vector2(size.x * (1.0 + gauge.bonus("reach")), size.y)
+## Le rang de Murmure et l'état de la jauge allongent horizontalement les zones des coups de faux.
+func _reach(hero: Hero, size: Vector2) -> Vector2:
+	var rank: Dictionary = ProgressDefs.MURMURE_STAGES[hero.weapon_stage()]
+	return Vector2(size.x * (1.0 + float(rank["reach"])) * (1.0 + gauge.bonus("reach")), size.y)
 
 
 # --- Moisson -----------------------------------------------------------------------
@@ -419,10 +421,10 @@ func primary(hero: Hero) -> bool:
 	var grounded: bool = hero.is_on_floor()
 	var hit: Dictionary = COMBO[hero.combo_step] if grounded else AIR_HIT
 	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
-	var size: Vector2 = _reach(hit["size"])
+	var size: Vector2 = _reach(hero, hit["size"])
 	size.x += 2.0 * tier
 	var center := Vector2(hero.facing * (6.0 + size.x / 2.0), -15.0 if grounded else -10.0)
-	var info := DamageInfo.from_player(hero.player_slot, _d(hit["pct"]), &"faucheuse_moisson", Vector2(hero.facing * float(hit["knockback"]), -20.0))
+	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_moisson", Vector2(hero.facing * float(hit["knockback"]), -20.0))
 	if grounded and hero.combo_step == COMBO.size() - 1:
 		info.tag = &"finisher"
 	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY)
@@ -476,7 +478,7 @@ func _riposte(hero: Hero) -> bool:
 	hero.reset_combo()
 	var size: Vector2 = RIPOSTE_HIT["size"]
 	_end_act(hero, RIPOSTE_HIT, Vector2(hero.facing * (4.0 + size.x / 2.0), -15.0), DamageInfo.from_player(hero.player_slot,
-		_d(RIPOSTE_HIT["pct"]), &"faucheuse_riposte", Vector2(hero.facing * float(RIPOSTE_HIT["knockback"]), -40.0)))
+		_d(hero, RIPOSTE_HIT["pct"]), &"faucheuse_riposte", Vector2(hero.facing * float(RIPOSTE_HIT["knockback"]), -40.0)))
 	return true
 
 
@@ -498,7 +500,7 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
 	var size: Vector2 = hit["size"]
 	var center := Vector2(hero.facing * (4.0 + size.x / 2.0), -size.y / 2.0)
-	var info := DamageInfo.from_player(hero.player_slot, _d(hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
+	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
 	_end_act(hero, hit, center, info)
 	_blood_wave(hero, size.x)
@@ -518,13 +520,13 @@ func _blood_wave(hero: Hero, blade: float) -> void:
 
 func _plunge_impact(hero: Hero) -> void:
 	var size: Vector2 = PLUNGE_HIT["size"]
-	_end_act(hero, PLUNGE_HIT, Vector2(0, -size.y / 2.0), DamageInfo.from_player(hero.player_slot, _d(PLUNGE_HIT["pct"]),
+	_end_act(hero, PLUNGE_HIT, Vector2(0, -size.y / 2.0), DamageInfo.from_player(hero.player_slot, _d(hero, PLUNGE_HIT["pct"]),
 		&"faucheuse_plongee", Vector2(hero.facing * float(PLUNGE_HIT["knockback"]), -80.0)))
 	_blood_wave(hero, size.x / 2.0)
 
 
 func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK) -> void:
-	var size: Vector2 = _reach(hit["size"])
+	var size: Vector2 = _reach(hero, hit["size"])
 	center.x *= size.x / maxf(1.0, (hit["size"] as Vector2).x)
 	info.tag = tag
 	hero.cancel_act()
@@ -578,7 +580,7 @@ func tech(hero: Hero) -> bool:
 	if target != null:
 		tip = target.global_position - hero.global_position + Vector2(0, -10)
 		if not hero.predicting:
-			var info := DamageInfo.from_player(hero.player_slot, _d(HOOK_PCT), &"faucheuse_crochet", Vector2.ZERO)
+			var info := DamageInfo.from_player(hero.player_slot, _d(hero, HOOK_PCT), &"faucheuse_crochet", Vector2.ZERO)
 			target.receive_hit(info, hero)
 		if is_massive(target):
 			# Propulsée vers lui : s'arrête juste devant.

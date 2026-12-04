@@ -90,15 +90,23 @@ func refresh() -> void:
 		var status: String = ("[active] · " if hr["path"] == p else ("choisir · " if open_ else "")) + chs
 		_button("path:" + String(p), "%s — %s  [%s]" % [d["label"], d["text"], status], open_ and hr["path"] != p,
 			func() -> void: _act(ProgressBook.choose_path(book, h, p)))
-	_section("ARME")
+	_section(ProgressDefs.WEAPON_NAMES[h] if h == &"faucheuse" else "ARME")
 	var w: int = int(hr["weapon"])
-	var stage: Dictionary = ProgressDefs.WEAPON_STAGES[w]
+	var stages := ProgressDefs.weapon_stages(h)
+	var stage: Dictionary = stages[w]
 	var cost := ProgressBook.weapon_cost(book, h)
 	var line: String = "%s %s — %s" % [ProgressDefs.WEAPON_NAMES[h], stage["label"], stage["text"]]
-	if cost < 0:
+	if h == &"faucheuse":
+		for i: int in stages.size():
+			var rank: Dictionary = stages[i]
+			_section("%s — %s%s" % [rank["label"], rank["text"], "  [rang actuel]" if i == w else ""])
+		if cost >= 0:
+			_button("weapon", "Acheter le rang %s  [%d essence]" % [stages[w + 1]["label"], cost], int(book["essence"]) >= cost,
+				func() -> void: _act(ProgressBook.upgrade_weapon(book, h)))
+	elif cost < 0:
 		_button("weapon", line + "  [stade final]", false, func() -> void: pass)
 	else:
-		var nxt: Dictionary = ProgressDefs.WEAPON_STAGES[w + 1]
+		var nxt: Dictionary = stages[w + 1]
 		_button("weapon", line + "\n→ %s : %s  [%d essence]" % [nxt["label"], nxt["text"], cost], int(book["essence"]) >= cost,
 			func() -> void: _act(ProgressBook.upgrade_weapon(book, h)))
 	_restore_focus()

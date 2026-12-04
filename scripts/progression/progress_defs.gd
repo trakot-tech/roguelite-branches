@@ -109,7 +109,14 @@ const WEAPON_STAGES: Array[Dictionary] = [
 	{"label": "Ascendant", "cost": 50, "fx": {"power": 0.05, "guard_power": 0.3}, "text": "+5 % dégâts, +30 % contre les gardes"},
 	{"label": "Légendaire", "cost": 100, "fx": {"power": 0.05, "crit": 0.08}, "text": "+5 % dégâts, coups critiques"},
 ]
-const WEAPON_NAMES: Dictionary = {&"sabreur": "Katana", &"mage": "Grimoire", &"faucheuse": "Faux"}
+## Les bonus de Murmure sont des valeurs totales par rang, appliquées par le kit de la Faucheuse.
+const MURMURE_STAGES: Array[Dictionary] = [
+	{"label": "I · Originelle", "cost": 0, "damage": 0.0, "reach": 0.0, "text": "+0 % dégâts · +0 % portée"},
+	{"label": "II · Éveillée", "cost": 20, "damage": 0.10, "reach": 0.05, "text": "+10 % dégâts · +5 % portée"},
+	{"label": "III · Ascendante", "cost": 50, "damage": 0.20, "reach": 0.10, "text": "+20 % dégâts · +10 % portée"},
+	{"label": "IV · Légendaire", "cost": 100, "damage": 0.35, "reach": 0.15, "text": "+35 % dégâts · +15 % portée"},
+]
+const WEAPON_NAMES: Dictionary = {&"sabreur": "Katana", &"mage": "Grimoire", &"faucheuse": "Murmure"}
 
 ## Améliorations temporaires (une expédition) : trois offres après chaque secteur de route vaincu.
 const UPGRADES: Dictionary = {
@@ -125,10 +132,17 @@ const UPGRADES: Dictionary = {
 	&"pages_neant": {"hero": &"mage", "label": "Pages du néant", "fx": {"pierce": 1.0}, "text": "Traverse un ennemi de plus"},
 	&"pages_explosives": {"hero": &"mage", "label": "Pages explosives", "fx": {"kill_blast": 1.0}, "text": "Explosion à la victoire"},
 	&"pages_protectrices": {"hero": &"mage", "label": "Pages protectrices", "fx": {"shield_time": 0.25}, "text": "+25 % durée du bouclier"},
+	&"murmure_affutee": {"hero": &"faucheuse", "label": "Murmure affûtée", "fx": {"power": 0.15}, "text": "+15 % dégâts"},
+	&"murmure_alerte": {"hero": &"faucheuse", "label": "Murmure alerte", "fx": {"attack_speed": 0.20}, "text": "Verrou de la Moisson réduit de 10 %"},
+	&"murmure_insistante": {"hero": &"faucheuse", "label": "Murmure insistante", "fx": {"cooldowns": -0.10}, "text": "-10 % recharges des techniques"},
+	&"pas_feutre": {"hero": &"faucheuse", "label": "Pas feutré", "fx": {"dodge_reach": 0.20}, "text": "+20 % distance de roulade"},
+	&"voile_rapide": {"hero": &"faucheuse", "label": "Voile rapide", "fx": {"guard_cd": -0.15}, "text": "-15 % recharge du Voile"},
+	&"murmure_givree": {"hero": &"faucheuse", "label": "Murmure givrée", "fx": {"frost_chance": 0.25}, "text": "25 % des coups ralentissent la cible"},
 }
 const UPGRADES_PER_RUN: int = 6
 const UPGRADE_ORDER: Array[StringName] = [&"lame_aceree", &"vampirique", &"fulgurante", &"fantome", &"sanglante", &"destructrice",
-	&"pages_ardentes", &"pages_glaciales", &"pages_accelerees", &"pages_neant", &"pages_explosives", &"pages_protectrices"]
+	&"pages_ardentes", &"pages_glaciales", &"pages_accelerees", &"pages_neant", &"pages_explosives", &"pages_protectrices",
+	&"murmure_affutee", &"murmure_alerte", &"murmure_insistante", &"pas_feutre", &"voile_rapide", &"murmure_givree"]
 
 ## Récompenses par victoire (XP, or, essence) selon le poids de menace de la créature (fantassin = 1).
 const XP_PER_THREAT: int = 10
@@ -140,6 +154,10 @@ const ESSENCE_CHIEF: int = 10
 const RARITY: Array[float] = [0.55, 0.25, 0.13, 0.06, 0.01]
 ## Au retour : l'or est gardé après une expédition réussie ; la moitié est perdue si l'équipe tombe.
 const GOLD_KEPT_ON_WIPE: float = 0.5
+
+
+static func weapon_stages(hero: StringName) -> Array[Dictionary]:
+	return MURMURE_STAGES if hero == &"faucheuse" else WEAPON_STAGES
 
 
 static func level_for(xp: int) -> int:

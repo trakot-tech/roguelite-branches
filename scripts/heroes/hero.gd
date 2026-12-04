@@ -696,7 +696,7 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 		act_time = float(held[1]) if held is Array else 0.0
 		restore_extra_cooldowns(s.get("cds"))
 	_affliction_view = int(s.get("af", 0))
-	_weapon_view = clampi(int(s.get("ws", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
+	_weapon_view = clampi(int(s.get("ws", 0)), 0, ProgressDefs.weapon_stages(data.hero_id if data != null else &"").size() - 1)
 	var ups: Variant = s.get("up", [])
 	if ups is Array and str(ups) != str(run_upgrades):
 		run_upgrades.clear()
@@ -1115,7 +1115,7 @@ func _draw() -> void:
 func weapon_stage() -> int:
 	if process_mode == Node.PROCESS_MODE_DISABLED or (not progress_summary.has("weapon") and _weapon_view > 0):
 		return _weapon_view
-	return clampi(int(progress_summary.get("weapon", 0)), 0, ProgressDefs.WEAPON_STAGES.size() - 1)
+	return clampi(int(progress_summary.get("weapon", 0)), 0, ProgressDefs.weapon_stages(data.hero_id if data != null else &"").size() - 1)
 
 
 ## Évolution visuelle de l'arme (V2.8) : lueur à la main d'arme et étincelles qui tournent, plus nombreuses et plus
