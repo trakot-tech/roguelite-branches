@@ -299,6 +299,9 @@ run_pair_cut 41_coupure_a_150 24743 route_a_cut --lag=150 --loss=0.05
 echo "== Scénario 42 (preuves) : expédition complète route B, 80 ms par sens, 2 % de pertes, coupure de l'invité puis reprise"
 run_pair_cut 42_coupure_b_80 24744 route_b_cut --lag=80 --loss=0.02
 
+echo "== Scénario 43 (V2.8) : expédition complète route B avec le bestiaire (monstres, récompenses de l'invité)"
+RUN_TIMEOUT=360 run_pair 43_bestiaire_b 24745 route_b --bestiaire
+
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
 	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done

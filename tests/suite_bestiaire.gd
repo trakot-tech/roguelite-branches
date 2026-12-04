@@ -32,6 +32,10 @@ func run(runner: Node) -> void:
 	for mb: StringName in Bestiary.MINIBOSSES:
 		await _check_miniboss(mb)
 	await _check_patriarche_howl()
+	_check_horde()
+	await _check_polish()
+	await _check_horde_perf()
+	await _check_weapon_stage()
 	Bestiary.enabled = false
 
 
@@ -361,4 +365,81 @@ func _check_patriarche_howl() -> void:
 		if n is Loup and n != p and not n.is_queued_for_deletion():
 			left += 1
 	t.check(left == 0, "Mini-chef Patriarche : sa meute appelée fuit à sa chute")
+	await t._cleanup(world)
+
+
+func _check_horde() -> void:
+	var spots: Array = []
+	for i: int in 20:
+		spots.append(Vector2(300 + i * 150, 300))
+	var hordes: int = 0
+	var capped: bool = true
+	var calm: int = 0
+	for s: int in 60:
+		var f: Dictionary = Bestiary.compose(spots, 2, s, 90)
+		hordes += 1 if f["horde"] else 0
+		capped = capped and (f["beasts"] as Array).size() <= Bestiary.MAX_BEASTS
+		calm += 1 if Bestiary.compose(spots, 2, s, 20)["horde"] else 0
+	t.check(hordes >= 20 and calm == 0, "Horde : fréquente dans une région abyssale (%d / 60), jamais dans une région saine" % hordes)
+	t.check(capped, "Horde : jamais plus de %d créatures par secteur" % Bestiary.MAX_BEASTS)
+
+
+func _check_polish() -> void:
+	await _setup()
+	h.health.max_hp = 999
+	h.health.reset()
+	var wolf := _beast(&"loup", 150.0)
+	var before: int = int(Sfx.played.get(&"growl", 0))
+	var squashed: bool = false
+	for i: int in 240:
+		await t._frames(1)
+		if wolf.phase == Enemy.Phase.WINDUP and wolf.windup_progress() > 0.5:
+			squashed = squashed or wolf._anim_transform().get_scale().y < 0.99
+		if int(Sfx.played.get(&"growl", 0)) > before and squashed:
+			break
+	t.check(int(Sfx.played.get(&"growl", 0)) > before, "Finitions : le loup grogne quand il prépare une attaque")
+	t.check(squashed, "Finitions : le corps se ramasse pendant la préparation (animation)")
+	var died: int = int(Sfx.played.get(&"beast_die", 0))
+	wolf.receive_hit(DamageInfo.from_player(1, 9999, &"t"), h)
+	t.check(int(Sfx.played.get(&"beast_die", 0)) == died + 1, "Finitions : un cri de mort, une seule fois")
+	await t._cleanup(world)
+
+
+## Performances (V2.8) : une horde de 12 créatures variées + 2 mini-chefs. Temps de calcul par image mesuré en mode
+## sans affichage (calcul du jeu seul, rendu non compté) : la cible de 60 images/s laisse 16,7 ms par image.
+func _check_horde_perf() -> void:
+	await _setup()
+	h.health.max_hp = 99999
+	h.health.reset()
+	var kinds: Array = Bestiary.SPECIES.keys()
+	for i: int in 12:
+		_beast(kinds[i % kinds.size()], 220.0 + i * 40.0, [0, 1, 2, 3, 4, 5][i % 6])
+	_beast(&"patriarche", 760.0)
+	_beast(&"chevalier_sans_ame", 820.0)
+	await t._frames(30)
+	var samples: Array[float] = []
+	for i: int in 300:
+		await t._frames(1)
+		samples.append((Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) + Performance.get_monitor(Performance.TIME_PROCESS)) * 1000.0)
+	samples.sort()
+	var mean: float = 0.0
+	for v: float in samples:
+		mean += v
+	mean /= samples.size()
+	var p95: float = samples[int(samples.size() * 0.95)]
+	print("  mesure Horde : 14 créatures, %.2f ms par image en moyenne, 95e centile %.2f ms, pire %.2f ms" % [mean, p95, samples[-1]])
+	t.check(p95 < 16.7, "Performances : horde de 14 créatures, 95 %% des images calculées en moins de 16,7 ms (%.2f ms)" % p95)
+	await t._cleanup(world)
+
+
+func _check_weapon_stage() -> void:
+	await _setup()
+	h.progress_summary = {"weapon": 2}
+	h.refresh_stats()
+	var s: Dictionary = h.net_state()
+	t.check(h.weapon_stage() == 2 and int(s.get("ws", 0)) == 2, "Arme : stade Ascendant visible et transmis en coop")
+	var view := t._spawn_hero(world, SABREUR, 200.0)
+	view._weapon_view = 0
+	view.apply_net_state(s, func(_id: StringName) -> HeroData: return SABREUR)
+	t.check(view._weapon_view == 2, "Arme : l'autre joueur voit le même stade")
 	await t._cleanup(world)

@@ -63,7 +63,7 @@ func telegraph_rects() -> Array[Rect2]:
 
 
 func _draw_species(col: Color) -> void:
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.15, 1.15))
+	draw_scaled(Vector2(1.15, 1.15))
 	super(col)
-	draw_set_transform(Vector2.ZERO)
+	draw_unscaled()
 	draw_string(GameSettings.BODY_FONT, Vector2(-28, -body_size.y - 18.0), "Chevalier sans âme", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 0.85, 0.5))

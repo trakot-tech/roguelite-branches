@@ -51,7 +51,7 @@ func _die() -> void:
 
 
 func _draw_species(col: Color) -> void:
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.7, 1.5))
+	draw_scaled(Vector2(1.7, 1.5))
 	super(col)
-	draw_set_transform(Vector2.ZERO)
+	draw_unscaled()
 	draw_string(GameSettings.BODY_FONT, Vector2(-30, -body_size.y - 18.0), "Reine des profondeurs", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 0.85, 0.5))

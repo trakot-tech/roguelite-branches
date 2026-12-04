@@ -67,6 +67,8 @@ var guest_members: Dictionary = {}
 var _guest_roster_received: bool = false
 var _guest_profile_dirty: bool = false
 ## V2.5 : or gagné par le joueur local pendant l'expédition (la moitié est perdue si l'équipe tombe).
+## V2.8 — essence donnée à chaque joueur quand une horde corrompue est vaincue.
+const HORDE_ESSENCE: int = 5
 var _run_gold: int = 0
 ## V2.5 : talents à réappliquer aux héros (carnet modifié, résumé de l'invité reçu, héros changé).
 var _progress_dirty: bool = true
@@ -934,7 +936,10 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		var taint: int = world.corruption_of(String(def["route"]))
 		var fauna: Dictionary = Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth, taint),
 			hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)]), taint)
-		if hud.banner == "":
+		if bool(fauna.get("horde", false)):
+			hud.banner = "Horde corrompue ! Essence en prime si le secteur est nettoyé"
+			run["horde_sector"] = String(id)
+		elif hud.banner == "":
 			hud.banner = "Région %s (corruption %d)" % [WorldState.corruption_stage(taint), taint]
 		inhabitants["grunts"] = fauna["grunts"]
 		# V2.7 : un mini-chef au plus par expédition, à partir du deuxième secteur, au dernier poste du secteur.
@@ -1789,6 +1794,13 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 			_spawn_rewards(foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0),
 				true, _route_reward_elite)
 			_offer_upgrades(foot + Vector2(-110.0 if foot.x > float(sector_def()["width"]) / 2.0 else 110.0, 0))
+			if String(run.get("horde_sector", "")) == String(encounter):
+				run["horde_sector"] = ""
+				hud.banner = "Horde vaincue : +%d essence" % HORDE_ESSENCE
+				for slot: int in heroes.keys():
+					var hh := hero_for_slot(slot)
+					if hh != null and hh.data != null:
+						award(slot, hh.data.hero_id, 0, 0, HORDE_ESSENCE, {})
 	encounter_cleared.emit(encounter)
 
 

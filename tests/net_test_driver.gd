@@ -319,7 +319,7 @@ func client_view() -> Dictionary:
 		"outcomes": arena.outcomes.duplicate(true), "snaps": net.snapshots_received,
 		"cam": arena.camera.global_position, "local_pos": lh.global_position if lh != null else Vector2.INF,
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
-		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp())}
+		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "xp": _profile_xp()}
 
 
 func report() -> Dictionary:
@@ -696,6 +696,15 @@ func c_relay(data: PackedFloat32Array) -> void:
 	it.add_edges(edges)
 
 
+## V2.8 : XP totale du profil local (l'invité reçoit ses récompenses de l'hôte).
+func _profile_xp() -> int:
+	var total: int = 0
+	if arena.profile != null:
+		for k: Variant in arena.profile.progress.get("heroes", {}):
+			total += int(arena.profile.progress["heroes"][k].get("xp", 0))
+	return total
+
+
 func _client_types() -> Dictionary:
 	var out: Dictionary = {}
 	for n: Node in arena.actors.get_children():
@@ -734,6 +743,10 @@ func _host_route(route: String, cut: bool = false) -> void:
 			ok = ok and h.global_position.distance_to(at) < 40.0
 		transitions.append({"sector": sector, "together": ok}))
 	runner.start(arena, [host_bot, guest_bot])
+	var bestiary_on: bool = Bestiary.active()
+	var xp_start: int = int((await report()).get("xp", 0)) if bestiary_on else 0
+	var beasts_seen: Dictionary = {}
+	var beasts_ok: bool = true
 	var checked: Dictionary = {}
 	var sync_ok: bool = true
 	var cut_done: bool = false
@@ -781,6 +794,15 @@ func _host_route(route: String, cut: bool = false) -> void:
 		for type: StringName in [&"lanceur", &"boss", &"trouvaille", &"reserve", &"boss_puits", &"boss_cretes", &"breakable"]:
 			if int(ht.get(type, 0)) != int(ct.get(type, 0)):
 				same = false
+		if bestiary_on:
+			# Bestiaire (V2.8) : chaque espèce présente chez l'hôte est aussi affichée chez l'invité (les nombres peuvent
+			# différer d'une image : le combat a commencé).
+			for type: Variant in ht:
+				if Bestiary.SPECIES.has(type) or Bestiary.MINIBOSSES.has(type):
+					beasts_seen[type] = true
+					if int(ct.get(type, 0)) == 0 and int(ht[type]) > 1:
+						beasts_ok = false
+						print("NET info : espece %s absente chez l'invite (%s)" % [type, sector])
 		if not same:
 			print("NET info : divergence %s hote=%s invite=%s/%s" % [sector, ht, v.get("enc"), ct])
 		sync_ok = sync_ok and same
@@ -807,6 +829,9 @@ func _host_route(route: String, cut: bool = false) -> void:
 	check(all_together, "Transitions : %d changements de secteur, les deux heros arrivent toujours ensemble" % transitions.size())
 	check(sync_ok, "Synchronisation : a chaque secteur, l'invite affiche le meme secteur, les memes sorties et les memes entites")
 	var v := await report()
+	if bestiary_on:
+		check(not beasts_seen.is_empty() and beasts_ok, "Bestiaire en coop : especes rencontrees %s, toutes affichees chez l'invite" % str(beasts_seen.keys()))
+		check(int(v.get("xp", 0)) > xp_start, "Progression en coop : l'invite recoit son XP de l'hote (%d -> %d)" % [xp_start, int(v.get("xp", 0))])
 	var st: Dictionary = v.get("stats", {})
 	var hs: Dictionary = net.stats()
 	print("NET mesure : RTT invite moy %.0f ms / p95 %.0f / max %.0f ; instantane moy %.0f o / max %d o / transition max %d o ; debit %.0f kbit/s ; pertes simulees %d" % [
