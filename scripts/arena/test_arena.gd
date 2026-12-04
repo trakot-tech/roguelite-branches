@@ -923,6 +923,18 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	var inhabitants: Dictionary = MistDefs.spawns(def, misty)
 	if def["kind"] == "route" and not inhabitants["lanceurs"].is_empty():
 		_route_reward_elite = &"lanceur"
+	# V2.4 : une partie des postes de fantassins accueille les espèces du bestiaire (palier de la profondeur).
+	if def["kind"] == "route" and Bestiary.active():
+		var depth: int = maxi(1, (run.get("path", []) as Array).size() - 1)
+		var fauna: Dictionary = Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth),
+			hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)]))
+		inhabitants["grunts"] = fauna["grunts"]
+		for b: Dictionary in fauna["beasts"]:
+			var beast: Beast = Bestiary.create(b["kind"], int(b["variant"]))
+			beast.position = b["pos"]
+			actors.add_child(beast)
+			beast.defeated.connect(_on_enemy_defeated)
+			_remaining += 1
 	for pos: Vector2 in inhabitants["grunts"]:
 		var grunt: Enemy = _spawn(GRUNT_SCENE, pos)
 		(grunt as Grunt).detect_scale = MistDefs.detect_scale(misty)

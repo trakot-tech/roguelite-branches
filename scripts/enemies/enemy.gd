@@ -38,6 +38,8 @@ var target: Hero
 var last_hit_by: Dictionary = {}
 ## Éléments qui ne blessent pas cette créature (propriété générique : sol brûlant, etc.) [P].
 var element_immunities: Array[StringName] = []
+## V2.4 : multiplicateur des dégâts infligés (variantes du bestiaire) ; 1 = valeurs d'origine.
+var damage_mult: float = 1.0
 
 ## États (propriété générique, J5-b/c) : id -> {"t": durée restante, "src": joueur à l'origine}.
 ## brûlure (dégâts réguliers), givre (ralenti), marque / entaille (synergies entre héros).
@@ -241,7 +243,7 @@ func recovery_time(spec: AttackSpec) -> float:
 
 ## Applique les dégâts du coup courant aux héros dans le rectangle (une fois par attaque).
 func hit_heroes_in(rect: Rect2) -> int:
-	var damage: int = current.damage
+	var damage: int = roundi(current.damage * damage_mult)
 	var shape := RectangleShape2D.new()
 	shape.size = rect.size
 	var query := PhysicsShapeQueryParameters2D.new()
@@ -255,7 +257,7 @@ func hit_heroes_in(rect: Rect2) -> int:
 			var kb := Vector2(current.knockback.x * (1 if hero.global_position.x >= global_position.x else -1), current.knockback.y)
 			# La cible n'est marquée « touchée » que si le coup passe : une frame d'i-frames
 			# ne doit pas immuniser contre toute la durée de l'attaque.
-			if hero.receive_hit(DamageInfo.make(damage, current.id, kb), self):
+			if hero.receive_hit(DamageInfo.make(damage, current.id, kb, attack_element()), self):
 				_hit_targets[hero] = true
 				hits += 1
 	if damage > 0:
@@ -425,6 +427,11 @@ func _on_staggered() -> void:
 ## Rectangles télégraphiés (globaux) de l'attaque en cours ; doivent couvrir la zone de coup réelle.
 func telegraph_rects() -> Array[Rect2]:
 	return []
+
+
+## Élément porté par les coups de la créature (V2.4 : poison, feu, glace…) ; vide = aucun effet.
+func attack_element() -> StringName:
+	return &""
 
 
 # --- Dessin placeholder --------------------------------------------------

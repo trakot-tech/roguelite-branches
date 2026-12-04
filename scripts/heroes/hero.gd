@@ -94,6 +94,16 @@ var act: Act = Act.NONE
 var act_time: float = 0.0
 ## Temps restant pour lancer la riposte (après une parade parfaite).
 var riposte_time: float = 0.0
+## V2.4 — afflictions posées par les coups des monstres (élément du coup) : poison et brûlure blessent peu à peu
+## sans étourdir (hôte et solo seulement) ; givre ralentit (prédit aussi chez l'invité : état de mouvement).
+const AFFLICTION_PERIOD: float = 0.5
+const AFFLICTIONS: Dictionary = {&"poison": {"time": 3.0, "damage": 2}, &"feu": {"time": 2.0, "damage": 3}}
+const SLOW_TIME: float = 1.5
+const SLOW_FACTOR: float = 0.6
+var slow_time: float = 0.0
+var afflictions: Dictionary = {}
+var _affliction_clock: float = 0.0
+var _affliction_view: int = 0
 ## Parades réussies, parfaites comptées à part : l'invité en déduit ses retours (son, éclat, vibration).
 var parries: int = 0
 var perfect_parries: int = 0
@@ -249,6 +259,7 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		return false
 	damage_taken += info.amount
 	hits_taken += 1
+	_afflict(info.element)
 	riposte_time = 0.0
 	reset_combo()
 	_attack_buffer = 0.0
@@ -379,7 +390,7 @@ func movement_state() -> Array:
 		_combo_window, combo_step, _lock_time, _lock_move_factor, _dodge_time, _dodge_dir,
 		_air_dodge_used, _hurt_time, _drop_time, primary_cd.remaining, zone_cd.remaining,
 		dodge_cd.remaining, collision_mask, is_on_floor(), _heavy_buffer, act, act_time,
-		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time]
+		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time, slow_time]
 
 
 func set_movement_state(m: Array) -> void:
@@ -413,6 +424,8 @@ func set_movement_state(m: Array) -> void:
 		tech_cd.remaining = m[25]
 		ultimate_cd.remaining = m[26]
 		riposte_time = m[27]
+	if m.size() > 28:
+		slow_time = m[28]
 
 
 ## Après un déplacement direct : recalcule « au sol » SANS bouger, d'après ce que dit l'hôte
@@ -597,6 +610,8 @@ func net_state() -> Dictionary:
 	}
 	s["cds"] = extra_cooldowns()
 	s["par"] = [parries, perfect_parries]
+	if affliction_bits() != 0:
+		s["af"] = affliction_bits()
 	if act != Act.NONE:
 		s["act"] = [act, act_time]
 	var pose := art.pose_snapshot()
@@ -633,6 +648,7 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 		act = int(held[0]) as Act if held is Array else Act.NONE
 		act_time = float(held[1]) if held is Array else 0.0
 		restore_extra_cooldowns(s.get("cds"))
+	_affliction_view = int(s.get("af", 0))
 	var seen: Variant = s.get("par")
 	if seen is Array and seen.size() == 2:
 		if not _seen_parries.is_empty() and int(seen[0]) > int(_seen_parries[0]):
@@ -889,6 +905,9 @@ func _tick_timers(delta: float) -> void:
 		if _hurt_time <= 0.0:
 			state = State.NORMAL
 	riposte_time = maxf(riposte_time - delta, 0.0)
+	slow_time = maxf(slow_time - delta, 0.0)
+	if not predicting and not replaying:
+		_tick_afflictions(delta)
 	if _drop_time > 0.0:
 		_drop_time -= delta
 		if _drop_time <= 0.0:
@@ -918,6 +937,8 @@ func is_on_platform() -> bool:
 func _process_move(delta: float) -> void:
 	var move: float = clampf(intent.move, -1.0, 1.0)
 	var factor: float = _lock_move_factor if state == State.LOCKED else 1.0
+	if slow_time > 0.0:
+		factor *= SLOW_FACTOR
 	var accel: float = data.ground_accel if is_on_floor() else data.air_accel
 	velocity.x = move_toward(velocity.x, move * data.run_speed * factor, accel * delta)
 	# Tir en mitraillage [P] : un kit à tir maintenu garde son orientation tant que l'attaque est tenue.
@@ -963,6 +984,14 @@ func _draw() -> void:
 		return
 	var col: Color = data.color
 	sprite_drawn = art.draw(self)
+	var af: int = affliction_bits() if not predicted and process_mode != Node.PROCESS_MODE_DISABLED else _affliction_view
+	if af != 0 and state != State.DEAD:
+		var dots: Array[Color] = [Color(0.55, 0.9, 0.3), Color(1, 0.55, 0.15), Color(0.6, 0.9, 1.0)]
+		var x: float = -8.0
+		for i: int in 3:
+			if af & (1 << i):
+				draw_circle(Vector2(x, -40), 2.5, dots[i])
+				x += 7.0
 	if state == State.DEAD:
 		if not sprite_drawn:
 			draw_rect(Rect2(-BODY_SIZE.y / 2.0, -10, BODY_SIZE.y, 10), col.darkened(0.5))
@@ -1026,3 +1055,54 @@ func _tick_deferred(delta: float) -> void:
 	for e: Dictionary in due:
 		_deferred.erase(e)
 		RelicEffects.run_deferred(self, e["kind"], e["pos"], e.get("origin", &""))
+
+
+# --- Afflictions (V2.4) -----------------------------------------------------
+
+## Élément d'un coup reçu : poison ou feu (blessure lente), glace (ralenti). Les autres éléments ne font rien.
+func _afflict(element: StringName) -> void:
+	if element == &"glace":
+		slow_time = SLOW_TIME
+	elif AFFLICTIONS.has(element):
+		afflictions[element] = float(AFFLICTIONS[element]["time"])
+
+
+func _tick_afflictions(delta: float) -> void:
+	if afflictions.is_empty() or state == State.DEAD or absent:
+		afflictions.clear()
+		_affliction_clock = 0.0
+		return
+	_affliction_clock += delta
+	var tick: bool = _affliction_clock >= AFFLICTION_PERIOD
+	if tick:
+		_affliction_clock -= AFFLICTION_PERIOD
+	for id: StringName in afflictions.keys():
+		afflictions[id] = float(afflictions[id]) - delta
+		if tick and state != State.DEAD:
+			_affliction_damage(int(AFFLICTIONS[id]["damage"]), id)
+		if float(afflictions.get(id, 0.0)) <= 0.0:
+			afflictions.erase(id)
+
+
+## Blessure lente : pas d'étourdissement ni de recul, et l'invulnérabilité ne la bloque pas (sauf à terre).
+func _affliction_damage(amount: int, id: StringName) -> void:
+	if health.is_dead():
+		return
+	var info := DamageInfo.make(amount, id)
+	health.hp = maxi(health.hp - amount, 0)
+	damage_taken += amount
+	hurt.emit(info)
+	if health.hp == 0:
+		afflictions.clear()
+		state = State.DEAD
+		revive_progress = 0.0
+		velocity = Vector2(0.0, -120.0)
+		fall_cause = id
+		died.emit()
+
+
+func affliction_bits() -> int:
+	var b: int = 1 if afflictions.has(&"poison") else 0
+	b |= 2 if afflictions.has(&"feu") else 0
+	b |= 4 if slow_time > 0.0 else 0
+	return b

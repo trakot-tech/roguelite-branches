@@ -31,7 +31,7 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 7  # V2.3 : visée au second stick (Mage)
+const PROTOCOL: int = 8  # V2.4 : bestiaire, ralentissement du héros (état de mouvement)
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -1014,6 +1014,16 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"grunt": "res://scenes/enemies/grunt.tscn",
 	&"boss": "res://scenes/enemies/boss_draft.tscn",
 	&"lanceur": "res://scenes/enemies/lanceur.tscn",
+	&"loup": "res://scripts/enemies/beasts/loup.gd",
+	&"sanglier": "res://scripts/enemies/beasts/sanglier.gd",
+	&"rat_geant": "res://scripts/enemies/beasts/rat_geant.gd",
+	&"chauve_souris": "res://scripts/enemies/beasts/chauve_souris.gd",
+	&"araignee": "res://scripts/enemies/beasts/araignee.gd",
+	&"scarabee": "res://scripts/enemies/beasts/scarabee.gd",
+	&"cerf_maudit": "res://scripts/enemies/beasts/cerf_maudit.gd",
+	&"parasite": "res://scripts/enemies/beasts/parasite.gd",
+	&"chevalier_dechu": "res://scripts/enemies/beasts/chevalier_dechu.gd",
+	&"spectre_abyssal": "res://scripts/enemies/beasts/spectre_abyssal.gd",
 	&"dummy": "res://scenes/enemies/training_dummy.tscn",
 	&"proj": "res://scripts/combat/projectile.gd",
 	&"eproj": "res://scripts/combat/enemy_projectile.gd",
