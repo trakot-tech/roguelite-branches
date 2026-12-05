@@ -4,6 +4,10 @@ extends RefCounted
 ## Les occupants sont identifiés par leur poste initial, jamais par leur position au combat.
 
 const FIELD: String = "puits_room_state"
+const HEAL_SOLD: String = "heal_sold"
+const RELIC_OFFER: String = "relic_offer"
+const RELIC_SOLD: String = "relic_sold"
+const ALTAR_TAKEN: String = "altar_taken"
 const SHORTCUT_FIELD: String = "puits_shortcut_open"
 
 
@@ -63,6 +67,12 @@ static func valid(run: Dictionary, rooms: Dictionary) -> bool:
 		for rect: Variant in state.get("broken", []):
 			if not rect is Rect2 or not rect.is_finite():
 				return false
+		if state.has(HEAL_SOLD) and (StringName(room) != BiomeLayout.MERCHANT or not state[HEAL_SOLD] is bool):
+			return false
+		if not _valid_shop_state(state, StringName(room)):
+			return false
+		if _invalid_altar_state(state, StringName(room)):
+			return false
 		for offer: Variant in state.get("offers", []):
 			if not _valid_offer(offer):
 				return false
@@ -71,13 +81,38 @@ static func valid(run: Dictionary, rooms: Dictionary) -> bool:
 	return true
 
 
+## Les anciennes reprises V6 peuvent ne contenir que le stock de soins.
+static func _valid_shop_state(state: Dictionary, room: StringName) -> bool:
+	if not state.has(RELIC_OFFER):
+		return not state.has(RELIC_SOLD)
+	var offer: Variant = state[RELIC_OFFER]
+	return room == BiomeLayout.MERCHANT and offer is String \
+		and is_shop_relic(RelicStats.definition(StringName(offer))) \
+		and state.get(RELIC_SOLD, false) is bool
+
+
+static func is_shop_relic(def: Dictionary) -> bool:
+	return not def.is_empty() and not def.has("boss_id") and def["hero"] == &""
+
+
+static func _invalid_altar_state(state: Dictionary, room: StringName) -> bool:
+	if not state.has(ALTAR_TAKEN):
+		return false
+	var taken: Variant = state[ALTAR_TAKEN]
+	return room != BiomeLayout.ALTAR or not taken is bool \
+		or (taken and not state.get("offers", []).is_empty())
+
+
 static func _valid_offer(offer: Variant) -> bool:
 	if not offer is Dictionary or not offer.get("pos") is Vector2 or not offer["pos"].is_finite():
 		return false
 	var id: Variant = offer.get("id")
 	if not (id is String or id is StringName):
 		return false
-	match offer.get("kind"):
+	var kind: Variant = offer.get("kind")
+	if not (kind is String or kind is StringName):
+		return false
+	match StringName(kind):
 		&"arme": return WeaponUpgrades.ALL.has(id)
 		&"upgrade": return ProgressDefs.UPGRADES.has(id)
 		&"bonus": return not RelicStats.definition(StringName(id)).is_empty()

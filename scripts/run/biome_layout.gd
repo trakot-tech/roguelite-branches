@@ -6,11 +6,20 @@ const LEGACY_VERSION: int = 1
 const VERSION: int = 2
 const RETURN_VERSION: int = 3
 const SECRET_VERSION: int = 4
+const ALTAR_VERSION: int = 5
+const MERCHANT_VERSION: int = 6
+const RETURN_VERSIONS: Array[int] = [RETURN_VERSION, SECRET_VERSION, ALTAR_VERSION, MERCHANT_VERSION]
+const SECRET_VERSIONS: Array[int] = [SECRET_VERSION, ALTAR_VERSION, MERCHANT_VERSION]
+const ALTAR_VERSIONS: Array[int] = [ALTAR_VERSION, MERCHANT_VERSION]
 
 const PUITS: StringName = &"biome_puits"
 const ENTRY: StringName = &"puits_entree"
 const CACHOT: StringName = &"puits_cachot"
 const RESERVE: StringName = &"puits_reserve"
+const ALTAR: StringName = &"puits_autel"
+const ALTAR_GATE: StringName = &"puits_halte"
+const MERCHANT: StringName = &"puits_marchand"
+const MERCHANT_GATE: StringName = &"puits_soins"
 const SECRET: StringName = &"puits_cachot_secret"
 const SECRET_GATE: StringName = &"puits_secret"
 const SECRET_WALL := Rect2(32, 64, 16, 152)
@@ -26,6 +35,49 @@ const SHORTCUT_FROM: StringName = BOSS
 const SHORTCUT_TO: StringName = RESERVE
 
 const _FIXED_ROOMS: Dictionary = {ENTRY: &"entry", BOSS: &"boss", EXIT: &"exit"}
+
+
+const CRETES_VERSION: int = 1
+const CRETES: StringName = &"biome_cretes"
+const CRETES_ENTRY: StringName = &"cretes_entree"
+const CRETES_RAMPARTS: StringName = &"cretes_remparts"
+const CRETES_CAVE: StringName = &"cretes_cave"
+const CRETES_PASSAGE: StringName = &"cretes_passage"
+const CRETES_BOSS: StringName = &"cretes_bastion"
+const CRETES_EXIT: StringName = &"cretes_sortie"
+
+const _CRETES_ROOMS: Dictionary = {
+	CRETES_ENTRY: &"entry", CRETES_RAMPARTS: &"remparts", CRETES_CAVE: &"cave",
+	CRETES_PASSAGE: &"passage_ancre", CRETES_BOSS: &"boss", CRETES_EXIT: &"exit",
+}
+const _CRETES_CONNECTIONS: Array = [
+	[CRETES_ENTRY, CRETES_RAMPARTS], [CRETES_RAMPARTS, CRETES_CAVE],
+	[CRETES_RAMPARTS, CRETES_PASSAGE], [CRETES_PASSAGE, CRETES_BOSS],
+	[CRETES_BOSS, CRETES_EXIT],
+]
+const _CRETES_TITLES: Dictionary = {
+	CRETES_ENTRY: "Porte des Crêtes", CRETES_RAMPARTS: "Chemin des remparts",
+	CRETES_CAVE: "Cave des remparts", CRETES_PASSAGE: "Passage de la corniche",
+	CRETES_BOSS: "Bastion du Souverain", CRETES_EXIT: "Sortie des Crêtes",
+}
+# Une paire indique l'abscisse du seuil puis celle de l'arrivée depuis la même liaison.
+const _CRETES_THRESHOLDS: Dictionary = {
+	CRETES_ENTRY: {CRETES_RAMPARTS: Vector2i(528, 480)},
+	CRETES_RAMPARTS: {
+		CRETES_ENTRY: Vector2i(80, 128), CRETES_CAVE: Vector2i(304, 352),
+		CRETES_PASSAGE: Vector2i(560, 512),
+	},
+	CRETES_CAVE: {CRETES_RAMPARTS: Vector2i(80, 128)},
+	CRETES_PASSAGE: {CRETES_RAMPARTS: Vector2i(80, 128), CRETES_BOSS: Vector2i(560, 512)},
+	CRETES_BOSS: {CRETES_PASSAGE: Vector2i(132, 180), CRETES_EXIT: Vector2i(604, 552)},
+	CRETES_EXIT: {CRETES_BOSS: Vector2i(80, 128)},
+}
+const CRETES_FALLBACK: int = 0
+const _CRETES_PASSAGE_PROFILES: Array = [
+	[[0, 40]], # Galerie horizontale de repli.
+	[[0, 40], [20, 38], [30, 36], [50, 34]],
+	[[0, 40], [20, 38], [35, 36], [50, 38], [60, 40]],
+]
 
 
 static func has_secret(seed: int) -> bool:
@@ -60,11 +112,17 @@ static func build_puits(descent: Dictionary = {}, returns: bool = false, secret:
 		plan["rooms"][RESERVE] = &"reserve"
 		plan["connections"].append_array([[CACHOT, RESERVE], [SHORTCUT_FROM, SHORTCUT_TO]])
 		plan["shortcut"] = [String(SHORTCUT_FROM), String(SHORTCUT_TO)]
-	if version == SECRET_VERSION:
-		plan["version"] = SECRET_VERSION
+	if version in SECRET_VERSIONS:
+		plan["version"] = version
 		if secret:
 			plan["rooms"][SECRET] = &"secret"
 			plan["connections"].append([CACHOT, SECRET])
+	if version in ALTAR_VERSIONS:
+		plan["rooms"][ALTAR] = &"autel"
+		plan["connections"].append([CACHOT, ALTAR])
+	if version == MERCHANT_VERSION:
+		plan["rooms"][MERCHANT] = &"marchand"
+		plan["connections"].append([CACHOT, MERCHANT])
 	return plan
 
 
@@ -94,6 +152,8 @@ static func fingerprint(plan: Dictionary) -> String:
 			parts.append([key, terrain[key]])
 	if plan.has("shortcut"):
 		parts.append(plan["shortcut"])
+	if plan["biome_id"] is StringName and plan["biome_id"] == CRETES:
+		parts.append([plan["version"], plan["passage"]])
 	return var_to_str(parts).sha256_text()
 
 
@@ -111,10 +171,13 @@ static func checkpoint(seed: int, id: StringName, entry: String, def: Dictionary
 static func descent_def(identity: Dictionary) -> Dictionary:
 	if identity.is_empty():
 		return MapPool.load_def(&"a1", 0)
-	if identity.get("p") == "site:puits_descente":
+	var site: Variant = identity.get("p")
+	if site is String and site == "site:puits_descente":
+		if not identity.get("v") is int or not identity.get("c") is String:
+			return {}
 		var fixed := SectorBuilder.puits_descent_fallback()
 		return fixed if fixed["gen"] == identity else {}
-	if identity.get("sector") != "a1" or not identity.get("index") is int \
+	if not identity.get("sector") is String or identity.get("sector") != "a1" or not identity.get("index") is int \
 			or not identity.get("version") is int or not identity.get("fp") is String:
 		return {}
 	var def := MapPool.load_identity(identity)
@@ -122,7 +185,8 @@ static func descent_def(identity: Dictionary) -> Dictionary:
 
 
 ## Terrains prévalidés, réemployés avec des arrivées et des portes propres aux salles.
-static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = false, secret: bool = false) -> Dictionary:
+static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = false,
+		secret: bool = false, altar: bool = false, merchant: bool = false) -> Dictionary:
 	var def: Dictionary
 	if id == DESCENTE:
 		def = descent_def(descent)
@@ -131,7 +195,8 @@ static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = f
 		def["entries"] = {"arrival": def["entries"]["from_refuge"]}
 	else:
 		if id not in [ENTRY, CACHOT, BOSS, EXIT] and not (id == RESERVE and returns) \
-				and not (id == SECRET and secret):
+				and not (id == SECRET and secret) and not (id == ALTAR and altar) \
+				and not (id == MERCHANT and merchant):
 			return {}
 		def = SiteDug.def(SectorDefs.LAIR)
 		var arrival: Vector2 = Vector2(548, 264) if id == EXIT else def["entries"]["from_carrefour"]
@@ -139,7 +204,7 @@ static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = f
 		if id != BOSS:
 			def["boss"] = null
 			def.erase("tier_boss")
-		if id in [ENTRY, EXIT, RESERVE, SECRET]:
+		if id in [ENTRY, EXIT, RESERVE, SECRET, ALTAR, MERCHANT]:
 			def["fragile"] = []
 			def.erase("nav_terrain")
 	var rect: Rect2 = def["gates"][0]["rect"]
@@ -158,6 +223,10 @@ static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = f
 			def["title"] = "Les Puits — Réserve"
 		SECRET:
 			def["title"] = "Les Puits — Cachot secret"
+		ALTAR:
+			def["title"] = "Les Puits — Halte d’autel"
+		MERCHANT:
+			def["title"] = "Les Puits — Halte de soins"
 		DESCENTE:
 			def["title"] = "Les Puits — Descente"
 		BOSS:
@@ -182,6 +251,18 @@ static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = f
 		def["fragile"].append({"rect": SECRET_WALL, "res": 1})
 	elif id == SECRET:
 		def["gates"] = [_passage(&"puits_retour", Vector2(130, 320), CACHOT, "from_secret")]
+	if altar and id == CACHOT:
+		def["entries"]["from_altar"] = Vector2(498, 320)
+		def["gates"].append(_passage(ALTAR_GATE, Vector2(470, 320), ALTAR, "arrival"))
+	elif id == ALTAR:
+		def["gates"] = [_passage(&"puits_retour", Vector2(130, 320), CACHOT, "from_altar")]
+		def["altar"] = Vector2(380, 320)
+	if merchant and id == CACHOT:
+		def["entries"]["from_merchant"] = Vector2(280, 320)
+		def["gates"].append(_passage(MERCHANT_GATE, Vector2(250, 320), MERCHANT, "arrival"))
+	elif id == MERCHANT:
+		def["gates"] = [_passage(&"puits_retour", Vector2(130, 320), CACHOT, "from_merchant")]
+		def["merchant"] = Vector2(235, 320)
 	def["trouvailles"] = []
 	def["sources"] = []
 	for key: String in ["generated", "gen", "phenomena"]:
@@ -240,6 +321,8 @@ static func _arrival_label(destination: StringName) -> String:
 		RESERVE: return "Réserve"
 		CACHOT: return "Cachot →"
 		SECRET: return "Cachot secret"
+		ALTAR: return "Halte d’autel"
+		MERCHANT: return "Halte de soins"
 		DESCENTE: return "Descente ↓"
 		BOSS: return "Antre du Geôlier →"
 		EXIT: return "Sortie des Puits →"
@@ -268,7 +351,7 @@ static func validate(plan: Dictionary) -> Array[String]:
 		neighbors[room_id] = []
 	ids.sort_custom(func(a: StringName, b: StringName) -> bool: return String(a) < String(b))
 	for id: StringName in ids:
-		if not _FIXED_ROOMS.has(id) and rooms[id] not in [&"cachot", &"puits_vertical", &"reserve", &"secret"]:
+		if not _FIXED_ROOMS.has(id) and rooms[id] not in [&"cachot", &"puits_vertical", &"reserve", &"secret", &"autel", &"marchand"]:
 			errors.append("Type de salle invalide : %s" % id)
 	if not errors.is_empty():
 		return errors
@@ -297,8 +380,17 @@ static func validate(plan: Dictionary) -> Array[String]:
 	if rooms.has(SECRET) and (rooms[SECRET] != &"secret" or neighbors[SECRET] != [CACHOT]):
 		errors.append("Le cachot secret doit être un détour du cachot")
 
+	var version: Variant = plan.get("version", LEGACY_VERSION)
+	if version is int and version in ALTAR_VERSIONS and (not rooms.has(ALTAR)
+			or rooms[ALTAR] != &"autel" or neighbors[ALTAR] != [CACHOT]):
+		errors.append("La halte d’autel doit être un détour du cachot")
+
+	if version is int and version == MERCHANT_VERSION and (not rooms.has(MERCHANT)
+			or rooms[MERCHANT] != &"marchand" or neighbors[MERCHANT] != [CACHOT]):
+		errors.append("La halte de soins doit être un détour du cachot")
+
 	var shortcut: Variant = plan.get("shortcut", [])
-	if plan.get("version") in [RETURN_VERSION, SECRET_VERSION] and (shortcut != [String(SHORTCUT_FROM), String(SHORTCUT_TO)]
+	if version in RETURN_VERSIONS and (shortcut != [String(SHORTCUT_FROM), String(SHORTCUT_TO)]
 			or SHORTCUT_TO not in neighbors[SHORTCUT_FROM]):
 		errors.append("Raccourci des Puits invalide")
 	var visited: Dictionary = {ENTRY: true}
@@ -306,7 +398,7 @@ static func validate(plan: Dictionary) -> Array[String]:
 	while not pending.is_empty():
 		var current: StringName = pending.pop_back()
 		for neighbor: StringName in neighbors[current]:
-			if plan.get("version") in [RETURN_VERSION, SECRET_VERSION] and ((current == SHORTCUT_FROM and neighbor == SHORTCUT_TO)
+			if version in RETURN_VERSIONS and ((current == SHORTCUT_FROM and neighbor == SHORTCUT_TO)
 					or (current == SHORTCUT_TO and neighbor == SHORTCUT_FROM)):
 				continue
 			if not visited.has(neighbor):
@@ -316,3 +408,140 @@ static func validate(plan: Dictionary) -> Array[String]:
 		if not visited.has(id):
 			errors.append("Salle inaccessible depuis l'entrée : %s" % id)
 	return errors
+
+
+## Plan fermé au jeu par WorldGraph. Le choix du passage se fixe à la construction.
+static func build_cretes(seed: int, available_passages: Array[int] = [1, 2]) -> Dictionary:
+	var first := 1 + posmod(seed, 2)
+	var second := 3 - first
+	var passage := CRETES_FALLBACK
+	for candidate: int in [first, second]:
+		if candidate in available_passages:
+			passage = candidate
+			break
+	return {
+		"biome_id": CRETES, "version": CRETES_VERSION, "passage": passage,
+		"rooms": _CRETES_ROOMS.duplicate(),
+		"connections": _CRETES_CONNECTIONS.duplicate(true),
+	}
+
+
+## Le lot fixe le tracé. L'ordre des connexions et leur orientation sont libres.
+static func validate_cretes(plan: Dictionary) -> Array[String]:
+	var biome_id: Variant = plan.get("biome_id")
+	var version: Variant = plan.get("version")
+	var passage: Variant = plan.get("passage")
+	var rooms: Variant = plan.get("rooms")
+	var connections: Variant = plan.get("connections")
+	if not biome_id is StringName or biome_id != CRETES or not version is int or version != CRETES_VERSION \
+			or not passage is int or passage < 0 or passage >= _CRETES_PASSAGE_PROFILES.size() \
+			or not rooms is Dictionary or not connections is Array:
+		return ["Structure du plan des Crêtes invalide"]
+	if rooms.size() != _CRETES_ROOMS.size():
+		return ["Liste des salles des Crêtes invalide"]
+	for id: Variant in rooms:
+		if not id is StringName or not _CRETES_ROOMS.has(id):
+			return ["Identifiant de salle des Crêtes invalide"]
+		var kind: Variant = rooms[id]
+		if not kind is StringName or kind != _CRETES_ROOMS[id]:
+			return ["Type de salle des Crêtes invalide"]
+
+	var missing := _CRETES_CONNECTIONS.duplicate()
+	for pair: Variant in connections:
+		if not pair is Array or pair.size() != 2 or not pair[0] is StringName or not pair[1] is StringName:
+			return ["Connexion des Crêtes invalide"]
+		var index := missing.find(pair)
+		if index < 0:
+			index = missing.find([pair[1], pair[0]])
+		if index < 0:
+			return ["Connexion des Crêtes inconnue ou en double"]
+		missing.remove_at(index)
+	if not missing.is_empty():
+		return ["Connexion obligatoire des Crêtes absente"]
+	return []
+
+
+## Reconstruit une salle depuis le plan fixé, sans nouveau tirage.
+static func cretes_room_def(id: StringName, plan: Dictionary) -> Dictionary:
+	if not _CRETES_ROOMS.has(id) or not validate_cretes(plan).is_empty():
+		return {}
+	var passage: int = plan["passage"] if id == CRETES_PASSAGE else CRETES_FALLBACK
+	var def := SiteDug.def(&"chef_cretes") if id == CRETES_BOSS else _cretes_carved_room(id, passage)
+	var grid: TerrainGrid = def["terrain"]
+	def["title"] = _CRETES_TITLES[id]
+	def["entries"] = {}
+	def["gates"] = []
+	def["sources"] = []
+	def["fragile"] = []
+	def.erase("nav_terrain")
+	def.erase("gen")
+	if id == CRETES_ENTRY:
+		def["entries"]["arrival"] = _cretes_foot(grid, 96)
+
+	var thresholds: Dictionary = _CRETES_THRESHOLDS[id]
+	for to: StringName in thresholds:
+		var positions: Vector2i = thresholds[to]
+		var feet := _cretes_foot(grid, positions.x)
+		def["entries"][String(to)] = _cretes_foot(grid, positions.y)
+		var requires_clear := id == CRETES_BOSS and to == CRETES_EXIT
+		def["gates"].append({
+			"id": to, "rect": Rect2(feet - Vector2(20, 60), Vector2(40, 60)),
+			"to": to, "entry": String(id), "label": _CRETES_TITLES[to],
+			"requires_clear": requires_clear,
+			"closed_label": "Vaincre le Souverain" if requires_clear else "",
+		})
+	if id == CRETES_BOSS:
+		def["kind"] = "lair"
+		def["boss_id"] = &"boss_souverain"
+	def["room_terrain"] = {
+		"p": "site:%s" % id, "v": CRETES_VERSION, "passage": passage,
+		"c": SiteDug.identity_checksum(grid, def),
+	}
+	return def
+
+
+## Creuse une galerie ou un chemin à ciel ouvert dans un massif plein, par paliers.
+static func _cretes_carved_room(id: StringName, passage: int) -> Dictionary:
+	var grid := TerrainGrid.new(80, 48, TerrainGrid.SOLID)
+	grid.style = &"escarpement"
+	var profile: Array = [[0, 40]]
+	var ceiling := 0
+	if id == CRETES_RAMPARTS:
+		profile = [[0, 40], [22, 38], [31, 36], [49, 38], [59, 40]]
+	elif id == CRETES_CAVE:
+		profile = [[0, 40], [26, 42], [50, 44]]
+		ceiling = 21
+	elif id == CRETES_PASSAGE:
+		profile = _CRETES_PASSAGE_PROFILES[passage]
+		if passage == CRETES_FALLBACK:
+			ceiling = 18
+	var step := 0
+	for x: int in range(2, grid.width - 2):
+		if step + 1 < profile.size() and x == profile[step + 1][0]:
+			step += 1
+		var floor_row: int = profile[step][1]
+		for y: int in range(ceiling, floor_row):
+			grid.set_cell(x, y, TerrainGrid.AIR)
+			if ceiling == 0:
+				grid.set_back(x, y, TerrainGrid.BACK_SKY)
+		if id == CRETES_RAMPARTS:
+			for masonry_row: int in range(floor_row, grid.height):
+				grid.mat[masonry_row * grid.width + x] = TerrainGrid.MAT_MASONRY
+	var solid := grid.merged_rects(TerrainGrid.SOLID)
+	var size := grid.size_px()
+	solid.append(Rect2(0, -64, size.x, 64))
+	return {
+		"kind": "room", "route": "", "width": size.x, "height": size.y,
+		"top": 0.0, "bottom": size.y, "terrain": grid,
+		"solid": solid, "platforms": [], "hazards": [],
+		"grunts": [], "lanceurs": [], "dummies": [], "trouvailles": [], "boss": null,
+	}
+
+
+static func _cretes_foot(grid: TerrainGrid, x: int) -> Vector2:
+	# La rangée 24 est libre au droit de tous les seuils, y compris sous les voûtes.
+	var col := grid.to_cell(Vector2(x, 0)).x
+	for row: int in range(24, grid.height):
+		if grid.is_solid(col, row):
+			return Vector2(x, row * TerrainGrid.CELL)
+	return Vector2.INF

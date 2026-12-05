@@ -196,6 +196,16 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_gen_teleporteurs.gd")
 	print("--- Génération V4 : premier secret des Puits ---")
 	await _suite("res://tests/suite_gen_secret.gd")
+	print("--- Génération V4 : halte d’autel des Puits ---")
+	await _suite("res://tests/suite_gen_autel.gd")
+	print("--- Génération V4 : marchand de soins des Puits ---")
+	await _suite("res://tests/suite_gen_soins.gd")
+	print("--- Génération V4 : boutique de reliques des Puits ---")
+	await _suite("res://tests/suite_gen_boutique_reliques.gd")
+	print("--- Génération V4 : mesure des Puits ---")
+	await _suite("res://tests/suite_gen_mesures.gd")
+	print("--- Génération V4 : plan des Crêtes ---")
+	await _suite("res://tests/suite_gen_cretes.gd")
 
 
 # --- Aides ----------------------------------------------------------------

@@ -224,6 +224,7 @@ var pause_menu: PauseMenu
 ## PNJ : conversations du joueur local (boîte de dialogue locale, chaque machine la sienne).
 var npc_talk: NpcTalk
 var branch_altar: BranchAltar
+var biome_merchant: BiomeMerchant
 var _weapon_altar_taken: bool = false
 var _altar_request: int = 0
 var _altar_reply: Dictionary = {}
@@ -837,7 +838,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 			descent = SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
 		if id == BiomeLayout.SECRET and not BiomeRoomState.secret_open(run):
 			return
-		room = BiomeLayout.room_def(id, descent, _layout_has_returns(), _layout_has_secret())
+		room = BiomeLayout.room_def(id, descent, _layout_has_returns(), _layout_has_secret(),
+			_layout_has_altar(), _layout_has_merchant())
 		if room.is_empty():
 			hud.banner = "Terrain des Puits indisponible."
 			return
@@ -904,7 +906,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	imprint = null
 	amber_marker = null
 	branch_altar = null
-	_weapon_altar_taken = false
+	biome_merchant = null
+	_weapon_altar_taken = id == BiomeLayout.ALTAR and room_state.get(BiomeRoomState.ALTAR_TAKEN, false)
 	biome_miniboss = null
 	_secret_hint_pending = false
 	faction_post = null
@@ -1038,7 +1041,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		if biome_miniboss != null:
 			biome_miniboss.set_meta(ROOM_POST, BiomeLayout.SECRET_POST)
 	if biome_run and def["kind"] == "route" and not (inhabitants["grunts"] as Array).is_empty() \
-			and (room.is_empty() or run.get("puits_layout_version") != BiomeLayout.SECRET_VERSION):
+			and (room.is_empty() or not _layout_uses_secret_rule()):
 		var mini_post: Vector2 = (inhabitants["grunts"] as Array).pop_back()
 		if not returns or not BiomeRoomState.defeated(room_state, mini_post):
 			_spawn_biome_miniboss(mini_post)
@@ -1130,6 +1133,17 @@ func load_sector(id: StringName, entry: String = "") -> void:
 			_remaining += 1
 	if returns:
 		_restore_room_rewards(def, room_state)
+	if id == BiomeLayout.ALTAR:
+		var point: Vector2 = def["altar"]
+		_show_branch_altar(point)
+		if not _weapon_altar_taken and not room_state.has("offers"):
+			_offer_altar_weapons(point, [])
+	if id == BiomeLayout.MERCHANT:
+		biome_merchant = BiomeMerchant.new()
+		biome_merchant.position = def["merchant"]
+		var stock_seed := SectorBuilder.sector_seed(world.world_seed, int(run["expedition"]), id)
+		biome_merchant.stock_relic(run, stock_seed)
+		actors.add_child(biome_merchant)
 	if bool(def.get("conflict", false)):
 		_start_conflict_episode()
 		_show_faction_post(conflict.plan.get("post_owner", world.carrefour_owner()))
@@ -1264,7 +1278,7 @@ func request_branch_altar(h: Hero) -> bool:
 		return false
 	if not _altar_can_use(h):
 		return true
-	if h.data == null or h.data.hero_id != BranchAltar.HERO:
+	if encounter == BiomeLayout.ALTAR or h.data == null or h.data.hero_id != BranchAltar.HERO:
 		if biome_run:
 			hud.banner = "Amélioration d'arme déjà prise." if _weapon_altar_taken else "Les améliorations d'arme se prennent sur les socles."
 		else:
@@ -1928,7 +1942,7 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 		if h != null:
 			keep[slot] = {"hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns()}
 	if starts_rooms:
-		run["puits_layout_version"] = BiomeLayout.SECRET_VERSION
+		run["puits_layout_version"] = BiomeLayout.MERCHANT_VERSION
 	if _room_returns():
 		_remember_room_offers()
 	var previous_version := sector_version
@@ -1995,11 +2009,25 @@ func _room_returns() -> bool:
 
 
 func _layout_has_returns() -> bool:
-	return run.get("puits_layout_version") in [BiomeLayout.RETURN_VERSION, BiomeLayout.SECRET_VERSION]
+	return run.get("puits_layout_version") in BiomeLayout.RETURN_VERSIONS
 
 
 func _layout_has_secret() -> bool:
-	return run.get("puits_layout_version") == BiomeLayout.SECRET_VERSION and BiomeLayout.has_secret(world.world_seed)
+	return _layout_uses_secret_rule() and BiomeLayout.has_secret(world.world_seed)
+
+
+func _layout_uses_secret_rule() -> bool:
+	return run.get("puits_layout_version") in BiomeLayout.SECRET_VERSIONS
+
+
+func _layout_has_altar() -> bool:
+	var version: Variant = run.get("puits_layout_version")
+	return version is int and version in BiomeLayout.ALTAR_VERSIONS
+
+
+func _layout_has_merchant() -> bool:
+	var version: Variant = run.get("puits_layout_version")
+	return version is int and version == BiomeLayout.MERCHANT_VERSION
 
 
 func _remember_room_offers() -> void:
@@ -2149,6 +2177,8 @@ func _physics_process(delta: float) -> void:
 		return
 	if _secret_hint_pending:
 		_update_secret_hint()
+	if biome_merchant != null:
+		biome_merchant.update_offer(local_hero(), run, delta)
 	_process_gates(delta)
 
 
@@ -2207,7 +2237,8 @@ func _process(_delta: float) -> void:
 			mist_marker.prompt = ""
 	if branch_altar != null:
 		var caption: String = "Autel d'armes" if biome_run else "Autel des branches"
-		if (not biome_run or (h != null and h.data != null and h.data.hero_id == BranchAltar.HERO)) \
+		if encounter != BiomeLayout.ALTAR \
+				and (not biome_run or (h != null and h.data != null and h.data.hero_id == BranchAltar.HERO)) \
 				and branch_altar.in_reach(h) and not npc_talk.is_open() and not npc_talk._blocked():
 			var next := _altar_next()
 			var action: String = ProgressDefs.PATHS[next]["label"] if next != &"" else "examiner"
@@ -2348,7 +2379,8 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 				anchor = spot if NpcPlacer.valid(spot) else foot
 			_spawn_rewards(anchor, true, _route_reward_elite)
 			_offer_upgrades(foot + Vector2(-110.0 if foot.x > float(sector_def()["width"]) / 2.0 else 110.0, 0))
-			_spawn_branch_altar()
+			if encounter != BiomeLayout.DESCENTE or not _layout_has_altar():
+				_spawn_branch_altar()
 			if String(run.get("horde_sector", "")) == String(encounter):
 				run["horde_sector"] = ""
 				hud.banner = "Horde vaincue : +%d essence" % HORDE_ESSENCE
@@ -2503,6 +2535,10 @@ func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: St
 		guide.note_reward_taken(slot)
 	if kind == &"arme":
 		_weapon_altar_taken = true
+		if encounter == BiomeLayout.ALTAR:
+			var state := BiomeRoomState.edit(run, encounter)
+			state[BiomeRoomState.ALTAR_TAKEN] = true
+			state["offers"] = []
 		for node: Node in actors.get_children():
 			var p := node as RewardPedestal
 			if p != null and p.offer_kind == &"arme" and not p.is_taken:
@@ -2854,6 +2890,8 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 			return "donnée « %s » manquante ou invalide" % key
 	var sector: Variant = snap.get("sector")
 	var room_format: bool = snap.has("biome_layout")
+	if room_format and not snap.get("failed", false) is bool:
+		return "état de défaite invalide"
 	if not (sector is StringName or sector is String):
 		return "secteur invalide"
 	var id := StringName(sector)
@@ -2864,7 +2902,8 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 		return "déroulé inconnu"
 	if room_format and (not biome_rooms_enabled or net.mode != NetSync.Mode.SOLO):
 		return "salles des biomes indisponibles"
-	if room_format and (flow != "biomes" or snap.get("mode", "solo") != "solo"):
+	if room_format and (flow != "biomes" or not snap.get("mode", "solo") is String
+			or snap.get("mode", "solo") != "solo"):
 		return "reprise de salle réservée au solo sans communautés"
 	if flow == "biomes" and String(net_config.get("mode", "solo")) != "solo":
 		return "reprise sans communautés : solo seulement"
@@ -2883,7 +2922,8 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 	for e: Dictionary in world.expedition_log:
 		if int(e.get("expedition", -1)) == exp_id and exp_id > 0:
 			return "perime"
-	if room_format and (exp_id <= 0 or snap["world"].get("expeditions_started") != exp_id
+	if room_format and (exp_id <= 0 or not snap["world"].get("expeditions_started") is int
+			or snap["world"].get("expeditions_started") != exp_id
 			or not snap["world"].get("world_seed") is int
 			or (_world_from_file and snap["world"]["world_seed"] != world.world_seed)):
 		return "identité de l’expédition invalide"
@@ -2913,12 +2953,15 @@ func _room_recovery_problem(snap: Dictionary) -> String:
 	var saved_run: Dictionary = snap["run"]
 	# Types vérifiés d'abord : comparer un texte à un nombre est une erreur en GDScript (CI 47497874004).
 	if not pin is Dictionary or not pin.get("seed") is int or not pin.get("version") is int \
-			or pin.get("seed") != seed or saved_run.get("biome") != String(BiomeLayout.PUITS):
+			or pin.get("seed") != seed or not saved_run.get("biome") is String \
+			or saved_run.get("biome") != String(BiomeLayout.PUITS):
 		return "graine ou plan des Puits incompatible"
-	var version: Variant = pin.get("version")
+	var version: int = pin["version"]
 	var descent: Variant = saved_run.get("puits_descent", {})
-	var returns: bool = version in [BiomeLayout.RETURN_VERSION, BiomeLayout.SECRET_VERSION]
-	var secret: bool = version == BiomeLayout.SECRET_VERSION and BiomeLayout.has_secret(seed)
+	var returns: bool = version in BiomeLayout.RETURN_VERSIONS
+	var altar := version in BiomeLayout.ALTAR_VERSIONS
+	var merchant := version == BiomeLayout.MERCHANT_VERSION
+	var secret := version in BiomeLayout.SECRET_VERSIONS and BiomeLayout.has_secret(seed)
 	if not descent is Dictionary or not ((version == BiomeLayout.LEGACY_VERSION and descent.is_empty())
 			or ((version == BiomeLayout.VERSION or returns) and not descent.is_empty())):
 		return "version ou sélection du plan des Puits incompatible"
@@ -2928,19 +2971,31 @@ func _room_recovery_problem(snap: Dictionary) -> String:
 	var plan := BiomeLayout.build_puits(descent, returns, secret, int(version))
 	if returns and not BiomeRoomState.valid(saved_run, plan["rooms"]):
 		return "état de visite des Puits invalide"
-	if pin.get("fingerprint") != BiomeLayout.fingerprint(plan):
+	if not pin.get("fingerprint") is String or pin.get("fingerprint") != BiomeLayout.fingerprint(plan):
 		return "empreinte du plan des Puits incompatible"
-	var def := BiomeLayout.room_def(id, descent, returns, secret)
+	var def := BiomeLayout.room_def(id, descent, returns, secret, altar, merchant)
 	if def.is_empty() or (id != BiomeLayout.DESCENTE and BiomeLayout.descent_def(descent).is_empty()):
 		return "terrain des Puits indisponible ou incompatible"
 	if not entry is String or not def["entries"].has(entry):
 		return "salle ou arrivée inconnue"
 	if id == BiomeLayout.SECRET and not BiomeRoomState.secret_open(saved_run):
 		return "accès au cachot secret fermé"
-	if pin != BiomeLayout.checkpoint(seed, id, entry, def, descent, returns, secret, int(version)):
+	if not pin.get("room") is String or not pin.get("entry") is String \
+			or not pin.get("terrain") is Dictionary or not pin.get("arrival") is Vector2:
+		return "identité de salle invalide"
+	var terrain_pin: Dictionary = pin["terrain"]
+	var expected_terrain: Dictionary = def["room_terrain"]
+	for field: Variant in expected_terrain:
+		if typeof(terrain_pin.get(field)) != typeof(expected_terrain[field]):
+			return "identité de salle invalide"
+	if pin != BiomeLayout.checkpoint(seed, id, entry, def, descent, returns, secret, version):
 		return "identité de la salle, de son arrivée ou de son terrain incompatible"
 	for key: String in ["rooms_visited", "room_rewards"]:
 		if not saved_run.get(key, {}) is Dictionary:
+			return "état de salle invalide"
+	var visited: Dictionary = saved_run.get("rooms_visited", {})
+	for room: Variant in visited:
+		if not room is String or not visited[room] is bool:
 			return "état de salle invalide"
 	var gold: Variant = saved_run.get("biome_gold", 0)
 	if not gold is int or gold < 0:

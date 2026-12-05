@@ -203,3 +203,13 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Téléporteurs des Puits.** L’Entrée et la Réserve servent de bornes sur le plan avec retours. Après avoir visité les deux à pied, on voyage de l’une à l’autre depuis la carte locale. Le trajet reprend l’arrivée au sol et le point de reprise d’une porte. Voir `docs/GEN_TELEPORTEURS_RAPPORT.md`.
 
 - **05/12 [D] délégué — Premier secret des Puits.** Sur les nouvelles expéditions des salles, les graines paires placent le Ferrailleur derrière un mur fissuré du Cachot. Des chaînes tintent à proximité et un impact de zone ouvre le seuil. Le retour reste libre pendant le combat. Voir `docs/GEN_SECRET_RAPPORT.md`.
+
+- **05/12 [D] délégué — Halte d’autel des Puits.** Le plan V5 place l’autel d’armes dans un détour calme du Cachot. Le choix reste gratuit et facultatif. Les offres restantes et la prise unique suivent le dernier point d’entrée validé. Les plans V1 à V4 conservent leurs offres en descente. Voir `docs/GEN_AUTEL_RAPPORT.md`.
+
+- **05/12 [D] délégué — Marchand de soins des Puits.** Cabre tient une halte calme sur un court détour du Cachot, près de l’axe principal du plan V6. Il propose un soin par expédition, à 15 or d’expédition (valeur du coffre de la Réserve), avec le montant de soin des sources existantes. L’achat suit le dernier seuil validé. Voir `docs/GEN_SOINS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Boutique de reliques des Puits.** Cabre propose dans sa halte une relique commune à bonus simple, tirée une fois par expédition, pour 15 or d’expédition, soit le contenu du coffre de la Réserve. Le soin et la relique ont chacun leur point d’interaction. L’achat exige une place libre et suit le dernier seuil validé. Voir `docs/GEN_BOUTIQUE_RELIQUES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Mesures des Puits et du Web.** Trois graines communes aux deux héros, avec détour limité à la Réserve et son coffre. Les durées simulées hors Refuge et Antre sont relevées à part des transitions réelles et des consultations du graphe en cache. La reprise Web est vérifiée au retour de la Réserve dans un export de mesure privé. Voir `docs/GEN_MESURES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Plan des Crêtes.** Les remparts desservent une cave facultative et une corniche à deux profils franchissables dans les deux sens. La galerie horizontale sert de repli fixe. Le passage du bastion à la sortie exige la victoire sur le Souverain. Les Crêtes restent « à venir ». Voir `docs/GEN_CRETES_RAPPORT.md`.

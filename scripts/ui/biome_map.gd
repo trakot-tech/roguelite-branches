@@ -7,8 +7,10 @@ const ROOMS: Dictionary = {
 	BiomeLayout.CACHOT: [Vector2(250, 36), "Cachot"],
 	BiomeLayout.RESERVE: [Vector2(420, 36), "Réserve"],
 	BiomeLayout.SECRET: [Vector2(80, 108), "Cachot secret"],
+	BiomeLayout.MERCHANT: [Vector2(420, 108), "Halte de soins"],
 	BiomeLayout.DESCENTE: [Vector2(250, 108), "Descente"],
 	BiomeLayout.BOSS: [Vector2(250, 180), "Antre"],
+	BiomeLayout.ALTAR: [Vector2(80, 180), "Halte d’autel"],
 	BiomeLayout.EXIT: [Vector2(420, 180), "Sortie"],
 }
 const ROOM_BOX := Vector2(156, 36)
@@ -64,6 +66,11 @@ func _draw() -> void:
 				var reserve: Vector2 = offset + ROOMS[BiomeLayout.RESERVE][0]
 				draw_polyline(PackedVector2Array([antre, offset + Vector2(335, 180),
 					offset + Vector2(335, 88), offset + Vector2(420, 88), reserve]), KNOWN_COLOR, 2.0)
+			elif BiomeLayout.ALTAR in pair:
+				var altar: Vector2 = offset + ROOMS[BiomeLayout.ALTAR][0]
+				var cachot: Vector2 = offset + ROOMS[BiomeLayout.CACHOT][0]
+				draw_polyline(PackedVector2Array([cachot, offset + Vector2(165, 36),
+					offset + Vector2(165, 180), altar]), KNOWN_COLOR, 2.0)
 			else:
 				draw_line(start, finish, KNOWN_COLOR, 2.0)
 	var font := get_theme_default_font()

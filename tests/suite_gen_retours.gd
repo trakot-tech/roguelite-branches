@@ -95,7 +95,14 @@ func _pedestal(arena: TestArena, kind: StringName) -> RewardPedestal:
 
 
 func _reserve(arena: TestArena) -> bool:
-	if not _cross(arena, BACK, BiomeLayout.ENTRY) or not _cross(arena, NEXT, BiomeLayout.CACHOT) 			or not _cross(arena, DETOUR, BiomeLayout.RESERVE):
+	if not _cross(arena, BACK, BiomeLayout.ENTRY) or not _cross(arena, NEXT, BiomeLayout.CACHOT):
+		return false
+	# Correctif CI 47500009740 : la caisse n'était jamais brisée avant la vérification après reprise.
+	var crate := _crate(arena)
+	t.check(crate != null and crate.receive_impact(99)
+		and CRATE in BiomeRoomState.read(arena.run, BiomeLayout.CACHOT).get("broken", []),
+		"Retours Puits : la caisse brisée est notée dans l'état du cachot")
+	if not _cross(arena, DETOUR, BiomeLayout.RESERVE):
 		return false
 	_blocked(arena, SHORTCUT)
 	var chest := _pedestal(arena, &"coffre")
@@ -187,9 +194,9 @@ func _resume_at_shortcut(arena: TestArena, dir: String, hero_id: StringName) -> 
 		"Retours Puits : en arrivant de l’antre, le coffre vidé reste absent")
 	var snap := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
 	var pin: Dictionary = snap.get("biome_layout", {})
-	t.check(pin.get("version") == BiomeLayout.SECRET_VERSION and pin.get("room") == String(BiomeLayout.RESERVE)
+	t.check(pin.get("version") == BiomeLayout.MERCHANT_VERSION and pin.get("room") == String(BiomeLayout.RESERVE)
 		and pin.get("entry") == "from_antre" and arena.recovery_problem(snap) == "",
-		"Retours Puits : checkpoint V4 de l’arrivée par le raccourci")
+		"Retours Puits : checkpoint V6 de l’arrivée par le raccourci")
 	if not snap.is_empty():
 		var invalid := snap.duplicate(true)
 		invalid["run"][BiomeRoomState.SHORTCUT_FIELD] = "ouvert"

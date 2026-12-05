@@ -133,17 +133,11 @@ func _victory(arena: TestArena, dir: String, hero_id: StringName) -> TestArena:
 	t.check(arena._remaining == 0 and arena.run["corruption"] == TestArena.RUN_CORRUPTION_STEP,
 		"Parcours Puits : le nettoyage de la descente avance la corruption une fois")
 	var bonuses := _offers(arena, &"bonus")
-	var weapons := _offers(arena, &"arme")
-	t.check(bonuses.size() == 1 and arena.branch_altar != null and not weapons.is_empty(),
-		"Parcours Puits : une relique simple et des offres d'arme après nettoyage")
-	if bonuses.is_empty() or weapons.is_empty():
+	t.check(bonuses.size() == 1 and arena.branch_altar == null and _offers(arena, &"arme").is_empty(),
+		"Parcours Puits : le nettoyage offre une relique sans dupliquer l’autel")
+	if bonuses.is_empty():
 		return arena
 	var bonus := _claim(arena, bonuses[0])
-	var weapon := _claim(arena, weapons[0])
-	for other: RewardPedestal in weapons:
-		_claim(arena, other)
-	t.check(arena.hero.stat_relics == [bonus] and arena.hero.loadout.weapon_upgrades == [weapon],
-		"Parcours Puits : prise de la relique et choix unique à l'autel")
 	arena.hero.health.hp = 37
 	arena.hero.zone_cd.remaining = 1.25
 	if not _cross(arena, PASSAGE, BiomeLayout.BOSS):
@@ -154,7 +148,7 @@ func _victory(arena: TestArena, dir: String, hero_id: StringName) -> TestArena:
 	t.check(back.encounter == BiomeLayout.BOSS and back.recovered_from.get("sector") == BiomeLayout.BOSS
 		and back.hero.data.hero_id == hero_id and back.hero.health.hp == 37
 		and is_equal_approx(back.hero.zone_cd.remaining, 1.25)
-		and back.hero.stat_relics == [bonus] and back.hero.loadout.weapon_upgrades == [weapon]
+		and back.hero.stat_relics == [bonus] and back.hero.loadout.weapon_upgrades.is_empty()
 		and back.run.get("rooms_visited", {}).size() == 4,
 		"Parcours Puits : la porte a sauvegardé l'antre, les visites, le héros et ses gains")
 	_check_boss(back)
