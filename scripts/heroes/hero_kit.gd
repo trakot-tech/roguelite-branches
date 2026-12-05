@@ -134,7 +134,7 @@ func clear_pending() -> void:
 	pass
 
 
-## Esquive au travers d'un coup (esquive parfaite).
+## Effet historique d'une esquive créditée par la maîtrise en expédition.
 func on_perfect_dodge(_hero: Hero) -> void:
 	pass
 

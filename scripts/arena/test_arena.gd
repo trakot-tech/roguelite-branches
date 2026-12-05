@@ -217,6 +217,7 @@ var pause_menu: PauseMenu
 ## PNJ : conversations du joueur local (boîte de dialogue locale, chaque machine la sienne).
 var npc_talk: NpcTalk
 var branch_altar: BranchAltar
+var _weapon_altar_taken: bool = false
 var _altar_request: int = 0
 var _altar_reply: Dictionary = {}
 var amber_marker: AmberMarker
@@ -855,6 +856,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	imprint = null
 	amber_marker = null
 	branch_altar = null
+	_weapon_altar_taken = false
 	biome_miniboss = null
 	faction_post = null
 	mist_marker = null
@@ -1103,16 +1105,47 @@ func _show_amber(state: Dictionary) -> void:
 
 
 func _spawn_branch_altar() -> void:
-	var reserved := NpcPlacer.placements(encounter, sector_def(), _tracelin_route()).values()
+	var reserved: Array = [] if biome_run else NpcPlacer.placements(encounter, sector_def(), _tracelin_route()).values()
 	for node: Node in actors.get_children():
 		if node is RewardPedestal:
 			reserved.append(node.position)
 	for marker: Node2D in [amber_marker, mist_marker]:
 		if marker != null:
 			reserved.append(marker.position)
-	var point := BranchAltar.placement(sector_def(), reserved)
+	var def: Dictionary = sector_def()
+	var point: Vector2 = BranchAltar.placement(def, reserved)
+	if biome_run and not gates.is_empty() and not NpcPlacer.valid(point):
+		var foot: Vector2 = RunGraph.gate_foot(gates[0].data)
+		point = NpcPlacer.find_spot(def, foot.x, foot.y, 0.0, float(def["width"]), reserved,
+			INF, NpcPlacer.ENTRY_MARGIN, false)
 	if NpcPlacer.valid(point):
 		_show_branch_altar(point)
+		if biome_run and net.mode == NetSync.Mode.SOLO:
+			_offer_altar_weapons(point, reserved)
+
+
+func _offer_altar_weapons(point: Vector2, reserved: Array) -> void:
+	var h: Hero = hero_for_slot(NetSync.HOST_SLOT)
+	if h == null or h.data == null:
+		return
+	var biome := StringName(String(run.get("biome", "")))
+	var seed: int = hash([world.world_seed, int(run.get("expedition", 0)), String(encounter), String(biome), "autel"])
+	var offers: Array[StringName] = WeaponUpgrades.offer(h.data.hero_id, biome, h.loadout.weapon_upgrades, seed)
+	var def: Dictionary = sector_def()
+	reserved.append(point)
+	# Espacer les socles et l'autel sur du sol plein, en cherchant d'abord vers l'intérieur.
+	var inward: float = -1.0 if point.x > float(def["width"]) / 2.0 else 1.0
+	for i: int in offers.size():
+		var preferred_x: float = point.x + inward * NpcPlacer.NPC_SPACING * (i + 1)
+		var spot: Vector2 = NpcPlacer.find_spot(def, preferred_x, point.y, point.x - 240.0,
+			point.x + 240.0, reserved, BranchAltar.REACH.y, NpcPlacer.ENTRY_MARGIN, false)
+		if not NpcPlacer.valid(spot):
+			# Si la halte est étroite, son propre appui peut porter un socle unique.
+			if i == 0:
+				_add_reward(h.player_slot, {"kind": &"arme", "id": offers[i]}, point)
+			break
+		_add_reward(h.player_slot, {"kind": &"arme", "id": offers[i]}, spot)
+		reserved.append(spot)
 
 
 func _show_branch_altar(point: Vector2) -> void:
@@ -1141,7 +1174,10 @@ func request_branch_altar(h: Hero) -> bool:
 	if not _altar_can_use(h):
 		return true
 	if h.data == null or h.data.hero_id != BranchAltar.HERO:
-		hud.banner = "L'autel répond seulement à la Faucheuse."
+		if biome_run:
+			hud.banner = "Amélioration d'arme déjà prise." if _weapon_altar_taken else "Les améliorations d'arme se prennent sur les socles."
+		else:
+			hud.banner = "L'autel répond seulement à la Faucheuse."
 		return true
 	var next := _altar_next()
 	if next == &"":
@@ -1940,8 +1976,9 @@ func _process(_delta: float) -> void:
 		if mist_marker.prompt != "" and (npc_talk.is_open() or npc_talk._blocked() or npc_talk.nearest_npc(h) != null):
 			mist_marker.prompt = ""
 	if branch_altar != null:
-		var caption := "Autel des branches"
-		if branch_altar.in_reach(h) and not npc_talk.is_open() and not npc_talk._blocked():
+		var caption: String = "Autel d'armes" if biome_run else "Autel des branches"
+		if (not biome_run or (h != null and h.data != null and h.data.hero_id == BranchAltar.HERO)) \
+				and branch_altar.in_reach(h) and not npc_talk.is_open() and not npc_talk._blocked():
 			var next := _altar_next()
 			var action: String = ProgressDefs.PATHS[next]["label"] if next != &"" else "examiner"
 			caption = "%s · %s" % [InputHints.key(&"interact"), action]
@@ -2129,9 +2166,13 @@ func _add_reward(slot: int, offer: Dictionary, pos: Vector2) -> void:
 	var p := RewardPedestal.new()
 	p.setup(slot, offer["kind"], offer["id"])
 	p.position = pos
-	p.can_grant = _can_grant_reward
+	p.can_grant = _can_grant_altar_weapon if p.offer_kind == &"arme" else _can_grant_reward
 	actors.add_child(p)
 	p.taken.connect(_on_reward_taken)
+
+
+func _can_grant_altar_weapon(h: Hero, _id: StringName, _replace_slot: int) -> bool:
+	return biome_run and net.mode == NetSync.Mode.SOLO and h.player_slot == NetSync.HOST_SLOT and not _weapon_altar_taken
 
 
 func _legacy_loot_guest(h: Hero) -> bool:
@@ -2216,6 +2257,17 @@ func _roll_biome_offer(h: Hero, techs: Array[StringName], pending: Array[StringN
 func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: StringName) -> void:
 	if guide != null:
 		guide.note_reward_taken(slot)
+	if kind == &"arme":
+		_weapon_altar_taken = true
+		for node: Node in actors.get_children():
+			var p := node as RewardPedestal
+			if p != null and p.offer_kind == &"arme" and not p.is_taken:
+				p.active = false
+				p.queue_free()
+		var upgrade: Dictionary = WeaponUpgrades.ALL[id]
+		hud.banner = "%s — %s" % [upgrade["name"], upgrade["desc"]]
+		session_note("amélioration d'arme J%d : %s" % [slot, id])
+		return
 	if kind == &"bonus":
 		var rdef: Dictionary = RelicStats.definition(id)
 		hud.banner = "J%d : relique « %s » — %s" % [slot, rdef.get("name", id), rdef.get("desc", "")]
@@ -2349,10 +2401,13 @@ func _save_world() -> bool:
 
 ## État d'un héros à l'entrée du secteur (identifiants, jamais d'objets).
 func hero_snapshot(h: Hero) -> Dictionary:
-	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns(),
+	var snapshot: Dictionary = {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns(),
 		"relics": h.loadout.relics.duplicate(), "bonus": h.stat_relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
 		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration, "member_seed": h.member.get("seed", -1),
 		"souls": h.kit.soul_gauge().snapshot() if h.kit != null and h.kit.soul_gauge() != null else []}
+	if biome_run and not h.loadout.weapon_upgrades.is_empty():
+		snapshot["weapon_upgrades"] = h.loadout.weapon_upgrades.duplicate()
+	return snapshot
 
 
 ## Applique un état de héros sauvegardé. Données inconnues ou incompatibles ignorées (jamais de
@@ -2373,6 +2428,11 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 		var id := StringName(String(r))
 		if RelicDefs.ORDER.has(id) and RelicDefs.usable_by(id, h.data.hero_id):
 			h.loadout.add(id)
+	var weapons: Variant = s.get("weapon_upgrades", [])
+	if biome_run and net.mode == NetSync.Mode.SOLO and weapons is Array:
+		for upgrade: Variant in weapons:
+			if upgrade is String or upgrade is StringName:
+				h.loadout.add_weapon_upgrade(StringName(upgrade), h.data.hero_id)
 	h.stat_relics.clear()
 	var bonus: Variant = s.get("bonus", [])  # champ facultatif : les anciennes reprises n'en ont pas
 	if bonus is Array:

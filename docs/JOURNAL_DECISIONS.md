@@ -179,3 +179,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **04/12 [D] délégué — Murmure.** Les bonus de rang sont appliqués par le kit de la Faucheuse. Ils se combinent multiplicativement avec les états de la jauge. Les six offres d'expédition réutilisent des effets plafonnés. Coûts, persistance et arbitrage reprennent le circuit de progression existant. Voir `docs/v3/DECISIONS_V3.md` et `docs/MURMURE_RAPPORT.md`.
 
 - **04/12 [D] délégué — Autel des branches.** Halte de fin de route sur sol plein. L'appui court active la prochaine voie débloquée. En coop, l'hôte arbitre et l'invité conserve le choix confirmé dans son profil. Voir `docs/v3/DECISIONS_V3.md` et `docs/AUTEL_RAPPORT.md`.
+
+- **05/12 [D] délégué — Améliorations d'arme aux autels de la refonte.** Jusqu'à trois socles sur le sol près de l'autel après le nettoyage de la route. Un choix par passage, tiré à partir de la graine du monde, de l'expédition et du secteur. Les effets s'activent hors emplacements de reliques et suivent le point de reprise à l'entrée du secteur. Voir `docs/v4/AUTELS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Détection de l'esquive parfaite (combat V4, lot 2).** Compteur local à la durée de vie du héros, crédité par l'hôte pendant l'esquive sur impact hostile bloqué ou sortie d'un rectangle de mêlée effectivement frappé. La maîtrise, les défis et les âmes conservent leurs règles actuelles. Voir `docs/COMBAT_ESQUIVE_RAPPORT.md`.
