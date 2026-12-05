@@ -123,6 +123,21 @@ func _check_miniboss_soul(arena: TestArena) -> void:
 	t.check(mb is MiniBossPuits and arena.profile.souls_count() == 0
 		and not arena.profile.to_dict().has("reaper_quest"),
 		"V4 tranche : le mini-boss des Puits est dans la route ; profil sans âme écrit comme avant")
+	# Facultatif : tous les autres ennemis vaincus, la sortie s'ouvre alors que le mini-boss vit encore.
+	for i: int in 60:
+		var left: Array[Enemy] = []
+		for c: Node in arena.actors.get_children():
+			var e := c as Enemy
+			if e != null and e != mb and e.is_alive() and e.is_in_group(&"enemies"):
+				left.append(e)
+		if left.is_empty():
+			break
+		for e: Enemy in left:
+			e.receive_hit(DamageInfo.from_player(1, 400, &"test"), null)
+		await _frames(2)
+	await _frames(4)
+	t.check(arena.gate_by_id(&"a1_exit").is_open and is_instance_valid(mb) and mb.is_alive(),
+		"V4 tranche : la sortie s'ouvre sans vaincre le mini-boss (il est facultatif)")
 	var n: int = 0
 	while is_instance_valid(mb) and mb.is_alive() and n < 40:
 		mb.receive_hit(DamageInfo.from_player(1, 400, &"test"), null)
@@ -132,6 +147,9 @@ func _check_miniboss_soul(arena: TestArena) -> void:
 	t.check(arena.profile.souls_count() == 1 and arena.biome_miniboss == null and "1/3" in arena.hud.banner
 		and PlayerProfile.from_dict(saved).souls_count() == 1 and not arena.profile.faucheuse_unlocked(),
 		"V4 tranche : mini-boss vaincu = 1 âme sur 3, enregistrée dans le profil ; Faucheuse toujours verrouillée")
+	arena._on_biome_miniboss_defeated(null, &"biome_puits", &"mini_boss_puits")
+	t.check(arena.profile.souls_count() == 1 and "déjà" in arena.hud.banner,
+		"V4 tranche : battre à nouveau le mini-boss ne donne pas une 2e âme")
 
 
 ## Refonte : le butin propose des reliques à bonus simples (jamais les anciennes), qui changent les

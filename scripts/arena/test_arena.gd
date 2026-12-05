@@ -968,6 +968,9 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	var inhabitants: Dictionary = MistDefs.spawns(def, misty)
 	if def["kind"] == "route" and not inhabitants["lanceurs"].is_empty():
 		_route_reward_elite = &"lanceur"
+	# Refonte : le mini-boss facultatif prend un poste AVANT la faune (indépendant du réglage du bestiaire).
+	if biome_run and def["kind"] == "route" and not (inhabitants["grunts"] as Array).is_empty():
+		_spawn_biome_miniboss((inhabitants["grunts"] as Array).pop_back())
 	# V2.4 : une partie des postes de fantassins accueille les espèces du bestiaire (palier de la profondeur).
 	if def["kind"] == "route" and Bestiary.active():
 		var depth: int = maxi(1, (run.get("path", []) as Array).size() - 1)
@@ -981,8 +984,6 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		elif hud.banner == "":
 			hud.banner = "Région %s (corruption %d)" % [WorldState.corruption_stage(taint), taint]
 		inhabitants["grunts"] = fauna["grunts"]
-		if biome_run and def["kind"] == "route" and not (inhabitants["grunts"] as Array).is_empty():
-			_spawn_biome_miniboss((inhabitants["grunts"] as Array).pop_back())
 		# V2.7 : un mini-chef au plus par expédition, à partir du deuxième secteur, au dernier poste du secteur.
 		if depth >= 2 and not bool(run.get("miniboss_done", false)) and not (inhabitants["grunts"] as Array).is_empty():
 			var mb: StringName = Bestiary.pick_miniboss(Bestiary.tier_for(depth, taint), hash([world.world_seed, int(run.get("expedition", 0)), depth, "mini"]))
@@ -1993,10 +1994,12 @@ func _on_biome_miniboss_defeated(_enemy: Enemy, biome: StringName, kind: StringN
 	biome_miniboss = null
 	Sfx.play(&"victory")
 	var fresh: bool = profile != null and profile.record_soul(biome, kind)
-	if fresh:
-		_save_profile()
+	var saved: bool = _save_profile() if fresh else true
 	var n: int = profile.souls_count() if profile != null else 0
 	hud.banner = ("Âme gagnée pour la quête de la Faucheuse (%d/3)" % n) if fresh else "Mini-boss vaincu (âme déjà gagnée)"
+	if not saved:
+		# L'âme reste en mémoire et sera réécrite à la prochaine sauvegarde du profil (fin d'expédition).
+		hud.banner += "\nAttention : le profil n'a pas pu être écrit, nouvel essai au retour au refuge"
 	session_note("mini-boss %s vaincu (%s)" % [kind, "nouvelle âme" if fresh else "âme déjà gagnée"])
 
 
