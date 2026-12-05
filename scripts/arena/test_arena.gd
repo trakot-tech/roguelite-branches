@@ -384,7 +384,7 @@ func _start_host() -> void:
 	session_note("hébergement (port %d) — adresse locale non journalisée" % int(net_config.get("port", NetSync.DEFAULT_PORT)))
 	net.guest_left.connect(func(_s: int) -> void:
 		hud.banner = "Invité déconnecté — sa place est gardée"
-		if tier_boss is Geolier and is_instance_valid(tier_boss):
+		if is_instance_valid(tier_boss) and tier_boss is Geolier:
 			(tier_boss as Geolier).leave_team())
 	net.guest_returned.connect(func(_s: int) -> void: hud.banner = "Invité de retour")
 	net.guest_joined.connect(func(_s: int) -> void: hud.banner = "")
@@ -839,7 +839,8 @@ func load_encounter(id: StringName) -> void:
 func load_sector(id: StringName, entry: String = "") -> void:
 	var geolier_test: bool = id == SectorDefs.GEOLIER_TEST
 	# Lot 5 : hôte en mode développeur ; l'invité suit la salle choisie par l'hôte.
-	if geolier_test and ((not dev_mode and not net.is_client()) or _is_expedition_sector()):
+	if geolier_test and ((not dev_mode and not net.is_client()) \
+			or (_is_expedition_sector() and encounter != SectorDefs.START)):
 		return
 	var room: Dictionary = {}
 	if not ENCOUNTERS.has(id):
