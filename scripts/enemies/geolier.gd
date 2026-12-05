@@ -203,7 +203,10 @@ func choose_attack() -> AttackSpec:
 
 func _can_use(spec: AttackSpec) -> bool:
 	var zones: Array[Rect2] = _zones_for(spec)
-	if not zones[0].intersects(target._body_rect()):
+	var body: Rect2 = target._body_rect()
+	# À distance, la grille retardée coupe l'approche à hauteur de la cible.
+	body.position.x += _delayed_grid_offset(spec)
+	if not zones[0].intersects(body):
 		return false
 	return _heroes_can_escape(zones, spec)
 
@@ -222,7 +225,7 @@ func _low_zone(reach: float) -> Rect2:
 func _grid_zones(spec: AttackSpec) -> Array[Rect2]:
 	var x: float = target.global_position.x
 	var width: float = DELAYED_WIDTH if spec == delayed_grid else GRID_WIDTH
-	var first := Rect2(x - width / 2.0, ceiling_y, width, floor_y - ceiling_y)
+	var first := Rect2(x + _delayed_grid_offset(spec) - width / 2.0, ceiling_y, width, floor_y - ceiling_y)
 	var zones: Array[Rect2] = [first]
 	if spec == double_grid:
 		var side: float = -1.0 if x < global_position.x else 1.0
@@ -232,6 +235,14 @@ func _grid_zones(spec: AttackSpec) -> Array[Rect2]:
 			if not _heroes_can_escape(zones, spec):
 				zones.pop_back()
 	return zones
+
+
+func _delayed_grid_offset(spec: AttackSpec) -> float:
+	var dx: float = target.global_position.x - global_position.x
+	if spec != delayed_grid or absf(dx) - body_size.x / 2.0 <= LOCK_REACH:
+		return 0.0
+	# Laisser entre le repère du héros et le bord de la colonne une demi-grille large.
+	return -signf(dx) * (DELAYED_WIDTH / 2.0 + GRID_WIDTH / 2.0)
 
 
 func _heroes_can_escape(zones: Array[Rect2], spec: AttackSpec) -> bool:

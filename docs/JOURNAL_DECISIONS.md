@@ -246,3 +246,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Raccordement du Geôlier aux Puits.** Le Geôlier reprend la faction, l’étendard et le déblocage de technique dans le repaire communautaire. Les deux parcours partagent la Clef personnelle et conservent les règles de victoire de leur mode. Le protocole 10 refuse les invités trop anciens pour recevoir le Geôlier en expédition. Voir `docs/GEOLIER_ACTIVATION_RAPPORT.md`.
 
 - **05/12 [D] délégué — Réglage du Geôlier après la mesure V2.** 1 120 PV en solo, impacts de 8 à 14 dégâts, ouvertures prolongées sur quatre coups et 60 % des dégâts du Trait et des éclats du Mage encaissés en garde. La prochaine mesure vise au moins 2/3 victoires par héros en 45 à 120 s. Voir `docs/GEOLIER_REGLAGE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Grille retardée du Geôlier à distance.** Au-delà de 60 px du bord du boss, la colonne coupe l’approche en laissant 24 px depuis le repère de la cible. La mesure du Mage relève chaque impact avec son attaque, sa distance et son placement. Voir `docs/GEOLIER_REGLAGE_RAPPORT.md`.

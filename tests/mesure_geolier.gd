@@ -105,7 +105,14 @@ func _fight(sector: StringName, hero_id: StringName, seed_value: int) -> Diction
 	var boss_hp_start: int = boss.health.hp
 	var won: Array[bool] = [false]
 	arena.encounter_cleared.connect(func(_id: StringName) -> void: won[0] = true)
-	add_bot(arena, seed_value)
+	var bot: HeroBot = add_bot(arena, seed_value)
+	if hero_id == &"mage":
+		var logged_hits: Array[int] = [hero.hits_taken]
+		hero.hurt.connect(func(info: DamageInfo) -> void:
+			# Les dégâts d'affliction émettent aussi hurt, sans compter comme impact.
+			if hero.hits_taken > logged_hits[0]:
+				logged_hits[0] = hero.hits_taken
+				_log_mage_hit(sector, seed_value, hero, boss, bot, info))
 	var ticks: int = 0
 	var ticks_per_second: int = Engine.physics_ticks_per_second
 	while ticks < LIMIT_S * ticks_per_second and not won[0] and not hero.is_dead():
@@ -125,3 +132,16 @@ func _fight(sector: StringName, hero_id: StringName, seed_value: int) -> Diction
 	arena.queue_free()
 	await get_tree().process_frame
 	return {"issue": outcome, "duree": seconds, "pv_perdus": hp_lost, "coups_recus": hits}
+
+
+func _log_mage_hit(sector: StringName, seed_value: int, hero: Hero, boss: TierBoss,
+		bot: HeroBot, info: DamageInfo) -> void:
+	var distance: String = "n/a"
+	var positions: String = ""
+	if is_instance_valid(boss):
+		var dx: float = absf(hero.global_position.x - boss.global_position.x)
+		distance = "%.1f" % (dx - boss.body_size.x / 2.0)
+		positions = " boss_pos=%s zones=%s" % [boss.global_position, boss.telegraph_rects()]
+	print("MESURE GEOLIER coup boss=%s heros=mage graine=%d impact=%d attaque=%s distance_x_bord_px=%s degats=%d pv=%d hero_pos=%s mur=%s action=%s%s" % [
+		sector, seed_value, hero.hits_taken, info.ability_id, distance, info.amount, hero.health.hp,
+		hero.global_position, hero.is_on_wall(), bot.last_action, positions])

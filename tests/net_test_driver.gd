@@ -1261,6 +1261,10 @@ func _host_geolier() -> void:
 		"Geolier : les robots lui infligent de vrais degats (PV %d)" % left_hp)
 	# Les robots ne sont pas réglés pour ce boss : l'hôte l'achève, la victoire reste décidée par l'hôte.
 	if not won and is_instance_valid(g) and not g.health.is_dead():
+		# Héros tombés pendant le combat des robots : relevés, pour vérifier les récompenses de chacun.
+		for h: Hero in arena.present_heroes():
+			if h.is_dead():
+				h.revive_in_place()
 		g._die()
 		won = true
 	await wait_s(1.0 + net.sim_latency_ms / 500.0)

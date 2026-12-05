@@ -378,9 +378,9 @@ func _check_chains(t: Node) -> void:
 	_finish_impact(boss)
 	boss.step(boss.double_grid.recovery + 0.01)
 	boss.step(0.51)
-	t.check(boss.current == boss.delayed_grid and _matches_threat(boss, Rect2(372, 0, 36, 320), true)
+	t.check(boss.current == boss.delayed_grid and _matches_threat(boss, Rect2(330, 0, 36, 320), true)
 		and hero.hits_taken == 0 and is_equal_approx(boss.next_gap(), 0.50),
-		"Geôlier : hors de portée, la grille étroite remplace la traîne et garde son annonce longue")
+		"Geôlier : hors de portée, la grille étroite remplace la traîne et coupe l’approche")
 	await t._cleanup(world)
 
 
@@ -443,7 +443,7 @@ func _check_delayed_escape(t: Node, data: HeroData) -> void:
 	boss.position = Vector2(200, 320)
 	world.add_child(boss)
 	boss.set_physics_process(false)
-	var x: float = 290.0 if data == MAGE else 240.0
+	var x: float = 275.0 if data == MAGE else 240.0
 	var hero: Hero = t._spawn_hero(world, data, x)
 	await t._frames(3)
 	boss.target = hero
