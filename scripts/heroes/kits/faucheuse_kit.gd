@@ -317,16 +317,43 @@ const ULT_TIME: float = 6.0
 const DEVOUR_BITES: int = 4
 const DEVOUR_PCT: float = 1.0
 const DEVOUR_REACH: float = 180.0
+const SWEEP_ID: StringName = &"balayage_de_faux"
+const SWEEP_RADIUS: float = 72.0
+const SWEEP_PCT: float = 7.0
+const SWEEP_LOCK: float = 0.4
+const ATTACK_POSES: Array[StringName] = [&"reap_up", &"reap_down", &"reap_dash_exit", &"scythe_sweep"]
 var ult_time: float = 0.0
 var _bites_left: int = 0
 var _bite_cd: float = 0.0
 
 
+func default_ultimate_id() -> StringName:
+	return &"legion_spectrale"
+
+
+func supports_ultimate(id: StringName) -> bool:
+	return id == SWEEP_ID or super.supports_ultimate(id)
+
+
+func launch_ultimate(hero: Hero, id: StringName) -> bool:
+	if id != SWEEP_ID:
+		return super.launch_ultimate(hero, id)
+	hero.lock(SWEEP_LOCK, 0.0, &"scythe_sweep")
+	if hero.predicting or hero.predicted or hero.replaying or not hero.multiplayer.is_server():
+		return true
+	var info := DamageInfo.from_player(hero.player_slot, _d(hero, SWEEP_PCT), &"faucheuse_sweep")
+	Combat.hit_circle(hero, hero.global_position + Vector2(0.0, -14.0), SWEEP_RADIUS, info)
+	_fx.append({"sweep": true, "t": FX_TIME * 2.0})
+	return true
+
+
 func ultimate(hero: Hero) -> bool:
+	hero.lock(0.3, 0.0)
+	if hero.predicting:
+		return true
 	ult_time = ULT_TIME
 	_bites_left = DEVOUR_BITES
 	_bite_cd = 0.4
-	hero.lock(0.3, 0.0)
 	if not hero.replaying and not hero.predicting:
 		Sfx.play(&"charged", 0.5)
 	return true
@@ -371,7 +398,9 @@ func on_perfect_dodge(hero: Hero) -> void:
 	_stat(hero, &"perfect_dodges")
 
 
-func reset_run(_hero: Hero) -> void:
+func reset_run(hero: Hero) -> void:
+	set_locked_pose(&"")
+	clear_links(hero)
 	gauge.reset()
 	_echoes.clear()
 	ult_time = 0.0
@@ -383,6 +412,8 @@ func reset_run(_hero: Hero) -> void:
 
 
 func clear_pending() -> void:
+	set_locked_pose(&"")
+	clear_links()
 	_echoes.clear()
 	ult_time = 0.0  # le Dévoreur ne mord pas dans la salle suivante
 	_bites_left = 0
@@ -430,57 +461,114 @@ func _reach(hero: Hero, size: Vector2) -> Vector2:
 
 # --- Moisson -----------------------------------------------------------------------
 
+var _linked_heavy: bool = false
+var _return_window: float = 0.0
+var _dash_exit_window: float = 0.0
+
+
+func clear_links(hero: Hero = null) -> void:
+	if is_instance_valid(hero):
+		hero.reset_combo()
+	_linked_heavy = false
+	_return_window = 0.0
+	_dash_exit_window = 0.0
+
+
+func open_dash_exit() -> void:
+	_dash_exit_window = COMBO_WINDOW
+
+
+func tick_links(_hero: Hero, delta: float) -> void:
+	_return_window = maxf(0.0, _return_window - delta)
+	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
+
+
+func link_state() -> Dictionary:
+	if not _linked_heavy and _return_window <= 0.0 and _dash_exit_window <= 0.0:
+		return _store_pose({})
+	return _store_pose({"linked": _linked_heavy, "return": _return_window, "exit": _dash_exit_window})
+
+
+func restore_links(state: Dictionary) -> void:
+	_restore_pose(state, ATTACK_POSES)
+	var linked: Variant = state.get("linked", false)
+	var followup: Variant = state.get("return", 0.0)
+	var dash_exit: Variant = state.get("exit", 0.0)
+	_linked_heavy = linked if linked is bool else false
+	_return_window = followup if followup is float else 0.0
+	_dash_exit_window = dash_exit if dash_exit is float else 0.0
+
+
 func primary(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
+	var dash_exit: bool = _dash_exit_window > 0.0 and hero.intent.attack_pressed
 	var grounded: bool = hero.is_on_floor()
-	var hit: Dictionary = COMBO[hero.combo_step] if grounded else AIR_HIT
+	var step: int = COMBO.size() - 1 if _return_window > 0.0 else hero.combo_step
+	var hit: Dictionary = COMBO[step] if grounded and not dash_exit else AIR_HIT
+	clear_links()
 	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 	var size: Vector2 = _reach(hero, hit["size"])
 	size.x += 2.0 * tier
-	var center := Vector2(hero.facing * (6.0 + size.x / 2.0), -15.0 if grounded else -10.0)
-	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_moisson", Vector2(hero.facing * float(hit["knockback"]), -20.0))
-	if grounded and hero.combo_step == COMBO.size() - 1:
+	var axis := Vector2(float(hero.facing), 0.0)
+	var grip := Vector2(0.0, -15.0 if grounded else -10.0)
+	var reach: float = size.x
+	if dash_exit and absf(hero.intent.aim.y) > 0.5:
+		axis = Vector2(0.0, signf(hero.intent.aim.y))
+		size = Vector2(size.y, size.x)
+	var center: Vector2 = grip + axis * (6.0 + reach / 2.0)
+	var knockback := Vector2(hero.facing * float(hit["knockback"]), -20.0)
+	if axis.y != 0.0:
+		knockback = axis * float(hit["knockback"])
+	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_moisson", knockback)
+	if grounded and not dash_exit and step == COMBO.size() - 1:
 		info.tag = &"finisher"
-	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY)
+	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY, axis, grip)
+	var pose: StringName = &""
+	if axis.y < 0.0:
+		pose = &"reap_up"
+	elif axis.y > 0.0:
+		pose = &"reap_down"
+	elif dash_exit:
+		pose = &"reap_dash_exit"
 	var lock: float = float(hit["lock"]) / _speed()
 	if grounded:
-		hero.lock(lock, GROUND_MOVE_FACTOR)
+		hero.combo_step = 0 if dash_exit else step
+		hero.lock(lock, GROUND_MOVE_FACTOR, pose)
 		hero.advance_combo(lock + COMBO_WINDOW + 0.035 * tier, COMBO.size())
 	else:
-		hero.lock(lock, 1.0)
+		hero.lock(lock, 1.0, pose)
 		hero.reset_combo()
 	if not hero.replaying:
-		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME, "arc": true})
+		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME, "arc": axis.y == 0.0, "attack_pose": dash_exit})
 	return true
 
 
-## Coup de faux : le dernier tiers de la lame (tranchant extérieur) frappe à +25 %. Hôte seulement.
-func _reap(hero: Hero, center: Vector2, size: Vector2, info: DamageInfo, track: int = -1) -> void:
-	if hero.predicting:
+## Coup de faux : le dernier tiers de la portée, mesuré dans l'axe de frappe, frappe à +25 %.
+func _reap(hero: Hero, center: Vector2, size: Vector2, info: DamageInfo, track: int, axis: Vector2, grip: Vector2) -> void:
+	if hero.predicting or hero.replaying or hero.predicted:
 		return
-	var origin_x: float = hero.global_position.x
-	var reach: float = absf(center.x) + size.x / 2.0
-	var edge: float = reach * (1.0 - OUTER_SHARE)
-	var f: int = hero.facing
+	var edge: float = (absf((center - grip).dot(axis)) + size.dot(axis.abs()) / 2.0) * (1.0 - OUTER_SHARE)
+	var origin: Vector2 = hero.global_position + grip
 	var at: Vector2 = hero.global_position + center
-	_strike(hero, at, size, info, origin_x, edge, f, track)
-	# Double spectral : rejoue 40 % du coup un peu plus tard, au même endroit (jamais le double d'un double).
-	if info.tag != &"double":
-		for i: int in double_count(hero):
-			var echo := info.copy()
-			echo.amount = maxi(1, roundi(info.amount * (0.55 if has_skill(hero, &"echo_renforce") else DOUBLE_SHARE)))
-			echo.tag = &"double"
-			echo.derived = true  # coup secondaire : ne relance ni reliques ni effets de touche
-			_echoes.append({"t": DOUBLE_DELAY * (i + 1), "at": at, "size": size, "info": echo, "origin_x": origin_x, "edge": edge, "f": f})
+	_strike(hero, at, size, info, origin, edge, axis, track)
+	# Le double conserve la position et l'axe du coup source, avec sa propre provenance.
+	for i: int in double_count(hero):
+		var echo := info.copy()
+		echo.amount = maxi(1, roundi(info.amount * (0.55 if has_skill(hero, &"echo_renforce") else DOUBLE_SHARE)))
+		echo.tag = &"double"
+		echo.derived = true
+		_echoes.append({"t": DOUBLE_DELAY * (i + 1), "at": at, "size": size, "info": echo, "origin": origin, "edge": edge, "axis": axis})
 
 
-func _strike(hero: Hero, at: Vector2, size: Vector2, info: DamageInfo, origin_x: float, edge: float, f: int, track: int = -1) -> void:
+func _strike(hero: Hero, at: Vector2, size: Vector2, info: DamageInfo, origin: Vector2, edge: float, axis: Vector2, track: int = -1) -> void:
 	var bonus: float = 0.40 if has_skill(hero, &"tranchant_ecarlate") else OUTER_BONUS
 	Combat.hit_rect(hero, at, size, info, Combat.ENEMY_MASK, track,
 		func(target: Object, base: DamageInfo) -> DamageInfo:
+			if not is_instance_valid(target) or not (target is Node2D):
+				return base
 			var node := target as Node2D
-			if node == null or (node.global_position.x - origin_x) * f < edge:
+			if (node.global_position - origin).dot(axis) < edge:
 				return base
 			var outer := base.copy()
 			outer.amount = roundi(base.amount * (1.0 + bonus))
@@ -502,10 +590,13 @@ func _riposte(hero: Hero) -> bool:
 func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
+	var linked: bool = hero.combo_window_open()
+	clear_links()
 	if hero.is_on_floor():
 		if absf(hero.intent.move) > 0.2:
 			hero.facing = 1 if hero.intent.move > 0.0 else -1
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
+		_linked_heavy = linked
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -517,7 +608,11 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	var center := Vector2(hero.facing * (4.0 + size.x / 2.0), -size.y / 2.0)
 	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
+	var linked: bool = _linked_heavy
+	var recovery: float = float(hit["lock"]) / _speed()
 	_end_act(hero, hit, center, info)
+	if linked:
+		_return_window = recovery + COMBO_WINDOW
 	_blood_wave(hero, size.x)
 
 
@@ -546,7 +641,7 @@ func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, ta
 	info.tag = tag
 	hero.cancel_act()
 	hero.lock(float(hit["lock"]) / _speed(), 0.0)
-	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY)
+	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY, Vector2(hero.facing, 0), Vector2.ZERO)
 	if not hero.replaying:
 		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5})
 		if tag == GUARD_BREAK:
@@ -578,6 +673,7 @@ static func is_massive(e: Enemy) -> bool:
 
 
 func tech(hero: Hero) -> bool:
+	clear_links(hero)
 	if absf(hero.intent.move) > 0.2:
 		hero.facing = 1 if hero.intent.move > 0.0 else -1
 	var f: int = hero.facing
@@ -965,11 +1061,11 @@ func tick(hero: Hero, delta: float) -> void:
 	if not hero.predicted and not hero.predicting and places_used(hero) > capacity(hero):
 		_trim_servants(hero)  # fin de l'Éveil, ou voie changée (Armée éternelle perdue)
 	_last_awake = gauge.awakened
-	if not _echoes.is_empty():
+	if not hero.predicting and not hero.predicted and not hero.replaying and not _echoes.is_empty():
 		for e: Dictionary in _echoes:
 			e["t"] = float(e["t"]) - delta
 		for e: Dictionary in _echoes.filter(func(x: Dictionary) -> bool: return float(x["t"]) <= 0.0):
-			_strike(hero, e["at"], e["size"], e["info"], e["origin_x"], e["edge"], e["f"])
+			_strike(hero, e["at"], e["size"], e["info"], e["origin"], e["edge"], e["axis"])
 			_fx.append({"echo": Rect2(e["at"] - hero.global_position - (e["size"] as Vector2) / 2.0, e["size"]), "t": FX_TIME})
 		_echoes = _echoes.filter(func(x: Dictionary) -> bool: return float(x["t"]) > 0.0)
 	if _fx.is_empty():
@@ -1037,6 +1133,7 @@ func draw(hero: Hero) -> void:
 		if e != null:
 			var at: Vector2 = e.global_position - hero.global_position + Vector2(-4, -e.body_size.y - 16.0)
 			hero.draw_string(GameSettings.BODY_FONT, at, InputHints.key(&"interact"), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, BLADE_COLOR)
+	var effects: float = GameSettings.effects_scale()
 	for fx: Dictionary in _fx:
 		if fx.has("spark"):
 			var at := Vector2(f * 16.0, -17.0)
@@ -1067,6 +1164,9 @@ func draw(hero: Hero) -> void:
 			var o: float = 10.0 * float(fx["t"]) / (FX_TIME * 2.0)
 			hero.draw_arc(bp + Vector2(0, -o), 12.0, PI * 0.15, PI * 0.85, 10, Color(BLADE_COLOR, 0.9), 3.0)
 			hero.draw_arc(bp + Vector2(0, o), 12.0, PI * 1.15, PI * 1.85, 10, Color(BLADE_COLOR, 0.9), 3.0)
+		elif fx.has("sweep"):
+			if effects > 0.0:
+				hero.draw_arc(Vector2(0.0, -14.0), SWEEP_RADIUS, 0.0, TAU, 32, Color(BLADE_COLOR, effects), 3.0)
 		elif fx.has("storm"):
 			var ks: float = float(fx["t"]) / (FX_TIME * 1.5)
 			hero.draw_arc(Vector2(0, -14), STORM_RADIUS * (1.0 - 0.3 * ks), 0.0, TAU, 24, Color(PATH_COLOR_BLOOD, 0.8 * ks), 3.0)
@@ -1076,14 +1176,18 @@ func draw(hero: Hero) -> void:
 			var p: Vector2 = fx["soul"]
 			hero.draw_circle(p + Vector2(0, -12.0 - (1.0 - float(fx["t"]) / (FX_TIME * 4.0)) * 20.0), 4.0, Color(BLADE_COLOR, 0.8))
 		elif fx.has("rect"):
+			var attack_effect: Variant = fx.get("attack_pose", false)
+			var opacity: float = effects if attack_effect is bool and attack_effect else 1.0
+			if opacity <= 0.0:
+				continue
 			var r: Rect2 = fx["rect"]
 			if fx.get("arc", false):
 				var c := Vector2(0, r.get_center().y)
 				var mid: float = 0.0 if f > 0 else PI
-				hero.draw_arc(c, r.size.x + 6.0, mid - 0.9, mid + 0.9, 14, Color(BLADE_COLOR, 0.8), 3.0)
+				hero.draw_arc(c, r.size.x + 6.0, mid - 0.9, mid + 0.9, 14, Color(BLADE_COLOR, 0.8 * opacity), 3.0)
 			else:
-				hero.draw_rect(r, Color(BLADE_COLOR, 0.25))
-				hero.draw_rect(r, Color(BLADE_COLOR, 0.9), false, 1.0)
+				hero.draw_rect(r, Color(BLADE_COLOR, 0.25 * opacity))
+				hero.draw_rect(r, Color(BLADE_COLOR, 0.9 * opacity), false, 1.0)
 
 
 func net_state() -> Dictionary:
@@ -1098,10 +1202,11 @@ func net_state() -> Dictionary:
 	if _net_hero != null and is_instance_valid(_net_hero) and path_id(_net_hero) != &"":
 		s["pa"] = path_id(_net_hero)  # voie et stade, pour le dessin chez l'autre joueur
 		s["st"] = path_stage(_net_hero)
-	return s
+	return _store_pose(s)
 
 
 func apply_net_state(state: Dictionary) -> void:
+	_restore_pose(state, ATTACK_POSES)
 	_fx.assign(state.get("fx", []))
 	if state.has("sg"):
 		gauge.restore(state["sg"])

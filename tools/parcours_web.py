@@ -212,7 +212,7 @@ async def gesture_dodge(pg) -> bool:
 
 
 async def main() -> int:
-    url = f"{args.url}?autopilote=1&route={args.route}&heros={args.heros}" + ("&terrain=creuse" if args.terrain == "creuse" else "")
+    url = f"{args.url}?autopilote=1&historique=1&route={args.route}&heros={args.heros}" + ("&terrain=creuse" if args.terrain == "creuse" else "")
     say(f"parcours : {url}")
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--disable-dev-shm-usage", "--no-sandbox"])

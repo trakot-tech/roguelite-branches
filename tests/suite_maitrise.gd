@@ -117,6 +117,10 @@ func _sabreur() -> void:
 	t.check(h.mastery.snapshot() == [28, 12, 9], "Maîtrise : les compteurs saturent au palier 3")
 	h.state = Hero.State.NORMAL
 	h.combo_step = 0
+	# Refonte V4 : juste après une esquive, l'attaque devient la frappe de sortie ou la riposte.
+	# Ce test vise le premier coup ordinaire : on referme ces fenêtres.
+	h.kit.clear_links(h)
+	h.riposte_time = 0.0
 	h.try_primary()
 	var fx: Array = h.kit.net_state()["fx"]
 	var slash: Rect2 = fx.back()["rect"]

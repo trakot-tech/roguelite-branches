@@ -11,6 +11,7 @@ const PATH: String = "res://data/narration/guide.json"
 ## Clés lues par le code (toutes doivent exister dans le fichier ; vérifié par tests/suite_debut_guide.gd).
 const KEYS: Array[String] = [
 	"guide.carton.1", "guide.carton.2", "guide.carton.3", "guide.carton.passer",
+	"guide.carton.2.biomes", "guide.carton.3.biomes",
 	"guide.invite.bouger", "guide.invite.sauter", "guide.invite.descendre", "guide.invite.descendre_j8",
 	"guide.invite.parler", "guide.invite.attaquer", "guide.invite.attaquer.mage", "guide.invite.zone",
 	"guide.invite.esquiver", "guide.invite.vasque.plein", "guide.invite.relever",

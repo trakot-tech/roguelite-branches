@@ -76,6 +76,30 @@ var dodge_cd := Cooldown.new()
 var guard_cd := Cooldown.new()
 var tech_cd := Cooldown.new()
 var ultimate_cd := Cooldown.new()
+const ULTIMATE_CHARGE_MAX: float = 100.0
+const ULTIMATE_CHARGE_PER_HP: float = 0.125
+const ULTIMATE_KILL_BONUS: float = 2.5
+const ULTIMATE_NAMES: Dictionary = {
+	&"tempete_de_lames": "Tempête de lames",
+	&"coupe_de_precision": "Coupe de précision",
+	&"pluie_d_etoiles": "Pluie d’étoiles",
+	&"rayon_bref_oriente": "Rayon bref orienté",
+	&"legion_spectrale": "Légion spectrale",
+	&"balayage_de_faux": "Balayage de faux",
+}
+var ultimate_charge: float = 0.0
+var _ultimate_ready_count: int = 0
+var _seen_ultimate_ready: int = -1
+# L’interface de l’invité lit cet état même si le rejeu avance la simulation locale.
+var _ultimate_view: Dictionary = {}
+var ultimate_id: StringName = &"":
+	set(id):
+		if not is_instance_valid(kit):
+			ultimate_id = &""
+		elif kit.supports_ultimate(id):
+			ultimate_id = id
+		else:
+			ultimate_id = kit.default_ultimate_id()
 var kit: HeroKit
 
 var _coyote: float = 0.0
@@ -168,6 +192,7 @@ func apply_data(new_data: HeroData) -> void:
 		return
 	refresh_stats()
 	kit = HeroKit.create(data.kind)
+	ultimate_id = data.ultimate_id
 	health.max_hp = data.max_hp
 	health.reset()
 	primary_cd.reset()
@@ -177,11 +202,12 @@ func apply_data(new_data: HeroData) -> void:
 	guard_cd.reset()
 	tech_cd.reset()
 	ultimate_cd.reset()
+	ultimate_charge = 0.0
 	act = Act.NONE
 	riposte_time = 0.0
 	_heavy_buffer = 0.0
 	art.play_pose(&"", 0.0)
-	combo_step = 0
+	reset_combo()
 	_lock_time = 0.0
 	_attack_buffer = 0.0
 	_hurt_time = 0.0
@@ -280,12 +306,15 @@ func is_reviving() -> bool:
 func receive_hit(info: DamageInfo, source: Node) -> bool:
 	if state == State.DEAD or absent:
 		return false
+	if is_instance_valid(source) and source is EnemyProjectile and source.is_queued_for_deletion():
+		return false
 	if act == Act.GUARD and try_parry(info, source):
 		return true  # coup traité : il ne retouchera pas à l'image suivante
 	var hp_before: int = health.hp
 	if not health.apply_damage(info):
 		if state == State.DODGE and health.is_invulnerable() \
-				and info.amount > 0 and info.source_slot == 0 and (source is Enemy or source is EnemyProjectile):
+				and info.amount > 0 and info.source_slot == 0 and is_instance_valid(source) \
+				and (source is Enemy or source is EnemyProjectile):
 			_confirm_evade()
 		return false
 	damage_taken += info.amount
@@ -316,20 +345,26 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	return true
 
 
-## Parade d'un coup venu de face (mêlée ou projectile ennemi ; jamais le décor ni un état). Parfaite dans les premiers
-## PARRY_PERFECT s : l'ennemi ordinaire est étourdi et une riposte s'ouvre. Décidé par l'hôte.
+## Parade d'un coup hostile admissible. Seul le bouclier couvre tous les côtés.
+## Une parfaite ouvre une riposte et étourdit l'ennemi ordinaire. Décidé par l'hôte.
 func try_parry(info: DamageInfo, source: Node) -> bool:
-	if predicting or predicted or info.amount <= 0 or health.is_invulnerable():
+	if predicting or predicted or not info.parryable or info.amount <= 0 or health.is_invulnerable():
 		return false
-	if not (source is Enemy or source is EnemyProjectile):
+	if not is_instance_valid(source) or not (source is Enemy or source is EnemyProjectile):
+		return false
+	var shot := source as EnemyProjectile
+	if shot != null and not shot.can_be_parried():
 		return false
 	var from := source as Node2D
 	var side: float = from.global_position.x - global_position.x
-	if source is EnemyProjectile and absf((source as EnemyProjectile).velocity.x) > 1.0:
-		side = -(source as EnemyProjectile).velocity.x  # déjà sur le héros : sens de la trajectoire
+	if shot != null and absf(shot.velocity.x) > 1.0:
+		side = -shot.velocity.x  # déjà sur le héros : sens de la trajectoire
 	if not kit.guards_all_sides() and absf(side) > 2.0 and signf(side) != float(facing):
 		return false
 	var perfect: bool = act_time <= PARRY_PERFECT * (1.0 + float(stats[&"parry_window"])) + kit.perfect_guard_bonus(self)
+	# La mise en file est immédiate, même si la libération attend la fin de la frame.
+	if shot != null:
+		shot.queue_free()
 	health.grant_invulnerability(PERFECT_IFRAMES if perfect else PARRY_IFRAMES)
 	parries += 1
 	cancel_act()
@@ -339,10 +374,8 @@ func try_parry(info: DamageInfo, source: Node) -> bool:
 		riposte_time = RIPOSTE_TIME
 		if source is Enemy:
 			(source as Enemy).parried.call_deferred(PARRY_STAGGER)  # après son pas : il utilise encore son attaque
-	if source is EnemyProjectile and (source as EnemyProjectile).kind != &"wave":
-		if perfect:
-			kit.deflect(self, source as EnemyProjectile)
-		source.queue_free()
+		if shot != null and shot.reflectable:
+			kit.deflect(self, shot)
 	_parry_feedback(perfect)
 	return true
 
@@ -423,12 +456,19 @@ func predict_step(delta: float) -> void:
 ## État de mouvement complet (position, vitesse, timers, verrous, recharges) : tout ce qui
 ## influence le prochain pas. Identique côté hôte et invité pour un rejeu exact.
 func movement_state() -> Array:
-	return [global_position, velocity, facing, state, _coyote, _jump_buffer, _attack_buffer,
+	var movement: Array = [global_position, velocity, facing, state, _coyote, _jump_buffer, _attack_buffer,
 		_combo_window, combo_step, _lock_time, _lock_move_factor, _dodge_time, _dodge_dir,
 		_air_dodge_used, _hurt_time, _drop_time, primary_cd.remaining, zone_cd.remaining,
 		dodge_cd.remaining, collision_mask, is_on_floor(), _heavy_buffer, act, act_time,
 		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time, slow_time, dodge_spare, _air_jumps_used,
 		act_target, _interact_was_held]
+	if is_instance_valid(kit):
+		var links: Dictionary = kit.link_state()
+		if ultimate_charge >= ULTIMATE_CHARGE_MAX:
+			links["ult_full"] = true
+		if not links.is_empty():
+			movement.append(links)
+	return movement
 
 
 func set_movement_state(m: Array) -> void:
@@ -471,6 +511,14 @@ func set_movement_state(m: Array) -> void:
 	if m.size() > 32:
 		act_target = m[31]
 		_interact_was_held = bool(m[32])
+	if is_instance_valid(kit):
+		var payload: Variant = m[33] if m.size() > 33 else null
+		var links: Dictionary = payload if payload is Dictionary else {}
+		kit.restore_links(links)
+		if predicted:
+			# Seul le seuil influe sur le mouvement prédit. Les anciens états l'omettent.
+			var full: Variant = links.get("ult_full", false)
+			ultimate_charge = ULTIMATE_CHARGE_MAX if full is bool and bool(full) else 0.0
 
 
 ## Après un déplacement direct : recalcule « au sol » SANS bouger, d'après ce que dit l'hôte
@@ -514,8 +562,8 @@ func step(delta: float) -> void:
 	tech_cd.tick(delta)
 	var charging: bool = not ultimate_cd.is_ready()
 	ultimate_cd.tick(delta)
-	if charging and ultimate_cd.is_ready() and not replaying:
-		gesture.emit(&"ultimate_ready")
+	if charging and ultimate_ready() and not predicting and not predicted and not replaying:
+		_signal_ultimate_ready()
 	if not replaying:
 		kit.tick(self, delta)  # effets visuels : pas vieillis par le rejeu
 	# Sang-froid (relique) : sous 30 % PV, la zone se recharge moitié plus vite. Prédit aussi chez
@@ -618,6 +666,7 @@ func try_start_revive() -> bool:
 	var target := find_downed_ally()
 	if target == null:
 		return false
+	cancel_act()
 	_revive_target = target
 	state = State.REVIVING
 	_attack_buffer = 0.0
@@ -661,7 +710,12 @@ func net_state() -> Dictionary:
 		"rv": revive_progress, "ab": absent, "k": kit.net_state(), "lo": loadout.to_net(),
 	}
 	s["cds"] = extra_cooldowns()
+	var ultimate := ultimate_snapshot()
+	ultimate["ready_count"] = _ultimate_ready_count
+	s["ult"] = ultimate
 	s["par"] = [parries, perfect_parries]
+	if data.kind == HeroData.Kind.SABREUR and riposte_time > 0.0:
+		s["riposte_ready"] = true
 	if affliction_bits() != 0:
 		s["af"] = affliction_bits()
 	if not run_upgrades.is_empty():
@@ -704,6 +758,10 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 		act = int(held[0]) as Act if held is Array else Act.NONE
 		act_time = float(held[1]) if held is Array else 0.0
 		restore_extra_cooldowns(s.get("cds"))
+		if data.kind == HeroData.Kind.SABREUR:
+			var riposte_ready: Variant = s.get("riposte_ready", false)
+			riposte_time = RIPOSTE_TIME if riposte_ready is bool and riposte_ready else 0.0
+	_apply_net_ultimate(s)
 	_affliction_view = int(s.get("af", 0))
 	_weapon_view = clampi(int(s.get("ws", 0)), 0, ProgressDefs.weapon_stages(data.hero_id if data != null else &"").size() - 1)
 	var ups: Variant = s.get("up", [])
@@ -751,8 +809,10 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 	if bool(s["ab"]) != absent:
 		absent = s["ab"]
 		visible = not absent
-	# Héros prédit : ses effets de coupe sont affichés localement, sans attendre l'hôte.
-	if not (predicted and kit is SabreurKit):
+	# Le Sabreur prédit garde ses effets locaux et reçoit la Coupe confirmée par l'hôte.
+	if predicted and is_instance_valid(kit) and kit is SabreurKit:
+		(kit as SabreurKit).apply_net_precision_fx(s["k"])
+	else:
 		kit.apply_net_state(s["k"])
 	queue_redraw()
 
@@ -825,21 +885,99 @@ func try_voie(high: bool = false) -> bool:
 	return true
 
 
+## Appelé par la résolution autoritaire d'un coup admissible sur un ennemi.
+func credit_ultimate_charge(removed_hp: int, killed: bool) -> void:
+	if removed_hp <= 0 or predicting or predicted or replaying:
+		return
+	var was_full: bool = ultimate_charge >= ULTIMATE_CHARGE_MAX
+	var bonus: float = ULTIMATE_KILL_BONUS if killed else 0.0
+	ultimate_charge = minf(ULTIMATE_CHARGE_MAX, ultimate_charge + removed_hp * ULTIMATE_CHARGE_PER_HP + bonus)
+	if not was_full and ultimate_ready():
+		_signal_ultimate_ready()
+
+
+func ultimate_choices() -> Array[StringName]:
+	var choices: Array[StringName] = []
+	if is_instance_valid(kit):
+		for id: StringName in ULTIMATE_NAMES:
+			if kit.supports_ultimate(id):
+				choices.append(id)
+	return choices
+
+
+static func ultimate_name(id: StringName) -> String:
+	return ULTIMATE_NAMES.get(id, "Ultime")
+
+
+func ultimate_snapshot() -> Dictionary:
+	return {"id": ultimate_id, "charge": ultimate_charge, "remaining": ultimate_cd.remaining}
+
+
+func _restore_ultimate_charge(raw: Variant) -> float:
+	if (raw is float or raw is int) and is_finite(float(raw)):
+		return clampf(float(raw), 0.0, ULTIMATE_CHARGE_MAX)
+	return 0.0
+
+
+func restore_ultimate(raw: Variant) -> void:
+	var saved: Dictionary = raw if raw is Dictionary else {}
+	var id: Variant = saved.get("id", &"")
+	ultimate_id = StringName(id) if id is String or id is StringName else &""
+	ultimate_charge = _restore_ultimate_charge(saved.get("charge", 0.0))
+	# Les anciennes reprises et vues distantes fournissaient déjà la recharge dans « cds ».
+	var left: Variant = saved.get("remaining", null)
+	if (left is float or left is int) and is_finite(float(left)):
+		ultimate_cd.remaining = maxf(float(left), 0.0)
+
+
+func displayed_ultimate() -> Dictionary:
+	return _ultimate_view if not _ultimate_view.is_empty() else ultimate_snapshot()
+
+
+func _signal_ultimate_ready() -> void:
+	_ultimate_ready_count += 1
+	gesture.emit(&"ultimate_ready")
+
+
+func _apply_net_ultimate(s: Dictionary) -> void:
+	var payload: Variant = s.get("ult", null)
+	var fields: Dictionary = payload if payload is Dictionary else {}
+	var cds: Variant = s.get("cds", [])
+	var legacy_cd: Variant = cds[2] if cds is Array and cds.size() > 2 else 0.0
+	if not fields.has("remaining"):
+		fields = fields.duplicate()
+		fields["remaining"] = legacy_cd
+	restore_ultimate(fields)
+	_ultimate_view = ultimate_snapshot()
+	var count: Variant = fields.get("ready_count", -1)
+	if count is int and count >= 0:
+		if _seen_ultimate_ready >= 0 and count > _seen_ultimate_ready and ultimate_ready():
+			gesture.emit(&"ultimate_ready")
+		_seen_ultimate_ready = count
+
+
+func ultimate_ready() -> bool:
+	return ultimate_charge >= ULTIMATE_CHARGE_MAX and ultimate_cd.is_ready()
+
+
 func try_ultimate() -> bool:
-	if committed() or not ultimate_cd.is_ready():
+	# La prédiction dépense sa copie du seuil plein, restaurée à chaque réconciliation.
+	if ((predicted or replaying) and not predicting) or not is_instance_valid(kit):
+		return false
+	if state not in [State.NORMAL, State.LOCKED] or committed() or not ultimate_ready():
 		return false
 	cancel_act()
-	if not kit.ultimate(self):
+	if not kit.launch_ultimate(self, ultimate_id):
 		return false
+	ultimate_charge = 0.0
 	ultimate_cd.start(data.ultimate_cooldown * cd_factor())
-	if not predicting and not predicted and not replaying:
-		progress_stat.emit(&"ultimates")
 	_attack_buffer = 0.0
 	_heavy_buffer = 0.0
+	if not predicting and not predicted and not replaying:
+		progress_stat.emit(&"ultimates")
+		Sfx.play(&"charged", 0.6)
 	if not replaying:
 		gesture.emit(&"ultimate")
-	if not predicting:
-		Sfx.play(&"charged", 0.6)
 	return true
 
 
@@ -931,15 +1069,14 @@ func _confirm_evade() -> void:
 			and not absent and not health.is_dead() and multiplayer.is_server():
 		_dodge_can_count_perfect = false
 		perfect_dodges += 1
-	if _dodge_can_earn_mastery:
-		_credit_dodge()
-
-
-func _credit_dodge() -> void:
-	kit.on_perfect_dodge(self)
-	progress_stat.emit(&"dodges")
-	_dodge_can_earn_mastery = false
-	record_mastery(RunMastery.Track.DODGE)
+		var earns_mastery: bool = _dodge_can_earn_mastery
+		_dodge_can_earn_mastery = false
+		# La Faucheuse conserve le gain d'âmes réservé aux esquives créditées en expédition.
+		if earns_mastery or data.kind != HeroData.Kind.FAUCHEUSE:
+			kit.on_perfect_dodge(self)
+		if earns_mastery:
+			progress_stat.emit(&"dodges")
+			record_mastery(RunMastery.Track.DODGE)
 
 
 func _body_rect() -> Rect2:
@@ -948,10 +1085,12 @@ func _body_rect() -> Rect2:
 
 
 ## Appelé par le kit : immobilise partiellement le héros pendant une attaque.
-func lock(duration: float, move_factor: float) -> void:
+func lock(duration: float, move_factor: float, pose: StringName = &"", pose_facing: int = 0) -> void:
 	state = State.LOCKED
 	_lock_time = duration
 	_lock_move_factor = move_factor
+	if is_instance_valid(kit):
+		kit.set_locked_pose(pose, pose_facing)
 
 
 ## Début d'une action tenue : le kit la suit dans tick_act() jusqu'à lock() ou cancel_act().
@@ -964,12 +1103,18 @@ func begin_act(id: Act, move_factor: float) -> void:
 
 ## Abandonne l'action tenue, sans coup (esquive, coup reçu, dialogue…).
 func cancel_act() -> void:
+	if is_instance_valid(kit):
+		kit.clear_links(self)
 	if act == Act.NONE:
 		return
 	act = Act.NONE
 	act_time = 0.0
 	if state == State.LOCKED:
 		state = State.NORMAL
+
+
+func combo_window_open() -> bool:
+	return _combo_window > 0.0
 
 
 func advance_combo(window: float, length: int) -> void:
@@ -994,6 +1139,8 @@ func is_dropping() -> bool:
 # --- Mouvement -----------------------------------------------------------
 
 func _tick_timers(delta: float) -> void:
+	if is_instance_valid(kit):
+		kit.tick_links(self, delta)
 	_coyote = maxf(_coyote - delta, 0.0)
 	_jump_buffer = maxf(_jump_buffer - delta, 0.0)
 	_attack_buffer = maxf(_attack_buffer - delta, 0.0)
@@ -1006,6 +1153,8 @@ func _tick_timers(delta: float) -> void:
 		_lock_time -= delta
 		if _lock_time <= 0.0:
 			state = State.NORMAL
+			if is_instance_valid(kit):
+				kit.set_locked_pose(&"")
 	elif state == State.HURT:
 		_hurt_time -= delta
 		if _hurt_time <= 0.0:
@@ -1089,6 +1238,8 @@ func _process_dodge(delta: float) -> void:
 	if _dodge_time <= 0.0:
 		_dodge_can_count_perfect = false
 		state = State.NORMAL
+		if not dialogue_lock and not intent.talking and is_instance_valid(kit):
+			kit.open_dash_exit()
 		velocity = Vector2(_dodge_dir.x * data.run_speed, _dodge_dir.y * data.run_speed * 0.5)
 
 

@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
@@ -22,11 +23,12 @@ BOLT_ORIGIN = (PIVOT[0] + 10, PIVOT[1] - 17)
 ZONE_TIP = (PIVOT[0] + 22, PIVOT[1] - 15)
 WAND_TIP = "#7c8fa3"
 NEAREST = Image.Resampling.NEAREST
+V4_ROWS = ("shot_up", "shot_down", "shot_dash_exit", "beam_cast", "beam_up", "beam_down")
 ROWS = (
     ("idle", 4), ("run", 6), ("jump", 1), ("fall", 1), ("cast", 2),
     ("zone_cast", 2), ("dodge", 2), ("hurt", 1), ("downed", 2), ("reviving", 2),
     ("land", 1), ("get_up", 2),
-)
+) + tuple((name, 2) for name in V4_ROWS)
 SHEET_SIZE = (6 * CELL[0], len(ROWS) * CELL[1])
 
 REGIONS = {
@@ -133,6 +135,15 @@ def review(v2, v3):
     return result
 
 
+def check_catalog():
+    catalog = (ROOT / "scripts/visual/sprite_catalog.gd").read_text(encoding="utf-8")
+    mage = catalog.split('&"mage": {', 1)[1].split('&"faucheuse": {', 1)[0]
+    rows = re.findall(r'&"(\w+)": \{"row": (\d+), "frames": (\d+)', mage)
+    expected = [(name, str(row), str(count)) for row, (name, count) in enumerate(ROWS)]
+    if rows != expected:
+        raise ValueError("Le cadrage du Mage ne correspond pas à SpriteCatalog")
+
+
 def verify(sheet, white, regions):
     allowed = {rgb(h) for h in PALETTE}
     alpha = sheet.getchannel("A")
@@ -157,8 +168,10 @@ def verify(sheet, white, regions):
                     assert frame.getpixel(ZONE_TIP) == (*rgb(WAND_TIP), 255), (name, col, ZONE_TIP)
                 if name == "idle":
                     assert 31 <= bounds[3] - bounds[1] <= 34
-                if name in ("idle", "land", "get_up"):
+                if name in ("idle", "land", "get_up") or name in V4_ROWS:
                     assert bounds[3] == PIVOT[1]
+                if name in V4_ROWS:
+                    assert bounds[0] <= PIVOT[0] < bounds[2], (name, col, bounds)
 
 
 def same_pixels(actual, expected):
@@ -177,6 +190,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Contrôle sans réécriture")
     args = parser.parse_args()
+    check_catalog()
     sheet = build_sheet()
     white, regions = masks(sheet)
     verify(sheet, white, regions)

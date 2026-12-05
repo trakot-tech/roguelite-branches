@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Découpe les motifs ImageGen et les cale sur les 19 rangées de la Faucheuse."""
+"""Découpe les motifs ImageGen et les cale sur les rangées de la Faucheuse."""
 import argparse
 import re
 
@@ -46,6 +46,14 @@ POSES = {
                      (52, 31, 60, 25, -16, 13)),
     "awake_heavy": ((49, 30, 55, 13, -22, 17), (49, 35, 73, 15, 8, 41),
                     (48, 36, 31, 43, -22, 10)),
+    "reap_up": ((51, 27, 56, 10, -23, 16), (53, 28, 59, 12, -20, 16)),
+    "reap_down": ((55, 28, 67, 41, 12, 14), (53, 28, 64, 42, 12, 13)),
+    "reap_dash_exit": ((61, 35, 75, 35, -14, 14), (58, 33, 72, 34, -12, 13)),
+    "scythe_sweep": ((53, 26, 73, 33, -13, 17), (52, 26, 70, 32, -12, 17)),
+    "awake_reap_up": ((52, 27, 56, 10, -24, 16), (54, 27, 59, 11, -21, 17)),
+    "awake_reap_down": ((55, 26, 67, 41, 13, 14), (54, 26, 66, 41, 12, 14)),
+    "awake_reap_dash_exit": ((62, 33, 77, 35, -14, 15), (60, 32, 73, 34, -12, 15)),
+    "awake_scythe_sweep": ((54, 25, 74, 32, -14, 18), (53, 25, 71, 32, -13, 17)),
 }
 # Repère de cape (relatif aux yeux), ajusté pour les poses horizontales.
 CAPES = {
@@ -53,6 +61,7 @@ CAPES = {
     "jump": (-17, 2, 13, 17), "fall": (-15, 1, 12, 16),
     "dodge": (-28, -8, 23, 12), "downed": (-35, -6, 28, 12),
     "land": (-12, 0, 8, 19),
+    "reap_dash_exit": (-36, -4, 25, 13), "awake_reap_dash_exit": (-39, -5, 28, 15),
 }
 PATHS = ("necromancienne", "moissonneuse", "revenante")
 

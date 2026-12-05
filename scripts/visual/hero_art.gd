@@ -94,7 +94,10 @@ func draw(hero: Hero) -> bool:
 	elif hero.state != Hero.State.DEAD and hero.health.is_invulnerable():
 		tint = Color(1, 1, 1, 0.55)
 		overlay = Color(1, 1, 1, 0.25 * GameSettings.effects_scale())
-	var flip := hero.facing < 0
+	var facing: int = hero.facing
+	if hero.state == Hero.State.LOCKED and hero.kit != null:
+		facing = hero.kit.locked_pose_facing(facing)
+	var flip := facing < 0
 	if _layer == null:
 		return SpriteArt.draw(hero, id, a, t, flip, tint, overlay)
 	var voie := _prepare_voie(hero) if id == &"faucheuse" else false
@@ -145,7 +148,9 @@ func _prepare_voie(hero: Hero) -> bool:
 
 ## Faucheuse éveillée (V3.2) : mêmes choix, version « éveillée » de la planche quand elle existe.
 const AWAKE_ANIMS: Dictionary = {&"idle": &"awake_idle", &"run": &"awake_run", &"attack_1": &"awake_attack",
-	&"attack_2": &"awake_attack", &"attack_3": &"awake_attack", &"heavy": &"awake_heavy"}
+	&"attack_2": &"awake_attack", &"attack_3": &"awake_attack", &"heavy": &"awake_heavy",
+	&"reap_up": &"awake_reap_up", &"reap_down": &"awake_reap_down",
+	&"reap_dash_exit": &"awake_reap_dash_exit", &"scythe_sweep": &"awake_scythe_sweep"}
 
 
 func pick(hero: Hero) -> StringName:
@@ -172,6 +177,10 @@ func _pick_base(hero: Hero) -> StringName:
 		Hero.State.LOCKED:
 			# Une action par verrou ; un nouveau coup du combo (combo_step change) relance l'image.
 			var key: int = hero.combo_step + 100 * hero.act
+			if hero.kit != null and hero.kit.locked_pose != &"":
+				_locked_anim = &""
+				_lock_key = key
+				return hero.kit.locked_pose
 			if _locked_anim == &"" or key != _lock_key:
 				_locked_anim = _action(hero)
 				_lock_key = key

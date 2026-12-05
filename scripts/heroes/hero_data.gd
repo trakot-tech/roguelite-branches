@@ -36,3 +36,4 @@ enum Kind { SABREUR, MAGE, FAUCHEUSE }
 @export var guard_cooldown: float = 1.5
 @export var tech_cooldown: float = 3.0
 @export var ultimate_cooldown: float = 20.0
+@export var ultimate_id: StringName = &""

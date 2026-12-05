@@ -18,6 +18,8 @@ var threat_id: int = 0
 var gravity: float = 0.0
 ## S'arrête sur une plateforme traversable, mais seulement en retombant (jamais en montant).
 var lands_on_platforms: bool = false
+## Un tir parable peut être arrêté sans être renvoyable.
+var reflectable: bool = true
 
 var _shape := RectangleShape2D.new()
 var _query := PhysicsShapeQueryParameters2D.new()
@@ -50,6 +52,10 @@ func hit_rect() -> Rect2:
 	return Rect2(global_position - size / 2.0, size)
 
 
+func can_be_parried() -> bool:
+	return kind != &"wave" and not is_queued_for_deletion()
+
+
 func get_threats() -> Array[Dictionary]:
 	var start := hit_rect()
 	var swept := start.merge(Rect2(start.position + velocity * LOOKAHEAD, size))
@@ -59,6 +65,8 @@ func get_threats() -> Array[Dictionary]:
 
 
 func _physics_process(delta: float) -> void:
+	if is_queued_for_deletion():
+		return
 	lifetime -= delta
 	if lifetime <= 0.0:
 		queue_free()
@@ -71,11 +79,15 @@ func _physics_process(delta: float) -> void:
 		mask |= Combat.PLATFORM_MASK
 	_query.collision_mask = mask
 	for result: Dictionary in get_world_2d().direct_space_state.intersect_shape(_query, 8):
-		var target: Object = result.get("collider")
+		var target: Object = result.get("collider", null)
+		if not is_instance_valid(target):
+			continue
 		if target is Hero:
 			# Marqué seulement si le coup passe (une frame d'i-frames n'immunise pas pour la suite).
 			if not _hit.has(target) and target.receive_hit(info, self):
 				_hit[target] = true
+				if is_queued_for_deletion():
+					return
 		elif stops_on_world:
 			queue_free()
 			return

@@ -418,7 +418,8 @@ func _check_legion() -> void:
 	await t._frames(2)
 	big.set_physics_process(false)
 	var before: int = kit.double_count(h)
-	kit.ultimate(h)
+	h.ultimate_charge = Hero.ULTIMATE_CHARGE_MAX
+	t.check(h.try_ultimate() and h.ultimate_charge == 0.0, "Légion spectrale : lancement équipé et jauge consommée")
 	var during: int = kit.double_count(h)
 	kit.gauge.add(100.0)
 	var both: int = kit.double_count(h)
@@ -429,7 +430,9 @@ func _check_legion() -> void:
 	t.check(before == 0 and during == 2 and both == 3, "Légion spectrale : doubles 0 / 2 pendant l'ultime / 3 avec l'Éveil")
 	t.check(lost == expected and kit.ult_time == 0.0,
 		"Légion spectrale : le Dévoreur mord 4 fois = 400 %% de l'attaque standard (%d PV, attendu %d), puis s'arrête" % [lost, expected])
-	kit.ultimate(h)
+	h.ultimate_cd.reset()
+	h.ultimate_charge = Hero.ULTIMATE_CHARGE_MAX
+	t.check(h.try_ultimate(), "Légion spectrale : nouvelle activation avant le changement de salle")
 	kit.clear_pending()
 	var hp_before: int = big.health.hp
 	await t._frames(120)

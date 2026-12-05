@@ -146,7 +146,7 @@ func _enemy_engaged() -> bool:
 		return false
 	# Ce boss garde sa position derrière les piliers. La porte verrouillée
 	# ne fournit aucun point d’approche et le graphe omet les blocs destructibles.
-	if e is Geolier and nav_arena != null and nav_arena.encounter == SectorDefs.LAIR:
+	if e is Geolier and nav_arena != null and nav_arena.encounter in [SectorDefs.LAIR, BiomeLayout.BOSS]:
 		return true
 	var near: bool = absf(e.global_position.x - hero.global_position.x) <= ENGAGE_RANGE \
 		and absf(e.global_position.y - hero.global_position.y) <= ENGAGE_HEIGHT
@@ -265,7 +265,7 @@ func _navigate(delta: float) -> void:
 		if gate.contains(hero) and (hero.is_on_floor() or nav_arena.nav_sim() == null):
 			last_action = "attend (sortie)"
 			return
-	if nav_arena.encounter == SectorDefs.LAIR and hero.is_on_floor():
+	if nav_arena.encounter in [SectorDefs.LAIR, BiomeLayout.BOSS] and hero.is_on_floor():
 		var toward: float = signf(goal.x - hero.global_position.x)
 		if _lair_breakable_ahead(toward):
 			_advance_in_lair(toward)
@@ -873,7 +873,7 @@ func _keep_firing() -> void:
 	if target == null or not _clean_first_strike(target):
 		return
 	var toward: float = signf(target.global_position.x - hero.global_position.x)
-	if target is Geolier and nav_arena != null and nav_arena.encounter == SectorDefs.LAIR:
+	if target is Geolier and nav_arena != null and nav_arena.encounter in [SectorDefs.LAIR, BiomeLayout.BOSS]:
 		_out.shoot = HeroIntent.encode_aim(MageKit._aim_point(target) - MageKit._muzzle(hero))
 		_out.attack_held = MageKit._clear_shot(hero, target)
 	elif toward == float(hero.facing):
@@ -924,7 +924,7 @@ func _attack() -> void:
 			_jump()
 		last_action = "vise (%s)" % target.name
 		return
-	var lair_geolier: bool = target is Geolier and nav_arena != null and nav_arena.encounter == SectorDefs.LAIR
+	var lair_geolier: bool = target is Geolier and nav_arena != null and nav_arena.encounter in [SectorDefs.LAIR, BiomeLayout.BOSS]
 	if lair_geolier:
 		var close_enough: bool = dist <= SABREUR_RANGE if hero.data.kind == HeroData.Kind.SABREUR else dist <= MAGE_MAX
 		if not close_enough or not MageKit._clear_shot(hero, target):
@@ -987,7 +987,7 @@ func _lair_breakable_ahead(toward: float) -> bool:
 func _use_techniques(ultimate_ok: bool, tech_ok: bool) -> void:
 	if not use_techniques:
 		return
-	if ultimate_ok and hero.ultimate_cd.is_ready() and _zone_is_safe():
+	if ultimate_ok and hero.ultimate_ready() and _zone_is_safe():
 		_out.ultimate_pressed = true
 	elif tech_ok and hero.tech_cd.is_ready():
 		_out.tech_pressed = true

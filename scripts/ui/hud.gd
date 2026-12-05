@@ -23,6 +23,7 @@ var partner: Hero
 ## Consigne de passage (sorties), état d'expédition et aller-retour réseau (invité).
 var gate_hint: String = ""
 var run_info: Dictionary = {}
+var corruption_text: String = ""
 var ping_ms: float = -1.0
 
 var encounter_name: String = ""
@@ -268,6 +269,8 @@ func _process(delta: float) -> void:
 	if ping_ms >= 0.0:
 		parts.append("Ping ~%d ms" % roundi(ping_ms))
 	_run.text = "   ".join(parts)
+	if not corruption_text.is_empty():
+		_run.text += ("\n" if not _run.text.is_empty() else "") + corruption_text
 	_banner.text = banner
 	var boss := _boss()
 	_boss_bar.visible = boss != null
@@ -348,7 +351,7 @@ func _update_team(right_bottom: float) -> float:
 	if local_visible:
 		var tag := "J%d · " % hero.player_slot if coop_visible else ""
 		_status.text = "%s%s · PV %d/%d\n%s" % [
-			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active) + _techniques(hero)]
+			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active) + _techniques(hero) + " · " + ultimate_short(hero)]
 		var souls: SoulGauge = hero.kit.soul_gauge() if hero.kit != null else null
 		if souls != null:
 			_status.text += "\n" + soul_line(souls)
@@ -369,6 +372,9 @@ func _update_team(right_bottom: float) -> float:
 		_coop.text = "J%d · %s · %s" % [partner.player_slot, partner.member_label(), state]
 		if not partner.absent and not partner.is_dead():
 			_coop.text += "\n" + _cooldowns(partner)
+			# Partenaire : seulement quand son ultime est prêt (une ligne trop longue passerait à la ligne).
+			if ultimate_short(partner) == "Ultime : prête":
+				_coop.text += " · Ultime : prête"
 		_coop.position = Vector2(8, bottom + 3.0)
 		_coop.size.y = _coop.get_minimum_size().y
 		bottom = _place_health_bar(_partner_hp, partner.health, _coop.position.y + _coop.size.y)
@@ -398,8 +404,32 @@ func _cooldowns(h: Hero, show_mastery: bool = false) -> String:
 
 ## Recharges V2 du joueur local.
 func _techniques(h: Hero) -> String:
-	var line: String = "\nDéfense : %s · Rapide : %s · Ultime : %s" % [_cd_text(h.guard_cd), _cd_text(h.tech_cd), _cd_text(h.ultimate_cd)]
+	var line: String = "\nDéfense : %s · Rapide : %s" % [_cd_text(h.guard_cd), _cd_text(h.tech_cd)]
 	return line + _voie_text(h)
+
+
+static func ultimate_line(h: Hero) -> String:
+	var equipped := h.displayed_ultimate()
+	var charge: float = equipped.get("charge", 0.0)
+	var left: float = equipped.get("remaining", 0.0)
+	var label := Hero.ultimate_name(equipped.get("id", &""))
+	var status := " · Prêt" if charge >= Hero.ULTIMATE_CHARGE_MAX and left <= 0.0 else ""
+	return "✦ %s %d/100 · %.1f s%s" % [label, floori(charge), ceilf(left * 10.0) / 10.0, status]
+
+
+## Version courte, ajoutée à la ligne des recharges (joueur et partenaire) : le bloc en haut à gauche reste compact.
+## Le nom de l'ultime équipé se choisit et se lit au Refuge (menu pause).
+static func ultimate_short(h: Hero) -> String:
+	var equipped := h.displayed_ultimate()
+	var charge: float = equipped.get("charge", 0.0)
+	var left: float = equipped.get("remaining", 0.0)
+	if charge >= Hero.ULTIMATE_CHARGE_MAX and left <= 0.0:
+		return "Ultime : prête"
+	# Pas de « ✦ » ici : ce signe vient d'une police de secours plus haute, qui grandissait le bloc.
+	var text := "Ultime : %d/100" % floori(charge)
+	if left > 0.0:
+		text += " · %.1f s" % (ceilf(left * 10.0) / 10.0)
+	return text
 
 
 ## V3.4b : compétence du bouton de voie (Faucheuse avec une compétence de rang 8 ou 9) et sa recharge.
@@ -536,7 +566,7 @@ func _reward_text() -> String:
 		return "Source : soin de %d %% des PV, une seule fois\n%s" % [int(HealSource.HEAL_RATIO * 100.0), InputHints.hold(&"interact", "boire")]
 	# J7 : au refuge, rappeler le choix du héros et les deux départs (sans guider vers les secrets).
 	if encounter_name == "Refuge" and gate_hint == "" and not guide_active:  # le début guidé a ses propres invites
-		return "%s : changer de héros (ici seulement)\nDeux départs : en hauteur à gauche, ou au sol à droite" % InputHints.key(&"swap_hero")
+		return "%s : changer de héros (ici seulement) · %s : choisir l’ultime\nDeux départs : en hauteur à gauche, ou au sol à droite" % [InputHints.key(&"swap_hero"), InputHints.key(&"pause")]
 	return ""
 
 

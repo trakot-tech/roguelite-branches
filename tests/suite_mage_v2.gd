@@ -313,6 +313,7 @@ func _check_spells() -> void:
 	await _setup()
 	var dummy: TrainingDummy = t._spawn_dummy(world, 100.0 + MageKit.MUZZLE.x + MageKit.STAR_REACH)
 	await t._frames(2)
+	h.ultimate_charge = Hero.ULTIMATE_CHARGE_MAX
 	h.intent.ultimate_pressed = true
 	await t._frames(2)
 	t.check(h.ultimate_cd.remaining > 19.9 and h.health.is_invulnerable(), "Mage V2 : ultime lancé, protégé un instant, recharge de 20 s")

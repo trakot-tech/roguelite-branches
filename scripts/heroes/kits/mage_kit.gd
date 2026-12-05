@@ -3,9 +3,11 @@ extends HeroKit
 ## Mage au grimoire [V] : projectile gratuit (tir maintenu), zone à recharge, esquive magique
 ## orientable (8 directions). Pas de mana [P]. Valeurs [T] (prototype J1-a).
 
+const LINK_WINDOW: float = 0.45
 const PROJ_SPEED: float = 260.0
 const PROJ_DAMAGE: int = 6
 const PROJ_COOLDOWN: float = 0.2
+const PERFECT_DODGE_ADVANCE: float = 0.1
 const PROJ_LIFETIME: float = 1.0
 const PROJ_LOCK: float = 0.08
 const PROJ_MOVE_FACTOR: float = 0.85
@@ -61,6 +63,16 @@ const STAR_DAMAGE: int = 14
 const STAR_REACH: float = 90.0
 const STAR_LOCK: float = 0.3
 const STAR_IFRAMES: float = 0.4
+const BEAM_ID: StringName = &"rayon_bref_oriente"
+const ATTACK_POSES: Array[StringName] = [
+	&"shot_up", &"shot_down", &"shot_dash_exit", &"beam_cast", &"beam_up", &"beam_down",
+]
+const AIM_POSE_THRESHOLD: float = 0.35
+const BEAM_DAMAGE: int = 84
+const BEAM_REACH: float = 132.0
+const BEAM_WIDTH: float = 16.0
+const BEAM_TIME: float = 0.20
+const BEAM_LOCK: float = 0.35
 ## Visée automatique (V2.3, [T]) : portée, avantage de la cible déjà visée, poids de la hauteur, recul toléré.
 const AUTO_RANGE: float = 240.0
 const AUTO_STICKY: float = 50.0
@@ -75,20 +87,91 @@ var _pending: Array[Dictionary] = []
 var _fx: Array[Dictionary] = []
 
 
+var _trait_window: float = 0.0
+var _linked_heavy: bool = false
+var _return_window: float = 0.0
+var _dash_exit_window: float = 0.0
+var _exit_direction: Vector2 = Vector2.ZERO
+var _perfect_dodge_window: float = 0.0
+
+
+func clear_links(_hero: Hero = null) -> void:
+	set_locked_pose(&"")
+	_trait_window = 0.0
+	_linked_heavy = false
+	_return_window = 0.0
+	_dash_exit_window = 0.0
+	_exit_direction = Vector2.ZERO
+	_perfect_dodge_window = 0.0
+
+
+func on_perfect_dodge(_hero: Hero) -> void:
+	_perfect_dodge_window = LINK_WINDOW
+
+
+func open_dash_exit() -> void:
+	_dash_exit_window = LINK_WINDOW
+
+
+func tick_links(hero: Hero, delta: float) -> void:
+	_perfect_dodge_window = maxf(0.0, _perfect_dodge_window - delta)
+	_trait_window = maxf(0.0, _trait_window - delta)
+	_return_window = maxf(0.0, _return_window - delta)
+	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
+	if _dash_exit_window <= 0.0:
+		_exit_direction = Vector2.ZERO
+	elif hero.intent.attack_pressed:
+		_exit_direction = _manual_direction(hero)
+		if _exit_direction == Vector2.ZERO:
+			var move: float = hero.intent.move
+			_exit_direction = Vector2(signf(move) if absf(move) > 0.2 else float(hero.facing), 0.0)
+
+
+func link_state() -> Dictionary:
+	var links := {"trait": _trait_window, "linked": _linked_heavy, "return": _return_window,
+		"exit": _dash_exit_window, "exit_direction": _exit_direction}
+	if _perfect_dodge_window > 0.0:
+		links["perfect_dodge"] = _perfect_dodge_window
+	return _store_pose(links)
+
+
+func restore_links(state: Dictionary) -> void:
+	var trait_value: Variant = state.get("trait", 0.0)
+	var linked: Variant = state.get("linked", false)
+	var followup: Variant = state.get("return", 0.0)
+	var exit_window: Variant = state.get("exit", 0.0)
+	var exit_direction: Variant = state.get("exit_direction", Vector2.ZERO)
+	var perfect_dodge: Variant = state.get("perfect_dodge", 0.0)
+	_perfect_dodge_window = perfect_dodge if perfect_dodge is float else 0.0
+	_trait_window = trait_value if trait_value is float else 0.0
+	_linked_heavy = linked if linked is bool else false
+	_return_window = followup if followup is float else 0.0
+	_dash_exit_window = exit_window if exit_window is float else 0.0
+	_exit_direction = exit_direction if exit_direction is Vector2 else Vector2.ZERO
+	_restore_pose(state, ATTACK_POSES)
+
+
 func uses_aim() -> bool:
 	return true
 
 
-## Visée hybride : second stick, puis haut / bas (clavier, commandes V1), puis cible automatique, sinon droit devant.
-func aim_direction(hero: Hero) -> Vector2:
+func _manual_direction(hero: Hero) -> Vector2:
 	var manual: Vector2 = hero.intent.shoot_dir()
+	if manual != Vector2.ZERO:
+		return manual
+	if absf(hero.intent.aim.y) > 0.5:
+		var move: float = hero.intent.move
+		var horizontal: float = signf(move) if absf(move) > 0.2 else float(hero.facing)
+		return Vector2(horizontal, signf(hero.intent.aim.y)).normalized()
+	return Vector2.ZERO
+
+
+## Visée hybride : second stick, haut / bas, puis cible automatique ou tir de face.
+func aim_direction(hero: Hero) -> Vector2:
+	var manual: Vector2 = _manual_direction(hero)
 	if manual != Vector2.ZERO:
 		_target_id = 0
 		return manual
-	if hero.intent.aim.y < -0.5:
-		return Vector2(hero.facing, -1).normalized()
-	if hero.intent.aim.y > 0.5 and not hero.is_on_floor():
-		return Vector2(hero.facing, 1).normalized()
 	var foe: Enemy = auto_target(hero)
 	_target_id = 0 if foe == null else foe.get_instance_id()
 	if foe == null:
@@ -132,6 +215,30 @@ static func _clear_shot(hero: Hero, e: Enemy) -> bool:
 	return hero.get_world_2d().direct_space_state.intersect_ray(query).is_empty()
 
 
+## En prédiction, la visée manuelle suffit pour l'affichage. L'hôte confirme la visée automatique.
+func _cast_direction(hero: Hero, visual_only: bool) -> Vector2:
+	if not visual_only:
+		return aim_direction(hero)
+	var manual: Vector2 = _manual_direction(hero)
+	return Vector2(hero.facing, 0.0) if manual == Vector2.ZERO else manual
+
+
+func _shot_pose(direction: Vector2) -> StringName:
+	if direction.y < -AIM_POSE_THRESHOLD:
+		return &"shot_up"
+	if direction.y > AIM_POSE_THRESHOLD:
+		return &"shot_down"
+	return &""
+
+
+func _beam_pose(direction: Vector2) -> StringName:
+	if direction.y < -AIM_POSE_THRESHOLD:
+		return &"beam_up"
+	if direction.y > AIM_POSE_THRESHOLD:
+		return &"beam_down"
+	return &"beam_cast"
+
+
 func allows_hold_fire() -> bool:
 	return true
 
@@ -139,11 +246,26 @@ func allows_hold_fire() -> bool:
 func primary(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
-	if not hero.primary_cd.is_ready():
+	var advance: float = PERFECT_DODGE_ADVANCE if _perfect_dodge_window > 0.0 else 0.0
+	if hero.primary_cd.remaining > advance:
 		return false
-	if not hero.predicting:  # prédiction : le projectile réel viendra de l'hôte
-		var dir: Vector2 = aim_direction(hero)
+	_perfect_dodge_window = 0.0
+	var exit_direction: Vector2 = _exit_direction
+	var dash_exit: bool = exit_direction != Vector2.ZERO and _dash_exit_window > 0.0
+	var linked_return: bool = _return_window > 0.0
+	_return_window = 0.0
+	if dash_exit:
+		_dash_exit_window = 0.0
+		_exit_direction = Vector2.ZERO
+		if absf(exit_direction.x) > 0.1:
+			hero.facing = int(signf(exit_direction.x))
+	_trait_window = PROJ_LOCK + LINK_WINDOW
+	var visual_only: bool = hero.predicting or hero.replaying
+	var dir: Vector2 = exit_direction if dash_exit else _cast_direction(hero, visual_only)
+	if not visual_only:
 		var projectile := Projectile.new()
+		if dash_exit or linked_return:
+			projectile.radius = HEAVY_RADIUS
 		var speed: float = PROJ_SPEED + 12.0 * hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 		var lifetime: float = PROJ_LIFETIME * PROJ_SPEED / speed
 		projectile.mastery_owner = hero
@@ -152,12 +274,12 @@ func primary(hero: Hero) -> bool:
 		hero.get_parent().add_child(projectile)
 		projectile.global_position = _muzzle(hero)
 	hero.primary_cd.start(PROJ_COOLDOWN)
-	hero.lock(PROJ_LOCK, PROJ_MOVE_FACTOR)
+	hero.lock(PROJ_LOCK, PROJ_MOVE_FACTOR, &"shot_dash_exit" if dash_exit else _shot_pose(dir))
 	return true
 
 
 func tech(hero: Hero) -> bool:
-	var aimed: Vector2 = hero.intent.shoot_dir()
+	var aimed: Vector2 = _manual_direction(hero)
 	if absf(aimed.x) > 0.1:
 		hero.facing = 1 if aimed.x > 0.0 else -1
 	hero.lock(SHARD_LOCK, PROJ_MOVE_FACTOR)
@@ -174,11 +296,54 @@ func tech(hero: Hero) -> bool:
 	return true
 
 
+func default_ultimate_id() -> StringName:
+	return &"pluie_d_etoiles"
+
+
+func supports_ultimate(id: StringName) -> bool:
+	return id == BEAM_ID or super.supports_ultimate(id)
+
+
+func launch_ultimate(hero: Hero, id: StringName) -> bool:
+	if id != BEAM_ID:
+		return super.launch_ultimate(hero, id)
+	var visual_only: bool = hero.predicting or hero.predicted or hero.replaying or not hero.multiplayer.is_server()
+	var direction: Vector2 = _cast_direction(hero, visual_only)
+	if direction.is_zero_approx():
+		direction = Vector2(hero.facing, 0.0)
+	var pose_facing: int = int(signf(direction.x)) if absf(direction.x) > 0.1 else 0
+	hero.lock(BEAM_LOCK, 0.0, _beam_pose(direction), pose_facing)
+	if visual_only:
+		return true
+	var origin := hero.global_position + Vector2(0.0, MUZZLE.y)
+	var angle := direction.angle()
+	var space := hero.get_world_2d().direct_space_state
+	var shape := RectangleShape2D.new()
+	shape.size = Vector2(1.0, BEAM_WIDTH)
+	var query := PhysicsShapeQueryParameters2D.new()
+	query.shape = shape
+	query.transform = Transform2D(angle, origin)
+	query.collision_mask = Combat.WORLD_MASK | Combat.PLATFORM_MASK
+	if not space.intersect_shape(query, 1).is_empty():
+		return true  # Le départ du rayon touche déjà le décor.
+	query.motion = direction * BEAM_REACH
+	var travel := space.cast_motion(query)
+	var reach: float = BEAM_REACH * travel[0]
+	if reach <= 0.0:
+		return true
+
+	shape.size = Vector2(reach, BEAM_WIDTH)
+	var info := DamageInfo.from_player(hero.player_slot, BEAM_DAMAGE, &"mage_beam")
+	Combat.hit_shape(hero, shape, Transform2D(angle, origin + direction * reach / 2.0), info, Combat.ENEMY_MASK)
+	_fx.append({"pos": origin, "r": 0.0, "beam_end": origin + direction * reach, "t": BEAM_TIME})
+	return true
+
+
 func ultimate(hero: Hero) -> bool:
 	hero.lock(STAR_LOCK, 0.0)
-	hero.health.grant_invulnerability(STAR_IFRAMES)
 	if hero.predicting:
 		return true
+	hero.health.grant_invulnerability(STAR_IFRAMES)
 	var foe: Enemy = auto_target(hero) if hero.intent.shoot_dir() == Vector2.ZERO else null
 	var center: Vector2 = _aim_point(foe) if foe != null else _muzzle(hero) + aim_direction(hero) * STAR_REACH
 	for k: int in STAR_OFFSETS.size():
@@ -215,8 +380,11 @@ func parry_fx(perfect: bool) -> void:
 func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
+	var linked: bool = _trait_window > 0.0
+	clear_links()
 	if hero.is_on_floor():
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
+		_linked_heavy = linked
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -229,7 +397,7 @@ func tick_act(hero: Hero, delta: float) -> void:
 		if hero.act_time >= SHIELD_TIME * (1.0 + float(hero.stats[&"shield_time"])):
 			hero.cancel_act()
 	elif hero.act == Hero.Act.CHARGE:
-		var aimed: Vector2 = hero.intent.shoot_dir()
+		var aimed: Vector2 = _manual_direction(hero)
 		if absf(aimed.x) > 0.1:
 			hero.facing = 1 if aimed.x > 0.0 else -1
 		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
@@ -250,7 +418,8 @@ func tick_act(hero: Hero, delta: float) -> void:
 ## Après un bouclier parfait : tir chargé immédiat, une seule fois.
 func _riposte(hero: Hero) -> bool:
 	hero.riposte_time = 0.0
-	var aimed: Vector2 = hero.intent.shoot_dir()
+	clear_links()
+	var aimed: Vector2 = _manual_direction(hero)
 	if absf(aimed.x) > 0.1:
 		hero.facing = 1 if aimed.x > 0.0 else -1
 	_heavy_shot(hero, true)
@@ -258,14 +427,18 @@ func _riposte(hero: Hero) -> bool:
 
 
 func _heavy_shot(hero: Hero, charged: bool) -> void:
+	var linked: bool = _linked_heavy
 	hero.cancel_act()
-	hero.lock(HEAVY_LOCK, PROJ_MOVE_FACTOR)
+	if linked:
+		_return_window = HEAVY_LOCK + LINK_WINDOW
+	var visual_only: bool = hero.predicting or hero.replaying
+	var dir: Vector2 = _cast_direction(hero, visual_only)
+	hero.lock(HEAVY_LOCK, PROJ_MOVE_FACTOR, _shot_pose(dir))
 	hero.primary_cd.start(PROJ_COOLDOWN)
 	if not hero.replaying:
 		hero.gesture.emit(&"heavy")
-	if hero.predicting:  # le projectile réel viendra de l'hôte
+	if visual_only:
 		return
-	var dir: Vector2 = aim_direction(hero)
 	var info := DamageInfo.from_player(hero.player_slot, CHARGED_DAMAGE if charged else HEAVY_DAMAGE,
 		&"mage_charged" if charged else &"mage_heavy", Vector2(signf(dir.x) * (160.0 if charged else 80.0), -30.0))
 	info.tag = SabreurKit.GUARD_BREAK
@@ -286,7 +459,7 @@ func _plunge_blast(hero: Hero) -> void:
 	if not hero.replaying:
 		hero.gesture.emit(&"heavy")
 		_fx.append({"pos": at, "t": FX_TIME, "r": PLUNGE_RADIUS})
-	if hero.predicting:
+	if hero.predicting or hero.replaying:
 		return
 	var info := DamageInfo.from_player(hero.player_slot, PLUNGE_DAMAGE, &"mage_plunge", Vector2(hero.facing * 120.0, -80.0))
 	info.tag = SabreurKit.GUARD_BREAK
@@ -343,6 +516,13 @@ func tick(hero: Hero, delta: float) -> void:
 	_fx = _fx.filter(func(fx: Dictionary) -> bool: return float(fx["t"]) > 0.0)
 
 
+func clear_pending() -> void:
+	clear_links()
+	_target_id = 0
+	_pending.clear()
+	_fx.clear()
+
+
 func draw(hero: Hero) -> void:
 	var f: float = hero.facing
 	if not hero.sprite_drawn:  # grimoire géométrique (repli sans planche)
@@ -369,13 +549,23 @@ func draw(hero: Hero) -> void:
 		if fx.has("shield"):
 			hero.draw_arc(Vector2(0, -15), SHIELD_RADIUS + (8.0 if fx["shield"] else 3.0), 0.0, TAU, 28, Color(1, 1, 1, 0.9), 3.0)
 			continue
-		hero.draw_circle(hero.to_local(fx["pos"]), float(fx.get("r", ZONE_RADIUS)), Color(MAGIC_COLOR, 0.45))
+		var beam_end: Variant = fx.get("beam_end", null)
+		if beam_end is Vector2:
+			var start := hero.to_local(fx["pos"])
+			var end := hero.to_local(beam_end)
+			var effects: float = GameSettings.effects_scale()
+			if effects > 0.0:
+				hero.draw_line(start, end, Color(MAGIC_COLOR, 0.65 * effects), BEAM_WIDTH * effects)
+				hero.draw_line(start, end, Color.WHITE, 2.0)
+		else:
+			hero.draw_circle(hero.to_local(fx["pos"]), float(fx.get("r", ZONE_RADIUS)), Color(MAGIC_COLOR, 0.45))
 
 
 func net_state() -> Dictionary:
-	return {"p": _pending.duplicate(true), "fx": _fx.duplicate(true)}
+	return _store_pose({"p": _pending.duplicate(true), "fx": _fx.duplicate(true)})
 
 
 func apply_net_state(state: Dictionary) -> void:
 	_pending.assign(state.get("p", []))
 	_fx.assign(state.get("fx", []))
+	_restore_pose(state, ATTACK_POSES)

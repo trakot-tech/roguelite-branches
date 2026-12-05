@@ -77,6 +77,32 @@ static func compose(biome_id: Variant, grunt_spots: Array, depth: int, seed: int
 	return {"grunts": kept, "beasts": beasts, "horde": false}
 
 
+## Appliqué une fois, après le tirage de base. Renvoie l'élément du poste marqué.
+static func convert_one(biome_id: StringName, beasts: Array, seed_value: int) -> int:
+	var biome: Dictionary = BIOMES.get(biome_id, {})
+	var elements: Array = biome.get("variants", [])
+	var candidates: Array[int] = []
+	for index: int in beasts.size():
+		var entry: Dictionary = beasts[index]
+		var current: Variant = entry.get("variant", -1)
+		if current is not int or current != Beast.Variant.NORMAL:
+			continue
+		var species: Dictionary = Bestiary.SPECIES.get(entry["kind"], {})
+		if elements.any(func(element: int) -> bool: return element in species.get("variants", [])):
+			candidates.append(index)
+	if candidates.is_empty():
+		return Beast.Variant.NORMAL
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([seed_value, "corruption"])
+	var target: Dictionary = beasts[candidates[rng.randi_range(0, candidates.size() - 1)]]
+	var allowed: Array = Bestiary.SPECIES[target["kind"]]["variants"]
+	var compatible := elements.filter(func(element: int) -> bool: return element in allowed)
+	var variant: int = compatible[rng.randi_range(0, compatible.size() - 1)]
+	target["variant"] = variant
+	target["corruption_target"] = true
+	return variant
+
+
 static func _pick_species(pool: Array[StringName], weights: Dictionary, total: int, rng: RandomNumberGenerator) -> StringName:
 	var roll: int = rng.randi_range(0, total - 1)
 	for kind: StringName in pool:

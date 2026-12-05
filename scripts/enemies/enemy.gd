@@ -274,7 +274,7 @@ func recovery_time(spec: AttackSpec) -> float:
 
 
 ## Applique les dégâts du coup courant aux héros dans le rectangle (une fois par attaque).
-func hit_heroes_in(rect: Rect2) -> int:
+func hit_heroes_in(rect: Rect2, parryable: bool = true) -> int:
 	var damage: int = roundi(current.damage * damage_mult)
 	var shape := RectangleShape2D.new()
 	shape.size = rect.size
@@ -284,12 +284,14 @@ func hit_heroes_in(rect: Rect2) -> int:
 	query.collision_mask = Combat.HERO_MASK
 	var hits: int = 0
 	for result: Dictionary in get_world_2d().direct_space_state.intersect_shape(query, 8):
-		var hero: Object = result.get("collider")
-		if hero is Hero and not _hit_targets.has(hero):
+		var hero: Variant = result.get("collider", null)
+		if is_instance_valid(hero) and hero is Hero and not _hit_targets.has(hero):
 			var kb := Vector2(current.knockback.x * (1 if hero.global_position.x >= global_position.x else -1), current.knockback.y)
 			# La cible n'est marquée « touchée » que si le coup passe : une frame d'i-frames
 			# ne doit pas immuniser contre toute la durée de l'attaque.
-			if hero.receive_hit(DamageInfo.make(damage, current.id, kb, attack_element()), self):
+			var info := DamageInfo.make(damage, current.id, kb, attack_element())
+			info.parryable = parryable
+			if hero.receive_hit(info, self):
 				_hit_targets[hero] = true
 				hits += 1
 	# V3.3 : les serviteurs de la Faucheuse pris dans le coup sont touchés aussi (les ennemis ne les visent pas exprès).
@@ -329,8 +331,14 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 	if phase == Phase.DEAD:
 		return false
 	info = ProgressEffects.scale_hit(self, info, _source)  # V2.5 : talents, voie, arme, améliorations
+	var hp_before: int = health.hp
 	if not health.apply_damage(info):
 		return false
+	# Le passage vivant → mort n'est accepté qu'une fois par Health.
+	if is_inside_tree() and multiplayer.is_server() and info.charges_ultimate():
+		var hero := ProgressEffects.hero_of(self, info.source_slot)
+		if is_instance_valid(hero):
+			hero.credit_ultimate_charge(hp_before - health.hp, health.is_dead())
 	_flash = FLASH_TIME
 	if info.source_slot > 0:
 		last_hit_by[info.source_slot] = _clock
@@ -343,7 +351,7 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 		killer_slot = info.source_slot
 		killer_tag = info.tag
 		killer_edge = info.edge
-	if _source is Hero and info.source_slot > 0:
+	if is_instance_valid(_source) and _source is Hero and info.source_slot > 0:
 		(_source as Hero).kit.on_hit_landed(_source as Hero, self, info)  # touche acceptée (V3.2 : +1 âme sur un chef)
 	if killed:
 		_die()

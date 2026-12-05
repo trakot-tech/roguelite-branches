@@ -22,10 +22,10 @@ func run(runner: Node) -> void:
 	m.launch_requested.connect(func(cfg: Dictionary) -> void: launched.append(cfg))
 	# Décision [V] du 30/11 : terrain creusé par défaut, aucun choix de terrain à plateformes proposé au joueur.
 	var no_choice: bool = m._terrain_button == null
-	m._launch({"mode": "solo"})
+	m._launch({"mode": "solo", "biomes": false})
 	m._launch({"mode": "host"})
 	m._launch({"mode": "client", "address": "127.0.0.1"})
-	m._launch({"mode": "solo", "generated": false})
+	m._launch({"mode": "solo", "biomes": false, "generated": false})
 	t.check(m.terrain_dug and no_choice and launched.size() == 4, "u12 menu : terrain creuse par defaut, aucun bouton de terrain classique (%d lancements)" % launched.size())
 	if launched.size() == 4:
 		t.check(bool(launched[0].get("generated", false)), "u12 menu : Solo -> routes generees (terrain creuse)")

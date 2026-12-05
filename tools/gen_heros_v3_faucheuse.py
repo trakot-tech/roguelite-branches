@@ -25,6 +25,18 @@ PALETTE = tuple(
 )
 
 
+POSE_SOURCE = ROOT / "art/heroes/_sources/faucheuse/poses_v4.png"
+POSE_NAMES = ("reap_up", "reap_down", "reap_dash_exit", "scythe_sweep")
+# Centre du bassin dans la source et hauteur de la silhouette dans la case.
+# Les deux formes gardent la ligne d'appui des animations V3.
+POSE_LAYOUT = (
+    ((227, 44), (662, 31), (1093, 25), (1524, 33)),
+    ((216, 43), (661, 31), (1090, 27), (1522, 33)),
+    ((224, 45), (659, 32), (1090, 26), (1523, 34)),
+    ((215, 44), (655, 32), (1085, 28), (1522, 34)),
+)
+
+
 @dataclass(frozen=True)
 class Pose:
     box: tuple[int, int, int, int]
@@ -101,6 +113,39 @@ def cut(source, pose):
     )
     sprite.putdata([ink(*pixel[:3]) for pixel in getattr(Image.Image, "get_flattened_data", Image.Image.getdata)(sprite)])
     return sprite
+
+
+@lru_cache(maxsize=None)
+def pose_color(pixel):
+    return min(PALETTE, key=lambda swatch: sum(
+        (channel - value) ** 2 for channel, value in zip(pixel[:3], swatch)
+    )) + (255,)
+
+
+def combat_rows(source):
+    columns = (0, 440, 880, 1320, source.width)
+    lines = (0, 230, 447, 680, source.height)
+    for form in range(2):
+        for col, name in enumerate(POSE_NAMES):
+            frames = []
+            for row in (2 * form, 2 * form + 1):
+                left = columns[col]
+                part = source.crop((left, lines[row], columns[col + 1], lines[row + 1]))
+                alpha = part.getchannel("A").point(lambda value: 255 if value >= 160 else 0)
+                bounds = alpha.getbbox()
+                if bounds is None:
+                    raise ValueError(f"{name} : découpe source vide")
+                part.putalpha(alpha)
+                anchor, height = POSE_LAYOUT[row][col]
+                scale = height / (bounds[3] - bounds[1])
+                sprite = part.crop(bounds).resize((round((bounds[2] - bounds[0]) * scale), height), NEAREST)
+                pixels = getattr(Image.Image, "get_flattened_data", Image.Image.getdata)(sprite)
+                sprite.putdata([pose_color(pixel) if pixel[3] else (0, 0, 0, 0) for pixel in pixels])
+                frame = Image.new("RGBA", CELL)
+                frame.alpha_composite(sprite, (PIVOT[0] - round((anchor - left - bounds[0]) * scale),
+                                               PIVOT[1] - height - 1))
+                frames.append(frame)
+            yield "awake_" + name if form else name, tuple(frames)
 
 
 def place(source, pose, shift=(0, 0)):
@@ -274,6 +319,8 @@ def main():
     args = parser.parse_args()
     with Image.open(SOURCE) as image:
         animations = rows(image.convert("RGBA"))
+    with Image.open(POSE_SOURCE) as image:
+        animations += tuple(combat_rows(image.convert("RGBA")))
     check_catalog(animations)
     for path, expected in exports(animations).items():
         if args.check:

@@ -23,6 +23,7 @@ func run(runner: Node) -> void:
 	arena.start_encounter = SectorDefs.START
 	arena.biome_mode = true
 	arena.biome_rooms_enabled = true
+	arena.experimental_biomes = true
 	arena.net_config = {"save_dir": dir, "hero": &"sabreur", "recovery": "resume", "net_test": true}
 	var hero := arena.get_node("Hero") as Hero
 	hero.use_device_input = false

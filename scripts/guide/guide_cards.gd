@@ -11,6 +11,7 @@ signal finished
 const CARD_TIME: float = 4.0
 const KEYS: Array[String] = ["guide.carton.1", "guide.carton.2", "guide.carton.3"]
 
+var biomes: bool = false
 var index: int = 0
 ## Action qui a fermé le dernier carton (ou les a passés) ; &"" = fin par le temps.
 var closing_action: StringName = &""
@@ -84,7 +85,7 @@ func is_done() -> bool:
 func _refresh() -> void:
 	if _text == null or _done:
 		return
-	_text.text = GuideTexts.text(KEYS[index])
+	_text.text = GuideTexts.text(KEYS[index] + ".biomes" if biomes and index > 0 else KEYS[index])
 	_skip.text = GuideTexts.shown("guide.carton.passer")
 
 

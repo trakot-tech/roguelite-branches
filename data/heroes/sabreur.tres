@@ -15,3 +15,4 @@ dodge_duration = 0.18
 dodge_iframes = 0.18
 dodge_cooldown = 0.7
 zone_cooldown = 5.0
+ultimate_id = &"tempete_de_lames"

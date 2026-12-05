@@ -52,6 +52,7 @@ func _arena(dir: String) -> TestArena:
 	arena.start_encounter = SectorDefs.START
 	arena.biome_mode = true
 	arena.biome_rooms_enabled = true
+	arena.experimental_biomes = true
 	arena.net_config = {"save_dir": dir, "hero": &"sabreur", "recovery": "resume", "net_test": true}
 	var h := arena.get_node_or_null("Hero") as Hero
 	if h != null:
