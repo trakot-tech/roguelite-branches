@@ -303,6 +303,6 @@ func _check_hud() -> void:
 	t.check("Défense : 1.2 s · Rapide : prête" in hud._status.text and "/100 · 12.0 s" in hud._status.text, "Sabreur V2 : recharges affichées (%s)" % hud._status.text.replace("\n", " / "))
 	h.swap_data(preload("res://data/heroes/mage.tres"))
 	hud._process(0.0)
-	t.check("✦ " in hud._status.text and "/100" in hud._status.text, "Sabreur V2 : recharges aussi affichées pour le Mage")
+	t.check("Ultime : " in hud._status.text and "/100" in hud._status.text, "Sabreur V2 : recharges aussi affichées pour le Mage")
 	t.check("ultime" in Hud.help_text() and "SABREUR" in HowToPlay.text(), "Sabreur V2 : aide et « Comment jouer » complétées")
 	await t._cleanup(world)

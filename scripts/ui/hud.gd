@@ -371,7 +371,10 @@ func _update_team(right_bottom: float) -> float:
 			state = "À TERRE"
 		_coop.text = "J%d · %s · %s" % [partner.player_slot, partner.member_label(), state]
 		if not partner.absent and not partner.is_dead():
-			_coop.text += "\n" + _cooldowns(partner) + " · " + ultimate_short(partner)
+			_coop.text += "\n" + _cooldowns(partner)
+			# Partenaire : seulement quand son ultime est prêt (une ligne trop longue passerait à la ligne).
+			if ultimate_short(partner) == "Ultime : prête":
+				_coop.text += " · Ultime : prête"
 		_coop.position = Vector2(8, bottom + 3.0)
 		_coop.size.y = _coop.get_minimum_size().y
 		bottom = _place_health_bar(_partner_hp, partner.health, _coop.position.y + _coop.size.y)
@@ -421,8 +424,9 @@ static func ultimate_short(h: Hero) -> String:
 	var charge: float = equipped.get("charge", 0.0)
 	var left: float = equipped.get("remaining", 0.0)
 	if charge >= Hero.ULTIMATE_CHARGE_MAX and left <= 0.0:
-		return "✦ prêt"
-	var text := "✦ %d/100" % floori(charge)
+		return "Ultime : prête"
+	# Pas de « ✦ » ici : ce signe vient d'une police de secours plus haute, qui grandissait le bloc.
+	var text := "Ultime : %d/100" % floori(charge)
 	if left > 0.0:
 		text += " · %.1f s" % (ceilf(left * 10.0) / 10.0)
 	return text
