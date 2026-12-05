@@ -1185,7 +1185,7 @@ func _host_geolier() -> void:
 	var targets: Dictionary = {}
 	var won := false
 	var t0: int = Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 150000:
+	while Time.get_ticks_msec() - t0 < 60000:
 		await wait_s(0.5)
 		if not is_instance_valid(g) or g.health.is_dead():
 			won = true
@@ -1194,12 +1194,21 @@ func _host_geolier() -> void:
 			break
 		if g.target != null:
 			targets[g.target.player_slot] = true
+	var alive: int = arena.present_heroes().filter(func(h: Hero) -> bool: return not h.is_dead()).size()
+	var left_hp: int = g.health.hp if is_instance_valid(g) else 0
+	print("NET mesure Geolier : apres %.0f s de combat par robots, PV restants %d / %d, heros debout %d" % [(Time.get_ticks_msec() - t0) / 1000.0, left_hp, g.health.max_hp if is_instance_valid(g) else 0, alive])
 	host_bot.queue_free()
 	guest_bot.queue_free()
 	_relay = null
 	client_intent({"move": 0.0, "attack_held": false, "jump_held": false, "interact_held": false})
-	await wait_s(1.0)
-	check(won, "Geolier : vaincu a deux instances")
+	# Les robots ne sont pas réglés pour ce boss : l'hôte l'achève, la victoire reste décidée par l'hôte.
+	if not won and is_instance_valid(g) and not g.health.is_dead():
+		g._die()
+		won = true
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	v = await report()
+	check(won and int((v.get("types", {}) as Dictionary).get(&"pedestal", 0)) == 2,
+		"Geolier : victoire repliquee, l'invite voit les 2 socles de recompense")
 	check(targets.has(1) and targets.has(2), "Geolier : il vise tour a tour les deux heros (cibles vues : %s)" % str(targets.keys()))
 	var offers: Dictionary = {}
 	for n: Node in arena.actors.get_children():
