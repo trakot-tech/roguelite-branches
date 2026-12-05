@@ -100,7 +100,8 @@ static func species_for_tier(tier: int) -> Array[StringName]:
 
 
 ## Composition : {"grunts": postes restés aux fantassins, "beasts": [{kind, pos, variant}]}.
-static func compose(grunt_spots: Array, tier: int, seed_value: int, corruption: int = 0) -> Dictionary:
+## allow_elites = faux : refonte V4 (aucun élite, décision Q72). Vrai : ancien jeu, tirages identiques.
+static func compose(grunt_spots: Array, tier: int, seed_value: int, corruption: int = 0, allow_elites: bool = true) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var kept: Array = []
@@ -123,7 +124,7 @@ static func compose(grunt_spots: Array, tier: int, seed_value: int, corruption: 
 		for j: int in n:
 			var v: int = 0
 			var allowed: Array = sp["variants"]
-			if not elite_done and tier >= 1 and allowed.has(1) and rng.randf() < ELITE_CHANCE:
+			if allow_elites and not elite_done and tier >= 1 and allowed.has(1) and rng.randf() < ELITE_CHANCE:
 				v = 1
 				elite_done = true
 			else:

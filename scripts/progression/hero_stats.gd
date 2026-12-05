@@ -22,7 +22,8 @@ static func empty() -> Dictionary:
 
 
 ## summary : {"nodes", "path", "weapon"} (ProgressBook.combat_summary) ; upgrades : améliorations d'expédition.
-static func compute(hero_id: StringName, summary: Dictionary, upgrades: Array = []) -> Dictionary:
+## relic_bonus : bonus déjà plafonnés des reliques simples de la refonte (RelicStats.totals), vide sinon.
+static func compute(hero_id: StringName, summary: Dictionary, upgrades: Array = [], relic_bonus: Dictionary = {}) -> Dictionary:
 	var s := empty()
 	var active_path := StringName(str(summary.get("path", "")))
 	for id: Variant in summary.get("nodes", []):
@@ -42,6 +43,7 @@ static func compute(hero_id: StringName, summary: Dictionary, upgrades: Array = 
 		var up: Dictionary = ProgressDefs.UPGRADES.get(StringName(str(u)), {})
 		if not up.is_empty() and up["hero"] == hero_id:
 			_add(s, up["fx"])
+	_add(s, relic_bonus)
 	for k: StringName in CAPS:
 		var cap: float = CAPS[k]
 		s[k] = clampf(s[k], minf(cap, 0.0), maxf(cap, 0.0))

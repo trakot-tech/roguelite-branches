@@ -104,6 +104,13 @@ var generated_routes: bool = false
 var biome_mode: bool = false
 ## Biome de départ jouable de la tranche et son boss (WorldGraph).
 const BIOME_START: StringName = &"biome_puits"
+## Refonte : hausse de la corruption de l'expédition par secteur de route nettoyé [T].
+const RUN_CORRUPTION_STEP: int = 15
+## Refonte : sortie physique du refuge vers chaque biome de départ (WorldGraph.starts(), même ordre).
+## La troisième (Forêt) n'existe pas dans l'ancien refuge : elle est ajoutée au sol, entre les deux autres.
+const BIOME_EXITS: Array[StringName] = [&"exit_a", &"exit_b", &"exit_c"]
+const FOREST_GATE: Dictionary = {"id": &"exit_c", "rect": Rect2(600, 260, 40, 60), "to": &"b1", "entry": "from_refuge",
+	"label": "", "requires_clear": true}
 ## J8-b u6b : quand generated_routes est vrai, la carte d'un secteur généré vient par défaut du RÉSERVOIR de
 ## cartes prévalidées (MapPool : lecture + habillage, jamais de génération ni de validation). Faux = le générateur
 ## (option PC / outils). Sans réservoir livré, le générateur sert aussi.
@@ -166,6 +173,10 @@ var conflict: ConflictState
 ## Refonte en 3 biomes (V4) : expédition du NOUVEAU déroulé, sans communautés ni conflit. Faux dans l'ancien
 ## déroulé, où c'est l'épisode du conflit qui marque l'expédition en cours.
 var biome_run: bool = false
+## Refonte : mini-boss facultatif du secteur en cours (null s'il n'y en a pas).
+var biome_miniboss: Beast = null
+## Dernier tirage de faune d'un secteur de route (pour les tests).
+var last_fauna: Dictionary = {}
 var conflict_director: ConflictDirector
 ## Invité : dernier résumé du conflit reçu de l'hôte (affichage, tests).
 var conflict_view: Dictionary = {}
@@ -844,6 +855,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	imprint = null
 	amber_marker = null
 	branch_altar = null
+	biome_miniboss = null
 	faction_post = null
 	mist_marker = null
 	mist_veil = null
@@ -913,7 +925,10 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		var hz := Hazard.new()
 		hz.setup(r, not _is_remote_view())
 		level.add_child(hz)
-	for g: Dictionary in def["gates"]:
+	var gate_defs: Array = (def["gates"] as Array).duplicate()
+	if id == SectorDefs.START and biome_mode:
+		gate_defs.append(FOREST_GATE)
+	for g: Dictionary in gate_defs:
 		var gate := SectorGate.new()
 		gate.setup(_biome_gate(id, g))
 		level.add_child(gate)
@@ -955,12 +970,19 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	var inhabitants: Dictionary = MistDefs.spawns(def, misty)
 	if def["kind"] == "route" and not inhabitants["lanceurs"].is_empty():
 		_route_reward_elite = &"lanceur"
+	# Refonte : le mini-boss facultatif prend un poste AVANT la faune (indépendant du réglage du bestiaire).
+	if biome_run and def["kind"] == "route" and not (inhabitants["grunts"] as Array).is_empty():
+		_spawn_biome_miniboss((inhabitants["grunts"] as Array).pop_back())
 	# V2.4 : une partie des postes de fantassins accueille les espèces du bestiaire (palier de la profondeur).
 	if def["kind"] == "route" and Bestiary.active():
 		var depth: int = maxi(1, (run.get("path", []) as Array).size() - 1)
-		var taint: int = world.corruption_of(String(def["route"]))
-		var fauna: Dictionary = Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth, taint),
-			hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)]), taint)
+		# Refonte : corruption de l'expédition seulement (remise à zéro à chaque départ), jamais d'élite.
+		var taint: int = int(run.get("corruption", 0)) if biome_run else world.corruption_of(String(def["route"]))
+		var fauna_seed: int = hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)])
+		# Refonte : chaque biome a son propre bestiaire (BiomeFauna), jamais d'élite.
+		var fauna: Dictionary = BiomeFauna.compose(StringName(String(run.get("biome", ""))), inhabitants["grunts"], depth, fauna_seed) \
+			if biome_run else Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth, taint), fauna_seed, taint)
+		last_fauna = fauna  # lu par les tests : ce que le tirage a décidé pour ce secteur
 		if bool(fauna.get("horde", false)):
 			hud.banner = "Horde corrompue ! Essence en prime si le secteur est nettoyé"
 			run["horde_sector"] = String(id)
@@ -1493,6 +1515,7 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 				hh.mastery.restore(null, false)
 				hh.echo_count = 0
 				hh.run_upgrades.clear()  # V2.5 : améliorations d'expédition perdues au retour
+				hh.stat_relics.clear()  # refonte : reliques à bonus simples perdues aussi
 				hh.refresh_stats()
 		_run_gold = 0
 		conflict = ConflictState.new()
@@ -1518,6 +1541,7 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 			run["phenomena"] = {}
 			run["supernatural_intro"] = false
 			run["boss_id"] = String(WorldGraph.biome(BIOME_START)["boss_id"])
+			run["corruption"] = 0  # décision du joueur (04/12) : la corruption repart de zéro à chaque expédition
 		return
 	run["path"].append(String(id))
 	if def["route"] != "":
@@ -1637,12 +1661,18 @@ func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 		return g
 	var out: Dictionary = g.duplicate(true)
 	var gid := StringName(String(g["id"]))
-	if id == SectorDefs.START and gid == &"exit_a":
-		out["label"] = "%s ↑" % WorldGraph.biome(BIOME_START)["title"]
-	elif id == SectorDefs.START and gid == &"exit_b":
-		out["label"] = "%s (à venir)" % WorldGraph.biome(&"biome_cretes")["title"]
-		out["closed_label"] = out["label"]
-		out["requires_clear"] = true  # fermée : contenu pas encore jouable
+	if id == SectorDefs.START and gid in BIOME_EXITS:
+		# Le graphe du monde décide : biome jouable = sortie ouverte ; sinon fermée et annoncée « à venir ».
+		var biome: StringName = WorldGraph.starts()[BIOME_EXITS.find(gid)]
+		var title: String = WorldGraph.biome(biome)["title"]
+		if WorldGraph.is_available(biome):
+			out["label"] = "%s%s" % [title, " ↑" if gid == &"exit_a" else ""]
+			out["requires_clear"] = false
+		else:
+			out["label"] = "%s (à venir)" % title
+			out["closed_label"] = out["label"]
+			out["requires_clear"] = true  # fermée : contenu pas encore jouable
+		out["biome"] = biome
 	elif id == &"a1" and gid == &"a1_exit":
 		out["to"] = SectorDefs.LAIR
 		out["entry"] = "from_carrefour"
@@ -1950,6 +1980,34 @@ func _on_hero_died() -> void:
 		_respawn_timer = RESPAWN_DELAY
 
 
+## Refonte : mini-boss FACULTATIF du biome. Il ne compte pas pour ouvrir la sortie (on peut l'éviter).
+## Le vaincre donne l'âme de ce biome pour la quête de la Faucheuse (une seule fois par profil).
+func _spawn_biome_miniboss(pos: Vector2) -> void:
+	var biome := StringName(String(run.get("biome", "")))
+	var kind: StringName = WorldGraph.biome(biome).get("mini_boss_id", &"")
+	if kind == &"" or not ResourceLoader.exists(Bestiary.script_path(kind)):
+		return
+	var mb: Beast = Bestiary.create(kind)
+	mb.position = pos
+	actors.add_child(mb)
+	mb.defeated.connect(_on_biome_miniboss_defeated.bind(biome, kind))
+	biome_miniboss = mb
+	hud.banner = "Un mini-boss facultatif garde ce secteur : une âme pour la quête de la Faucheuse"
+
+
+func _on_biome_miniboss_defeated(_enemy: Enemy, biome: StringName, kind: StringName) -> void:
+	biome_miniboss = null
+	Sfx.play(&"victory")
+	var fresh: bool = profile != null and profile.record_soul(biome, kind)
+	var saved: bool = _save_profile() if fresh else true
+	var n: int = profile.souls_count() if profile != null else 0
+	hud.banner = ("Âme gagnée pour la quête de la Faucheuse (%d/3)" % n) if fresh else "Mini-boss vaincu (âme déjà gagnée)"
+	if not saved:
+		# L'âme reste en mémoire et sera réécrite à la prochaine sauvegarde du profil (fin d'expédition).
+		hud.banner += "\nAttention : le profil n'a pas pu être écrit, nouvel essai au retour au refuge"
+	session_note("mini-boss %s vaincu (%s)" % [kind, "nouvelle âme" if fresh else "âme déjà gagnée"])
+
+
 func _on_enemy_defeated(enemy: Enemy) -> void:
 	if not enemy.is_inside_tree() or enemy.get_parent() != actors:
 		return
@@ -1977,7 +2035,7 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		run["biome_boss_defeated"] = String(run.get("boss_id", ""))
 		session_note("boss du biome vaincu (%s)" % String(run.get("biome", "")))
 		hud.banner = "Boss vaincu ! Fin du contenu disponible — le retour au refuge est ouvert"
-		_spawn_rewards(Vector2(70 + 60, 320))
+		_spawn_boss_relics(StringName(String(run.get("boss_id", ""))), Vector2(70 + 60, 320))
 	elif kind == "lair":
 		world.record_tier_boss_victory()
 		Sfx.play(&"victory")
@@ -2000,6 +2058,9 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		hud.banner = "Victoire d'équipe (%s) — 1 / 2 / 3 pour recommencer" % " + ".join(names) if heroes.size() > 1 else "Rencontre terminée — 1 / 2 / 3 pour recommencer"
 	else:
 		hud.banner = "Secteur dégagé"
+		if kind == "route" and biome_run:
+			# Refonte : la corruption monte pendant l'expédition seulement.
+			run["corruption"] = mini(100, int(run.get("corruption", 0)) + RUN_CORRUPTION_STEP)
 		if kind == "route" and not gates.is_empty():
 			# Combat important (secteur de route nettoyé) : une récompense par joueur, près de la sortie.
 			var foot := RunGraph.gate_foot(gates[0].data)
@@ -2033,6 +2094,31 @@ func _spawn_rewards(anchor: Vector2, reseed: bool = true, elite: StringName = &"
 		if h == null:
 			continue
 		var offer := roll_offer(h, elite)
+		if offer.is_empty():
+			continue
+		_add_reward(slot, offer, anchor + Vector2(-30.0 * i, 0))
+		i += 1
+
+
+## Refonte : chaque joueur reçoit la relique propre au boss vaincu (RelicStats, champ boss_id).
+## Sans relique pour ce boss (ou déjà portée), on retombe sur le tirage ordinaire.
+func _spawn_boss_relics(boss_id: StringName, anchor: Vector2) -> void:
+	if _is_remote_view():
+		return
+	var relic: StringName = &""
+	for def: Dictionary in RelicStats.ALL:
+		if def.get("boss_id", &"") == boss_id:
+			relic = def["id"]
+	var slots: Array = heroes.keys()
+	slots.sort()
+	var i: int = 0
+	for slot: int in slots:
+		var h := hero_for_slot(slot)
+		if h == null:
+			continue
+		var offer: Dictionary = {"kind": &"bonus", "id": relic}
+		if relic == &"" or h.stat_relics.has(relic) or h.stat_relics.size() >= RelicDefs.SLOTS:
+			offer = roll_offer(h)
 		if offer.is_empty():
 			continue
 		_add_reward(slot, offer, anchor + Vector2(-30.0 * i, 0))
@@ -2082,6 +2168,8 @@ func roll_offer(h: Hero, elite: StringName = &"") -> Dictionary:
 		if p != null and p.owner_slot == h.player_slot and not p.is_taken and not p.is_queued_for_deletion():
 			pending.append(p.offer_id)
 	techs.assign(techs.filter(func(x: StringName) -> bool: return not pending.has(x)))
+	if biome_run:
+		return _roll_biome_offer(h, techs, pending)
 	var relics: Array[StringName] = []
 	var cumulative: Array[int] = []
 	var total: int = 0
@@ -2105,9 +2193,34 @@ func roll_offer(h: Hero, elite: StringName = &"") -> Dictionary:
 	return {}
 
 
+## Refonte : technique (30 %) ou relique à bonus simple commune, sans rareté ni poids régionaux.
+## Les reliques de boss (boss_id) sont réservées à la victoire sur ce boss.
+func _roll_biome_offer(h: Hero, techs: Array[StringName], pending: Array[StringName]) -> Dictionary:
+	var pool: Array[StringName] = []
+	for def: Dictionary in RelicStats.ALL:
+		var id: StringName = def["id"]
+		if def.has("boss_id") or h.stat_relics.has(id) or pending.has(id):
+			continue
+		if def["hero"] == &"" or def["hero"] == h.data.hero_id:
+			pool.append(id)
+	if h.stat_relics.size() >= RelicDefs.SLOTS:
+		pool.clear()
+	var roll: float = loot_rng.randf()
+	if not techs.is_empty() and (pool.is_empty() or roll < 0.3):
+		return {"kind": &"technique", "id": techs[loot_rng.randi_range(0, techs.size() - 1)]}
+	if pool.is_empty():
+		return {}
+	return {"kind": &"bonus", "id": pool[loot_rng.randi_range(0, pool.size() - 1)]}
+
+
 func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: StringName) -> void:
 	if guide != null:
 		guide.note_reward_taken(slot)
+	if kind == &"bonus":
+		var rdef: Dictionary = RelicStats.definition(id)
+		hud.banner = "J%d : relique « %s » — %s" % [slot, rdef.get("name", id), rdef.get("desc", "")]
+		session_note("relique simple J%d : %s" % [slot, id])
+		return
 	if kind == &"upgrade":
 		_close_upgrade_offer(slot)
 		hud.banner = "J%d : amélioration « %s » pour cette expédition" % [slot, ProgressDefs.UPGRADES[id]["label"]]
@@ -2237,7 +2350,7 @@ func _save_world() -> bool:
 ## État d'un héros à l'entrée du secteur (identifiants, jamais d'objets).
 func hero_snapshot(h: Hero) -> Dictionary:
 	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns(),
-		"relics": h.loadout.relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
+		"relics": h.loadout.relics.duplicate(), "bonus": h.stat_relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
 		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration, "member_seed": h.member.get("seed", -1),
 		"souls": h.kit.soul_gauge().snapshot() if h.kit != null and h.kit.soul_gauge() != null else []}
 
@@ -2260,6 +2373,13 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 		var id := StringName(String(r))
 		if RelicDefs.ORDER.has(id) and RelicDefs.usable_by(id, h.data.hero_id):
 			h.loadout.add(id)
+	h.stat_relics.clear()
+	var bonus: Variant = s.get("bonus", [])  # champ facultatif : les anciennes reprises n'en ont pas
+	if bonus is Array:
+		for b: Variant in bonus:
+			if b is String or b is StringName:
+				h.add_stat_relic(StringName(b))
+	h.refresh_stats()
 	var tech := StringName(String(s.get("tech", "")))
 	if TechniqueDefs.ALL.has(tech) and TechniqueDefs.ALL[tech]["hero"] == h.data.hero_id:
 		h.loadout.technique = tech

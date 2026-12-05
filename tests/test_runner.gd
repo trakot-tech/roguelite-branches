@@ -158,6 +158,18 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_v4_graphe.gd")
 	print("--- Refonte V4 : première tranche (les Puits) ---")
 	await _suite("res://tests/suite_v4_tranche.gd")
+	print("--- Refonte V4 : reliques ---")
+	await _suite("res://tests/suite_v4_reliques.gd")
+	print("--- Refonte V4 : autels ---")
+	await _suite("res://tests/suite_v4_autels.gd")
+	print("--- Refonte V4 : quête de la Faucheuse ---")
+	await _suite("res://tests/suite_v4_quete.gd")
+	print("--- Refonte V4 : mini-boss des Puits ---")
+	await _suite("res://tests/suite_v4_miniboss.gd")
+	print("--- Refonte V4 : faune des biomes ---")
+	await _suite("res://tests/suite_v4_faune.gd")
+	print("--- Refonte V4 : plan du refuge ---")
+	await _suite("res://tests/suite_v4_refuge.gd")
 
 
 # --- Aides ----------------------------------------------------------------
