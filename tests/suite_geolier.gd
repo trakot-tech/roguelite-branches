@@ -14,9 +14,9 @@ func run(t: Node) -> void:
 	_check_poses(t)
 	await _check_access(t)
 	_check_leave_team(t)
-	await _check_edges(t, &"geolier_verrou", Rect2(200, 284, 60, 36), 0.85, 16, 1.10)
-	await _check_edges(t, &"geolier_grille", Rect2(206, 0, 48, 320), 1.05, 18, 1.10)
-	await _check_edges(t, &"geolier_grille_retardee", Rect2(212, 0, 36, 320), 1.65, 12, 1.65)
+	await _check_edges(t, &"geolier_verrou", Rect2(200, 284, 60, 36), 0.85, 10, 1.35)
+	await _check_edges(t, &"geolier_grille", Rect2(206, 0, 48, 320), 1.05, 12, 1.35)
+	await _check_edges(t, &"geolier_grille_retardee", Rect2(212, 0, 36, 320), 1.65, 8, 1.65)
 	await _check_chains(t)
 	await _check_opening(t)
 	await _check_partner_escape(t)
@@ -26,7 +26,7 @@ func run(t: Node) -> void:
 	await _check_escape(t, false, true)
 	await _check_escape(t, true, false)
 	await _check_escape(t, true, true)
-	await _check_edges(t, &"geolier_traine", Rect2(200, 284, 120, 36), 1.10, 20, 1.60)
+	await _check_edges(t, &"geolier_traine", Rect2(200, 284, 120, 36), 1.10, 14, 1.85)
 	await _check_transition(t)
 	await _check_double_impact(t)
 	await _check_escape(t, false, true, true)
@@ -41,39 +41,43 @@ func run(t: Node) -> void:
 func _check_poses(t: Node) -> void:
 	var boss := Geolier.new()
 	var id: StringName = boss.art_id()
-	var poses: Array[StringName] = [&"idle", &"walk", &"verrou_windup", &"verrou_active",
-		&"grille_windup", &"grille_active", &"double_grille_windup", &"double_grille_active",
-		&"traine_windup", &"traine_active", &"phase_change", &"dead"]
+	var poses: Dictionary = {
+		&"idle": 4, &"walk": 4,
+		&"verrou_windup": 3, &"verrou_active": 1, &"verrou_recovery": 1,
+		&"grille_windup": 3, &"grille_active": 1, &"grille_recovery": 1,
+		&"grille_retardee_windup": 3, &"grille_retardee_active": 1, &"grille_retardee_recovery": 1,
+		&"double_grille_windup": 3, &"double_grille_active": 1, &"double_grille_recovery": 1,
+		&"traine_windup": 2, &"traine_active": 1, &"traine_recovery": 1,
+		&"phase_change": 2, &"dead": 1, &"rise": 1, &"retreat": 2,
+	}
+	boss.free()
 	if not SpriteArt.has_sheet(id):
 		t.check(false, "Geôlier : planche importée")
-		boss.free()
 		return
 	var sheet: Dictionary = SpriteCatalog.SHEETS[id]
 	var texture := load(sheet["tex"]) as Texture2D
+	var mask_texture := load(sheet["mask"]) as Texture2D
 	var image: Image = texture.get_image()
-	t.check(image.get_size() == Vector2i(64, 64 * poses.size())
-		and sheet["pivot"] == Vector2i(32, 64), "Geôlier : dimensions et pivot de la planche")
-	for row: int in poses.size():
-		var pose: StringName = poses[row]
-		var expected := Rect2i(0, row * 64, 64, 64)
-		var src := Rect2i(SpriteArt.frame_source(id, pose, 0.0))
-		t.check(SpriteArt.has_anim(id, pose) and src == expected
-			and not image.get_region(expected).is_invisible(),
-			"Geôlier : pose %s présente en 64 × 64" % pose)
-	t.check(boss.art_anim() == &"idle", "Geôlier : sélection du repos")
-	boss.velocity.x = 10.0
-	t.check(boss.art_anim() == &"walk", "Geôlier : sélection de la marche")
-	var attacks: Array[AttackSpec] = [boss.lock_strike, boss.falling_grid, boss.double_grid, boss.counterweight_drag]
-	for index: int in attacks.size():
-		boss.current = attacks[index]
-		var row: int = 2 + 2 * index
-		boss.phase = Enemy.Phase.WINDUP
-		t.check(boss.art_anim() == poses[row], "Geôlier : sélection de l’annonce %s" % boss.current.id)
-		boss.phase = Enemy.Phase.ACTIVE
-		t.check(boss.art_anim() == poses[row + 1], "Geôlier : sélection de la frappe %s" % boss.current.id)
-	boss.phase = Enemy.Phase.DEAD
-	t.check(boss.art_anim() == &"dead", "Geôlier : sélection de la défaite")
-	boss.free()
+	var mask: Image = mask_texture.get_image() if mask_texture != null else null
+	var size := Vector2i(4 * 64, 64 * poses.size())
+	t.check(image.get_size() == size and mask != null and mask.get_size() == size
+		and sheet["frame"] == Vector2i(64, 64) and sheet["pivot"] == Vector2i(32, 64),
+		"Geôlier : dimensions des planches, cases et pivot")
+	if image.get_size() != size or mask == null or mask.get_size() != size:
+		return
+	var row: int = 0
+	for pose: StringName in poses:
+		var info: Dictionary = SpriteArt.anim_info(id, pose)
+		var frames: int = poses[pose]
+		t.check(SpriteArt.has_anim(id, pose) and info["frames"] == frames,
+			"Geôlier : nombre d’images de %s" % pose)
+		for frame: int in frames:
+			var expected := Rect2i(frame * 64, row * 64, 64, 64)
+			var src := Rect2i(SpriteArt.frame_source(id, pose, float(frame) / float(info["fps"])))
+			t.check(src == expected and not image.get_region(expected).is_invisible()
+				and not mask.get_region(expected).is_invisible(),
+				"Geôlier : image %d de %s présente en 64 × 64" % [frame, pose])
+		row += 1
 
 
 func _check_leave_team(t: Node) -> void:
@@ -85,14 +89,20 @@ func _check_leave_team(t: Node) -> void:
 	boss.leave_team()
 	t.check(coop_hp == int(round(Geolier.SOLO_HP * TierBoss.COOP_HP_MULT)) and not boss.coop and boss.health.max_hp == Geolier.SOLO_HP
 		and boss.health.hp == Geolier.SOLO_HP / 2, "Geôlier : départ de l'invité, réglages solo et même part de vie (%d / %d)" % [boss.health.hp, boss.health.max_hp])
+	boss.faction = WorldState.PUITS
+	boss.show_banner = true
 	var state: Dictionary = boss.net_state()
 	state.erase("gz")
 	state.erase("pu")
 	var copy := Geolier.new()
 	t.add_child(copy)
 	copy.apply_net_state(state)
-	t.check(copy.telegraph_rects().is_empty() and copy.net_type() == &"geolier",
-		"Geôlier : un ancien message sans zones reste lisible")
+	t.check(copy.show_banner and copy.faction == WorldState.PUITS,
+		"Geôlier : l’étendard des Puits est répliqué")
+	state.erase("gb")
+	copy.apply_net_state(state)
+	t.check(copy.telegraph_rects().is_empty() and not copy.show_banner and copy.net_type() == &"geolier",
+		"Geôlier : un ancien message sans zones ni étendard reste lisible")
 	boss.free()
 	copy.free()
 
@@ -292,9 +302,9 @@ func _check_transition(t: Node) -> void:
 		"Geôlier : la grille de phase 1 frappe avant la libération")
 	boss.step(0.10)
 	t.check(boss.phase == Enemy.Phase.RECOVERY and boss.boss_phase == 1
-		and is_equal_approx(boss.phase_time, 1.10),
+		and is_equal_approx(boss.phase_time, 1.35),
 		"Geôlier : la récupération normale précède la libération")
-	boss.step(1.09)
+	boss.step(1.34)
 	t.check(boss.phase == Enemy.Phase.RECOVERY and transitions.is_empty(),
 		"Geôlier : le changement attend la fin de la récupération")
 	boss.step(0.02)
@@ -359,7 +369,7 @@ func _check_chains(t: Node) -> void:
 		"Geôlier : double chute puis annonce indépendante de la traîne")
 	hero.position.x = 350.0
 	_finish_impact(boss)
-	t.check(boss.phase == Enemy.Phase.RECOVERY and is_equal_approx(boss.phase_time, 1.60)
+	t.check(boss.phase == Enemy.Phase.RECOVERY and is_equal_approx(boss.phase_time, 1.85)
 		and boss.get_threats().is_empty() and hero.hits_taken == 0,
 		"Geôlier : la traîne laisse une longue ouverture après le second dégagement")
 
@@ -480,7 +490,7 @@ func _check_double_impact(t: Node) -> void:
 		"Geôlier : la cible déplacée ne déplace aucune marque et l’annonce ne blesse pas")
 	boss.step(0.02)
 	t.check(boss.phase == Enemy.Phase.ACTIVE and boss.telegraph_rects() == expected
-		and first.health.max_hp - first.health.hp == 18 and second.health.max_hp - second.health.hp == 18,
+		and first.health.max_hp - first.health.hp == 12 and second.health.max_hp - second.health.hp == 12,
 		"Geôlier : les deux grilles frappent ensemble, jusque sur les gradins")
 	# Traverser vers l'autre colonne pendant le même impact, sans protection d'i-frames.
 	first.position.x = 380.0
@@ -491,8 +501,8 @@ func _check_double_impact(t: Node) -> void:
 	boss.step(0.06)
 	t.check(first.hits_taken == 1 and second.hits_taken == 1
 		and gap.hits_taken == 0 and outside.hits_taken == 0
-		and boss.phase == Enemy.Phase.RECOVERY and is_equal_approx(boss.phase_time, 0.90),
-		"Geôlier : touche unique sur les deux colonnes, intervalle et extérieur sûrs, repos de 0,90 s")
+		and boss.phase == Enemy.Phase.RECOVERY and is_equal_approx(boss.phase_time, 1.25),
+		"Geôlier : touche unique sur les deux colonnes, intervalle et extérieur sûrs, repos de 1,25 s")
 	await t._cleanup(world)
 
 

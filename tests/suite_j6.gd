@@ -116,14 +116,14 @@ func take_reward(arena: TestArena, h: Hero) -> bool:
 	for n: Node in arena.actors.get_children():
 		var p := n as RewardPedestal
 		if p != null and p.owner_slot == h.player_slot and not p.is_taken:
-			var before: int = h.loadout.relics.size() + (1 if h.loadout.technique != &"" else 0)
+			var before: int = h.loadout.relics.size() + h.stat_relics.size() + (1 if h.loadout.technique != &"" else 0)
 			place(h, p.global_position)
 			await frames(3)
 			h.intent.interact_held = true
 			await frames(40)
 			h.intent.interact_held = false
 			# Un piédestal pris disparaît : on juge sur l'équipement réellement obtenu.
-			return h.loadout.relics.size() + (1 if h.loadout.technique != &"" else 0) == before + 1
+			return h.loadout.relics.size() + h.stat_relics.size() + (1 if h.loadout.technique != &"" else 0) == before + 1
 	return false
 
 
@@ -522,10 +522,10 @@ func test_crash_after_boss_victory() -> void:
 	await kill_all(a)
 	var won: bool = a.world.tier_boss_defeats == 1 and not a.world.techniques_unlocked.is_empty()
 	await frames(10)
-	await take_reward(a, a.hero)
+	var reward_taken := await take_reward(a, a.hero)
 	await crash(a)
 	var b := await new_arena(dir, SABREUR, {"recovery": "resume"})
-	var rolled_back: bool = b.encounter == SectorDefs.LAIR and b.tier_boss != null and b.world.tier_boss_defeats == 0 and b.world.techniques_unlocked.is_empty() and b.hero.loadout.relics.is_empty()
+	var rolled_back: bool = b.encounter == SectorDefs.LAIR and b.tier_boss != null and b.world.tier_boss_defeats == 0 and b.world.techniques_unlocked.is_empty() and b.hero.loadout.relics.is_empty() and b.hero.stat_relics.is_empty()
 	b.hero.health.grant_invulnerability(1000.0)
 	await kill_all(b)
 	await frames(10)
@@ -533,7 +533,7 @@ func test_crash_after_boss_victory() -> void:
 	await go(b, &"lair_return")
 	var once: bool = b.world.tier_boss_defeats == 1 and b.world.chief_defeats.values().reduce(func(acc: int, v: int) -> int: return acc + v, 0) == 1
 	var cleared: bool = not FileAccess.file_exists(SaveStore.recovery_path(dir))
-	t.check(won and rolled_back, "Panne apres la victoire : reprise a l'entree du repaire, chef present, victoire, deblocage et relique « du futur » annules")
+	t.check(won and reward_taken and rolled_back, "Panne apres la victoire : reprise a l'entree du repaire, chef present, victoire, deblocage et relique « du futur » annules")
 	t.check(once and cleared and b.world.expeditions_completed == 0, "Reprise : revaincre compte UNE victoire et UNE defaite de chef ; retour au refuge -> point de reprise efface ; jamais d'expedition complete")
 	b.queue_free()
 	await frames(2)

@@ -10,6 +10,8 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/LICENSE.md` | Documentation du dépôt | Documentation |
 | `art/enemies/_sources/atlas.png` | Génération ChatGPT / ImageGen · 5c14699 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/geolier.png` | Génération ChatGPT / ImageGen · docs/GEOLIER_POSES_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_sources/geolier_animations.png` | Génération ChatGPT / ImageGen · docs/GEOLIER_ANIMATIONS_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_sources/geolier_transition.png` | Génération ChatGPT / ImageGen · docs/GEOLIER_ANIMATIONS_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_v1/boss_cretes/boss_cretes_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_v1/boss_cretes/boss_cretes_sheet_mask.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_v1/boss_puits/boss_puits_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -26,6 +28,8 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/enemies/boss_puits/boss_puits_sheet.png.import` | Fiche d’import Godot de `enemies/boss_puits/boss_puits_sheet.png` | Métadonnées |
 | `art/enemies/boss_puits/boss_puits_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/boss_puits/boss_puits_sheet_mask.png.import` | Fiche d’import Godot de `enemies/boss_puits/boss_puits_sheet_mask.png` | Métadonnées |
+| `art/enemies/geolier/geolier_animations.png` | Génération ChatGPT / ImageGen → tools/gen_geolier_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/geolier/geolier_animations_mask.png` | Génération ChatGPT / ImageGen → tools/gen_geolier_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/geolier/geolier_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_geolier_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/geolier/geolier_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_geolier_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/grunt/grunt_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |

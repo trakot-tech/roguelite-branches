@@ -224,6 +224,12 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_geolier_mesure.gd")
 	print("--- Refonte V4 : Geôlier, salle de test, phases, poses et enchaînements ---")
 	await _suite("res://tests/suite_geolier.gd")
+	print("--- Refonte V4 : cadence des animations du Geôlier ---")
+	await _suite("res://tests/suite_geolier_animations.gd")
+	print("--- Refonte V4 : activation du Geôlier en expédition ---")
+	await _suite("res://tests/suite_geolier_activation.gd")
+	print("--- Refonte V4 : réglage du Geôlier ---")
+	await _suite("res://tests/suite_geolier_reglage.gd")
 
 
 # --- Aides ----------------------------------------------------------------

@@ -158,7 +158,7 @@ func _victory(arena: TestArena, dir: String, hero_id: StringName) -> TestArena:
 func _check_boss(arena: TestArena) -> void:
 	_closed(arena, "l'antre après reprise")
 	var boss := arena.tier_boss
-	t.check(boss is BossPuits and boss.is_alive() and _offers(arena, &"bonus").is_empty(),
+	t.check(boss is Geolier and boss.is_alive() and _offers(arena, &"bonus").is_empty(),
 		"Parcours Puits : Geôlier vivant et aucune récompense avant victoire")
 	if boss == null:
 		return
@@ -166,7 +166,7 @@ func _check_boss(arena: TestArena) -> void:
 	boss._die()
 	var offers := _offers(arena, &"bonus")
 	t.check(offers.size() == 1 and offers[0].offer_id == BOSS_RELIC
-		and arena.run.get("biome_boss_defeated") == "boss_geolier"
+		and arena.run.get("biome_boss_defeated", "") == "boss_geolier"
 		and not arena.world.prototype_content_end and arena.world.tier_boss_defeats == 0,
 		"Parcours Puits : la victoire donne une seule Clef du Geôlier et ne conclut pas encore l'expédition")
 	if offers.is_empty():

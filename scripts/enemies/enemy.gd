@@ -540,6 +540,10 @@ func art_anim() -> StringName:
 	return &"walk" if absf(velocity.x) > 5.0 else &"idle"
 
 
+func art_time(anim: StringName) -> float:
+	return _art.time_in(anim, SpriteArt.now())
+
+
 ## Dessine le corps depuis la planche ; faux si aucune (l'appelant garde son dessin d'origine).
 ## Mêmes retours que les formes : éclair d'impact, éclaircissement en déséquilibre, pulsation
 ## de préparation (couleur WINDUP_TINT inchangée), appliqués en surimpression de la silhouette.
@@ -561,7 +565,7 @@ func draw_body_art() -> bool:
 		overlay = Color(1, 1, 1, 0.3 * GameSettings.effects_scale())
 	elif phase == Phase.WINDUP:
 		overlay = Color(WINDUP_TINT, clampf(0.35 + 0.3 * GameSettings.effects_scale() * sin(_clock * 30.0), 0.0, 1.0) * 0.6)
-	return SpriteArt.draw(self, id, a, _art.time_in(a, SpriteArt.now()), facing < 0, Color.WHITE, overlay)
+	return SpriteArt.draw(self, id, a, art_time(a), facing < 0, Color.WHITE, overlay)
 
 
 ## Télégraphe standard : contour + remplissage qui progresse jusqu'au coup (lecture du timing

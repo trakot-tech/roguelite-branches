@@ -75,7 +75,7 @@ func _ready() -> void:
 	if _arg("--load-timeout", "") != "":
 		arena.client_load_timeout_s = float(_arg("--load-timeout", "10"))
 	if scenario == "client_version":
-		# 3 : sans PNJ. 4 : sans profil invité. Par défaut : protocole inconnu.
+		# 9 : dernière version avant l’activation du Geôlier en coop.
 		net.test_protocol = int(_arg("--protocol", "99"))
 	match scenario:
 		"core":
@@ -151,7 +151,7 @@ func _ready() -> void:
 					_finish(1))
 			net.join_refused.connect(func(reason: String) -> void:
 				print("NET refus recu : %s" % reason)
-				_finish(0 if reason == "Version incompatible" else 1))
+				_finish(0 if reason.begins_with("Version incompatible") and reason.contains(str(net.test_protocol)) and reason.contains("même version") else 1))
 			net.joined.connect(func(_s: int) -> void:
 				print("NET ECHEC accepte avec un autre protocole")
 				_finish(1))
@@ -1136,9 +1136,61 @@ func _host_chiefs() -> void:
 		var hits_taken: int = int(guest_hero().hits_taken)
 		check(int(gs.get("corrections", 999)) <= 2 * hits_taken + 5 and int(gs.get("snaps", 99)) <= hits_taken + 1,
 			"%s : prediction de l'invite stable au repaire (%d corrections, %d recalages francs pour %d coups recus)" % [chief, int(gs.get("corrections", -1)), int(gs.get("snaps", -1)), hits_taken])
+	if not _has_arg("--recette-trames"):
+		await _check_live_geolier()
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)
+
+
+## Le repaire de l'expédition, après résolution du conflit sans intervention.
+func _check_live_geolier() -> void:
+	arena.load_sector(SectorDefs.START)
+	arena.load_sector(SectorDefs.CONVERGENCE)
+	arena.load_sector(SectorDefs.LAIR)
+	var boss := arena.tier_boss as Geolier
+	var gate := arena.gate_by_id(&"lair_return")
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	var view := await report()
+	var types: Dictionary = view.get("types", {})
+	check(boss != null and boss.coop and boss.faction == WorldState.PUITS
+		and int(types.get(&"geolier", 0)) == 1 and int(types.get(&"boss_puits", 0)) == 0
+		and int(types.get(&"lair_decor", 0)) == 1
+		and int(view.get("boss_hp", -1)) == boss.health.max_hp
+		and view.get("enc", &"") == SectorDefs.LAIR,
+		"Repaire des Puits : Geôlier coop et décor répliqués, mêmes PV dans les deux instances")
+	check(gate != null and not gate.is_open, "Repaire des Puits : sortie fermée avant la victoire")
+	if boss == null or gate == null:
+		return
+	var xp_before: int = int(view.get("xp", 0))
+	var host_xp_before := _profile_xp()
+	# Les deux héros participent au coup de grâce simulé par l’hôte.
+	boss.last_hit_by[NetSync.HOST_SLOT] = boss._clock
+	boss.last_hit_by[NetSync.GUEST_SLOT] = boss._clock
+	boss._die()
+	var offers: Array[int] = []
+	for n: Node in arena.actors.get_children():
+		var p := n as RewardPedestal
+		if p != null and p.offer_kind == &"bonus" and p.offer_id == &"clef_du_geolier":
+			offers.append(p.owner_slot)
+	offers.sort()
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	view = await report()
+	types = view.get("types", {})
+	check(offers == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT] and int(types.get(&"pedestal", 0)) == 2,
+		"Repaire des Puits : une Clef personnelle par héros, deux socles répliqués")
+	check(_profile_xp() > host_xp_before and int(view.get("xp", 0)) > xp_before,
+		"Repaire des Puits : progression accordée aux deux héros par l’hôte")
+	check(gate.is_open and arena.outcomes[-1].get("slots", []) == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT],
+		"Repaire des Puits : victoire créditée aux deux héros, sortie ouverte")
+	var foot := RunGraph.gate_foot(gate.data)
+	host_hero().global_position = foot
+	guest_hero().global_position = foot + Vector2(-4, 0)
+	arena._process_gates(SectorGate.HOLD_TIME)
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	view = await report()
+	check(arena.encounter == SectorDefs.START and view.get("enc", &"") == SectorDefs.START,
+		"Repaire des Puits : retour effectif des deux joueurs au Refuge")
 
 
 ## Lot 5 du Geôlier (salle de test, hôte en mode développeur) : annonces identiques chez l'invité,
@@ -2186,8 +2238,8 @@ func _host_j8_version() -> void:
 func _host_j8_previous() -> void:
 	if not _compat_host_ready():
 		return
-	check(await wait_until(func() -> bool: return net.refusals == 2, SCENARIO_WAIT * 2),
-		"Version : les deux invités d'un ancien protocole sont refusés")
+	check(await wait_until(func() -> bool: return net.refusals == 3, SCENARIO_WAIT * 2),
+		"Version : les trois invités d'un ancien protocole sont refusés")
 	check(await wait_until(func() -> bool: return multiplayer.get_peers().is_empty(), SCENARIO_WAIT),
 		"Version : les pairs refusés sont partis")
 	check(not net.guest_connected() and arena.heroes.size() == 1,

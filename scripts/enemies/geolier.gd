@@ -1,9 +1,10 @@
 class_name Geolier
 extends TierBoss
-## Salle de test : chaque coup fixe ses zones au début de son annonce.
+## Chaque coup fixe ses zones au début de son annonce.
 
-const SOLO_HP: int = 1200
+const SOLO_HP: int = 1120
 const GUARDED_DAMAGE: float = 0.40
+const GUARDED_MAGE_PROJECTILE_DAMAGE: float = 0.60
 const SINGLE_GAP: float = 0.85
 const LOCK_REACH: float = 60.0
 const DRAG_REACH: float = 120.0
@@ -13,12 +14,15 @@ const DELAYED_WIDTH: float = 36.0
 const GRID_SPACING: float = 80.0
 const ESCAPE_MARGIN: float = 2.0
 const PHASE_POSE_TIME: float = 0.45
+const KNEEL_TIME: float = 0.40
+const RISE_END: float = 0.75
+const RETREAT_ART_SPEED: float = 42.0
 
-var lock_strike := AttackSpec.make(&"geolier_verrou", &"melee", 0.85, 0.1, 1.10, 16)
-var falling_grid := AttackSpec.make(&"geolier_grille", &"slam", 1.05, 0.1, 1.10, 18)
-var delayed_grid := AttackSpec.make(&"geolier_grille_retardee", &"slam", 1.65, 0.1, 1.65, 12)
-var double_grid := AttackSpec.make(&"geolier_double_grille", &"slam", 1.20, 0.1, 0.9, 18)
-var counterweight_drag := AttackSpec.make(&"geolier_traine", &"melee", 1.10, 0.1, 1.60, 20)
+var lock_strike := AttackSpec.make(&"geolier_verrou", &"melee", 0.85, 0.1, 1.35, 10)
+var falling_grid := AttackSpec.make(&"geolier_grille", &"slam", 1.05, 0.1, 1.35, 12)
+var delayed_grid := AttackSpec.make(&"geolier_grille_retardee", &"slam", 1.65, 0.1, 1.65, 8)
+var double_grid := AttackSpec.make(&"geolier_double_grille", &"slam", 1.20, 0.1, 1.25, 12)
+var counterweight_drag := AttackSpec.make(&"geolier_traine", &"melee", 1.10, 0.1, 1.85, 14)
 var room_width: float = 640.0
 var ceiling_y: float = 0.0
 var floor_y: float = 320.0
@@ -56,8 +60,11 @@ func _is_open() -> bool:
 
 func receive_hit(info: DamageInfo, source: Node) -> bool:
 	if info.source_slot > 0 and info.amount > 0 and not _is_open():
+		var multiplier: float = GUARDED_DAMAGE
+		if info.ability_id == &"mage_bolt" or info.ability_id == &"mage_shard":
+			multiplier = GUARDED_MAGE_PROJECTILE_DAMAGE
 		info = info.copy()
-		info.amount = maxi(1, roundi(info.amount * GUARDED_DAMAGE))
+		info.amount = maxi(1, roundi(info.amount * multiplier))
 	var remaining_opening: float = phase_time if phase == Phase.RECOVERY else 0.0
 	var applied: bool = super(info, source)
 	if phase == Phase.STAGGER:
@@ -109,15 +116,56 @@ func art_id() -> StringName:
 
 
 func art_anim() -> StringName:
+	if phase == Phase.DEAD:
+		var elapsed: float = RETREAT_TIME - phase_time
+		if elapsed < KNEEL_TIME:
+			return &"dead"
+		if elapsed < RISE_END:
+			return &"rise"
+		return &"retreat"
 	if phase == Phase.IDLE and _clock < _phase_pose_until:
 		return &"phase_change"
-	if current != null and (phase == Phase.WINDUP or phase == Phase.ACTIVE):
+	if current != null:
 		var move: String = String(current.id).trim_prefix("geolier_")
-		if current == delayed_grid:
-			move = "grille"
-		var suffix: String = "_windup" if phase == Phase.WINDUP else "_active"
-		return StringName(move + suffix)
+		match phase:
+			Phase.WINDUP:
+				return StringName(move + "_windup")
+			Phase.ACTIVE:
+				return StringName(move + "_active")
+			Phase.RECOVERY:
+				return StringName(move + "_recovery")
 	return super()
+
+
+func art_time(anim: StringName) -> float:
+	# La fraction de l'annonce suit le même compteur que l'impact, y compris sous givre.
+	# L'invité lit ce compteur dans l'état de combat déjà répliqué.
+	if phase == Phase.WINDUP and current != null and current.windup > 0.0:
+		return clampf(1.0 - phase_time / current.windup, 0.0, 1.0)
+	if anim == &"phase_change":
+		return clampf(1.0 - (_phase_pose_until - _clock) / PHASE_POSE_TIME, 0.0, 1.0)
+	if anim == &"retreat":
+		return RETREAT_TIME - phase_time - RISE_END
+	return super(anim)
+
+
+func step(delta: float) -> void:
+	super(delta)
+	if phase == Phase.DEAD:
+		queue_redraw()
+
+
+func _draw() -> void:
+	if art_anim() == &"retreat" and SpriteArt.has_sheet(art_id()):
+		# Déplacement du dessin seulement : le retrait conserve le cycle de défaite existant.
+		var distance: float = art_time(&"retreat") * RETREAT_ART_SPEED
+		var x: float = global_position.x
+		var end_x: float = clampf(x - facing * distance, minf(x, 12.0), maxf(x, room_width - 12.0))
+		draw_set_transform(Vector2(end_x - x, 0.0), 0.0, Vector2(-1.0, 1.0))
+		draw_body_art()
+		draw_set_transform(Vector2.ZERO)
+		return
+	super()
 
 
 func attack_by_id(id: StringName) -> AttackSpec:
@@ -255,7 +303,7 @@ func telegraph_rects() -> Array[Rect2]:
 	return _strike_zones if phase == Phase.WINDUP or phase == Phase.ACTIVE else []
 
 
-# --- Deux joueurs (lot 5, salle de test seulement) ------------------------
+# --- Deux joueurs ------------------------
 
 ## Si l'invité part, le Geôlier repasse aux réglages solo en gardant la même part de vie.
 func leave_team() -> void:
@@ -271,17 +319,21 @@ func net_type() -> StringName:
 	return &"geolier"
 
 
-## L'invité reçoit les zones annoncées calculées par l'hôte, et la pose du changement de phase.
+## L'invité reçoit les zones annoncées, la pose du changement de phase et l’étendard éventuel.
 func net_state() -> Dictionary:
 	var s := super()
 	s["gz"] = telegraph_rects().duplicate()
 	s["pu"] = maxf(_phase_pose_until - _clock, 0.0)
+	if show_banner:
+		s["gb"] = true
 	return s
 
 
 func apply_net_state(s: Dictionary) -> void:
 	super(s)
 	# Valeurs par défaut : un message sans ces champs reste lisible.
+	var banner: Variant = s.get("gb", false)
+	show_banner = banner is bool and banner
 	var zones: Array[Rect2] = []
 	var raw: Variant = s.get("gz", [])
 	if raw is Array:

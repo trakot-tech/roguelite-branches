@@ -31,7 +31,7 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 9  # V3.4b : 9e et 10e appuis (voie, haut + voie). V2.4 : bestiaire, ralentissement du héros
+const PROTOCOL: int = 10  # Le Geôlier peut apparaître dans le parcours coopératif.
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -324,7 +324,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	_pending_peers.erase(peer)
 	var refusal: String = ""
 	if protocol != PROTOCOL:
-		refusal = "Version incompatible"
+		refusal = "Version incompatible (jeu hôte : protocole %d, invité : %d). Mettez les deux jeux à la même version." % [PROTOCOL, protocol]
 	elif not is_valid_token(token):
 		refusal = "Jeton invalide"
 	elif _guest_peer != 0 and token != _guest_token:

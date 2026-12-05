@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-05 | Geôlier animé : annonce répartie sur le compte à rebours réel du coup, frappe synchronisée à la phase active, retrait vivant décalé à l’écran dans la durée de défaite existante. | [D] délégué | docs/GEOLIER_ANIMATIONS_RAPPORT.md |
 | 2026-12-05 | Geôlier lot 4 : armure ardoise et treuil de bronze, poses des coups lues dans une planche dédiée à la salle de test, geste du contrepoids affiché dans la pause déjà prévue. | [D] délégué | docs/GEOLIER_POSES_RAPPORT.md |
 | 2026-11-26 | Direction générale du nouveau système **validée par le joueur** (surtout A) ; passe légère demandée (variété A, relief et répétitions B, rencontres B à 6–7, pas 10, statistiques inchangées). J8-b toujours interdit sans accord. Livré : J8-a v3.1, générateur version 8, proposition B à 7 ennemis (inactive). | [V] direction / [P] passe | docs/J8A_V31_RAPPORT.md |
 | 2026-11-24 | Direction structurelle des générateurs A et B **validée par le joueur** ; rendu visuel définitif NON validé. Phase ciblée demandée avant J8-b : boucles A, variété et temps B, relief, proposition de rencontres, régressions, captures, revues. J8-b interdit sans autorisation explicite ; géométrie J7 conservée en secours. | [V] décision du joueur | Périmètre |
@@ -241,3 +242,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - [V] 05/12 Le joueur valide toutes les recommandations en attente (« ok pour tout ») : 7 questions de combat (docs/v4/COMBAT_PLAN.md §4), 6 de génération (docs/v4/GENERATION_PLAN.md, valeurs [D] désormais validées), 3 de corruption (option A, dès la 2e route, +5 or) et 2 du Geôlier (il se retire vivant ; la traîne du contrepoids reste le coup final avec longue ouverture).
 
 - **05/12 [D] délégué — Coups V2 du Geôlier.** En salle de test, la grille retardée favorise le tir à distance et le retour à portée de faux. En phase 2, la double chute appelle la traîne si une issue reste praticable, avec une grille étroite en repli à distance. Les ouvertures rendent les dégâts entiers et la garde avec 1 200 PV vise 60 à 120 s en solo. Voir `docs/GEOLIER_COUPS_V2.md`.
+
+- **05/12 [D] délégué — Raccordement du Geôlier aux Puits.** Le Geôlier reprend la faction, l’étendard et le déblocage de technique dans le repaire communautaire. Les deux parcours partagent la Clef personnelle et conservent les règles de victoire de leur mode. Le protocole 10 refuse les invités trop anciens pour recevoir le Geôlier en expédition. Voir `docs/GEOLIER_ACTIVATION_RAPPORT.md`.
+
+- **05/12 [D] délégué — Réglage du Geôlier après la mesure V2.** 1 120 PV en solo, impacts de 8 à 14 dégâts, ouvertures prolongées sur quatre coups et 60 % des dégâts du Trait et des éclats du Mage encaissés en garde. La prochaine mesure vise au moins 2/3 victoires par héros en 45 à 120 s. Voir `docs/GEOLIER_REGLAGE_RAPPORT.md`.
