@@ -61,21 +61,78 @@ static func combo_total() -> int:
 var _fx: Array[Dictionary] = []
 
 
+var _linked_heavy: bool = false
+var _heavy_vertical: int = 0
+var _return_window: float = 0.0
+var _dash_exit_window: float = 0.0
+
+
+func clear_links(hero: Hero = null) -> void:
+	if is_instance_valid(hero):
+		hero.reset_combo()
+	_linked_heavy = false
+	_heavy_vertical = 0
+	_return_window = 0.0
+	_dash_exit_window = 0.0
+
+
+func open_dash_exit() -> void:
+	_dash_exit_window = COMBO_WINDOW
+
+
+func tick_links(_hero: Hero, delta: float) -> void:
+	_return_window = maxf(0.0, _return_window - delta)
+	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
+
+
+func link_state() -> Dictionary:
+	return {"linked": _linked_heavy, "vertical": _heavy_vertical,
+		"return": _return_window, "exit": _dash_exit_window}
+
+
+func restore_links(state: Dictionary) -> void:
+	var linked: Variant = state.get("linked", false)
+	var vertical: Variant = state.get("vertical", 0)
+	var followup: Variant = state.get("return", 0.0)
+	var exit_window: Variant = state.get("exit", 0.0)
+	_linked_heavy = linked if linked is bool else false
+	_heavy_vertical = clampi(vertical, -1, 1) if vertical is int else 0
+	_return_window = followup if followup is float else 0.0
+	_dash_exit_window = exit_window if exit_window is float else 0.0
+
+
+func _held_vertical(hero: Hero) -> int:
+	return int(signf(hero.intent.aim.y)) if absf(hero.intent.aim.y) > 0.5 else 0
+
+
+func _slash_center(hero: Hero, size: Vector2, height: float, vertical: int) -> Vector2:
+	if vertical != 0:
+		return Vector2(0, height + vertical * (6.0 + size.y / 2.0))
+	return Vector2(hero.facing * (6.0 + size.x / 2.0), height)
+
+
 func primary(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
+	var dash_exit: bool = _dash_exit_window > 0.0 and hero.intent.attack_pressed
 	var grounded: bool = hero.is_on_floor()
-	var hit: Dictionary = COMBO[hero.combo_step] if grounded else AIR_HIT
+	var step: int = COMBO.size() - 1 if _return_window > 0.0 else hero.combo_step
+	var hit: Dictionary = COMBO[step] if grounded and not dash_exit else AIR_HIT
+	clear_links()
 	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 	var size: Vector2 = hit["size"]
 	size.x += 2.0 * tier
-	var center := Vector2(hero.facing * (6.0 + size.x / 2.0), -15.0 if grounded else -10.0)
+	var vertical: int = _held_vertical(hero)
+	if vertical != 0:
+		size = Vector2(size.y, size.x)
+	var center := _slash_center(hero, size, -15.0 if grounded else -10.0, vertical)
 	var info := DamageInfo.from_player(hero.player_slot, hit["damage"], &"sabreur_slash", Vector2(hero.facing * float(hit["knockback"]), -20.0))
-	if grounded and hero.combo_step == COMBO.size() - 1:
+	if grounded and not dash_exit and step == COMBO.size() - 1:
 		info.tag = &"finisher"  # coup final du combo (lu par Lame rémanente)
-	if not hero.predicting:  # prédiction : jamais de dégâts (décidés par l'hôte)
+	if not hero.predicting and not hero.replaying:
 		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 	if grounded:
+		hero.combo_step = 0 if dash_exit else step
 		hero.lock(hit["lock"], GROUND_MOVE_FACTOR)
 		hero.advance_combo(float(hit["lock"]) + COMBO_WINDOW + 0.035 * tier, COMBO.size())
 	else:
@@ -90,7 +147,7 @@ func _riposte(hero: Hero) -> bool:
 	hero.riposte_time = 0.0
 	hero.reset_combo()
 	var size: Vector2 = RIPOSTE_HIT["size"]
-	_end_act(hero, RIPOSTE_HIT, Vector2(hero.facing * (4.0 + size.x / 2.0), -15.0), DamageInfo.from_player(hero.player_slot,
+	_end_act(hero, RIPOSTE_HIT, size, Vector2(hero.facing * (4.0 + size.x / 2.0), -15.0), DamageInfo.from_player(hero.player_slot,
 		RIPOSTE_HIT["damage"], &"sabreur_riposte", Vector2(hero.facing * float(RIPOSTE_HIT["knockback"]), -40.0)))
 	return true
 
@@ -121,7 +178,7 @@ func _tick_quick(hero: Hero) -> void:
 		return
 	var size: Vector2 = QUICK_HIT["size"]
 	hero.velocity.x = 0.0
-	_end_act(hero, QUICK_HIT, Vector2(-hero.facing * (size.x / 2.0 - 14.0), -15.0), DamageInfo.from_player(hero.player_slot,
+	_end_act(hero, QUICK_HIT, size, Vector2(-hero.facing * (size.x / 2.0 - 14.0), -15.0), DamageInfo.from_player(hero.player_slot,
 		QUICK_HIT["damage"], &"sabreur_rush", Vector2(hero.facing * float(QUICK_HIT["knockback"]), -30.0)), &"")
 
 
@@ -150,10 +207,14 @@ func parry_fx(perfect: bool) -> void:
 func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
+	var link: bool = hero.combo_window_open()
+	clear_links()
 	if hero.is_on_floor():
 		if absf(hero.intent.move) > 0.2:
 			hero.facing = 1 if hero.intent.move > 0.0 else -1
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
+		_linked_heavy = link
+		_heavy_vertical = _held_vertical(hero)
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -191,25 +252,29 @@ func tick_act(hero: Hero, delta: float) -> void:
 func _heavy_strike(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
 	var size: Vector2 = hit["size"]
-	var center := Vector2(hero.facing * (6.0 + size.x / 2.0), -15.0)
+	if _heavy_vertical != 0:
+		size = Vector2(size.y, size.x)
+	var center := _slash_center(hero, size, -15.0, _heavy_vertical)
+	var linked: bool = _linked_heavy
 	var info := DamageInfo.from_player(hero.player_slot, hit["damage"], &"sabreur_charged" if charged else &"sabreur_heavy",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
-	_end_act(hero, hit, center, info)
+	_end_act(hero, hit, size, center, info)
+	if linked:
+		_return_window = float(hit["lock"]) + COMBO_WINDOW
 
 
 func _plunge_impact(hero: Hero) -> void:
 	var size: Vector2 = PLUNGE_HIT["size"]
 	var center := Vector2(0, -size.y / 2.0)
-	_end_act(hero, PLUNGE_HIT, center, DamageInfo.from_player(hero.player_slot, PLUNGE_HIT["damage"], &"sabreur_plunge",
+	_end_act(hero, PLUNGE_HIT, size, center, DamageInfo.from_player(hero.player_slot, PLUNGE_HIT["damage"], &"sabreur_plunge",
 		Vector2(hero.facing * float(PLUNGE_HIT["knockback"]), -80.0)))
 
 
-func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK) -> void:
-	var size: Vector2 = hit["size"]
+func _end_act(hero: Hero, hit: Dictionary, size: Vector2, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK) -> void:
 	info.tag = tag
 	hero.cancel_act()
 	hero.lock(hit["lock"], 0.0)
-	if not hero.predicting:  # prédiction : jamais de dégâts (décidés par l'hôte)
+	if not hero.predicting and not hero.replaying:
 		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 	if not hero.replaying:
 		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5})

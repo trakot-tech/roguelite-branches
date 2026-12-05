@@ -237,6 +237,11 @@ func _run_all() -> void:
 	print("--- Robot du Mage : sortie de grille contre un pilier ---")
 	await _suite("res://tests/suite_robot_mur.gd")
 	await _suite("res://tests/suite_corruption_lot1.gd")
+	await _suite("res://tests/suite_corruption_lot2.gd")
+	await _suite("res://tests/suite_corruption_lot3.gd")
+	await _suite("res://tests/suite_corruption_lot4.gd")
+	await _suite("res://tests/suite_combat_sabreur.gd")
+	await _suite("res://tests/suite_combat_mage.gd")
 
 
 # --- Aides ----------------------------------------------------------------

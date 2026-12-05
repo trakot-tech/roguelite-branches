@@ -51,6 +51,7 @@ var _anim_walk: float = 0.0
 
 var species: StringName = &""
 var variant: int = Variant.NORMAL
+var corruption_target: bool = false
 var detect_range: float = 200.0
 var vertical_range: float = 60.0
 var attack_rest: float = 0.6
@@ -309,6 +310,8 @@ func net_type() -> StringName:
 func net_state() -> Dictionary:
 	var s := super()
 	s["va"] = variant
+	if corruption_target:
+		s["ct"] = true
 	s["ap"] = aim_point
 	if intangible:
 		s["in"] = true
@@ -316,7 +319,9 @@ func net_state() -> Dictionary:
 
 
 func apply_net_state(s: Dictionary) -> void:
-	var v: int = int(s.get("va", 0))
+	var v: int = clampi(int(s.get("va", 0)), 0, Variant.size() - 1)
+	var marked = s.get("ct", false)
+	corruption_target = marked is bool and marked
 	if v != _variant_view:
 		_variant_view = v
 		variant = v
@@ -350,7 +355,30 @@ func draw_body_art() -> bool:
 	_draw_species(col)
 	_draw_variant()
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+	_draw_corruption_sign()
 	return true
+
+
+func corruption_element_label() -> String:
+	match variant:
+		Variant.GIVRE: return "Givre"
+		Variant.FOUDRE: return "Foudre"
+	return ""
+
+
+func _draw_corruption_sign() -> void:
+	if not corruption_target or phase == Phase.DEAD:
+		return
+	var element := corruption_element_label()
+	if element.is_empty():
+		return
+	# Repère typographique fixe, indépendant de l'animation et du réglage d'effets.
+	var caption := "* " + element
+	var font := GameSettings.BODY_FONT
+	var font_size := GameSettings.FONT_NATIVE
+	var pos := Vector2(-font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x / 2.0, -body_size.y - 32.0)
+	draw_string_outline(font, pos, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 4, Color.BLACK)
+	draw_string(font, pos, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, VARIANT_COLORS[variant])
 
 
 ## Corps plus grand (mini-chefs) sans perdre l'animation ; draw_unscaled() revient à la taille normale.

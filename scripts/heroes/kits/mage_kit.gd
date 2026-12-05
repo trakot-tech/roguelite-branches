@@ -3,6 +3,7 @@ extends HeroKit
 ## Mage au grimoire [V] : projectile gratuit (tir maintenu), zone à recharge, esquive magique
 ## orientable (8 directions). Pas de mana [P]. Valeurs [T] (prototype J1-a).
 
+const LINK_WINDOW: float = 0.45
 const PROJ_SPEED: float = 260.0
 const PROJ_DAMAGE: int = 6
 const PROJ_COOLDOWN: float = 0.2
@@ -75,20 +76,77 @@ var _pending: Array[Dictionary] = []
 var _fx: Array[Dictionary] = []
 
 
+var _trait_window: float = 0.0
+var _linked_heavy: bool = false
+var _return_window: float = 0.0
+var _dash_exit_window: float = 0.0
+var _exit_direction: Vector2 = Vector2.ZERO
+
+
+func clear_links(_hero: Hero = null) -> void:
+	_trait_window = 0.0
+	_linked_heavy = false
+	_return_window = 0.0
+	_dash_exit_window = 0.0
+	_exit_direction = Vector2.ZERO
+
+
+func open_dash_exit() -> void:
+	_dash_exit_window = LINK_WINDOW
+
+
+func tick_links(hero: Hero, delta: float) -> void:
+	_trait_window = maxf(0.0, _trait_window - delta)
+	_return_window = maxf(0.0, _return_window - delta)
+	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
+	if _dash_exit_window <= 0.0:
+		_exit_direction = Vector2.ZERO
+	elif hero.intent.attack_pressed:
+		_exit_direction = _manual_direction(hero)
+		if _exit_direction == Vector2.ZERO:
+			var move: float = hero.intent.move
+			_exit_direction = Vector2(signf(move) if absf(move) > 0.2 else float(hero.facing), 0.0)
+
+
+func link_state() -> Dictionary:
+	return {"trait": _trait_window, "linked": _linked_heavy, "return": _return_window,
+		"exit": _dash_exit_window, "exit_direction": _exit_direction}
+
+
+func restore_links(state: Dictionary) -> void:
+	var trait: Variant = state.get("trait", 0.0)
+	var linked: Variant = state.get("linked", false)
+	var followup: Variant = state.get("return", 0.0)
+	var exit_window: Variant = state.get("exit", 0.0)
+	var exit_direction: Variant = state.get("exit_direction", Vector2.ZERO)
+	_trait_window = trait if trait is float else 0.0
+	_linked_heavy = linked if linked is bool else false
+	_return_window = followup if followup is float else 0.0
+	_dash_exit_window = exit_window if exit_window is float else 0.0
+	_exit_direction = exit_direction if exit_direction is Vector2 else Vector2.ZERO
+
+
 func uses_aim() -> bool:
 	return true
 
 
-## Visée hybride : second stick, puis haut / bas (clavier, commandes V1), puis cible automatique, sinon droit devant.
-func aim_direction(hero: Hero) -> Vector2:
+func _manual_direction(hero: Hero) -> Vector2:
 	var manual: Vector2 = hero.intent.shoot_dir()
+	if manual != Vector2.ZERO:
+		return manual
+	if absf(hero.intent.aim.y) > 0.5:
+		var move: float = hero.intent.move
+		var horizontal: float = signf(move) if absf(move) > 0.2 else float(hero.facing)
+		return Vector2(horizontal, signf(hero.intent.aim.y)).normalized()
+	return Vector2.ZERO
+
+
+## Visée hybride : second stick, haut / bas, puis cible automatique ou tir de face.
+func aim_direction(hero: Hero) -> Vector2:
+	var manual: Vector2 = _manual_direction(hero)
 	if manual != Vector2.ZERO:
 		_target_id = 0
 		return manual
-	if hero.intent.aim.y < -0.5:
-		return Vector2(hero.facing, -1).normalized()
-	if hero.intent.aim.y > 0.5 and not hero.is_on_floor():
-		return Vector2(hero.facing, 1).normalized()
 	var foe: Enemy = auto_target(hero)
 	_target_id = 0 if foe == null else foe.get_instance_id()
 	if foe == null:
@@ -141,9 +199,21 @@ func primary(hero: Hero) -> bool:
 		return _riposte(hero)
 	if not hero.primary_cd.is_ready():
 		return false
-	if not hero.predicting:  # prédiction : le projectile réel viendra de l'hôte
-		var dir: Vector2 = aim_direction(hero)
+	var exit_direction: Vector2 = _exit_direction
+	var dash_exit: bool = exit_direction != Vector2.ZERO and _dash_exit_window > 0.0
+	var linked_return: bool = _return_window > 0.0
+	_return_window = 0.0
+	if dash_exit:
+		_dash_exit_window = 0.0
+		_exit_direction = Vector2.ZERO
+		if absf(exit_direction.x) > 0.1:
+			hero.facing = int(signf(exit_direction.x))
+	_trait_window = PROJ_LOCK + LINK_WINDOW
+	if not hero.predicting and not hero.replaying:
+		var dir: Vector2 = exit_direction if dash_exit else aim_direction(hero)
 		var projectile := Projectile.new()
+		if dash_exit or linked_return:
+			projectile.radius = HEAVY_RADIUS
 		var speed: float = PROJ_SPEED + 12.0 * hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 		var lifetime: float = PROJ_LIFETIME * PROJ_SPEED / speed
 		projectile.mastery_owner = hero
@@ -157,7 +227,7 @@ func primary(hero: Hero) -> bool:
 
 
 func tech(hero: Hero) -> bool:
-	var aimed: Vector2 = hero.intent.shoot_dir()
+	var aimed: Vector2 = _manual_direction(hero)
 	if absf(aimed.x) > 0.1:
 		hero.facing = 1 if aimed.x > 0.0 else -1
 	hero.lock(SHARD_LOCK, PROJ_MOVE_FACTOR)
@@ -215,8 +285,11 @@ func parry_fx(perfect: bool) -> void:
 func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
+	var linked: bool = _trait_window > 0.0
+	clear_links()
 	if hero.is_on_floor():
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
+		_linked_heavy = linked
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -229,7 +302,7 @@ func tick_act(hero: Hero, delta: float) -> void:
 		if hero.act_time >= SHIELD_TIME * (1.0 + float(hero.stats[&"shield_time"])):
 			hero.cancel_act()
 	elif hero.act == Hero.Act.CHARGE:
-		var aimed: Vector2 = hero.intent.shoot_dir()
+		var aimed: Vector2 = _manual_direction(hero)
 		if absf(aimed.x) > 0.1:
 			hero.facing = 1 if aimed.x > 0.0 else -1
 		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
@@ -250,7 +323,8 @@ func tick_act(hero: Hero, delta: float) -> void:
 ## Après un bouclier parfait : tir chargé immédiat, une seule fois.
 func _riposte(hero: Hero) -> bool:
 	hero.riposte_time = 0.0
-	var aimed: Vector2 = hero.intent.shoot_dir()
+	clear_links()
+	var aimed: Vector2 = _manual_direction(hero)
 	if absf(aimed.x) > 0.1:
 		hero.facing = 1 if aimed.x > 0.0 else -1
 	_heavy_shot(hero, true)
@@ -258,12 +332,15 @@ func _riposte(hero: Hero) -> bool:
 
 
 func _heavy_shot(hero: Hero, charged: bool) -> void:
+	var linked: bool = _linked_heavy
 	hero.cancel_act()
+	if linked:
+		_return_window = HEAVY_LOCK + LINK_WINDOW
 	hero.lock(HEAVY_LOCK, PROJ_MOVE_FACTOR)
 	hero.primary_cd.start(PROJ_COOLDOWN)
 	if not hero.replaying:
 		hero.gesture.emit(&"heavy")
-	if hero.predicting:  # le projectile réel viendra de l'hôte
+	if hero.predicting or hero.replaying:
 		return
 	var dir: Vector2 = aim_direction(hero)
 	var info := DamageInfo.from_player(hero.player_slot, CHARGED_DAMAGE if charged else HEAVY_DAMAGE,
@@ -286,7 +363,7 @@ func _plunge_blast(hero: Hero) -> void:
 	if not hero.replaying:
 		hero.gesture.emit(&"heavy")
 		_fx.append({"pos": at, "t": FX_TIME, "r": PLUNGE_RADIUS})
-	if hero.predicting:
+	if hero.predicting or hero.replaying:
 		return
 	var info := DamageInfo.from_player(hero.player_slot, PLUNGE_DAMAGE, &"mage_plunge", Vector2(hero.facing * 120.0, -80.0))
 	info.tag = SabreurKit.GUARD_BREAK

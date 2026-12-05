@@ -82,6 +82,27 @@ func allows_hold_fire() -> bool:
 	return false
 
 
+## Liaisons d'attaque simulées aussi pendant la prédiction et le rejeu.
+func clear_links(_hero: Hero = null) -> void:
+	pass
+
+
+func open_dash_exit() -> void:
+	pass
+
+
+func tick_links(_hero: Hero, _delta: float) -> void:
+	pass
+
+
+func link_state() -> Dictionary:
+	return {}
+
+
+func restore_links(_state: Dictionary) -> void:
+	pass
+
+
 func tick(_hero: Hero, _delta: float) -> void:
 	pass
 

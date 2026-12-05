@@ -51,7 +51,7 @@ func _ready() -> void:
 	_start_ms = Time.get_ticks_msec()
 	# Après les bots (-10) : le relais d'intention part avec la décision de la frame.
 	process_physics_priority = Combat.PRIORITY_BOT + 5
-	if scenario.begins_with("route") or scenario == "relay_client" or scenario == "chiefs" or scenario == "geolier" or scenario.begins_with("host_crash"):
+	if scenario.begins_with("route") or scenario == "relay_client" or scenario == "chiefs" or scenario == "geolier" or scenario == "corruption_duo" or scenario.begins_with("host_crash"):
 		_timeout = 330.0
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
@@ -113,6 +113,8 @@ func _ready() -> void:
 			_host_geolier.call_deferred()
 		"progression":
 			_host_progression.call_deferred()
+		"corruption_duo":
+			_host_corruption_duo.call_deferred()
 		"supernatural":
 			_host_supernatural.call_deferred()
 		"host_crash_1":
@@ -321,6 +323,7 @@ func client_view() -> Dictionary:
 		"outcomes": arena.outcomes.duplicate(true), "snaps": net.snapshots_received,
 		"cam": arena.camera.global_position, "local_pos": lh.global_position if lh != null else Vector2.INF,
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
+		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
 		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp()}
 
 
@@ -1422,6 +1425,101 @@ func _host_progression() -> void:
 # --- J6 : phénomène surnaturel et réactions élémentaires à deux instances ------------------
 
 ## Ce que l'invité affiche du phénomène (lu dans SES nœuds) et PV des ennemis répliqués.
+# Les salles V4 sont solo. Seules les données de test sont injectées sur la route classique.
+func _host_corruption_duo() -> void:
+	var connected := await wait_until(net.guest_connected, 20.0)
+	check(connected, "Corruption duo : invité connecté")
+	if not connected:
+		_finish(1)
+		return
+	host_hero().use_device_input = false
+	arena._take_gate(arena.gate_by_id(&"exit_a"))
+	var classic := arena.encounter == &"a1" and not arena.biome_run and not arena._solo_biome_rooms()
+	check(classic, "Corruption duo : départ du Refuge sur la route classique A")
+	if not classic:
+		c_quit.rpc_id(net._guest_peer, 1)
+		_finish(1)
+		return
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(120.0)
+	var fixture := Bestiary.create(&"rat_geant", Beast.Variant.GIVRE)
+	fixture.position = host_hero().position + Vector2(32, 0)
+	fixture.process_mode = Node.PROCESS_MODE_DISABLED
+	arena.actors.add_child(fixture)
+
+	var v := await _guest_map_ready(15.0)
+	var id: int = fixture.get_meta(&"net_id", 0)
+	var old_run: Dictionary = v.get("run", {})
+	check(not old_run.has("corruption") and _corruption_view_matches(v, id, true),
+		"Corruption duo : méta sans compteur et instantané sans ct lisibles, cible non marquée")
+
+	fixture.corruption_target = true
+	arena.run["corruption"] = 15
+	arena.run["biome_gold"] = 10
+	check(await _wait_corruption_view(id),
+		"Corruption duo : même compteur, même solde et même cible unique (identifiant, espèce, élément)")
+
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, 0)
+	var cut := await wait_until(func() -> bool: return not net.guest_connected(), 15.0)
+	check(cut, "Corruption duo : coupure détectée par l’hôte")
+	if not cut:
+		_finish(1)
+		return
+	# Le client relancé doit recevoir l’état courant, y compris les valeurs modifiées pendant l’absence.
+	arena.run["corruption"] = 30
+	arena.run["biome_gold"] = 15
+	_write_marker("coupure")
+	var back := await wait_until(net.guest_connected, 60.0)
+	check(back, "Corruption duo : retour du même invité avec son jeton")
+	if back:
+		check(await _wait_corruption_view(id),
+			"Corruption duo : compteur, cible et solde courant reçus après reconnexion")
+		if net.guest_connected():
+			c_quit.rpc_id(net._guest_peer, 0)
+			await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+func _corruption_beasts() -> Dictionary:
+	var beasts: Dictionary = {}
+	for node: Node in arena.actors.get_children():
+		if not is_instance_valid(node) or node.is_queued_for_deletion() or not node is Beast:
+			continue
+		var beast := node as Beast
+		var id: int = beast.get_meta(&"net_id", 0)
+		if id > 0:
+			beasts[id] = [beast.species, beast.variant, beast.corruption_target, beast.corruption_element_label()]
+	return beasts
+
+
+func _corruption_view_matches(view: Dictionary, id: int, legacy: bool = false) -> bool:
+	var sector: Variant = view.get("enc", &"")
+	var score: Variant = view.get("corruption", -1)
+	var guest_run: Dictionary = view.get("run", {})
+	var balance: Variant = guest_run.get("biome_gold", 0)
+	var map: Dictionary = view.get("map", {})
+	var visit: Variant = map.get("sv", -1)
+	var seen: Dictionary = view.get("corruption_beasts", {})
+	var host_state: Variant = _corruption_beasts().get(id, null)
+	var guest_state: Variant = seen.get(id, null)
+	var marked := seen.values().filter(func(state: Array) -> bool: return state[2])
+	return sector is StringName and sector == arena.encounter and visit is int and visit == arena.sector_version \
+		and score is int and score == arena.run_corruption() \
+		and balance is int and balance == int(arena.run.get("biome_gold", 0)) \
+		and host_state is Array and guest_state is Array and guest_state == host_state \
+		and marked.size() == (0 if legacy else 1)
+
+
+func _wait_corruption_view(id: int) -> bool:
+	var end := Time.get_ticks_msec() + 15000
+	while net.guest_connected() and Time.get_ticks_msec() < end:
+		if _corruption_view_matches(await report(), id):
+			return true
+		await wait_s(0.2)
+	return false
+
+
 func _client_imprint() -> Dictionary:
 	for n: Node in arena.actors.get_children():
 		var imp := n as Imprint

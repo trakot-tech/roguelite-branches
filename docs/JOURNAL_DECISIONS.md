@@ -254,3 +254,13 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Robot du Mage contre un pilier.** Le télégraphe du Geôlier déclenche le choix du bord libre dans les deux salles. Face à un recul bloqué, le robot privilégie la sortie à pied, puis le saut ou l'esquive selon le terrain et le délai. Voir `docs/ROBOT_MUR_RAPPORT.md`.
 
 - **05/12 [D] délégué — Corruption V4, lot 1.** Le total et les secteurs déjà crédités sont enregistrés ensemble dans la reprise dès le premier nettoyage. La reprise reste au point d’entrée pour le combat. Le HUD de route affiche le total et l’annonce de nettoyage indique le gain effectif. Voir `docs/CORRUPTION_LOT1_RAPPORT.md`.
+
+- **05/12 [D] délégué — Corruption V4, lot 2.** Le tirage choisit parmi les créatures ordinaires compatibles déjà présentes dans la composition du biome. Un astérisque fixe et le nom de l’élément identifient la cible. La composition est mémorisée dès l’entrée, même sans conversion. Voir `docs/CORRUPTION_LOT2_RAPPORT.md`.
+
+- **05/12 [D] délégué — Corruption V4, lot 3.** Le bonus de cinq pièces est acquis au nettoyage complet d'une route avec cible. L'hôte l'inscrit dans le solde d'expédition avec un reçu par biome et secteur. La reprise conserve le bonus avec les autres valeurs du dernier seuil. La comparaison solo utilise deux cartes et les mêmes rencontres avec et sans conversion pour les trois héros. Voir `docs/CORRUPTION_LOT3_RAPPORT.md`.
+
+- **05/12 [D] délégué — Corruption V4, lot 4.** La recette duo utilise la route A classique pour vérifier la réplication de la cible et des totaux sous latence, y compris au retour de l’invité. Le partage alterné du bonus attend le parcours V4 en coop. Voir `docs/CORRUPTION_LOT4_RAPPORT.md`.
+
+- **05/12 [D] délégué — Enchaînement du Sabreur (combat V4, lot 3).** Un lourd entamé dans la fenêtre du léger ouvre le finisseur au sol pendant 0,45 s après sa récupération, même après une charge. La frappe de sortie emploie le profil aérien et répond à un nouvel appui dans les 0,45 s après le dash. L’axe vertical tenu prend la priorité au-delà de 0,5 et le lourd fixe son orientation au début de la préparation. Voir `docs/COMBAT_SABREUR_RAPPORT.md`.
+
+- **05/12 [D] délégué — Enchaînement du Mage (combat V4, lot 4).** Le trait ouvre une liaison au lourd pendant 0,45 s après son verrou. Le trait de retour et le tir sur nouvel appui après l’esquive reprennent le rayon du projectile lourd, avec les dégâts et la recharge du trait. La sortie garde la direction de l’appui pendant une recharge. Le lourd suit la visée jusqu’au tir et le bas fonctionne aussi au sol. Voir `docs/COMBAT_MAGE_RAPPORT.md`.

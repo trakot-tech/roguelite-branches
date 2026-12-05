@@ -107,6 +107,9 @@ const BIOME_START: StringName = &"biome_puits"
 ## Refonte : hausse de la corruption au premier nettoyage de chaque secteur de route.
 const RUN_CORRUPTION_STEP: int = 15
 const RUN_CORRUPTION_MAX: int = 100
+const CORRUPTION_ROUTE_GOLD: int = 5
+const CORRUPTION_PAID: String = "corruption_paid"
+const ROUTE_ENCOUNTERS: String = "route_encounters"
 ## Refonte : sortie physique du refuge vers chaque biome de départ (WorldGraph.starts(), même ordre).
 ## La troisième (Forêt) n'existe pas dans l'ancien refuge : elle est ajoutée au sol, entre les deux autres.
 const BIOME_EXITS: Array[StringName] = [&"exit_a", &"exit_b", &"exit_c"]
@@ -185,6 +188,8 @@ var biome_miniboss: Beast = null
 var _secret_hint_pending: bool = false
 ## Dernier tirage de faune d'un secteur de route (pour les tests).
 var last_fauna: Dictionary = {}
+var _route_corruption_target: bool = false
+var _corruption_arrival: String = ""
 var conflict_director: ConflictDirector
 ## Invité : dernier résumé du conflit reçu de l'hôte (affichage, tests).
 var conflict_view: Dictionary = {}
@@ -868,6 +873,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		conflict_director.resolve_offscreen()
 		conflict_director = null
 	encounter = id
+	_route_corruption_target = false
+	_corruption_arrival = ""
 	_route_reward_elite = &""
 	sector_version += 1
 	if not _is_remote_view():
@@ -1085,31 +1092,33 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	# V2.4 : une partie des postes de fantassins accueille les espèces du bestiaire (palier de la profondeur).
 	if def["kind"] == "route" and Bestiary.active():
 		var depth: int = maxi(1, (run.get("path", []) as Array).size() - 1) if room.is_empty() else 1
-		# Le compteur V4 n'intervient dans aucun tirage de rencontre.
 		var taint: int = 0 if biome_run else world.corruption_of(String(def["route"]))
 		var fauna_seed: int = hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)])
-		# Refonte : chaque biome a son propre bestiaire (BiomeFauna), jamais d'élite.
-		var fauna: Dictionary = BiomeFauna.compose(StringName(String(run.get("biome", ""))), inhabitants["grunts"], depth, fauna_seed) \
-			if biome_run else Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth, taint), fauna_seed, taint)
+		var fauna: Dictionary
+		if biome_run:
+			fauna = _biome_route_encounter(id, inhabitants["grunts"], depth, fauna_seed, room.is_empty())
+		else:
+			fauna = Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth, taint), fauna_seed, taint)
+			if bool(fauna.get("horde", false)):
+				hud.banner = "Horde corrompue ! Essence en prime si le secteur est nettoyé"
+				run["horde_sector"] = String(id)
+			elif hud.banner == "":
+				hud.banner = "Région %s (corruption %d)" % [WorldState.corruption_stage(taint), taint]
+			if room.is_empty():
+				_add_route_miniboss(fauna, depth, taint)
 		last_fauna = fauna  # lu par les tests : ce que le tirage a décidé pour ce secteur
-		if bool(fauna.get("horde", false)):
-			hud.banner = "Horde corrompue ! Essence en prime si le secteur est nettoyé"
-			run["horde_sector"] = String(id)
-		elif not biome_run and hud.banner == "":
-			hud.banner = "Région %s (corruption %d)" % [WorldState.corruption_stage(taint), taint]
 		inhabitants["grunts"] = fauna["grunts"]
-		# V2.7 : un mini-chef au plus par expédition, à partir du deuxième secteur, au dernier poste du secteur.
-		if room.is_empty() and depth >= 2 and not bool(run.get("miniboss_done", false)) and not (inhabitants["grunts"] as Array).is_empty():
-			var mb: StringName = Bestiary.pick_miniboss(Bestiary.tier_for(depth, taint), hash([world.world_seed, int(run.get("expedition", 0)), depth, "mini"]))
-			if mb != &"":
-				run["miniboss_done"] = true
-				var spot: Vector2 = (inhabitants["grunts"] as Array).pop_back()
-				fauna["beasts"].append({"kind": mb, "pos": spot, "variant": 0})
-				hud.banner = "%s rôde dans ce secteur" % Bestiary.MINIBOSSES[mb]["label"]
 		for b: Dictionary in fauna["beasts"]:
+			var marked := bool(b.get("corruption_target", false))
+			_route_corruption_target = _route_corruption_target or marked
 			if returns and BiomeRoomState.defeated(room_state, b["pos"]):
 				continue
 			var beast: Beast = Bestiary.create(b["kind"], int(b["variant"]))
+			beast.corruption_target = marked
+			if beast.corruption_target:
+				_corruption_arrival = "Corruption · %s" % beast.corruption_element_label()
+				if not _corruption_paid().has(_biome_route_key(id)):
+					_corruption_arrival += " · +%d or au nettoyage" % CORRUPTION_ROUTE_GOLD
 			beast.position = b["pos"]
 			if returns:
 				beast.set_meta(ROOM_POST, beast.position)
@@ -1197,7 +1206,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	_sync_mist_veil()
 	_place_team(def["entries"][entry])
 	camera.reset_smoothing()
-	hud.banner = GuideTexts.text("brume.arrivee") if misty else ""
+	hud.banner = GuideTexts.text("brume.arrivee") if misty else _corruption_arrival
 	if id == SectorDefs.START and _arrival_banner != "":
 		hud.banner = _arrival_banner
 		_arrival_banner = ""
@@ -1209,6 +1218,48 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	if id == SectorDefs.START:
 		prefetch_routes()
 	sector_entered.emit(id, entry)
+
+
+func _biome_route_key(id: StringName) -> String:
+	return "%s/%s" % [String(run.get("biome", "")), id]
+
+
+func _corruption_paid() -> Dictionary:
+	var paid: Variant = run.get(CORRUPTION_PAID, {})
+	return paid if paid is Dictionary else {}
+
+
+## La composition entière est épinglée, y compris si aucun poste n'a changé.
+func _biome_route_encounter(id: StringName, spots: Array, depth: int, seed_value: int, classic_route: bool) -> Dictionary:
+	var biome := StringName(String(run.get("biome", "")))
+	var key := _biome_route_key(id)
+	var records_value: Variant = run.get(ROUTE_ENCOUNTERS, {})
+	var records: Dictionary = records_value if records_value is Dictionary else {}
+	var pinned: Variant = records.get(key, {})
+	if pinned is Dictionary and pinned.get("grunts", null) is Array and pinned.get("beasts", null) is Array:
+		return pinned.duplicate(true)
+	var fauna := BiomeFauna.compose(biome, spots, depth, seed_value)
+	if classic_route:
+		_add_route_miniboss(fauna, depth, 0)
+	# Une ancienne reprise a déjà vu son secteur courant, et son chemin connaît les visites précédentes.
+	var path: Array = run.get("path", [])
+	if not _restoring and path.count(String(id)) <= 1 and run_corruption() >= RUN_CORRUPTION_STEP:
+		BiomeFauna.convert_one(biome, fauna["beasts"], seed_value)
+	records[key] = fauna.duplicate(true)
+	run[ROUTE_ENCOUNTERS] = records
+	return fauna
+
+
+## Mini-chef historique, au dernier poste restant des routes hors plan des salles.
+func _add_route_miniboss(fauna: Dictionary, depth: int, taint: int) -> void:
+	var grunts: Array = fauna["grunts"]
+	if depth < 2 or bool(run.get("miniboss_done", false)) or grunts.is_empty():
+		return
+	var seed_value: int = hash([world.world_seed, int(run.get("expedition", 0)), depth, "mini"])
+	var mb := Bestiary.pick_miniboss(Bestiary.tier_for(depth, taint), seed_value)
+	if mb != &"":
+		run["miniboss_done"] = true
+		fauna["beasts"].append({"kind": mb, "pos": grunts.pop_back(), "variant": Beast.Variant.NORMAL})
 
 
 func _show_faction_post(owner: Variant) -> void:
@@ -2468,11 +2519,14 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 	_room_won = _room_entry != ""
 	if _room_returns():
 		BiomeRoomState.edit(run, encounter)["cleared"] = true
+	var kind: String = sector_def()["kind"]
+	var corruption_gain := Vector2i.ZERO
+	if kind == "route" and biome_run:
+		corruption_gain = _credit_route_corruption()
 	var outcome := _record_outcome("victory")
 	var names: Array[String] = []
 	for slot: int in outcome["slots"]:
 		names.append("J%d" % slot)
-	var kind: String = sector_def()["kind"]
 	for g: SectorGate in gates:
 		if g.data["requires_clear"]:
 			g.is_open = true
@@ -2514,10 +2568,10 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		hud.banner = "Victoire d'équipe (%s) — 1 / 2 / 3 pour recommencer" % " + ".join(names) if heroes.size() > 1 else "Rencontre terminée — 1 / 2 / 3 pour recommencer"
 	else:
 		hud.banner = "Secteur dégagé"
-		if kind == "route" and biome_run:
-			var gain := _credit_route_corruption()
-			if gain > 0:
-				hud.banner += " · Corruption +%d" % gain
+		if corruption_gain.x > 0:
+			hud.banner += " · Corruption +%d" % corruption_gain.x
+		if corruption_gain.y > 0:
+			hud.banner += " · +%d or d’expédition" % corruption_gain.y
 		if kind == "route" and not gates.is_empty():
 			# Combat important (secteur de route nettoyé) : une récompense par joueur, près de la sortie.
 			var foot := RunGraph.gate_foot(gates[0].data)
@@ -2546,31 +2600,53 @@ func run_corruption() -> int:
 	return clampi(score, 0, RUN_CORRUPTION_MAX) if score is int else 0
 
 
-func _credit_route_corruption() -> int:
+## Renvoie les points de corruption et les pièces crédités par le nettoyage.
+func _credit_route_corruption() -> Vector2i:
 	if _is_remote_view():
-		return 0
+		return Vector2i.ZERO
 	var cleared_value: Variant = run.get("corruption_cleared", {})
 	var cleared: Dictionary = cleared_value if cleared_value is Dictionary else {}
 	var sector := String(encounter)
-	if cleared.has(sector):
-		return 0
-	cleared[sector] = true
-	run["corruption_cleared"] = cleared
+	var first_clear := not cleared.has(sector)
+	var paid := _corruption_paid()
+	var reward_key := _biome_route_key(encounter)
+	var gold := CORRUPTION_ROUTE_GOLD if _route_corruption_target and not paid.has(reward_key) else 0
+	if not first_clear and gold == 0:
+		return Vector2i.ZERO
 	var previous := run_corruption()
-	var total := mini(previous + RUN_CORRUPTION_STEP, RUN_CORRUPTION_MAX)
-	run["corruption"] = total
-	# Le combat reste rejouable au point d'entrée, mais son crédit est déjà acquis.
+	var total := previous
+	if first_clear:
+		cleared[sector] = true
+		run["corruption_cleared"] = cleared
+		total = mini(previous + RUN_CORRUPTION_STEP, RUN_CORRUPTION_MAX)
+		run["corruption"] = total
+	if gold > 0:
+		paid[reward_key] = true
+		run[CORRUPTION_PAID] = paid
+		run["biome_gold"] = int(run.get("biome_gold", 0)) + gold
+	# Le point d'entrée conserve sa géométrie, ses achats et son or ordinaire.
+	# Le reçu et son delta d'or sont enregistrés dans la même écriture.
 	_patch_recovery(func(snap: Dictionary) -> void:
 		var saved_sector: Variant = snap.get("sector", "")
 		var saved_version: Variant = snap.get("sector_version", -1)
 		var saved_run: Variant = snap.get("run", {})
+		var expedition: Variant = run.get("expedition", 0)
 		if recovery_flow(snap) == "biomes" and (saved_sector is String or saved_sector is StringName) \
 				and StringName(saved_sector) == encounter and saved_version is int \
-				and saved_version == sector_version and saved_run is Dictionary \
-				and saved_run.get("expedition", -1) == run.get("expedition", 0):
+				and saved_version == sector_version and saved_run is Dictionary:
+			var saved_expedition: Variant = saved_run.get("expedition", -1)
+			if saved_expedition is not int or expedition is not int or saved_expedition != expedition:
+				return
 			saved_run["corruption"] = total
-			saved_run["corruption_cleared"] = cleared.duplicate())
-	return total - previous
+			saved_run["corruption_cleared"] = cleared.duplicate()
+			if gold > 0:
+				var saved_paid: Variant = saved_run.get(CORRUPTION_PAID, {})
+				if saved_paid is Dictionary and saved_paid.has(reward_key):
+					return
+				var saved_gold: Variant = saved_run.get("biome_gold", 0)
+				saved_run["biome_gold"] = (saved_gold if saved_gold is int else 0) + gold
+				saved_run[CORRUPTION_PAID] = paid.duplicate())
+	return Vector2i(total - previous, gold)
 
 
 ## Récompenses INDIVIDUELLES d'un combat important (J5-b) : un piédestal par joueur, offre tirée
@@ -3021,6 +3097,8 @@ func _restore_sector_recovery(snap: Dictionary, sector: StringName) -> void:
 	recovered_from = {"sector": sector, "entry": snap.get("entry", ""), "saved_at": snap.get("saved_at", "")}
 	var title: String = sector_def()["title"] if snap.has("biome_layout") else ENCOUNTERS[sector]["title"]
 	hud.banner = "Reprise technique : début du secteur « %s »" % title
+	if _corruption_arrival != "":
+		hud.banner += " · " + _corruption_arrival
 	if _resume_warning != "":
 		hud.banner += "\n" + _resume_warning
 		_resume_warning = ""
@@ -3447,6 +3525,8 @@ func gates_state() -> Array:
 func meta() -> Dictionary:
 	var data := {"sv": sector_version, "b": hud.banner, "o": outcomes.duplicate(true), "hint": gate_hint, "run": run.duplicate(true),
 		"cf": conflict.summary() if conflict != null else {}, "clans": true}
+	(data["run"] as Dictionary).erase(ROUTE_ENCOUNTERS)
+	(data["run"] as Dictionary).erase(CORRUPTION_PAID)
 	if not _guest_successions.is_empty():
 		data["clan_successions"] = _guest_successions.duplicate(true)
 	if not _clan_report.is_empty() and encounter == SectorDefs.START:

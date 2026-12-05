@@ -181,7 +181,7 @@ func apply_data(new_data: HeroData) -> void:
 	riposte_time = 0.0
 	_heavy_buffer = 0.0
 	art.play_pose(&"", 0.0)
-	combo_step = 0
+	reset_combo()
 	_lock_time = 0.0
 	_attack_buffer = 0.0
 	_hurt_time = 0.0
@@ -423,12 +423,17 @@ func predict_step(delta: float) -> void:
 ## État de mouvement complet (position, vitesse, timers, verrous, recharges) : tout ce qui
 ## influence le prochain pas. Identique côté hôte et invité pour un rejeu exact.
 func movement_state() -> Array:
-	return [global_position, velocity, facing, state, _coyote, _jump_buffer, _attack_buffer,
+	var movement: Array = [global_position, velocity, facing, state, _coyote, _jump_buffer, _attack_buffer,
 		_combo_window, combo_step, _lock_time, _lock_move_factor, _dodge_time, _dodge_dir,
 		_air_dodge_used, _hurt_time, _drop_time, primary_cd.remaining, zone_cd.remaining,
 		dodge_cd.remaining, collision_mask, is_on_floor(), _heavy_buffer, act, act_time,
 		guard_cd.remaining, tech_cd.remaining, ultimate_cd.remaining, riposte_time, slow_time, dodge_spare, _air_jumps_used,
 		act_target, _interact_was_held]
+	if is_instance_valid(kit):
+		var links: Dictionary = kit.link_state()
+		if not links.is_empty():
+			movement.append(links)
+	return movement
 
 
 func set_movement_state(m: Array) -> void:
@@ -471,6 +476,9 @@ func set_movement_state(m: Array) -> void:
 	if m.size() > 32:
 		act_target = m[31]
 		_interact_was_held = bool(m[32])
+	if is_instance_valid(kit):
+		var links: Variant = m[33] if m.size() > 33 else null
+		kit.restore_links(links if links is Dictionary else {})
 
 
 ## Après un déplacement direct : recalcule « au sol » SANS bouger, d'après ce que dit l'hôte
@@ -618,6 +626,7 @@ func try_start_revive() -> bool:
 	var target := find_downed_ally()
 	if target == null:
 		return false
+	cancel_act()
 	_revive_target = target
 	state = State.REVIVING
 	_attack_buffer = 0.0
@@ -752,7 +761,7 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 		absent = s["ab"]
 		visible = not absent
 	# Héros prédit : ses effets de coupe sont affichés localement, sans attendre l'hôte.
-	if not (predicted and kit is SabreurKit):
+	if not (predicted and is_instance_valid(kit) and kit is SabreurKit):
 		kit.apply_net_state(s["k"])
 	queue_redraw()
 
@@ -964,12 +973,18 @@ func begin_act(id: Act, move_factor: float) -> void:
 
 ## Abandonne l'action tenue, sans coup (esquive, coup reçu, dialogue…).
 func cancel_act() -> void:
+	if is_instance_valid(kit):
+		kit.clear_links(self)
 	if act == Act.NONE:
 		return
 	act = Act.NONE
 	act_time = 0.0
 	if state == State.LOCKED:
 		state = State.NORMAL
+
+
+func combo_window_open() -> bool:
+	return _combo_window > 0.0
 
 
 func advance_combo(window: float, length: int) -> void:
@@ -994,6 +1009,8 @@ func is_dropping() -> bool:
 # --- Mouvement -----------------------------------------------------------
 
 func _tick_timers(delta: float) -> void:
+	if is_instance_valid(kit):
+		kit.tick_links(self, delta)
 	_coyote = maxf(_coyote - delta, 0.0)
 	_jump_buffer = maxf(_jump_buffer - delta, 0.0)
 	_attack_buffer = maxf(_attack_buffer - delta, 0.0)
@@ -1089,6 +1106,8 @@ func _process_dodge(delta: float) -> void:
 	if _dodge_time <= 0.0:
 		_dodge_can_count_perfect = false
 		state = State.NORMAL
+		if not dialogue_lock and not intent.talking and is_instance_valid(kit):
+			kit.open_dash_exit()
 		velocity = Vector2(_dodge_dir.x * data.run_speed, _dodge_dir.y * data.run_speed * 0.5)
 
 
