@@ -250,3 +250,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Grille retardée du Geôlier à distance.** Au-delà de 60 px du bord du boss, la colonne coupe l’approche en laissant 24 px depuis le repère de la cible. La mesure du Mage relève chaque impact avec son attaque, sa distance et son placement. Voir `docs/GEOLIER_REGLAGE_RAPPORT.md`.
 
 - **05/12 [D] délégué — CI de l’activation du Geôlier.** Les robots franchissent les piliers par les commandes normales et tiennent compte des marques fixes. Les parcours gardent leurs budgets de test et mesurent désormais l’arrivée, la victoire et le retour. Voir docs/GEOLIER_CI_CORRECTIFS.md.
+
+- **05/12 [D] délégué — Robot du Mage contre un pilier.** Le télégraphe du Geôlier déclenche le choix du bord libre dans les deux salles. Face à un recul bloqué, le robot privilégie la sortie à pied, puis le saut ou l'esquive selon le terrain et le délai. Voir `docs/ROBOT_MUR_RAPPORT.md`.

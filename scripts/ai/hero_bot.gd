@@ -67,6 +67,7 @@ func _physics_process(delta: float) -> void:
 	it.jump_held = _jump_hold > 0.0
 	if hero.is_on_floor() and _jump_hold <= 0.0:
 		_defensive_jump = false
+		_defensive_jump_direction = 0.0
 	var handled: bool = false
 	# Debout dans un danger de sol (ronces, braises armées) : en sortir d'abord, sauf menace
 	# imminente (un joueur ne reste pas à esquiver sur place dans les épines).
@@ -127,6 +128,7 @@ var _stuck_time: float = 0.0
 var _air_target_x: float = NAN
 ## Vrai si le saut en cours sert à éviter un danger (la défense garde alors la main en l'air).
 var _defensive_jump: bool = false
+var _defensive_jump_direction: float = 0.0
 var _lair_jump_direction: float = 0.0
 
 
@@ -649,10 +651,24 @@ func _impact_time(t: Dictionary) -> float:
 
 func _defend(threats: Array[Dictionary]) -> bool:
 	var me := hero_rect()
-	if nav_arena != null and nav_arena.encounter == SectorDefs.LAIR:
-		var boss := nav_arena.tier_boss as Geolier
-		if is_instance_valid(boss) and boss.is_alive() and _defend_geolier(boss, threats, me):
-			return true
+	if _jump_hold > 0.0 and _defensive_jump_direction != 0.0:
+		_out.move = _defensive_jump_direction
+		return true
+	# La mesure en salle de test n'a pas d'arène de navigation.
+	var checked_geoliers: Array[int] = []
+	for threat: Dictionary in threats:
+		var id: Variant = threat["id"]
+		if not id is int or checked_geoliers.has(id):
+			continue
+		# L'émetteur peut avoir disparu depuis l'annonce : vérifier avant de le convertir.
+		var emitter: Object = instance_from_id(id)
+		if not is_instance_valid(emitter):
+			continue
+		var boss := emitter as Geolier
+		if boss != null:
+			checked_geoliers.append(id)
+			if _defend_geolier(boss, threats, me):
+				return true
 	var urgent: Dictionary = {}
 	var best_time: float = INF
 	for t: Dictionary in threats:
@@ -702,6 +718,9 @@ func _defend(threats: Array[Dictionary]) -> bool:
 			# Coup au corps à corps / frappe au sol : sortir de la zone.
 			var rect: Rect2 = urgent["rect"]
 			var exit_dist: float = (rect.end.x - me.position.x) if away > 0.0 else (me.end.x - rect.position.x)
+			var escape_dist: float = exit_dist + DANGER_MARGIN + 1.0
+			if _escape_blocked(away * escape_dist):
+				return _escape_ground_attack([rect], me, best_time, away, String(kind))
 			var can_walk: bool = exit_dist <= hero.data.run_speed * maxf(best_time - 0.05, 0.0)
 			if not can_walk and hero.dodge_cd.is_ready():
 				_dodge(away)
@@ -718,50 +737,88 @@ func _defend_geolier(boss: Geolier, threats: Array[Dictionary], body: Rect2) -> 
 	var zones: Array[Rect2] = []
 	var when: float = INF
 	for threat: Dictionary in threats:
-		if threat["id"] == boss.get_instance_id():
+		var id: Variant = threat["id"]
+		if id is int and id == boss.get_instance_id():
 			zones.append(threat["rect"])
 			when = minf(when, float(threat["time_to_hit"]))
 	if zones.is_empty():
 		return false
 	var toward: float = signf(boss.global_position.x - hero.global_position.x)
 	var approach := Rect2(body.position + Vector2(toward * 24.0, 0), body.size)
-	var left: float = 0.0
-	var right: float = 0.0
-	var wait_outside: bool = false
 	for zone: Rect2 in zones:
-		var safe_edge := zone.grow(DANGER_MARGIN)
-		if safe_edge.intersects(body):
-			left = minf(left, safe_edge.position.x - body.end.x - 1.0)
-			right = maxf(right, safe_edge.end.x - body.position.x + 1.0)
-		wait_outside = wait_outside or safe_edge.intersects(approach)
-	if left == 0.0:
-		if wait_outside:
+		if zone.grow(DANGER_MARGIN).intersects(body):
+			var away: float = -toward if toward != 0.0 else -float(hero.facing)
+			return _escape_ground_attack(zones, body, when, away, "Geôlier")
+	for zone: Rect2 in zones:
+		if zone.grow(DANGER_MARGIN).intersects(approach):
 			last_action = "attend (Geôlier)"
-		return wait_outside
+			return true
+	return false
+
+
+func _escape_blocked(travel: float) -> bool:
+	return (hero.is_on_wall() and hero.get_wall_normal().x * travel < 0.0) \
+		or hero.test_move(hero.global_transform, Vector2(travel, 0.0))
+
+
+func _escape_ground_attack(zones: Array[Rect2], body: Rect2, when: float, away: float, label: String) -> bool:
+	var exits: Array[float] = []
+	var rise: float = 0.0
+	for zone: Rect2 in zones:
+		var danger := zone.grow(DANGER_MARGIN)
+		if danger.intersects(body):
+			rise = maxf(rise, body.end.y - danger.position.y + 1.0)
+		var left: float = danger.position.x - body.end.x - 1.0
+		var right: float = danger.end.x - body.position.x + 1.0
+		if left < 0.0:
+			exits.append(left)
+		if right > 0.0:
+			exits.append(right)
+
 	var travel: float = 0.0
-	for candidate: float in [left, right]:
-		var motion := Vector2(candidate, 0)
+	var jump_travel: float = 0.0
+	var apex_time: float = hero.data.jump_velocity / hero.data.gravity
+	var lift: float = hero.data.jump_velocity * apex_time * 0.4
+	var raised := hero.global_transform
+	raised.origin.y -= lift
+	var can_rise: bool = hero.is_on_floor() \
+		and not hero.test_move(hero.global_transform, Vector2(0.0, -lift))
+	for candidate: float in exits:
+		var motion := Vector2(candidate, 0.0)
 		var destination := Rect2(body.position + motion, body.size)
 		if zones.any(func(zone: Rect2) -> bool: return zone.grow(DANGER_MARGIN).intersects(destination)):
 			continue
-		if not hero.test_move(hero.global_transform, motion) and (travel == 0.0 or absf(candidate) < absf(travel)):
-			travel = candidate
-	if travel != 0.0 and absf(travel) < hero.data.run_speed * maxf(0.0, when - 0.08):
+		if not _escape_blocked(candidate):
+			if travel == 0.0 or absf(candidate) < absf(travel):
+				travel = candidate
+		elif can_rise and not hero.test_move(raised, motion):
+			if jump_travel == 0.0 or absf(candidate) < absf(jump_travel):
+				jump_travel = candidate
+
+	if travel != 0.0 and absf(travel) <= hero.data.run_speed * maxf(0.0, when - 0.08):
 		_out.move = signf(travel)
-		last_action = "dégage (Geôlier)"
-	elif travel == 0.0 and zones.size() == 1 and zones[0].size.y <= Geolier.LOCK_HEIGHT \
-			and hero.is_on_floor() and when >= 0.18 and when <= 0.34 \
-			and not hero.test_move(hero.global_transform, Vector2(0, -Geolier.LOCK_HEIGHT)):
+		last_action = "dégage (%s)" % label
+	elif travel == 0.0 and can_rise and rise <= lift and when >= apex_time * 0.75 and when <= apex_time:
 		_jump()
 		_defensive_jump = true
-		last_action = "saut (Geôlier)"
-	elif when < 0.22 and hero.dodge_cd.is_ready():
-		_dodge(signf(travel) if travel != 0.0 else -toward)
-		last_action = "esquive (Geôlier)"
+		last_action = "saut (%s)" % label
+	elif travel == 0.0 and jump_travel != 0.0 and when >= apex_time + absf(jump_travel) / hero.data.run_speed:
+		_defensive_jump_direction = signf(jump_travel)
+		_out.move = _defensive_jump_direction
+		_jump()
+		_defensive_jump = true
+		last_action = "saut par-dessus (%s)" % label
+	elif when < hero.data.dodge_iframes * 0.75 and hero.dodge_cd.is_ready():
+		var direction: float = signf(travel) if travel != 0.0 else away
+		if travel == 0.0 and _escape_blocked(8.0 * direction):
+			direction = -direction
+		_dodge(direction)
+		last_action = "esquive (%s)" % label
 	elif travel != 0.0:
 		_out.move = signf(travel)
+		last_action = "dégage (%s)" % label
 	else:
-		last_action = "attend (Geôlier)"
+		last_action = "attend (%s)" % label
 	return true
 
 

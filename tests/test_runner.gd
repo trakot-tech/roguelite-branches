@@ -234,6 +234,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_geolier_distance.gd")
 	print("--- Geôlier : approche des robots depuis le Carrefour ---")
 	await _suite("res://tests/suite_geolier_ci.gd")
+	print("--- Robot du Mage : sortie de grille contre un pilier ---")
+	await _suite("res://tests/suite_robot_mur.gd")
 
 
 # --- Aides ----------------------------------------------------------------
