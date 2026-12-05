@@ -242,6 +242,22 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_corruption_lot4.gd")
 	await _suite("res://tests/suite_combat_sabreur.gd")
 	await _suite("res://tests/suite_combat_mage.gd")
+	await _suite("res://tests/suite_combat_faucheuse.gd")
+	await _suite("res://tests/suite_combat_bonus_esquive.gd")
+	await _suite("res://tests/suite_combat_parade.gd")
+	await _suite("res://tests/suite_combat_parade_boss.gd")
+	await _suite("res://tests/suite_combat_charge.gd")
+	await _suite("res://tests/suite_combat_ultime.gd")
+	await _suite("res://tests/suite_combat_ultime_sabreur.gd")
+	await _suite("res://tests/suite_combat_ultime_mage.gd")
+	await _suite("res://tests/suite_combat_ultime_faucheuse.gd")
+	await _suite("res://tests/suite_combat_choix.gd")
+	await _suite("res://tests/suite_combat_etat.gd")
+	await _suite("res://tests/suite_poses_sabreur.gd")
+	await _suite("res://tests/suite_poses_mage.gd")
+	await _suite("res://tests/suite_poses_faucheuse.gd")
+	await _suite("res://tests/suite_gen_visible_lot1.gd")
+	await _suite("res://tests/suite_gen_visible_correctifs.gd")
 
 
 # --- Aides ----------------------------------------------------------------

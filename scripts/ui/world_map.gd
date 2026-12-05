@@ -23,6 +23,7 @@ const ACCENT := Color(1.0, 0.82, 0.46)
 var _diagram: Control
 var _choices: VBoxContainer
 var _context: Dictionary
+var _experimental_biomes: bool = false
 
 
 func _ready() -> void:
@@ -34,13 +35,14 @@ func _ready() -> void:
 	add_child(_choices)
 
 
-func show_routes(context: Dictionary, can_depart: Callable) -> void:
+func show_routes(context: Dictionary, can_depart: Callable, experimental_biomes: bool = false) -> void:
 	_context = context
+	_experimental_biomes = experimental_biomes
 	_diagram.queue_redraw()
 	for child: Node in _choices.get_children():
 		_choices.remove_child(child)
 		child.queue_free()
-	var current: Variant = context.get("biome_id")
+	var current: Variant = context.get("biome_id", "")
 	if not (current is String or current is StringName):
 		return
 	for edge: Dictionary in WorldGraph.exits_after(StringName(current), context):
@@ -72,7 +74,7 @@ func _draw_routes() -> void:
 			var to_pos: Vector2 = POSITIONS[to] + offset
 			_draw_arrow(from_pos, to_pos, ACCENT if edge["type"] == WorldGraph.SECRET else ROUTE_COLOR)
 	var font := get_theme_default_font()
-	var current: Variant = _context.get("biome_id")
+	var current: Variant = _context.get("biome_id", "")
 	var completed: Variant = _context.get("completed_biomes", [])
 	for id: StringName in POSITIONS:
 		var center: Vector2 = POSITIONS[id] + offset
@@ -87,7 +89,7 @@ func _draw_routes() -> void:
 			status = "Vous êtes ici"
 		elif completed is Array and String(id) in completed:
 			status = "Franchi"
-		elif not WorldGraph.destination_available(id, true):
+		elif not WorldGraph.destination_available(id, _experimental_biomes):
 			status = "À venir"
 		var pos := Vector2(rect.position.x + 7, center.y + (4 if status.is_empty() else -2))
 		_diagram.draw_string(font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettings.font(12), color)

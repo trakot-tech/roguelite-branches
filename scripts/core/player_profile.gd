@@ -121,6 +121,27 @@ func count_expedition(key: String) -> bool:
 	return true
 
 
+## Rejoue les gains acquis aux seuils ou inscrits dans la clôture du monde.
+func apply_expedition_rewards(raw: Variant) -> void:
+	if not raw is Array:
+		return
+	for reward: Variant in raw:
+		if not reward is Dictionary:
+			continue
+		var hero_id: Variant = reward.get("hero", &"")
+		var xp: Variant = reward.get("xp", 0)
+		var essence: Variant = reward.get("essence", 0)
+		var stats: Variant = reward.get("stats", {})
+		if not (hero_id is StringName or hero_id is String) or not xp is int or not essence is int or not stats is Dictionary:
+			continue
+		var valid_stats := {}
+		for stat: Variant in stats:
+			var amount: Variant = stats.get(stat, 0)
+			if (stat is StringName or stat is String) and amount is int:
+				valid_stats[stat] = amount
+		ProgressBook.add_rewards(progress, StringName(hero_id), xp, 0, essence, valid_stats)
+
+
 ## Fusionne un monde (dictionnaire de WorldState) dans le profil : techniques sans doublon et
 ## expéditions du journal du monde non encore comptées. `migrating` : on marque les clés sans
 ## incrémenter (le compteur vient alors de expeditions_started). Retourne vrai si le profil a changé.
@@ -140,6 +161,7 @@ func absorb_world(wd: Dictionary, migrating: bool = false) -> bool:
 			if not counted.has(key):
 				counted.append(key)
 		elif count_expedition(key):
+			apply_expedition_rewards(e.get("profile_rewards", []))
 			changed = true
 	return changed
 

@@ -51,7 +51,7 @@ func _ready() -> void:
 	_start_ms = Time.get_ticks_msec()
 	# Après les bots (-10) : le relais d'intention part avec la décision de la frame.
 	process_physics_priority = Combat.PRIORITY_BOT + 5
-	if scenario.begins_with("route") or scenario == "relay_client" or scenario == "chiefs" or scenario == "geolier" or scenario == "corruption_duo" or scenario.begins_with("host_crash"):
+	if scenario.begins_with("route") or scenario == "relay_client" or scenario == "chiefs" or scenario == "geolier" or scenario in ["corruption_duo", "ultimes_duo"] or scenario.begins_with("host_crash"):
 		_timeout = 330.0
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
@@ -113,6 +113,8 @@ func _ready() -> void:
 			_host_geolier.call_deferred()
 		"progression":
 			_host_progression.call_deferred()
+		"ultimes_duo":
+			_host_ultimes_duo.call_deferred()
 		"corruption_duo":
 			_host_corruption_duo.call_deferred()
 		"supernatural":
@@ -286,6 +288,11 @@ func c_swap() -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func c_equip_ultimate(id: StringName) -> void:
+	arena.ask_equip_ultimate(id)
+
+
+@rpc("authority", "call_remote", "reliable")
 func c_report(id: int) -> void:
 	h_report.rpc_id(1, id, client_view())
 
@@ -306,7 +313,7 @@ func client_view() -> Dictionary:
 	for slot: int in arena.heroes:
 		var h := arena.hero_for_slot(slot)
 		if h != null:
-			hs[slot] = {"p": h.global_position, "hp": h.health.hp, "s": h.state, "d": h.data.hero_id, "ab": h.absent, "sim": h.process_mode != Node.PROCESS_MODE_DISABLED and not h.predicted, "pred": h.predicted}
+			hs[slot] = {"p": h.global_position, "hp": h.health.hp, "s": h.state, "d": h.data.hero_id, "ab": h.absent, "sim": h.process_mode != Node.PROCESS_MODE_DISABLED and not h.predicted, "pred": h.predicted, "ult": h.displayed_ultimate()}
 	var dummy_total: int = 0
 	var grunts: int = 0
 	var simulated: int = 0
@@ -1423,6 +1430,85 @@ func _host_progression() -> void:
 
 
 # --- J6 : phénomène surnaturel et réactions élémentaires à deux instances ------------------
+
+func _host_ultimes_duo() -> void:
+	var connected := await wait_until(net.guest_connected, 20.0)
+	check(connected, "Ultimes duo : invité connecté")
+	if not connected:
+		_finish(1)
+		return
+	var host := host_hero()
+	var guest := guest_hero()
+	host.use_device_input = false
+	var host_id: StringName = &"coupe_de_precision"
+	var guest_id: StringName = &"rayon_bref_oriente"
+	var refuge := await _guest_map_ready(15.0)
+	check(refuge.get("enc", &"") == SectorDefs.START, "Ultimes duo : invité au Refuge")
+	arena.ask_equip_ultimate(host_id)
+	c_equip_ultimate.rpc_id(net._guest_peer, guest_id)
+	check(await wait_until(func() -> bool: return guest.ultimate_id == guest_id, 5.0)
+		and host.ultimate_id == host_id, "Ultimes duo : l’hôte confirme des choix distincts")
+	check(await _wait_ultimate_view(host, guest),
+		"Ultimes duo : les choix confirmés sont visibles au Refuge")
+
+	host.ultimate_charge = 31.25
+	guest.ultimate_charge = 62.5
+	host.ultimate_cd.start(18.0)
+	guest.ultimate_cd.start(19.0)
+	arena._take_gate(arena.gate_by_id(&"exit_a"))
+	check(arena.encounter == &"a1" and host.ultimate_id == host_id and guest.ultimate_id == guest_id,
+		"Ultimes duo : choix conservés au seuil")
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(120.0)
+	var route := await _guest_map_ready(15.0)
+	check(route.get("enc", &"") == &"a1" and _ultimate_view_matches(route, host, guest)
+		and host.ultimate_charge == 31.25 and guest.ultimate_charge == 62.5
+		and host.ultimate_cd.remaining > 0.0 and guest.ultimate_cd.remaining > 0.0,
+		"Ultimes duo : jauges partielles et recharges actives répliquées après le changement de secteur")
+
+	c_quit.rpc_id(net._guest_peer, 0)
+	var cut := await wait_until(func() -> bool: return not net.guest_connected(), 15.0)
+	check(cut, "Ultimes duo : coupure détectée")
+	if not cut:
+		_finish(1)
+		return
+	guest.ultimate_charge = 83.75
+	guest.ultimate_cd.start(17.0)
+	_write_marker("coupure")
+	var back := await wait_until(net.guest_connected, 60.0)
+	check(back, "Ultimes duo : retour du même jeton")
+	if back:
+		var returned := await _guest_map_ready(15.0)
+		check(returned.get("enc", &"") == &"a1" and _ultimate_view_matches(returned, host, guest)
+			and guest.ultimate_id == guest_id and guest.ultimate_charge == 83.75 and guest.ultimate_cd.remaining > 0.0,
+			"Ultimes duo : l’invité retrouve l’état courant de sa place après reconnexion")
+		c_quit.rpc_id(net._guest_peer, 0)
+		await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+func _wait_ultimate_view(host: Hero, guest: Hero) -> bool:
+	for attempt: int in 8:
+		if _ultimate_view_matches(await report(), host, guest):
+			return true
+		await wait_s(0.25)
+	return false
+
+
+func _ultimate_view_matches(view: Dictionary, host: Hero, guest: Hero) -> bool:
+	var heroes_view: Dictionary = view.get("heroes", {})
+	for h: Hero in [host, guest]:
+		var entry: Dictionary = heroes_view.get(h.player_slot, {})
+		var equipped: Dictionary = entry.get("ult", {})
+		var id: Variant = equipped.get("id", &"")
+		var charge: Variant = equipped.get("charge", -1.0)
+		var left: Variant = equipped.get("remaining", -1.0)
+		if not id is StringName or id != h.ultimate_id or not charge is float or charge != h.ultimate_charge:
+			return false
+		if not left is float or left < 0.0 or absf(left - h.ultimate_cd.remaining) > 1.5:
+			return false
+	return true
+
 
 ## Ce que l'invité affiche du phénomène (lu dans SES nœuds) et PV des ennemis répliqués.
 # Les salles V4 sont solo. Seules les données de test sont injectées sur la route classique.

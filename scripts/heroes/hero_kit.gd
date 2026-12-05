@@ -3,6 +3,35 @@ extends RefCounted
 ## Kit d'attaques propre à un héros. Le contrôleur Hero gère déplacement, verrous et recharges.
 
 
+## Pose réservée à l'affichage du verrou courant.
+var locked_pose: StringName = &""
+var _locked_pose_facing: int = 0
+
+
+func set_locked_pose(pose: StringName, facing: int = 0) -> void:
+	locked_pose = pose
+	_locked_pose_facing = facing if pose != &"" else 0
+
+
+func locked_pose_facing(fallback: int) -> int:
+	return fallback if _locked_pose_facing == 0 else _locked_pose_facing
+
+
+func _store_pose(state: Dictionary) -> Dictionary:
+	if locked_pose != &"":
+		state["attack_pose"] = locked_pose
+		if _locked_pose_facing != 0:
+			state["attack_pose_facing"] = _locked_pose_facing
+	return state
+
+
+func _restore_pose(state: Dictionary, allowed: Array[StringName]) -> void:
+	var pose: Variant = state.get("attack_pose")
+	var facing: Variant = state.get("attack_pose_facing")
+	var pose_facing: int = clampi(facing, -1, 1) if facing is int else 0
+	set_locked_pose(pose if pose is StringName and allowed.has(pose) else &"", pose_facing)
+
+
 static func create(kind: HeroData.Kind) -> HeroKit:
 	match kind:
 		HeroData.Kind.MAGE:
@@ -41,6 +70,18 @@ func tech(_hero: Hero) -> bool:
 ## V3.4b — bouton de voie (high : haut + voie) : seule la Faucheuse s'en sert. Retourne true si une compétence est partie.
 func voie(_hero: Hero, _high: bool = false) -> bool:
 	return false
+
+
+func default_ultimate_id() -> StringName:
+	return &""
+
+
+func supports_ultimate(id: StringName) -> bool:
+	return id != &"" and id == default_ultimate_id()
+
+
+func launch_ultimate(hero: Hero, id: StringName) -> bool:
+	return supports_ultimate(id) and ultimate(hero)
 
 
 func ultimate(_hero: Hero) -> bool:
@@ -155,7 +196,7 @@ func clear_pending() -> void:
 	pass
 
 
-## Effet historique d'une esquive créditée par la maîtrise en expédition.
+## Récompense d'une esquive parfaite confirmée par l'hôte (âmes réservées à l'expédition).
 func on_perfect_dodge(_hero: Hero) -> void:
 	pass
 

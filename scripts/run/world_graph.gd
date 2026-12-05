@@ -97,26 +97,26 @@ static func valid_completed_biomes(completed: Variant, current: StringName) -> b
 	return true
 
 
-static func can_travel(from: StringName, to: StringName, run_state: Dictionary, rooms: bool = false) -> bool:
-	if not destination_available(from, rooms) or not destination_available(to, rooms):
+static func can_travel(from: StringName, to: StringName, run_state: Dictionary, experimental: bool = false) -> bool:
+	if not destination_available(from, experimental) or not destination_available(to, experimental):
 		return false
 	for edge: Dictionary in exits_after(from, run_state):
-		if edge["to"] == to and (rooms or edge["type"] == NORMAL):
+		if edge["to"] == to and (experimental or edge["type"] == NORMAL):
 			return true
 	return false
 
 
-static func destination_available(id: StringName, rooms: bool) -> bool:
-	return room_start(id) != &"" if rooms else is_available(id)
+static func destination_available(id: StringName, experimental: bool) -> bool:
+	return room_start(id) != &"" if experimental else is_available(id)
 
 
 static func is_available(id: StringName) -> bool:
 	var definition: Dictionary = _BIOMES.get(id, {})
-	var status: Variant = definition.get("status")
+	var status: Variant = definition.get("status", &"")
 	return status is StringName and status == &"jouable"
 
 
-## Disponibilité des départs dans le mode expérimental solo.
+## Première salle construite de chaque biome, indépendamment de son ouverture publique.
 static func room_start(id: StringName) -> StringName:
 	match id:
 		&"biome_puits": return BiomeLayout.ENTRY

@@ -30,6 +30,7 @@ var floor_y: float = 320.0
 var _strike_zones: Array[Rect2] = []
 var _phase_pose_until: float = 0.0
 var _follow_up: AttackSpec
+var _recovery_after_parry: float = 0.0
 
 
 func _init() -> void:
@@ -99,6 +100,38 @@ func _on_attack_finished() -> void:
 func _on_staggered() -> void:
 	_follow_up = null
 	super()
+
+
+func parried(time: float) -> void:
+	# Hero diffère cet appel pour que tous les héros pris dans l'impact soient traités.
+	if current != lock_strike or (phase != Phase.ACTIVE and phase != Phase.RECOVERY):
+		return
+	if coop and _clock < _guard_until:
+		return  # la riposte du héros est déjà ouverte
+	var recovery: float = recovery_time(current) if phase == Phase.ACTIVE else phase_time
+	var duration: float = minf(time, stagger_time)
+	if recovery <= duration:
+		return
+	_recovery_after_parry = recovery - duration
+	phase = Phase.STAGGER
+	phase_time = duration
+	velocity.x = 0.0
+	_on_staggered()
+
+
+func _apply_coop_poise(delta: float = 0.0) -> void:
+	super(delta)
+	if _recovery_after_parry > 0.0:
+		poise = 0  # une rupture d'équilibre ne prolonge pas cet étourdissement
+
+
+func _step_inner(delta: float, frozen: bool, real_delta: float) -> void:
+	super(delta, frozen, real_delta)
+	if phase == Phase.IDLE and _recovery_after_parry > 0.0:
+		phase = Phase.RECOVERY
+		phase_time = maxf(0.0, _recovery_after_parry + phase_time)
+		_recovery_after_parry = 0.0
+		_apply_coop_poise()
 
 
 func _release_counterweight() -> void:
@@ -173,6 +206,24 @@ func attack_by_id(id: StringName) -> AttackSpec:
 		if id == spec.id:
 			return spec
 	return null
+
+
+func _attack_is_parryable() -> bool:
+	# Seul le coup direct du verrou se pare. Grilles, double chute et traîne sont imparables.
+	return current == lock_strike
+
+
+func _draw_exclamation(pos: Vector2) -> void:
+	if not _attack_is_parryable():
+		super(pos)
+		return
+	var label: String = "Parable"
+	var font: Font = GameSettings.BODY_FONT
+	var size: int = GameSettings.FONT_NATIVE
+	var width: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var at := pos + Vector2(-width * 0.5, 0.0)
+	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, Color.BLACK)
+	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color.WHITE)
 
 
 func choose_attack() -> AttackSpec:
@@ -307,7 +358,7 @@ func _on_active_start(_spec: AttackSpec) -> void:
 
 func _active_process(_delta: float) -> void:
 	for zone: Rect2 in _strike_zones:
-		hit_heroes_in(zone)
+		hit_heroes_in(zone, _attack_is_parryable())
 
 
 func telegraph_rects() -> Array[Rect2]:

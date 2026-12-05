@@ -311,6 +311,9 @@ RUN_TIMEOUT=360 run_pair 43_bestiaire_b 24745 route_b --bestiaire
 echo "== Scénario 44 (corruption) : route classique, méta et cible sous 150 ms par sens et 5 % de pertes simulées, avec reconnexion"
 run_pair_cut 44_corruption_duo 24746 corruption_duo --lag=150 --loss=0.05
 
+echo "== Scénario 45 : ultimes distincts au Refuge, passage et reconnexion sous 150 ms par sens et 5 % de pertes simulées"
+run_pair_cut 45_ultimes_duo 24747 ultimes_duo --lag=150 --loss=0.05
+
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
 	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done

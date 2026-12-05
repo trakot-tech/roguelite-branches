@@ -45,8 +45,13 @@ const ULT_RADIUS: float = 66.0
 const ULT_DAMAGE: int = 12
 const ULT_FINAL_DAMAGE: int = 30
 const ULT_LOCK: float = 0.25
+const PRECISION_ID: StringName = &"coupe_de_precision"
+const PRECISION_SIZE := Vector2(124.0, 20.0)
+const PRECISION_DAMAGE: int = 78
+const PRECISION_LOCK: float = 0.35
 const GUARD_MOVE_FACTOR: float = 0.3
 const FX_TIME: float = 0.1
+const ATTACK_POSES: Array[StringName] = [&"slash_up", &"slash_down", &"dash_exit", &"precision_cut"]
 const BLADE_COLOR := Color(0.86, 0.89, 0.94)
 
 ## Dégâts totaux d'un combo complet au sol (utilisé par les tests et rapports).
@@ -59,6 +64,8 @@ static func combo_total() -> int:
 
 ## Effets visuels courts : {"rect": Rect2} ou {"radius": float}, + "t".
 var _fx: Array[Dictionary] = []
+var _precision_activation: int = 0
+var _seen_precision_activation: int = 0
 
 
 var _linked_heavy: bool = false
@@ -70,6 +77,7 @@ var _dash_exit_window: float = 0.0
 func clear_links(hero: Hero = null) -> void:
 	if is_instance_valid(hero):
 		hero.reset_combo()
+	set_locked_pose(&"")
 	_linked_heavy = false
 	_heavy_vertical = 0
 	_return_window = 0.0
@@ -86,8 +94,9 @@ func tick_links(_hero: Hero, delta: float) -> void:
 
 
 func link_state() -> Dictionary:
-	return {"linked": _linked_heavy, "vertical": _heavy_vertical,
+	var state := {"linked": _linked_heavy, "vertical": _heavy_vertical,
 		"return": _return_window, "exit": _dash_exit_window}
+	return _store_pose(state)
 
 
 func restore_links(state: Dictionary) -> void:
@@ -99,6 +108,13 @@ func restore_links(state: Dictionary) -> void:
 	_heavy_vertical = clampi(vertical, -1, 1) if vertical is int else 0
 	_return_window = followup if followup is float else 0.0
 	_dash_exit_window = exit_window if exit_window is float else 0.0
+	_restore_pose(state, ATTACK_POSES)
+
+
+func _vertical_pose(vertical: int) -> StringName:
+	if vertical < 0:
+		return &"slash_up"
+	return &"slash_down" if vertical > 0 else &""
 
 
 func _held_vertical(hero: Hero) -> int:
@@ -109,6 +125,10 @@ func _slash_center(hero: Hero, size: Vector2, height: float, vertical: int) -> V
 	if vertical != 0:
 		return Vector2(0, height + vertical * (6.0 + size.y / 2.0))
 	return Vector2(hero.facing * (6.0 + size.x / 2.0), height)
+
+
+func on_perfect_dodge(hero: Hero) -> void:
+	hero.riposte_time = maxf(hero.riposte_time, Hero.RIPOSTE_TIME)
 
 
 func primary(hero: Hero) -> bool:
@@ -131,15 +151,16 @@ func primary(hero: Hero) -> bool:
 		info.tag = &"finisher"  # coup final du combo (lu par Lame rémanente)
 	if not hero.predicting and not hero.replaying:
 		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
+	var pose: StringName = &"dash_exit" if dash_exit else _vertical_pose(vertical)
 	if grounded:
 		hero.combo_step = 0 if dash_exit else step
-		hero.lock(hit["lock"], GROUND_MOVE_FACTOR)
+		hero.lock(hit["lock"], GROUND_MOVE_FACTOR, pose)
 		hero.advance_combo(float(hit["lock"]) + COMBO_WINDOW + 0.035 * tier, COMBO.size())
 	else:
-		hero.lock(hit["lock"], 1.0)
+		hero.lock(hit["lock"], 1.0, pose)
 		hero.reset_combo()
 	if not hero.replaying:
-		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME})
+		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME, "attack_pose": pose != &""})
 	return true
 
 
@@ -166,9 +187,36 @@ func tech(hero: Hero) -> bool:
 	return true
 
 
+func default_ultimate_id() -> StringName:
+	return &"tempete_de_lames"
+
+
+func supports_ultimate(id: StringName) -> bool:
+	return id == PRECISION_ID or super.supports_ultimate(id)
+
+
+func launch_ultimate(hero: Hero, id: StringName) -> bool:
+	if id != PRECISION_ID:
+		return super.launch_ultimate(hero, id)
+	if absf(hero.intent.move) > 0.2:
+		hero.facing = int(signf(hero.intent.move))
+	hero.lock(PRECISION_LOCK, 0.0, &"precision_cut")
+	if hero.predicting or hero.predicted or hero.replaying or not hero.multiplayer.is_server():
+		return true
+	var center := _slash_center(hero, PRECISION_SIZE, -15.0, 0)
+	var info := DamageInfo.from_player(hero.player_slot, PRECISION_DAMAGE, &"sabreur_precision",
+		Vector2(hero.facing * 120.0, 0.0))
+	Combat.hit_rect(hero, hero.global_position + center, PRECISION_SIZE, info)
+	_precision_activation += 1
+	_fx.append({"rect": Rect2(center - PRECISION_SIZE / 2.0, PRECISION_SIZE),
+		"t": FX_TIME * 2.0, "precision_activation": _precision_activation})
+	return true
+
+
 func ultimate(hero: Hero) -> bool:
 	hero.begin_act(Hero.Act.ULTIMATE, 0.0)
-	hero.health.grant_invulnerability(ULT_TIMES[-1] + 0.1)
+	if not hero.predicting:
+		hero.health.grant_invulnerability(ULT_TIMES[-1] + 0.1)
 	return true
 
 
@@ -258,7 +306,7 @@ func _heavy_strike(hero: Hero, charged: bool) -> void:
 	var linked: bool = _linked_heavy
 	var info := DamageInfo.from_player(hero.player_slot, hit["damage"], &"sabreur_charged" if charged else &"sabreur_heavy",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
-	_end_act(hero, hit, size, center, info)
+	_end_act(hero, hit, size, center, info, GUARD_BREAK, _vertical_pose(_heavy_vertical))
 	if linked:
 		_return_window = float(hit["lock"]) + COMBO_WINDOW
 
@@ -270,14 +318,14 @@ func _plunge_impact(hero: Hero) -> void:
 		Vector2(hero.facing * float(PLUNGE_HIT["knockback"]), -80.0)))
 
 
-func _end_act(hero: Hero, hit: Dictionary, size: Vector2, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK) -> void:
+func _end_act(hero: Hero, hit: Dictionary, size: Vector2, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK, pose: StringName = &"") -> void:
 	info.tag = tag
 	hero.cancel_act()
-	hero.lock(hit["lock"], 0.0)
+	hero.lock(hit["lock"], 0.0, pose)
 	if not hero.predicting and not hero.replaying:
 		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 	if not hero.replaying:
-		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5})
+		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5, "attack_pose": pose != &""})
 		if tag == GUARD_BREAK:  # la percée a déjà vibré à l'appui
 			hero.gesture.emit(&"heavy")
 	if not hero.predicting:
@@ -342,6 +390,7 @@ func draw(hero: Hero) -> void:
 		hero.draw_line(Vector2(0, -6), Vector2(0, -40), Color(BLADE_COLOR, 0.55), 3.0)
 	if hero.riposte_time > 0.0:
 		hero.draw_arc(Vector2(0, -38), 3.0, 0.0, TAU, 8, BLADE_COLOR, 2.0)
+	var effects: float = GameSettings.effects_scale()
 	for fx: Dictionary in _fx:
 		if fx.has("spark"):
 			var at := Vector2(f * 16.0, -17.0)
@@ -350,8 +399,11 @@ func draw(hero: Hero) -> void:
 				hero.draw_line(at, at + Vector2.from_angle(TAU * k / 6.0) * reach, Color(1, 1, 1, 0.9), 2.0)
 		elif fx.has("rect"):
 			var r: Rect2 = fx["rect"]
-			hero.draw_rect(r, Color(1, 1, 1, 0.35))
-			hero.draw_rect(r, Color(1, 1, 1, 0.9), false, 1.0)
+			var attack_effect: Variant = fx.get("attack_pose", false)
+			var scalable: bool = (attack_effect is bool and attack_effect) or fx.has("precision_activation")
+			var opacity: float = effects if scalable else 1.0
+			hero.draw_rect(r, Color(1, 1, 1, 0.35 * opacity))
+			hero.draw_rect(r, Color(1, 1, 1, 0.9 * opacity), false, 1.0)
 		else:
 			hero.draw_arc(Vector2(0, -14), fx["radius"], 0.0, TAU, 32, Color(1, 0.9, 0.8, 0.9), 2.0)
 
@@ -362,8 +414,23 @@ func draw_charge(hero: Hero, ratio: float) -> void:
 
 
 func net_state() -> Dictionary:
-	return {"fx": _fx.duplicate(true)}
+	var state := {"fx": _fx.duplicate(true)}
+	return _store_pose(state)
 
 
 func apply_net_state(state: Dictionary) -> void:
 	_fx.assign(state.get("fx", []))
+	_restore_pose(state, ATTACK_POSES)
+
+
+func apply_net_precision_fx(state: Dictionary) -> void:
+	var effects: Variant = state.get("fx", null)
+	if not effects is Array:
+		return
+	for effect: Variant in effects:
+		if not effect is Dictionary:
+			continue
+		var activation: Variant = effect.get("precision_activation")
+		if activation is int and activation > _seen_precision_activation and effect.get("rect") is Rect2:
+			_seen_precision_activation = activation
+			_fx.append({"rect": effect["rect"], "t": FX_TIME * 2.0, "precision_activation": activation})

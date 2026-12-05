@@ -31,6 +31,7 @@ var _btn_menu: Button
 var _btn_guide: Button
 ## « Changer de héros » : seulement au refuge (et en rencontre de test), comme la touche Tab.
 var _btn_swap: Button
+var _ultimate_buttons: Array[Button] = []
 ## Écran courant : aide affichée ; confirmation de retour au menu (plutôt que de quitter le jeu).
 var helping: bool = false
 var to_menu: bool = false
@@ -95,6 +96,15 @@ func _ready() -> void:
 		b.add_theme_font_size_override("font_size", GameSettings.font(12))
 		b.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
 		box.add_child(b)
+	for index: int in 2:
+		var choice := Button.new()
+		choice.add_theme_font_size_override("font_size", GameSettings.font(12))
+		choice.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
+		choice.pressed.connect(_choose_ultimate.bind(index))
+		box.add_child(choice)
+		box.move_child(choice, _btn_swap.get_index() + 1 + index)
+		choice.hide()
+		_ultimate_buttons.append(choice)
 	_btn_opt.text = "Options…"
 	_btn_help.text = "Comment jouer"
 	_btn_menu.text = "Menu principal…"
@@ -155,6 +165,7 @@ func skip_guide() -> void:
 
 
 func _show_progress() -> void:
+	_hide_ultimate_choices()
 	_hide_world_map()
 	if _btn_map != null:
 		_btn_map.hide()
@@ -169,6 +180,7 @@ func _show_progress() -> void:
 
 
 func _show_options() -> void:
+	_hide_ultimate_choices()
 	_hide_world_map()
 	if _btn_map != null:
 		_btn_map.hide()
@@ -183,6 +195,7 @@ func _show_options() -> void:
 
 ## Comment jouer (adapté au clavier ou à la manette) ; « Reprendre » ramène à la pause.
 func _show_help() -> void:
+	_hide_ultimate_choices()
 	_hide_world_map()
 	if _btn_map != null:
 		_btn_map.hide()
@@ -235,9 +248,42 @@ func _show_pause() -> void:
 	to_menu = false
 	_title.text = "Pause"
 	_text.text = "La partie est arrêtée." if arena.pause_stops_world() else "Coop en ligne : la partie continue pendant que ce menu est ouvert."
+	_refresh_ultimate_choices()
 	_btn_a.text = "Reprendre"
 	_btn_b.text = "Quitter le jeu…"
 	_btn_a.grab_focus()
+
+
+func _process(_delta: float) -> void:
+	if visible and on_main_page():
+		_refresh_ultimate_choices()
+
+
+func _hide_ultimate_choices() -> void:
+	for button: Button in _ultimate_buttons:
+		button.hide()
+
+
+func _refresh_ultimate_choices() -> void:
+	var h: Hero = arena.local_hero() if arena != null and arena.encounter == SectorDefs.START else null
+	var choices: Array[StringName] = []
+	if h != null and not h.absent and not h.is_dead():
+		choices = h.ultimate_choices()
+	for index: int in _ultimate_buttons.size():
+		var button := _ultimate_buttons[index]
+		button.visible = index < choices.size()
+		if button.visible:
+			var id := choices[index]
+			button.text = "%s · %s" % ["Équipé" if id == h.ultimate_id else "Équiper", Hero.ultimate_name(id)]
+
+
+func _choose_ultimate(index: int) -> void:
+	var h := arena.local_hero()
+	if h != null:
+		var choices := h.ultimate_choices()
+		if index < choices.size():
+			arena.ask_equip_ultimate(choices[index])
+	_refresh_ultimate_choices()
 
 
 func _show_biome_map() -> void:
@@ -253,6 +299,7 @@ func _show_biome_map() -> void:
 	for c: Control in [_btn_swap, _btn_prog, _btn_guide, _btn_map, _btn_world_map, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		if c != null:
 			c.hide()
+	_hide_ultimate_choices()
 	_title.text = "Carte des Puits"
 	_text.text = "En doré, votre salle actuelle."
 	_biome_map.show_chart(chart, arena.biome_teleport_stations())
@@ -304,10 +351,11 @@ func _show_world_map() -> void:
 	for control: Control in [_btn_swap, _btn_prog, _btn_guide, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		control.hide()
 	var context := arena.world_map_context()
+	_hide_ultimate_choices()
 	_title.text = "Carte du monde"
 	_text.text = "Choisissez votre départ en franchissant un seuil du Refuge." if context.is_empty() \
 		else "Les départs s’ouvrent à la sortie du biome, après la victoire."
-	_world_map.show_routes(context, arena.can_travel_world_map)
+	_world_map.show_routes(context, arena.can_travel_world_map, arena.experimental_biomes)
 	_world_map.show()
 	_btn_a.text = "Retour"
 	_btn_a.grab_focus()
@@ -339,6 +387,7 @@ func on_main_page() -> bool:
 
 
 func _show_confirm() -> void:
+	_hide_ultimate_choices()
 	if _map_is_open() or _world_map_is_open():
 		_btn_b.show()
 	_hide_biome_map()

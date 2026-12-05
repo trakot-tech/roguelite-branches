@@ -87,6 +87,7 @@ func _check_ultimate() -> void:
 	var gestures: Array[StringName] = []
 	mage.gesture.connect(func(id: StringName) -> void: gestures.append(id))
 	await runner._frames(5)
+	mage.ultimate_charge = Hero.ULTIMATE_CHARGE_MAX
 	mage.ultimate_cd.start(0.25)
 	mage.intent.ultimate_pressed = true
 	await runner._frames(2)

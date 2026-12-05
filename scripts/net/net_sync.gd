@@ -31,7 +31,7 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 10  # Le Geôlier peut apparaître dans le parcours coopératif.
+const PROTOCOL: int = 11  # Jauge et choix de l'ultime répliqués (11) ; Geôlier en coop (10).
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -1146,9 +1146,26 @@ func send_progress_summary(altar: Dictionary = {}) -> void:
 		_rpc_guest_progress.rpc_id(1, summaries)
 
 
+## Même flux fiable que la progression. Les anciens hôtes ignorent la clé facultative.
+func request_ultimate(id: StringName, clan: StringName, visit: int) -> void:
+	if is_client() and local_slot == GUEST_SLOT:
+		var summaries: Dictionary = arena.progress_summaries()
+		summaries["ultimate"] = {"id": id, "clan": clan, "visit": visit}
+		_emit(func() -> void: _rpc_guest_progress.rpc_id(1, summaries), false)
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_guest_progress(raw: Variant) -> void:
 	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer:
+		return
+	if raw is Dictionary and raw.has("ultimate"):
+		var choice: Variant = raw.get("ultimate", {})
+		if choice is Dictionary:
+			var id: Variant = choice.get("id", &"")
+			var clan: Variant = choice.get("clan", &"")
+			var visit: Variant = choice.get("visit", -1)
+			if (id is String or id is StringName) and (clan is String or clan is StringName) and visit is int:
+				arena.equip_ultimate_for_slot(GUEST_SLOT, StringName(id), StringName(clan), visit)
 		return
 	var summaries := sanitize_summaries(raw)
 	var altar: Variant = raw.get("altar") if raw is Dictionary else null

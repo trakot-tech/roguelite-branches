@@ -98,6 +98,8 @@ func test_prediction_pipeline_exact(hero_id: StringName) -> void:
 	var g := arena.spawn_guest(hero_id)
 	g.global_position = Vector2(300, 320)
 	var sabreur: bool = hero_id == &"sabreur"
+	if sabreur:
+		g.ultimate_charge = Hero.ULTIMATE_CHARGE_MAX
 	var acts: Dictionary = {}
 	var net := arena.net
 	net.mode = NetSync.Mode.HOST

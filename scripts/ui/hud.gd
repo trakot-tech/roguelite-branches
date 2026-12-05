@@ -351,7 +351,7 @@ func _update_team(right_bottom: float) -> float:
 	if local_visible:
 		var tag := "J%d · " % hero.player_slot if coop_visible else ""
 		_status.text = "%s%s · PV %d/%d\n%s" % [
-			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active) + _techniques(hero)]
+			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active) + _techniques(hero) + "\n" + ultimate_line(hero)]
 		var souls: SoulGauge = hero.kit.soul_gauge() if hero.kit != null else null
 		if souls != null:
 			_status.text += "\n" + soul_line(souls)
@@ -371,7 +371,7 @@ func _update_team(right_bottom: float) -> float:
 			state = "À TERRE"
 		_coop.text = "J%d · %s · %s" % [partner.player_slot, partner.member_label(), state]
 		if not partner.absent and not partner.is_dead():
-			_coop.text += "\n" + _cooldowns(partner)
+			_coop.text += "\n" + _cooldowns(partner) + "\n" + ultimate_line(partner)
 		_coop.position = Vector2(8, bottom + 3.0)
 		_coop.size.y = _coop.get_minimum_size().y
 		bottom = _place_health_bar(_partner_hp, partner.health, _coop.position.y + _coop.size.y)
@@ -401,8 +401,17 @@ func _cooldowns(h: Hero, show_mastery: bool = false) -> String:
 
 ## Recharges V2 du joueur local.
 func _techniques(h: Hero) -> String:
-	var line: String = "\nDéfense : %s · Rapide : %s · Ultime : %s" % [_cd_text(h.guard_cd), _cd_text(h.tech_cd), _cd_text(h.ultimate_cd)]
+	var line: String = "\nDéfense : %s · Rapide : %s" % [_cd_text(h.guard_cd), _cd_text(h.tech_cd)]
 	return line + _voie_text(h)
+
+
+static func ultimate_line(h: Hero) -> String:
+	var equipped := h.displayed_ultimate()
+	var charge: float = equipped.get("charge", 0.0)
+	var left: float = equipped.get("remaining", 0.0)
+	var label := Hero.ultimate_name(equipped.get("id", &""))
+	var status := " · Prêt" if charge >= Hero.ULTIMATE_CHARGE_MAX and left <= 0.0 else ""
+	return "✦ %s\nCharge %d/100 · Recharge %.1f s%s" % [label, floori(charge), ceilf(left * 10.0) / 10.0, status]
 
 
 ## V3.4b : compétence du bouton de voie (Faucheuse avec une compétence de rang 8 ou 9) et sa recharge.
@@ -539,7 +548,7 @@ func _reward_text() -> String:
 		return "Source : soin de %d %% des PV, une seule fois\n%s" % [int(HealSource.HEAL_RATIO * 100.0), InputHints.hold(&"interact", "boire")]
 	# J7 : au refuge, rappeler le choix du héros et les deux départs (sans guider vers les secrets).
 	if encounter_name == "Refuge" and gate_hint == "" and not guide_active:  # le début guidé a ses propres invites
-		return "%s : changer de héros (ici seulement)\nDeux départs : en hauteur à gauche, ou au sol à droite" % InputHints.key(&"swap_hero")
+		return "%s : changer de héros (ici seulement) · %s : choisir l’ultime\nDeux départs : en hauteur à gauche, ou au sol à droite" % [InputHints.key(&"swap_hero"), InputHints.key(&"pause")]
 	return ""
 
 

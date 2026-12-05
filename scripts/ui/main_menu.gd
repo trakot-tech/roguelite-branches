@@ -10,6 +10,7 @@ extends Control
 ##   --save-dir=DOSSIER  --resume | --abandon   --dev (arènes de test)  --no-journal
 ##   --fumee (CI : quitte avec 0 une fois au refuge, voir FumeeExport)
 ##   --no-guide (sans début guidé ; il est aussi absent des scénarios --net-test)
+##   --legacy-flow (communautés en solo) | --biome-rooms (salles expérimentales, sauvegarde séparée)
 ##   --generated / --legacy-routes (J8 : routes A et B générées ; J7 par défaut tant que J8-b n est pas validé)
 
 signal launch_requested(cfg: Dictionary)
@@ -20,7 +21,7 @@ const NET_TEST_DRIVER: String = "res://tests/net_test_driver.gd"
 const SAVE_DIR: String = "user://save"
 const ABOUT_TEXT: String = """Cette version est une DÉMONSTRATION de test, pas le jeu complet.
 
-• Contenu : le refuge, deux routes, le conflit des deux communautés et le chef du premier palier seulement. Le retour au refuge après le chef marque la fin du contenu disponible : il n'y a pas encore de véritable boss final ni d'autres régions.
+• En solo, explorez les Puits oubliés depuis le Refuge et affrontez le Geôlier. Les Crêtes, la Forêt et le boss final sont à venir. En coop, les deux routes du Refuge mènent au conflit des communautés et au chef du premier palier.
 • Graphismes, sons et textes sont PROVISOIRES (premier pixel art, sons synthétiques).
 • Coop à deux : testée en réseau local simulé ; le jeu par Internet n'a pas encore été vérifié.
 • Une pause (Échap, Start ou Options) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
@@ -32,6 +33,7 @@ static var last_message: String = ""
 ## Tests : n'ouvre pas réellement la partie, émet launch_requested.
 var dry_run: bool = false
 var save_dir: String = SAVE_DIR
+var experimental_rooms: bool = _experimental_rooms()
 var hero_id: StringName = &"sabreur"
 ## J8-b u12 : essai du terrain creusé depuis le menu (désactivé par défaut tant que la recette humaine n'est pas faite).
 ## Terrain creusé (sans plateformes flottantes) par défaut : décision [V] du joueur du 30/11. Le terrain classique à
@@ -40,6 +42,7 @@ var terrain_dug: bool = true
 
 var _screens: Dictionary = {}
 var _hero_button: Button
+var _solo_button: Button
 var _terrain_button: Button
 var _address: LineEdit
 var _port: LineEdit
@@ -52,6 +55,7 @@ var _howto_text: Label
 var _join_error: Label
 var _silent_focus: bool = false
 var _veil: ColorRect
+var _pending_room_switch: Dictionary = {}
 const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 
 
@@ -67,6 +71,19 @@ func _ready() -> void:
 	add_child(Sfx.new())
 	_build_ui()
 	show_screen(&"main" if GameSettings.intro_seen else &"about")
+	if OS.get_cmdline_user_args().has("--fumee-puits"):
+		_start_puits_smoke.call_deferred()
+
+
+func _start_puits_smoke() -> void:
+	if not GameSettings.intro_seen:
+		(_first_focus[&"about"] as Button).pressed.emit()
+	save_dir = "user://fumee_puits_%d" % Time.get_ticks_usec()
+	if not SaveStore.write(SaveStore.world_path(save_dir), "monde", {"world": {"world_seed": 51803}}):
+		push_error("FUMEE PUITS : impossible de préparer le monde")
+		get_tree().quit(1)
+		return
+	_solo_button.pressed.emit()
 
 
 # --- Construction -------------------------------------------------------------
@@ -95,6 +112,7 @@ func _build_ui() -> void:
 	_build_join()
 	_build_options()
 	_build_new_world()
+	_build_room_switch()
 	_build_about()
 
 
@@ -123,18 +141,25 @@ func _build_main() -> void:
 	_hero_button = _button("Héros : Sabreur   (changer)", _toggle_hero)
 	box.add_child(_hero_button)
 	_first_focus[&"main"] = _hero_button
-	var snap := SaveStore.read(SaveStore.recovery_path(save_dir), "reprise")
+	var snap := SaveStore.read(SaveStore.recovery_path(_menu_save_dir()), "reprise")
 	if not snap.is_empty():
 		var sector := StringName(String(snap.get("sector", "")))
 		var title: String = SectorDefs.SECTORS[sector]["title"] if SectorDefs.SECTORS.has(sector) else "?"
+		var threshold: String = "entrée de la dernière salle" if snap.has("biome_layout") \
+			else "début du secteur « %s »" % title
 		var was_host: bool = String(snap.get("mode", "solo")) == "host" and coop_available()
-		box.add_child(_label("Expédition interrompue par une panne — début du secteur « %s »" % title, 11))
+		box.add_child(_label("Expédition interrompue par une panne — " + threshold, 11))
 		var resume := _button("Reprendre l'expédition", func() -> void:
-			_launch({"mode": "host" if was_host else "solo", "recovery": "resume"}))
+			_launch({"mode": "host" if was_host else "solo", "recovery": "resume", "resume_menu_rooms": snap.has("biome_layout")}))
 		box.add_child(resume)
 		_first_focus[&"main"] = resume
-		box.add_child(_label("(Jouer ou héberger sans reprendre = abandon, compté comme un échec)", 11))
-	box.add_child(_button("Jouer en solo", func() -> void: _launch({"mode": "solo"})))
+		box.add_child(_label("(Commencer sans reprendre compte comme un abandon)", 11))
+	_solo_button = _button("Jouer en solo", func() -> void:
+		var cfg := {"mode": "solo"}
+		if OS.get_cmdline_user_args().has("--fumee-puits"):
+			cfg.merge({"fumee_puits": true, "guide": false, "no_journal": true})
+		_launch(cfg))
+	box.add_child(_solo_button)
 	# V3 (en développement) : la Faucheuse se joue seulement en mode essai, sur les mannequins, sans toucher à la sauvegarde.
 	if coop_available():
 		box.add_child(_button("Héberger une partie (coop)", func() -> void: _launch({"mode": "host"})))
@@ -255,11 +280,12 @@ func _build_new_world() -> void:
 	box.add_child(cancel)
 	_first_focus[&"new_world"] = cancel  # la validation par défaut ANNULE
 	box.add_child(_button("Archiver ce monde et en commencer un nouveau", func() -> void:
-		if not PlayerProfile.secure_before_archive(save_dir):
+		var dir := _menu_save_dir()
+		if not PlayerProfile.secure_before_archive(dir):
 			last_message = "Profil impossible à sécuriser (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
 			_rebuild()
 			return
-		var archived: String = SaveStore.archive(save_dir)
+		var archived: String = SaveStore.archive(dir)
 		if archived == "" and SaveStore.last_error != "":
 			last_message = "Archivage impossible (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
 		elif archived != "":
@@ -267,6 +293,25 @@ func _build_new_world() -> void:
 		else:
 			last_message = "Nouveau monde prêt (aucun monde précédent à archiver)."
 		_rebuild()))
+
+
+func _build_room_switch() -> void:
+	var box := _screen(&"room_switch")
+	box.add_child(_title("Expédition interrompue dans les Puits"))
+	var message := _label("Reprenez les Puits ou confirmez l’abandon avant de changer de mode.", 12)
+	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(message)
+	var resume := _button("Reprendre les Puits", func() -> void:
+		var cfg := _pending_room_switch.duplicate()
+		cfg.merge({"mode": "solo", "recovery": "resume", "biomes": true, "biome_rooms": true, "resolved_room_dir": true}, true)
+		_launch(cfg))
+	box.add_child(resume)
+	_first_focus[&"room_switch"] = resume
+	box.add_child(_button("Clore l’expédition et changer de mode", func() -> void:
+		var cfg := _pending_room_switch.duplicate()
+		cfg["recovery"] = "abandon"
+		_launch(cfg)))
+	box.add_child(_button("Annuler", func() -> void: show_screen(&"main")))
 
 
 func _build_about() -> void:
@@ -416,16 +461,18 @@ func _button(text: String, action: Callable) -> Button:
 ## Mode essai de la Faucheuse : solo, secteurs d'essai (touches 1/2/3), aucune sauvegarde lue ni écrite, sans début guidé.
 ## Refonte V4 (essai) : nouveau déroulé en solo, dans son propre dossier de sauvegarde.
 const REFONTE_SAVE_DIR: String = "user://refonte_v4"
-## Pas de début guidé : ses cartons parlent des communautés, et le marquer « vu » toucherait le jeu normal.
-const REFONTE_CONFIG: Dictionary = {"mode": "solo", "biomes": true, "save_dir": REFONTE_SAVE_DIR, "guide": false}
-const TRIAL_CONFIG: Dictionary = {"mode": "solo", "dev": true, "encounter": &"training", "hero": &"faucheuse", "save_dir": "", "guide": false}
+## L’essai ne modifie pas l’avancement du début guidé du jeu normal.
+const REFONTE_CONFIG: Dictionary = {
+	"mode": "solo", "biomes": true, "biome_rooms": false, "save_dir": REFONTE_SAVE_DIR, "guide": false,
+}
+const TRIAL_CONFIG: Dictionary = {"mode": "solo", "dev": true, "encounter": &"training", "biomes": false, "hero": &"faucheuse", "save_dir": "", "guide": false}
 
 
 ## Lancement de l'essai de la refonte : reprend automatiquement une expédition interrompue par une panne
 ## (sa reprise vit dans le dossier de la refonte, jamais dans la sauvegarde principale).
 static func refonte_config() -> Dictionary:
 	var cfg: Dictionary = REFONTE_CONFIG.duplicate()
-	if not SaveStore.read(SaveStore.recovery_path(REFONTE_SAVE_DIR), "reprise").is_empty():
+	if not SaveStore.read(SaveStore.recovery_path(_flow_save_dir(REFONTE_SAVE_DIR, _experimental_rooms())), "reprise").is_empty():
 		cfg["recovery"] = "resume"
 	return cfg
 
@@ -483,6 +530,8 @@ func _parse_args() -> Dictionary:
 			cfg["recovery"] = "abandon"
 		elif arg == "--dev":
 			cfg["dev"] = true
+		elif arg == "--legacy-flow":
+			cfg["biomes"] = false
 		elif arg == "--generated":
 			cfg["generated"] = true
 		elif arg == "--legacy-routes":
@@ -515,6 +564,23 @@ func _launch(cfg: Dictionary) -> void:
 	# donne explicitement un dossier (--save-dir), pour ne jamais toucher la vraie sauvegarde.
 	if not cfg.has("save_dir") and not cfg.has("net_test"):
 		cfg["save_dir"] = save_dir
+	if bool(cfg.get("resume_menu_rooms", false)):
+		cfg.merge({"biomes": true, "biome_rooms": true}, true)
+	var configured := cfg.duplicate()
+	_configure_flow(configured, experimental_rooms and not bool(cfg.get("resolved_room_dir", false)))
+	var dir: String = configured.get("save_dir", "")
+	if dir != "" and configured.get("mode", "solo") != "client" and not bool(configured.get("biome_rooms", false)):
+		var snap := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
+		if snap.has("biome_layout"):
+			if cfg.get("recovery", "") == "abandon":
+				configured["close_room_recovery"] = true
+			else:
+				if not _screens.has(&"room_switch"):
+					_build_ui()
+				_pending_room_switch = cfg.duplicate()
+				show_screen(&"room_switch")
+				return
+	cfg.merge(configured, true)
 	if dry_run:
 		launch_requested.emit(cfg)
 		return
@@ -541,6 +607,12 @@ var _cards_release_action: StringName = &""
 
 func _play_cards(cfg: Dictionary) -> void:
 	guide_cards = GuideCards.new()
+	guide_cards.biomes = bool(cfg.get("biomes", false))
+	var dir: String = cfg.get("save_dir", "")
+	if cfg.get("recovery", "") == "resume" and dir != "":
+		var snap := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
+		if not snap.is_empty():
+			guide_cards.biomes = TestArena.recovery_flow(snap) == "biomes"
 	add_child(guide_cards)
 	guide_cards.finished.connect(func() -> void: _after_cards(cfg))
 
@@ -558,24 +630,44 @@ func _after_cards(cfg: Dictionary) -> void:
 	_start_arena(cfg)
 
 
+static func _experimental_rooms() -> bool:
+	return OS.get_cmdline_user_args().has("--biome-rooms")
+
+
+func _menu_save_dir() -> String:
+	return _flow_save_dir(save_dir, experimental_rooms)
+
+
+static func _flow_save_dir(dir: String, experimental: bool) -> String:
+	return dir + "_salles" if experimental and dir != "" else dir
+
+
+static func _configure_flow(cfg: Dictionary, experimental: bool) -> void:
+	var normal_solo: bool = not cfg.has("encounter") and not cfg.has("net_test") \
+		and ParcoursWeb.url_param("historique") != "1"
+	var solo: bool = cfg.get("mode", "solo") == "solo"
+	var use_biomes: bool = solo and bool(cfg.get("biomes", normal_solo))
+	var use_rooms: bool = use_biomes and (experimental or bool(cfg.get("biome_rooms", true)))
+	cfg["biomes"] = use_biomes
+	cfg["biome_rooms"] = use_rooms
+	cfg["experimental_biomes"] = use_rooms and experimental
+	if cfg["experimental_biomes"]:
+		cfg["save_dir"] = _flow_save_dir(String(cfg.get("save_dir", "")), true)
+
+
 func _start_arena(cfg: Dictionary) -> void:
 	if dry_run_after_cards:
 		launch_requested.emit(cfg)
 		return
 	var arena: TestArena = ARENA_SCENE.instantiate()
-	var rooms: bool = bool(cfg.get("biomes", false)) and String(cfg.get("mode", "solo")) == "solo" \
-		and OS.get_cmdline_user_args().has("--biome-rooms")
-	if rooms and String(cfg.get("save_dir", "")) != "":
-		# Revue lot 4 : les salles expérimentales ont leur propre dossier ; leur reprise ne bloque
-		# jamais l'essai publié « les Puits ».
-		cfg["save_dir"] = String(cfg["save_dir"]) + "_salles"
 	arena.net_config = cfg
 	arena.start_encounter = cfg.get("encounter", SectorDefs.START)
 	# J8 : routes générées sur demande (--generated) ; par défaut et dans les scénarios de test, on garde
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.
 	arena.generated_routes = bool(cfg.get("generated", false))
-	arena.biome_mode = bool(cfg.get("biomes", false)) and String(cfg.get("mode", "solo")) == "solo"
-	arena.biome_rooms_enabled = rooms
+	arena.biome_mode = bool(cfg.get("biomes", false))
+	arena.biome_rooms_enabled = bool(cfg.get("biome_rooms", false))
+	arena.experimental_biomes = bool(cfg.get("experimental_biomes", false))
 	if cfg.has("net_test"):
 		var driver: Node = load(NET_TEST_DRIVER).new()
 		driver.name = "NetTestDriver"
@@ -586,10 +678,11 @@ func _start_arena(cfg: Dictionary) -> void:
 	tree.root.add_child(arena)
 	tree.current_scene = arena
 	ParcoursWeb.attach_if_requested(arena)  # parcours automatique de la CI (paramètre d'URL) ; null par défaut
-	if bool(cfg.get("fumee", false)):
+	if bool(cfg.get("fumee", false)) or bool(cfg.get("fumee_puits", false)):
 		var fumee := FumeeExport.new()
 		fumee.name = "FumeeExport"
 		fumee.arena = arena
+		fumee.play_puits = bool(cfg.get("fumee_puits", false))
 		arena.add_child(fumee)
 	queue_free()
 

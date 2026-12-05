@@ -534,7 +534,7 @@ func test_cards() -> void:
 	var m := await new_menu()
 	var launched: Array = []
 	m.launch_requested.connect(func(cfg: Dictionary) -> void: launched.append(cfg))
-	m._launch({"mode": "solo"})
+	m._launch({"mode": "solo", "biomes": false})
 	await t._frames(2)
 	var c: GuideCards = m.guide_cards
 	t.check(c != null and not c.is_done() and launched.is_empty() and m.get_tree().root.get_node_or_null("TestArena") == null
@@ -598,7 +598,7 @@ func test_fast_departure_normal_launch() -> void:
 		fresh_player()
 		var m := await new_menu(false)
 		var runner_scene: Node = t.get_tree().current_scene
-		m._launch({"mode": mode, "no_journal": true, "save_dir": "user://guide_test_save_%s" % mode, "port": 24797, "bind": "127.0.0.1"})
+		m._launch({"mode": mode, "biomes": false, "no_journal": true, "save_dir": "user://guide_test_save_%s" % mode, "port": 24797, "bind": "127.0.0.1"})
 		await t._frames(2)
 		key_event(KEY_ESCAPE, true)
 		await t._frames(1)

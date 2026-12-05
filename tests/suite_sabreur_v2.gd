@@ -256,6 +256,7 @@ func _check_ultimate() -> void:
 	var h: Hero = t._spawn_hero(world, SABREUR, 100.0)
 	var dummy: TrainingDummy = t._spawn_dummy(world, 125.0)
 	await t._frames(5)
+	h.ultimate_charge = Hero.ULTIMATE_CHARGE_MAX
 	h.intent.ultimate_pressed = true
 	await t._frames(2)
 	t.check(h.act == Hero.Act.ULTIMATE and h.ultimate_cd.remaining > 19.9, "Sabreur V2 : ultime lancé, recharge de 20 s partie")
@@ -264,6 +265,7 @@ func _check_ultimate() -> void:
 	var total: int = SabreurKit.ULT_DAMAGE * 4 + SabreurKit.ULT_FINAL_DAMAGE
 	t.check(dummy.total_damage == total, "Sabreur V2 : ultime = %d dégâts (attendu %d)" % [dummy.total_damage, total])
 	t.check(h.state == Hero.State.NORMAL and not h.health.is_invulnerable(), "Sabreur V2 : fin de l'ultime, contrôle rendu et vulnérable")
+	h.ultimate_charge = Hero.ULTIMATE_CHARGE_MAX
 	h.ultimate_cd.remaining = 0.5
 	h.intent.ultimate_pressed = true
 	await t._frames(2)

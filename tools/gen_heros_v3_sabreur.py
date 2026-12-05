@@ -43,6 +43,11 @@ RECOVERY = (
     (512, 1024, (0, 768, 1536), (350, 1127), (25, 32)),
 )
 FINISH = ((0, 512, (0, 512, 1024, 1536), (218, 711, 1277), (24, 21, 29)),)
+# Planche ImageGen V4 : contact en haut, reprise en bas. Ancres relevées entre les appuis.
+V4_POSES = (
+    (0, 450, (0, 440, 880, 1320, 1774), (232, 613, 1040, 1465), (41, 28, 24, 29)),
+    (450, 887, (0, 440, 880, 1320, 1774), (232, 613, 1060, 1484), (37, 30, 31, 33)),
+)
 UPCUT = ((0, 1536, (0, 1024), (496,), (56,)),)
 
 # Une seule rampe par matière. Les teintes d'acier, de cuir et de contour
@@ -92,6 +97,11 @@ ROWS = (
     ("reviving", poses("relevement", 1, 0, 1)),
     ("land", poses("../finition", 0, 0)),
     ("get_up", poses("../finition", 0, 1, 2)),
+)
+
+ROWS_V4 = ROWS + tuple(
+    (name, (("poses_v4", 0, col), ("poses_v4", 1, col)))
+    for col, name in enumerate(("slash_up", "slash_down", "dash_exit", "precision_cut"))
 )
 
 # Coupe après la garde, sur une colonne dont la seule matière est l'acier.
@@ -166,13 +176,14 @@ def cut(image, bounds, col, attack="", quantize=palette_color):
 
 
 def atlas():
-    size = (6 * CELL[0], len(ROWS) * CELL[1])
+    size = (6 * CELL[0], len(ROWS_V4) * CELL[1])
     sheet = Image.new("RGBA", size)
-    layouts = {"mouvement": MOVEMENT, "combat": COMBAT, "relevement": RECOVERY, "taillade": UPCUT, "../finition": FINISH}
+    layouts = {"mouvement": MOVEMENT, "combat": COMBAT, "relevement": RECOVERY, "taillade": UPCUT, "../finition": FINISH,
+               "poses_v4": V4_POSES}
     # Une source de 1,6 mégapixel au maximum est décodée à la fois.
     for source_name, layout in layouts.items():
         with Image.open(SOURCE / f"{source_name}.png") as image:
-            for row, (attack, frames) in enumerate(ROWS):
+            for row, (attack, frames) in enumerate(ROWS_V4):
                 for col, (name, source_row, source_col) in enumerate(frames):
                     if name != source_name:
                         continue
@@ -216,7 +227,7 @@ def check_catalog():
     entry = catalog.split('&"sabreur": {', 1)[1].split("\n\t},", 1)[0]
     contract = f'"frame": Vector2i{CELL}, "pivot": Vector2i{PIVOT}'
     rows = re.findall(r'&"(\w+)": \{"row": (\d+), "frames": (\d+),', entry)
-    expected = [(name, str(row), str(len(frames))) for row, (name, frames) in enumerate(ROWS)]
+    expected = [(name, str(row), str(len(frames))) for row, (name, frames) in enumerate(ROWS_V4)]
     if contract not in entry or rows != expected:
         raise ValueError("Grille ou animations différentes du catalogue Sabreur")
 
@@ -226,7 +237,7 @@ def check_frames(sheet, regions):
     # au bord extérieur du dernier pixel visible (borne exclusive du PNG).
     reach = {"attack_1": 36, "attack_2": 38, "attack_3": 44,
              "air_attack": 40, "zone_wave": 52}
-    for row, (name, frames) in enumerate(ROWS):
+    for row, (name, frames) in enumerate(ROWS_V4):
         for col in range(6):
             w, h = CELL
             tile = sheet.crop((col * w, row * h, (col + 1) * w, (row + 1) * h))
@@ -266,8 +277,8 @@ def main():
                     raise ValueError(f"Export divergent : {path.relative_to(ROOT)}")
         else:
             expected.save(path)
-    print(f"Sabreur V3 · {sheet.width} × {sheet.height} · {len(ROWS)} rangées · "
-          f"{sum(len(frames) for _, frames in ROWS)} images")
+    print(f"Sabreur V3 · {sheet.width} × {sheet.height} · {len(ROWS_V4)} rangées · "
+          f"{sum(len(frames) for _, frames in ROWS_V4)} images")
 
 
 if __name__ == "__main__":

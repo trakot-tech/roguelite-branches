@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-05 | Sabreur lot 15a, chaque nouveau coup affiche son impact puis sa reprise au pivot existant. La silhouette de sortie d’esquive prime sur la direction tenue et les rectangles suivent le réglage des effets. | [D] délégué | docs/POSES_SABREUR_RAPPORT.md |
 | 2026-12-05 | Geôlier animé : annonce répartie sur le compte à rebours réel du coup, frappe synchronisée à la phase active, retrait vivant décalé à l’écran dans la durée de défaite existante. | [D] délégué | docs/GEOLIER_ANIMATIONS_RAPPORT.md |
 | 2026-12-05 | Geôlier lot 4 : armure ardoise et treuil de bronze, poses des coups lues dans une planche dédiée à la salle de test, geste du contrepoids affiché dans la pause déjà prévue. | [D] délégué | docs/GEOLIER_POSES_RAPPORT.md |
 | 2026-11-26 | Direction générale du nouveau système **validée par le joueur** (surtout A) ; passe légère demandée (variété A, relief et répétitions B, rencontres B à 6–7, pas 10, statistiques inchangées). J8-b toujours interdit sans accord. Livré : J8-a v3.1, générateur version 8, proposition B à 7 ennemis (inactive). | [V] direction / [P] passe | docs/J8A_V31_RAPPORT.md |
@@ -264,3 +265,29 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Enchaînement du Sabreur (combat V4, lot 3).** Un lourd entamé dans la fenêtre du léger ouvre le finisseur au sol pendant 0,45 s après sa récupération, même après une charge. La frappe de sortie emploie le profil aérien et répond à un nouvel appui dans les 0,45 s après le dash. L’axe vertical tenu prend la priorité au-delà de 0,5 et le lourd fixe son orientation au début de la préparation. Voir `docs/COMBAT_SABREUR_RAPPORT.md`.
 
 - **05/12 [D] délégué — Enchaînement du Mage (combat V4, lot 4).** Le trait ouvre une liaison au lourd pendant 0,45 s après son verrou. Le trait de retour et le tir sur nouvel appui après l’esquive reprennent le rayon du projectile lourd, avec les dégâts et la recharge du trait. La sortie garde la direction de l’appui pendant une recharge. Le lourd suit la visée jusqu’au tir et le bas fonctionne aussi au sol. Voir `docs/COMBAT_MAGE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Enchaînement de la Faucheuse (combat V4, lot 5).** La Guillotine liée ouvre le finisseur au sol pendant 0,45 s après sa récupération. La sortie du Pas spectral reprend le profil aérien sur nouvel appui dans les 0,45 s. L’axe vertical tenu prend la priorité au-delà de 0,5 et porte le tranchant extérieur. Les doubles reprennent la zone orientée avec leur provenance dérivée. Voir `docs/COMBAT_FAUCHEUSE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Bonus d’esquive parfaite (combat V4, lot 6).** Le Sabreur partage la fenêtre de contre du katana de 0,8 s entre parade et esquive. Le Mage dispose de 0,45 s pour avancer un trait d’au plus 0,10 s. La Faucheuse utilise son crédit d’expédition de 2 âmes, porté à 4 par Instinct des morts. Voir `docs/COMBAT_BONUS_ESQUIVE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Parade sélective (combat V4, lot 7).** Les coups non marqués gardent leurs règles hors ondes. Un tir parable peut être marqué comme non renvoyable. Si deux héros se superposent, le premier à réussir sa parade dans la résolution de l’hôte consomme le tir et reçoit l’attribution de l’éventuel renvoi. Voir `docs/COMBAT_PARADE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Parade du Geôlier (combat V4, lot 8).** Seul le Verrou porte la mention « Parable ». Une parfaite utilise jusqu’à 0,5 s de sa récupération pour étourdir le boss une fois par impact, avec le répit d’équilibre existant en duo et le décrochage du contrepoids à la fin de la récupération. Voir `docs/COMBAT_PARADE_BOSS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Jauge d’ultime (combat V4, lot 9).** Premier barème à 100 points, un point par PV effectivement retiré et 20 pour le coup fatal direct, attribués par l’hôte à la place du joueur. Les ultimes, serviteurs, doubles, dégâts dérivés, renvois du Mage et dégâts bonus d’esquive sont exclus. Voir `docs/COMBAT_JAUGE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Activation de l’ultime (combat V4, lot 10).** Le kit valide l’ultime équipé et rétablit l’ultime historique en cas d’identifiant incompatible. La jauge passe à 0,125 point par PV effectif et 2,5 par élimination admissible pour viser 24 à 30 s contre des fantassins. L’hôte confirme le lancement et son crédit de défi. Voir `docs/COMBAT_ULTIME_RAPPORT.md`.
+
+- **05/12 [D] délégué — Seconds ultimes (combat V4, lots 11a à 11c).** Coupe frontale de 78 dégâts avec le contrôle d'équilibre existant, Rayon orienté de 84 dégâts arrêté par le décor et répliqué par l'hôte, Balayage immédiat de 62 dégâts de base dans un rayon de 72 px. Les valeurs sont calées sur Tempête, Pluie et Légion avec un combo de référence. Voir `docs/COMBAT_SECONDS_ULTIMES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Choix et état de l’ultime (combat V4, lots 12 et 13).** Les deux choix figurent dans la pause du Refuge et l’instantané de l’hôte confirme le choix de l’invité. Le seuil enregistre l’ultime, la jauge et le temps de recharge restant. Le HUD affiche ces valeurs près de ✦ et le premier instantané reçu établit la référence du signal « prêt ». Voir `docs/COMBAT_CHOIX_AFFICHAGE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Affichage en coop de la Coupe de précision.** La prédiction simule le verrou. L’hôte fournit le rectangle et l’identifiant d’activation dans l’instantané, et l’invité affiche chaque activation reçue une fois. Voir `docs/COMBAT_COUPE_COOP_RAPPORT.md`.
+
+- **05/12 [D] délégué — Poses du Mage (combat V4, lot 15b).** Les tirs visés prennent leur pose à l’émission, la sortie d’esquive garde sa silhouette propre, et le Rayon dispose de trois appuis orientés visibles sans effets. Le Sabreur et le Mage partagent le mécanisme de pose de verrou. Voir `docs/POSES_MAGE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Poses de la Faucheuse (combat V4, lot 15c).** Les sorties haute et basse du Pas spectral suivent l’axe d’impact existant et la sortie de face prend une fente basse. Le Balayage utilise un appui large. Les deux formes jouent une reprise dans le verrou commun et les effets de ces coups suivent le réglage de confort. Voir `docs/POSES_FAUCHEUSE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Génération visible, lot 1.** Les Puits ouvrent dans le dossier solo habituel et les reprises gardent leur déroulé jusqu’au Refuge. L’essai des autres biomes utilise l’argument explicite et le dossier suffixé. L’âme du mini-boss est écrite indépendamment de la progression courante pour éviter le redoublement des gains après panne. Voir `docs/GEN_VISIBLE_LOT1_RAPPORT.md`.
+
+- **05/12 [D] délégué — Correctifs des Puits publics.** Le changement de déroulé propose de reprendre ou de clore explicitement les Puits. Les gains validés au seuil suivent la reprise et la clé d’expédition permet de réparer une clôture partielle sans les doubler. La recette robot bloque la publication PC si le binaire Linux échoue à revenir au Refuge. Voir `docs/GEN_VISIBLE_LOT1_RAPPORT.md`.

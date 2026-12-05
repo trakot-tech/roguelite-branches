@@ -45,6 +45,12 @@ jobs:
           cp README.md LICENSE CREDITS.md out/win/ && cp README.md LICENSE CREDITS.md out/linux/
           (cd out/win && zip -qr ../RogueliteBranches-windows.zip .)
           (cd out/linux && tar -czf ../RogueliteBranches-linux.tar.gz .)
+      - name: Parcours robot des Puits depuis le menu Linux
+        run: |
+          set -o pipefail
+          XDG_DATA_HOME=$PWD/out/data-puits timeout 480 out/linux/RogueliteBranches.x86_64 --headless -- --fumee-puits 2>&1 | tee out/fumee_puits.log
+          grep -q '^FUMEE PUITS OK' out/fumee_puits.log
+          if grep -Eq 'SCRIPT ERROR|Parse Error' out/fumee_puits.log; then exit 1; fi
       - name: Joindre à la release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,18 +97,27 @@ jobs:
         run: |
           set -e
           for MODE in "--legacy-routes" "--generated"; do
-            echo "== binaire Linux exporté : --solo --no-guide --fumee $MODE"
-            XDG_DATA_HOME=$PWD/out/data timeout 150 out/linux/RogueliteBranches.x86_64 --headless -- --solo --no-guide --fumee $MODE 2>&1 | tee -a out/fumee_linux.log
+            echo "== binaire Linux exporté : --solo --legacy-flow --no-guide --fumee $MODE"
+            XDG_DATA_HOME=$PWD/out/data timeout 150 out/linux/RogueliteBranches.x86_64 --headless -- --solo --legacy-flow --no-guide --fumee $MODE 2>&1 | tee -a out/fumee_linux.log
             test "${PIPESTATUS[0]}" -eq 0
           done
-          test "$(grep -c '^FUMEE OK' out/fumee_linux.log)" -eq 2
+          echo "== binaire Linux exporté : --solo --no-guide --fumee (parcours par défaut : Puits)"
+          XDG_DATA_HOME=$PWD/out/data timeout 150 out/linux/RogueliteBranches.x86_64 --headless -- --solo --no-guide --fumee 2>&1 | tee -a out/fumee_linux.log
+          test "${PIPESTATUS[0]}" -eq 0
+          test "$(grep -c '^FUMEE OK' out/fumee_linux.log)" -eq 3
           grep -E "SCRIPT ERROR|Parse Error" out/fumee_linux.log && exit 1 || true
+      - name: Parcours robot des Puits depuis le menu Linux
+        run: |
+          set -o pipefail
+          XDG_DATA_HOME=$PWD/out/data-puits timeout 480 out/linux/RogueliteBranches.x86_64 --headless -- --fumee-puits 2>&1 | tee out/fumee_puits.log
+          grep -q '^FUMEE PUITS OK' out/fumee_puits.log
+          if grep -Eq 'SCRIPT ERROR|Parse Error' out/fumee_puits.log; then exit 1; fi
       - name: Archive Windows (structure, démarrage impossible sans Windows)
         run: python3 tools/verifier_archive_windows.py out/RogueliteBranches-windows.zip out/linux/RogueliteBranches.x86_64 | tee out/archive_windows.log
       - name: Résumé
         if: always()
         run: |
-          { echo "## Fumée des versions PC"; echo '```'; grep -h "^FUMEE\|^RESULTAT" out/fumee_linux.log out/archive_windows.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Fumée des versions PC"; echo '```'; grep -h "^FUMEE\|^RESULTAT" out/fumee_linux.log out/fumee_puits.log out/archive_windows.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Journaux (artefacts seulement)
         if: always()
         uses: actions/upload-artifact@v4
@@ -110,6 +125,7 @@ jobs:
           name: fumee-versions-pc
           path: |
             out/fumee_linux.log
+            out/fumee_puits.log
             out/archive_windows.log
             out/RogueliteBranches-windows.zip
             out/RogueliteBranches-linux.tar.gz

@@ -33,6 +33,7 @@ func _ready() -> void:
 			h.intent.jump_pressed = true
 			h.intent.jump_held = true
 			await _frames(16)
+		h.ultimate_charge = Hero.ULTIMATE_CHARGE_MAX
 		h.intent.heavy_held = true
 		h.intent.set(String(c[1]) + "_pressed", true)
 		await _frames(c[2])

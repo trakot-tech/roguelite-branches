@@ -20,6 +20,8 @@ var tag: StringName = &""
 var origin: StringName = &""
 ## V3.4 : coup porté par le tranchant extérieur de la faux (défi de la Moissonneuse).
 var edge: bool = false
+## Autorisation pour une source hostile admissible. Les anciens coups gardent leur règle.
+var parryable: bool = true
 
 
 static func make(p_amount: int, p_ability_id: StringName, p_knockback: Vector2 = Vector2.ZERO, p_element: StringName = &"") -> DamageInfo:
@@ -38,6 +40,18 @@ static func from_player(slot: int, p_amount: int, p_ability_id: StringName, p_kn
 	return info
 
 
+## Éligibilité à la jauge, indépendante des règles de déclenchement des effets de combat.
+func charges_ultimate() -> bool:
+	if source_slot <= 0 or derived or tag == &"double" or tag == &"servant":
+		return false
+	match ability_id:
+		&"sabreur_ultimate", &"mage_star", &"faucheuse_devoreur", &"mage_deflect", &"esquive_offensive":
+			return false
+		&"sabreur_precision", &"mage_beam", &"faucheuse_sweep":
+			return false
+	return true
+
+
 ## Copie fidèle (tous les drapeaux : auteur, action d'origine, coup secondaire, étiquette).
 func copy() -> DamageInfo:
 	var c := DamageInfo.new()
@@ -50,4 +64,5 @@ func copy() -> DamageInfo:
 	c.tag = tag
 	c.origin = origin
 	c.edge = edge
+	c.parryable = parryable
 	return c
