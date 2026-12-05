@@ -73,6 +73,7 @@ func _check_slice() -> void:
 	t.check(arena.encounter == &"a1" and arena.conflict == null and arena.expedition_live()
 		and String(snap.get("flow", "")) == "biomes" and String(arena.run.get("biome", "")) == "biome_puits",
 		"V4 tranche : route des Puits, expédition en cours sans conflit, reprise du nouveau déroulé")
+	await _check_miniboss_soul(arena)
 	_check_bonus_relics(arena)
 	var exit: SectorGate = arena.gate_by_id(&"a1_exit")
 	t.check(exit != null and exit.data["to"] == SectorDefs.LAIR, "V4 tranche : la route des Puits mène à l'antre du boss (pas au carrefour)")
@@ -114,6 +115,23 @@ func _check_slice() -> void:
 		"V4 tranche : l'expédition suivante repart dans le nouveau déroulé, sans les reliques de la précédente")
 	arena.queue_free()
 	await _frames(2)
+
+
+## Refonte : le mini-boss facultatif des Puits garde une âme de la quête ; il ne bloque pas la sortie.
+func _check_miniboss_soul(arena: TestArena) -> void:
+	var mb: Beast = arena.biome_miniboss
+	t.check(mb is MiniBossPuits and arena.profile.souls_count() == 0
+		and not arena.profile.to_dict().has("reaper_quest"),
+		"V4 tranche : le mini-boss des Puits est dans la route ; profil sans âme écrit comme avant")
+	var n: int = 0
+	while is_instance_valid(mb) and mb.is_alive() and n < 40:
+		mb.receive_hit(DamageInfo.from_player(1, 400, &"test"), null)
+		await _frames(2)
+		n += 1
+	var saved: Dictionary = SaveStore.read(arena.profile_path, PlayerProfile.KIND)
+	t.check(arena.profile.souls_count() == 1 and arena.biome_miniboss == null and "1/3" in arena.hud.banner
+		and PlayerProfile.from_dict(saved).souls_count() == 1 and not arena.profile.faucheuse_unlocked(),
+		"V4 tranche : mini-boss vaincu = 1 âme sur 3, enregistrée dans le profil ; Faucheuse toujours verrouillée")
 
 
 ## Refonte : le butin propose des reliques à bonus simples (jamais les anciennes), qui changent les

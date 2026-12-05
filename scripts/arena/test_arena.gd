@@ -173,6 +173,8 @@ var conflict: ConflictState
 ## Refonte en 3 biomes (V4) : expédition du NOUVEAU déroulé, sans communautés ni conflit. Faux dans l'ancien
 ## déroulé, où c'est l'épisode du conflit qui marque l'expédition en cours.
 var biome_run: bool = false
+## Refonte : mini-boss facultatif du secteur en cours (null s'il n'y en a pas).
+var biome_miniboss: Beast = null
 var conflict_director: ConflictDirector
 ## Invité : dernier résumé du conflit reçu de l'hôte (affichage, tests).
 var conflict_view: Dictionary = {}
@@ -851,6 +853,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	imprint = null
 	amber_marker = null
 	branch_altar = null
+	biome_miniboss = null
 	faction_post = null
 	mist_marker = null
 	mist_veil = null
@@ -978,6 +981,8 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		elif hud.banner == "":
 			hud.banner = "Région %s (corruption %d)" % [WorldState.corruption_stage(taint), taint]
 		inhabitants["grunts"] = fauna["grunts"]
+		if biome_run and def["kind"] == "route" and not (inhabitants["grunts"] as Array).is_empty():
+			_spawn_biome_miniboss((inhabitants["grunts"] as Array).pop_back())
 		# V2.7 : un mini-chef au plus par expédition, à partir du deuxième secteur, au dernier poste du secteur.
 		if depth >= 2 and not bool(run.get("miniboss_done", false)) and not (inhabitants["grunts"] as Array).is_empty():
 			var mb: StringName = Bestiary.pick_miniboss(Bestiary.tier_for(depth, taint), hash([world.world_seed, int(run.get("expedition", 0)), depth, "mini"]))
@@ -1967,6 +1972,32 @@ func _on_hero_died() -> void:
 			s["fallen_this_run"] = _fallen_this_run.duplicate(true))
 	if auto_respawn:
 		_respawn_timer = RESPAWN_DELAY
+
+
+## Refonte : mini-boss FACULTATIF du biome. Il ne compte pas pour ouvrir la sortie (on peut l'éviter).
+## Le vaincre donne l'âme de ce biome pour la quête de la Faucheuse (une seule fois par profil).
+func _spawn_biome_miniboss(pos: Vector2) -> void:
+	var biome := StringName(String(run.get("biome", "")))
+	var kind: StringName = WorldGraph.biome(biome).get("mini_boss_id", &"")
+	if kind == &"" or not ResourceLoader.exists(Bestiary.script_path(kind)):
+		return
+	var mb: Beast = Bestiary.create(kind)
+	mb.position = pos
+	actors.add_child(mb)
+	mb.defeated.connect(_on_biome_miniboss_defeated.bind(biome, kind))
+	biome_miniboss = mb
+	hud.banner = "Un mini-boss facultatif garde ce secteur : une âme pour la quête de la Faucheuse"
+
+
+func _on_biome_miniboss_defeated(_enemy: Enemy, biome: StringName, kind: StringName) -> void:
+	biome_miniboss = null
+	Sfx.play(&"victory")
+	var fresh: bool = profile != null and profile.record_soul(biome, kind)
+	if fresh:
+		_save_profile()
+	var n: int = profile.souls_count() if profile != null else 0
+	hud.banner = ("Âme gagnée pour la quête de la Faucheuse (%d/3)" % n) if fresh else "Mini-boss vaincu (âme déjà gagnée)"
+	session_note("mini-boss %s vaincu (%s)" % [kind, "nouvelle âme" if fresh else "âme déjà gagnée"])
 
 
 func _on_enemy_defeated(enemy: Enemy) -> void:

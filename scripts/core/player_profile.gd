@@ -25,6 +25,9 @@ var counted: Array[String] = []
 const COUNTED_MAX: int = 24
 ## Diagnostic : "", "neuf", "relu", "migre", "secours" ou "illisible" (fichier mis de côté, profil neuf).
 var origin: String = ""
+## Refonte : quête de la Faucheuse (ReaperQuest.to_dict). Vide tant qu'aucune âme n'est gagnée :
+## l'ancien profil reste écrit à l'identique.
+var reaper_quest: Dictionary = {}
 
 
 ## Chemin du profil : dans le dossier de sauvegarde, à côté du monde. « Nouveau monde » l'épargne
@@ -58,7 +61,10 @@ func ensure_members() -> bool:
 
 
 func to_dict() -> Dictionary:
-	return {"version": VERSION, "members": members.duplicate(), "techniques": techniques.duplicate(), "expeditions_played": expeditions_played, "counted": counted.duplicate(), "progress": progress.duplicate(true)}
+	var d: Dictionary = {"version": VERSION, "members": members.duplicate(), "techniques": techniques.duplicate(), "expeditions_played": expeditions_played, "counted": counted.duplicate(), "progress": progress.duplicate(true)}
+	if not reaper_quest.is_empty():
+		d["reaper_quest"] = reaper_quest.duplicate(true)
+	return d
 
 
 ## Lecture défensive : types invalides, techniques inconnues et doublons ignorés ; version future
@@ -81,7 +87,23 @@ static func from_dict(d: Dictionary) -> PlayerProfile:
 		if k is String and not p.counted.has(k):
 			p.counted.append(k)
 	p.progress = ProgressBook.sanitize(d.get("progress", {}))
+	var rq := ReaperQuest.from_dict(d.get("reaper_quest"))
+	if rq.souls_count() > 0 or rq.reaper_unlocked():
+		p.reaper_quest = rq.to_dict()
 	return p
+
+
+## Refonte : enregistre l'âme d'un mini-boss de biome. Vrai si c'est une nouvelle âme.
+func record_soul(biome_id: StringName, miniboss_id: StringName) -> bool:
+	var rq := ReaperQuest.from_dict(reaper_quest)
+	if not rq.record_miniboss(biome_id, miniboss_id):
+		return false
+	reaper_quest = rq.to_dict()
+	return true
+
+
+func souls_count() -> int:
+	return ReaperQuest.from_dict(reaper_quest).souls_count()
 
 
 static func expedition_key(world_seed: int, expedition: int) -> String:
@@ -202,4 +224,4 @@ func save(path: String) -> bool:
 
 ## V3 : la Faucheuse est-elle débloquée pour ce joueur ? (quête du Sanctuaire, étape V3.6 ; d'ici là : non)
 func faucheuse_unlocked() -> bool:
-	return false
+	return ReaperQuest.from_dict(reaper_quest).reaper_unlocked()  # vrai seulement après le boss secret (pas encore en jeu)
