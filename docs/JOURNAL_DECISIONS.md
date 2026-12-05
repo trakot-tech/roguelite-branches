@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-05 | Geôlier lot 4 : armure ardoise et treuil de bronze, poses des coups lues dans une planche dédiée à la salle de test, geste du contrepoids affiché dans la pause déjà prévue. | [D] délégué | docs/GEOLIER_POSES_RAPPORT.md |
 | 2026-11-26 | Direction générale du nouveau système **validée par le joueur** (surtout A) ; passe légère demandée (variété A, relief et répétitions B, rencontres B à 6–7, pas 10, statistiques inchangées). J8-b toujours interdit sans accord. Livré : J8-a v3.1, générateur version 8, proposition B à 7 ennemis (inactive). | [V] direction / [P] passe | docs/J8A_V31_RAPPORT.md |
 | 2026-11-24 | Direction structurelle des générateurs A et B **validée par le joueur** ; rendu visuel définitif NON validé. Phase ciblée demandée avant J8-b : boucles A, variété et temps B, relief, proposition de rencontres, régressions, captures, revues. J8-b interdit sans autorisation explicite ; géométrie J7 conservée en secours. | [V] décision du joueur | Périmètre |
 | 2026-11-24 | J8-a v3 livré : boucle véritable exigée, cinq sous-sols B, générateur version 6, budget en essais, atterrissage nominal d au moins 3 px, ronces toujours au fond d une fosse. Rencontres : proposition seulement, inactive. | [P] à examiner | docs/J8A_V3_RAPPORT.md |
@@ -189,3 +190,47 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Génération V4, plan minimal des Puits.** Axe fixe entrée → cachot serré → grand puits vertical → antre du Geôlier → sortie, avec des identifiants propres aux salles. Cible de 5 à 10 min hors boss à mesurer après raccordement. Les options recommandées pour le raccourci, la Forêt, le secret, les haltes et les routes cachées sont retenues pour les lots correspondants. Voir `docs/GEN_PLAN_RAPPORT.md`.
 
 - **05/12 [D] délégué — Chargement des salles des Puits.** Le cachot réemploie le repaire creusé et la descente la carte `a1` d’indice 0 du réservoir. L’arène les charge sur demande directe en solo via `biome_rooms_enabled`, désactivé par défaut. Les portes et la reprise du nouveau plan seront raccordées dans les lots suivants. Voir `docs/GEN_CHARGEMENT_RAPPORT.md`.
+
+- **05/12 [D] délégué — Reprise des salles des Puits.** Le point d’entrée conserve une identité de plan et de terrain vérifiable ainsi que l’or temporaire, les visites et les gains de l’expédition. Une identité incompatible mène au bilan d’abandon. Une défaite acquise prévaut et est recopiée dans le secours. Une session où les salles sont indisponibles conserve leur fichier de reprise et tourne sans écriture de sauvegarde. Voir `docs/GEN_REPRISE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Parcours des Puits.** Le parcours solo de la refonte s'active avec `--biome-rooms`. L'entrée, le cachot, l'antre et la sortie réemploient le repaire creusé. La porte de la descente exige le nettoyage de ses monstres, avec Ferrailleur facultatif. Le Geôlier ouvre la sortie, puis le passage au Refuge enregistre la fin du contenu disponible. Voir `docs/GEN_PARCOURS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Tirage des salles des Puits.** La descente part du tirage déterministe du réservoir `a1` pour la graine du monde et le numéro d’expédition. Après trois cartes indisponibles, elle reprend le repaire creusé avec deux postes de combat et sans boss. La reprise épingle la carte ou le repli dès la première salle. Voir `docs/GEN_TIRAGE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Détour et raccourci des Puits.** Le cachot dessert une réserve facultative dont le coffre contient 15 or d’expédition. Le passage entre l’antre et la réserve se débloque en le franchissant depuis l’antre. Les salles visitées gardent leurs éliminations, obstacles détruits et offres restantes au prochain point d’entrée. Les plans des reprises V1 et V2 restent jouables sur leur tracé d’origine. Voir `docs/GEN_RETOURS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Carte locale des Puits.** La pause des salles expérimentales en solo propose un schéma qui révèle les salles à l’arrivée et les liaisons entre salles visitées. Le raccourci apparaît une fois déverrouillé. La carte réutilise la navigation de la pause et l’historique de la reprise. Voir `docs/GEN_CARTE_LOCALE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Téléporteurs des Puits.** L’Entrée et la Réserve servent de bornes sur le plan avec retours. Après avoir visité les deux à pied, on voyage de l’une à l’autre depuis la carte locale. Le trajet reprend l’arrivée au sol et le point de reprise d’une porte. Voir `docs/GEN_TELEPORTEURS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Premier secret des Puits.** Sur les nouvelles expéditions des salles, les graines paires placent le Ferrailleur derrière un mur fissuré du Cachot. Des chaînes tintent à proximité et un impact de zone ouvre le seuil. Le retour reste libre pendant le combat. Voir `docs/GEN_SECRET_RAPPORT.md`.
+
+- **05/12 [D] délégué — Halte d’autel des Puits.** Le plan V5 place l’autel d’armes dans un détour calme du Cachot. Le choix reste gratuit et facultatif. Les offres restantes et la prise unique suivent le dernier point d’entrée validé. Les plans V1 à V4 conservent leurs offres en descente. Voir `docs/GEN_AUTEL_RAPPORT.md`.
+
+- **05/12 [D] délégué — Marchand de soins des Puits.** Cabre tient une halte calme sur un court détour du Cachot, près de l’axe principal du plan V6. Il propose un soin par expédition, à 15 or d’expédition (valeur du coffre de la Réserve), avec le montant de soin des sources existantes. L’achat suit le dernier seuil validé. Voir `docs/GEN_SOINS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Boutique de reliques des Puits.** Cabre propose dans sa halte une relique commune à bonus simple, tirée une fois par expédition, pour 15 or d’expédition, soit le contenu du coffre de la Réserve. Le soin et la relique ont chacun leur point d’interaction. L’achat exige une place libre et suit le dernier seuil validé. Voir `docs/GEN_BOUTIQUE_RELIQUES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Mesures des Puits et du Web.** Trois graines communes aux deux héros, avec détour limité à la Réserve et son coffre. Les durées simulées hors Refuge et Antre sont relevées à part des transitions réelles et des consultations du graphe en cache. La reprise Web est vérifiée au retour de la Réserve dans un export de mesure privé. Voir `docs/GEN_MESURES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Plan des Crêtes.** Les remparts desservent une cave facultative et une corniche à deux profils franchissables dans les deux sens. La galerie horizontale sert de repli fixe. Le passage du bastion à la sortie exige la victoire sur le Souverain. Les Crêtes restent « à venir ». Voir `docs/GEN_CRETES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Plan de la Forêt.** Le voyage rapide emprunte des passages entre les racines, repérés par les racines jumelles de la lisière et la racine en arche de la clairière. La clairière du marais est un détour, et une galerie sèche assure le repli sous les racines. Voir `docs/GEN_FORET_RAPPORT.md`.
+
+- **05/12 [D] délégué — Trois départs expérimentaux au Refuge.** Les trois parcours réutilisent les seuils existants et ramènent au Refuge après leur boss. Le Souverain reprend le combat du chef des Crêtes et l’Esprit celui du boss d’essai. Les deux parcours restent réservés au solo avec les salles expérimentales. Voir `docs/GEN_DEPARTS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Carte globale et suite après boss.** Le premier départ passe par les seuils du Refuge. Le choix suivant se fait dans la carte de pause depuis la sortie, après le boss principal. Chaque biome est franchi au plus une fois par expédition. Une liaison secrète apparaît dès la victoire secrète de cette expédition et devient praticable après le boss principal, avec les routes normales à portée. Le final figure « à venir ». Voir `docs/GEN_DESTINATIONS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Route secrète des Crêtes.** Une rencontre d’essai dans la cave des remparts révèle le passage vers les Puits dès la victoire. Le départ se fait depuis la sortie après le Souverain et respecte le trajet de l’expédition. Le combat réemploie le Ferrailleur avec une victoire propre à la cave et sans attribution d’âme. Voir `docs/GEN_ROUTE_SECRETE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Mini-boss des Crêtes.** Le Guetteur des remparts annonce une colonne de vent à courte portée et une rafale frontale en hauteur à distance. Sous la moitié des PV, ses récupérations diminuent de 25 %. Son identifiant correspond à l'âme des Crêtes dans la quête de la Faucheuse. La créature est livrée hors parcours. Voir `docs/v4/MINIBOSS_CRETES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Mini-boss de la Forêt.** La Souche noyée annonce deux bandes de racines séparées par un passage sûr, ou une poche de spores fixée à l'aplomb de sa cible. Sous la moitié des PV, ses récupérations diminuent de 25 %. Son identifiant correspond à la troisième âme de la Faucheuse. La créature est livrée hors parcours. Voir `docs/v4/MINIBOSS_FORET_RAPPORT.md`.
+
+- **05/12 [D] délégué — Âmes des salles expérimentales.** Le Guetteur occupe une terrasse des remparts et la Souche une zone plane de la clairière du marais. La victoire secrète de la cave garde son propre combat. Les deux nouvelles rencontres facultatives utilisent le poste initial pour mémoriser leur défaite et le profil existant pour l’âme. Voir `docs/GEN_AMES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Geôlier, prototype de phase 1.** L’essai solo développeur reprend le repaire creusé avec le sprite et le signal sonore existants. Le verrou utilise une bande basse de 36 px et la grille couvre la hauteur de la salle. Les deux impacts durent 0,10 s et les annonces sont espacées d’au moins 0,50 s après la récupération. Voir `docs/GEOLIER_RAPPORT.md`.
+
+- **05/12 [D] délégué — Geôlier, phase 2 en salle de test.** La seconde grille s’écarte de 80 px vers l’extérieur, avec 32 px libres entre les deux marques. La sélection utilise les collisions présentes pour vérifier une sortie à pied ou, pour une bande basse, un saut tenu. La traîne reprend la hauteur de 36 px du verrou et les deux nouveaux impacts durent 0,10 s. Voir `docs/GEOLIER_PHASE2_RAPPORT.md`.
+
+- **05/12 [D] délégué — Geôlier, victoire des trois héros.** La salle développeur offre la Clef sur un socle personnel via le circuit des reliques de boss. Les mesures simulent les attaques primaires de départ et les placements d’esquive. Voir `docs/GEOLIER_VICTOIRES_RAPPORT.md`.

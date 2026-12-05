@@ -444,11 +444,13 @@ func test_meta_before_sector_is_deferred() -> void:
 
 # --- Réplication -----------------------------------------------------------------
 
-## Pour CHAQUE secteur : tout type d'entité est au registre, et l'invité reconstruit exactement
+## Pour chaque secteur accessible en coop : tout type d'entité est au registre, et l'invité reconstruit exactement
 ## les mêmes entités (type et nombre) que l'hôte. (Défaut trouvé à deux instances : lanceurs et
 ## trouvailles invisibles chez l'invité.)
 func test_every_sector_replicates_all_entities() -> void:
 	for id: StringName in SectorDefs.SECTORS:
+		if id == SectorDefs.GEOLIER_TEST:
+			continue
 		var host := await new_arena(id, true)
 		var client: TestArena = ARENA_SCENE.instantiate()
 		client.position = Vector2(0, 6000)

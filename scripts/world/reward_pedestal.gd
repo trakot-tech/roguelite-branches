@@ -69,7 +69,7 @@ func _physics_process(delta: float) -> void:
 		hold = 0.0
 		return
 	var it: HeroIntent = h.intent
-	if offer_kind in [&"technique", &"upgrade", &"bonus", &"arme"] or not h.loadout.is_full():
+	if offer_kind in [&"technique", &"upgrade", &"bonus", &"arme", &"coffre"] or not h.loadout.is_full():
 		selecting = false
 		hold = hold + delta if it.interact_held else 0.0
 		if hold >= TAKE_TIME:
@@ -119,7 +119,7 @@ func _grant(h: Hero, replace_slot: int) -> void:
 		if h.data == null or not h.loadout.add_weapon_upgrade(offer_id, h.data.hero_id):
 			_refuse()
 			return
-	elif offer_kind not in [&"upgrade", &"bonus"]:
+	elif offer_kind not in [&"upgrade", &"bonus", &"coffre"]:
 		if replace_slot >= 0:
 			destroyed = h.loadout.replace(replace_slot, offer_id)
 			if destroyed == &"":
@@ -133,6 +133,8 @@ func _grant(h: Hero, replace_slot: int) -> void:
 
 
 func offer_name() -> String:
+	if offer_kind == &"coffre":
+		return "Coffre de la réserve"
 	if offer_kind == &"arme":
 		return String(WeaponUpgrades.ALL.get(offer_id, {}).get("name", offer_id))
 	if offer_kind == &"bonus":
@@ -172,7 +174,7 @@ func _draw() -> void:
 	var font := GameSettings.BODY_FONT
 	var font_size := GameSettings.FONT_NATIVE
 	var owner := owner_hero() if mine else null
-	var caption := offer_name() if (icon != null or offer_kind == &"arme") and is_on_it(owner) else ""
+	var caption := offer_name() if (icon != null or offer_kind in [&"arme", &"coffre"]) and is_on_it(owner) else ""
 	var width := font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var left := -8.0 if caption.is_empty() else -roundf((width + 18.0) / 2.0)
 	if icon != null:

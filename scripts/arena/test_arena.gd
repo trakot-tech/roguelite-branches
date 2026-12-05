@@ -173,10 +173,15 @@ var conflict: ConflictState
 ## Refonte en 3 biomes (V4) : expédition du NOUVEAU déroulé, sans communautés ni conflit. Faux dans l'ancien
 ## déroulé, où c'est l'épisode du conflit qui marque l'expédition en cours.
 var biome_run: bool = false
-## Lot 2 : chargement direct des salles du plan en solo, sans raccord aux portes.
+## Parcours des salles des Puits, réservé à la refonte solo.
 var biome_rooms_enabled: bool = false
+const ROOM_CHEST_GOLD: int = 15
+const ROOM_POST: StringName = &"biome_spawn_post"
+var _room_won: bool = false
+var _room_entry: String = ""
 ## Refonte : mini-boss facultatif du secteur en cours (null s'il n'y en a pas).
 var biome_miniboss: Beast = null
+var _secret_hint_pending: bool = false
 ## Dernier tirage de faune d'un secteur de route (pour les tests).
 var last_fauna: Dictionary = {}
 var conflict_director: ConflictDirector
@@ -219,6 +224,7 @@ var pause_menu: PauseMenu
 ## PNJ : conversations du joueur local (boîte de dialogue locale, chaque machine la sienne).
 var npc_talk: NpcTalk
 var branch_altar: BranchAltar
+var biome_merchant: BiomeMerchant
 var _weapon_altar_taken: bool = false
 var _altar_request: int = 0
 var _altar_reply: Dictionary = {}
@@ -294,12 +300,16 @@ func _ready() -> void:
 	hero.died.connect(_on_hero_died)
 	hero.progress_stat.connect(_on_progress_stat.bind(hero))
 	var mode: String = net_config.get("mode", "solo")
+	if start_encounter == SectorDefs.GEOLIER_TEST and (not dev_mode or mode != "solo"):
+		start_encounter = SectorDefs.START
 	var chosen: HeroData = hero_data_by_id(net_config.get("hero", &""))
 	faucheuse_trial = StringName(String(net_config.get("hero", ""))) == &"faucheuse"
 	if chosen != null and mode != "client":
 		hero.data = chosen
 		hero.apply_data(chosen)
-	if net_config.has("save_dir"):
+	if start_encounter == SectorDefs.GEOLIER_TEST:
+		save_dir = ""
+	elif net_config.has("save_dir"):
 		save_dir = net_config["save_dir"]
 	profile = PlayerProfile.new()
 	# Invité : le profil (catalogue personnel + membres de clan) est chargé dans _start_client.
@@ -315,10 +325,22 @@ func _ready() -> void:
 		net.set_simulated_conditions(int(net_config.get("lag", 0)), float(net_config.get("loss", 0.0)))
 	# Le monde et sa reprise restent ceux de l'hôte (locaux à la simulation).
 	if save_dir != "" and mode != "client":
-		_load_world_save()
+		_load_world_only()
 		var snap := SaveStore.read(SaveStore.recovery_path(save_dir), "reprise")
+		var problem: String = "" if snap.is_empty() else _recovery_header_problem(snap)
+		if snap.has("biome_layout") and problem not in ["", "perime"]:
+			# Un format indisponible reste sur disque pour une session compatible.
+			profile = PlayerProfile.from_dict(SaveStore.read(PlayerProfile.path_for(save_dir), PlayerProfile.KIND))
+			_assign_member(hero)
+			_merge_profile_into_world()
+			save_dir = ""
+			_note_save_problem("Reprise conservée (%s). Session sans sauvegarde." % problem)
+			load_sector(start_encounter)
+			return
+		_load_profile()
+		if not snap.is_empty() and not snap.has("biome_layout"):
+			problem = recovery_problem(snap)  # ancien format : même calcul qu'avant, profil déjà relu
 		if not snap.is_empty():
-			var problem: String = recovery_problem(snap)
 			if problem == "perime":
 				# Expédition déjà conclue et sauvegardée (panne entre deux écritures) : rien à reprendre.
 				if _profile_synced:
@@ -328,6 +350,9 @@ func _ready() -> void:
 					save_log.append("reprise périmée CONSERVÉE : profil non réparé")
 			elif problem != "":
 				_discard_invalid_recovery(problem)
+				return
+			elif snap.has("biome_layout"):
+				_open_room_recovery(snap, String(net_config.get("recovery", "abandon")) == "resume")
 				return
 			elif bool(snap.get("failed", false)):
 				# L'équipe était à terre au moment de la panne : la reprise ne peut pas effacer l'échec.
@@ -808,12 +833,29 @@ func load_encounter(id: StringName) -> void:
 ## Charge un secteur. Hôte/solo : géométrie, sorties, ennemis, et équipe placée à l'entrée.
 ## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
 func load_sector(id: StringName, entry: String = "") -> void:
+	var geolier_test: bool = id == SectorDefs.GEOLIER_TEST
+	if geolier_test and (not dev_mode or net_config.get("mode", "solo") != "solo" \
+			or net.is_host() or net.is_client() or _is_expedition_sector()):
+		return
 	var room: Dictionary = {}
 	if not ENCOUNTERS.has(id):
-		if not biome_rooms_enabled or not biome_run or net.mode != NetSync.Mode.SOLO:
+		if not biome_run or not _solo_biome_rooms():
 			return
-		room = BiomeLayout.room_def(id)
+		var regional_plan := BiomeLayout.regional_plan(StringName(run.get("biome", "")), world.world_seed)
+		if regional_plan.is_empty():
+			var descent: Dictionary = run.get("puits_descent", {})
+			if descent.is_empty():
+				descent = SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
+			if id == BiomeLayout.SECRET and not BiomeRoomState.secret_open(run):
+				return
+			room = BiomeLayout.room_def(id, descent, _layout_has_returns(), _layout_has_secret(),
+				_layout_has_altar(), _layout_has_merchant())
+			if not room.is_empty():
+				run["puits_descent"] = descent
+		else:
+			room = BiomeLayout.regional_room_def(id, regional_plan)
 		if room.is_empty():
+			hud.banner = "Terrain des Puits indisponible." if regional_plan.is_empty() else "Salle du biome indisponible."
 			return
 	# L'équipe quitte le carrefour (sortie, échec) avant la fin de la bataille : elle se termine sans elle.
 	if conflict_director != null:
@@ -830,6 +872,11 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	var def: Dictionary = room if not room.is_empty() else ENCOUNTERS[id]
 	if not room.is_empty():
 		_current_def = room
+	elif geolier_test:
+		def = SiteDug.def(SectorDefs.LAIR)
+		for key: String in ["title", "kind", "entries", "gates"]:
+			def[key] = ENCOUNTERS[id][key]
+		_current_def = def
 	elif SectorBuilder.is_generated(id):
 		var gdef := _generated_def(id)
 		if gdef.has("terrain"):
@@ -848,6 +895,14 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		net.host_begin_map_visit()
 	if entry == "" or not def["entries"].has(entry):
 		entry = SectorDefs.default_entry(id) if room.is_empty() else (def["entries"] as Dictionary).keys()[0]
+	_room_entry = "" if room.is_empty() else entry
+	var returns := _room_returns()
+	var room_state := BiomeRoomState.read(run, id) if returns else {}
+	if not room.is_empty() and not _restoring:
+		var visited: Dictionary = run.get("rooms_visited", {})
+		visited[String(id)] = true
+		run["rooms_visited"] = visited
+		run["path"].append(String(id))
 	# Retirer de l'arbre tout de suite : un ancien nœud ne doit plus simuler, ni être vu
 	# par les groupes (HUD, bot), ni décompter la nouvelle rencontre.
 	var old: Array[Node] = []
@@ -869,12 +924,15 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	imprint = null
 	amber_marker = null
 	branch_altar = null
-	_weapon_altar_taken = false
+	biome_merchant = null
+	_weapon_altar_taken = id == BiomeLayout.ALTAR and room_state.get(BiomeRoomState.ALTAR_TAKEN, false)
 	biome_miniboss = null
+	_secret_hint_pending = false
 	faction_post = null
 	mist_marker = null
 	mist_veil = null
 	_resolved = false
+	_room_won = false
 	gate_hint = ""
 	if _is_remote_view() and _client_loading:
 		# Carte de l'hôte pas encore validée : rien de jouable (ni terrain, ni sorties, ni J7 provisoire).
@@ -916,7 +974,10 @@ func load_sector(id: StringName, entry: String = "") -> void:
 			level.add_child(terrain_skin)
 			terrain_skin.build(skin_grid)
 		# Fond peint du lieu s'il existe (comme J7) ; sinon le dégradé et les silhouettes de TerrainSkin restent.
-		var place: StringName = SectorDecor.place_for(id)
+		var decor_id: StringName = SectorDefs.LAIR if geolier_test else id
+		if not room.is_empty() and run.get("biome") == String(BiomeLayout.PUITS):
+			decor_id = &"a1" if id == BiomeLayout.DESCENTE else SectorDefs.LAIR
+		var place: StringName = SectorDecor.place_for(decor_id)
 		_decor_place = &""
 		if SectorDecor.has_place(place):
 			var painted := SectorDecor.make_backdrop(place, camera)
@@ -946,6 +1007,15 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	for g: Dictionary in gate_defs:
 		var gate := SectorGate.new()
 		gate.setup(_biome_gate(id, g))
+		if gate.id() == BiomeLayout.SECRET_GATE:
+			gate.is_open = BiomeRoomState.secret_open(run)
+			gate.visible = gate.is_open
+			_secret_hint_pending = not gate.is_open
+		if returns:
+			if g.get("shortcut_locked", false):
+				gate.is_open = run.get(BiomeRoomState.SHORTCUT_FIELD, false)
+			elif g["requires_clear"]:
+				gate.is_open = room_state.get("cleared", false)
 		level.add_child(gate)
 		gates.append(gate)
 	if SectorDecor.SECTOR_PLACE.has(id):
@@ -969,7 +1039,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	for slot: int in heroes:
 		var h := hero_for_slot(slot)
 		if h != null:
-			h.mastery_active = id != SectorDefs.START and SectorDefs.is_run_sector(id)
+			h.mastery_active = id != SectorDefs.START and _is_expedition_sector()
 			if h.kit != null:
 				h.kit.clear_pending()  # un double en attente ne frappe pas dans la salle suivante
 				if id == SectorDefs.START:
@@ -983,14 +1053,32 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	# Brume des filets : mêmes postes, même nombre ; les lanceurs se terrent, des rôdeurs myopes sortent.
 	var misty: bool = misty_here()
 	var inhabitants: Dictionary = MistDefs.spawns(def, misty)
+	if id == BiomeLayout.CRETES_CAVE and _solo_biome_rooms() and biome_run \
+			and not WorldGraph.has_secret_victory(run, WorldGraph.CRETES_SECRET_BOSS):
+		_spawn_cretes_secret_boss()
 	if def["kind"] == "route" and not inhabitants["lanceurs"].is_empty():
 		_route_reward_elite = &"lanceur"
 	# Refonte : le mini-boss facultatif prend un poste AVANT la faune (indépendant du réglage du bestiaire).
-	if biome_run and def["kind"] == "route" and not (inhabitants["grunts"] as Array).is_empty():
-		_spawn_biome_miniboss((inhabitants["grunts"] as Array).pop_back())
+	if id == BiomeLayout.SECRET and not BiomeRoomState.defeated(room_state, BiomeLayout.SECRET_POST):
+		_spawn_biome_miniboss(BiomeLayout.SECRET_POST)
+		if biome_miniboss != null:
+			biome_miniboss.set_meta(ROOM_POST, BiomeLayout.SECRET_POST)
+	if room.has("miniboss_post"):
+		var regional_post: Vector2 = room["miniboss_post"]
+		if not BiomeRoomState.defeated(room_state, regional_post):
+			_spawn_biome_miniboss(regional_post)
+			if biome_miniboss != null:
+				biome_miniboss.set_meta(ROOM_POST, regional_post)
+	if biome_run and def["kind"] == "route" and not (inhabitants["grunts"] as Array).is_empty() \
+			and (room.is_empty() or not _layout_uses_secret_rule()):
+		var mini_post: Vector2 = (inhabitants["grunts"] as Array).pop_back()
+		if not returns or not BiomeRoomState.defeated(room_state, mini_post):
+			_spawn_biome_miniboss(mini_post)
+			if returns and biome_miniboss != null:
+				biome_miniboss.set_meta(ROOM_POST, mini_post)
 	# V2.4 : une partie des postes de fantassins accueille les espèces du bestiaire (palier de la profondeur).
 	if def["kind"] == "route" and Bestiary.active():
-		var depth: int = maxi(1, (run.get("path", []) as Array).size() - 1)
+		var depth: int = maxi(1, (run.get("path", []) as Array).size() - 1) if room.is_empty() else 1
 		# Refonte : corruption de l'expédition seulement (remise à zéro à chaque départ), jamais d'élite.
 		var taint: int = int(run.get("corruption", 0)) if biome_run else world.corruption_of(String(def["route"]))
 		var fauna_seed: int = hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)])
@@ -1005,7 +1093,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 			hud.banner = "Région %s (corruption %d)" % [WorldState.corruption_stage(taint), taint]
 		inhabitants["grunts"] = fauna["grunts"]
 		# V2.7 : un mini-chef au plus par expédition, à partir du deuxième secteur, au dernier poste du secteur.
-		if depth >= 2 and not bool(run.get("miniboss_done", false)) and not (inhabitants["grunts"] as Array).is_empty():
+		if room.is_empty() and depth >= 2 and not bool(run.get("miniboss_done", false)) and not (inhabitants["grunts"] as Array).is_empty():
 			var mb: StringName = Bestiary.pick_miniboss(Bestiary.tier_for(depth, taint), hash([world.world_seed, int(run.get("expedition", 0)), depth, "mini"]))
 			if mb != &"":
 				run["miniboss_done"] = true
@@ -1013,18 +1101,30 @@ func load_sector(id: StringName, entry: String = "") -> void:
 				fauna["beasts"].append({"kind": mb, "pos": spot, "variant": 0})
 				hud.banner = "%s rôde dans ce secteur" % Bestiary.MINIBOSSES[mb]["label"]
 		for b: Dictionary in fauna["beasts"]:
+			if returns and BiomeRoomState.defeated(room_state, b["pos"]):
+				continue
 			var beast: Beast = Bestiary.create(b["kind"], int(b["variant"]))
 			beast.position = b["pos"]
+			if returns:
+				beast.set_meta(ROOM_POST, beast.position)
 			actors.add_child(beast)
 			beast.defeated.connect(_on_enemy_defeated)
 			_remaining += 1
 	for pos: Vector2 in inhabitants["grunts"]:
+		if returns and BiomeRoomState.defeated(room_state, pos):
+			continue
 		var grunt: Enemy = _spawn(GRUNT_SCENE, pos)
+		if returns:
+			grunt.set_meta(ROOM_POST, pos)
 		(grunt as Grunt).detect_scale = MistDefs.detect_scale(misty)
 		grunt.defeated.connect(_on_enemy_defeated)
 		_remaining += 1
 	for pos: Vector2 in inhabitants["lanceurs"]:
+		if returns and BiomeRoomState.defeated(room_state, pos):
+			continue
 		var l: Enemy = _spawn(LANCEUR_SCENE, pos)
+		if returns:
+			l.set_meta(ROOM_POST, pos)
 		l.defeated.connect(_on_enemy_defeated)
 		_remaining += 1
 	for pos: Vector2 in def["trouvailles"]:
@@ -1039,23 +1139,57 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		actors.add_child(src)
 		src.used.connect(_on_heal_used)
 	for fr: Dictionary in def.get("fragile", []):
+		var block_rect: Rect2 = fr["rect"]
+		if block_rect in room_state.get("broken", []):
+			continue
 		var blk := Breakable.new()
-		blk.setup(fr["rect"], int(fr["res"]))
+		blk.setup(block_rect, int(fr["res"]))
 		actors.add_child(blk)
-	if def["boss"] != null and bool(def.get("tier_boss", false)):
-		_spawn_tier_boss(def)
-	elif def["boss"] != null:
-		var b: BossDraft = BOSS_SCENE.instantiate()
-		b.rng_seed = boss_seed
-		b.position = def["boss"]
-		actors.add_child(b)
-		b.defeated.connect(_on_enemy_defeated)
-		boss = b
-		_remaining += 1
+		if returns:
+			blk.broken.connect(_on_room_block_broken)
+	if def["boss"] != null and not room_state.get("cleared", false):
+		if geolier_test:
+			var geolier := Geolier.new()
+			geolier.rng_seed = boss_seed
+			geolier.position = def["boss"]
+			geolier.room_width = width
+			geolier.ceiling_y = top
+			geolier.floor_y = geolier.position.y
+			actors.add_child(geolier)
+			geolier.defeated.connect(_on_enemy_defeated)
+			tier_boss = geolier
+			_remaining += 1
+		elif bool(def.get("tier_boss", false)):
+			_spawn_tier_boss(def)
+			if returns and tier_boss != null:
+				tier_boss.set_meta(ROOM_POST, tier_boss.position)
+		else:
+			var b: BossDraft = BOSS_SCENE.instantiate()
+			b.rng_seed = boss_seed
+			b.position = def["boss"]
+			if id == BiomeLayout.FORET_BOSS:
+				b.title_override = "L’Esprit"
+			actors.add_child(b)
+			b.defeated.connect(_on_enemy_defeated)
+			boss = b
+			_remaining += 1
+	if returns:
+		_restore_room_rewards(def, room_state)
+	if id == BiomeLayout.ALTAR:
+		var point: Vector2 = def["altar"]
+		_show_branch_altar(point)
+		if not _weapon_altar_taken and not room_state.has("offers"):
+			_offer_altar_weapons(point, [])
+	if id == BiomeLayout.MERCHANT:
+		biome_merchant = BiomeMerchant.new()
+		biome_merchant.position = def["merchant"]
+		var stock_seed := SectorBuilder.sector_seed(world.world_seed, int(run["expedition"]), id)
+		biome_merchant.stock_relic(run, stock_seed)
+		actors.add_child(biome_merchant)
 	if bool(def.get("conflict", false)):
 		_start_conflict_episode()
 		_show_faction_post(conflict.plan.get("post_owner", world.carrefour_owner()))
-	if def["kind"] == "lair":
+	if def["kind"] == "lair" and room.is_empty():
 		hud.encounter_name = _lair_title(def["title"])
 	if id == SectorDefs.CONVERGENCE:
 		_spawn_intro_at_convergence(entry, def["entries"][entry])
@@ -1186,7 +1320,7 @@ func request_branch_altar(h: Hero) -> bool:
 		return false
 	if not _altar_can_use(h):
 		return true
-	if h.data == null or h.data.hero_id != BranchAltar.HERO:
+	if encounter == BiomeLayout.ALTAR or h.data == null or h.data.hero_id != BranchAltar.HERO:
 		if biome_run:
 			hud.banner = "Amélioration d'arme déjà prise." if _weapon_altar_taken else "Les améliorations d'arme se prennent sur les socles."
 		else:
@@ -1652,6 +1786,8 @@ func _expedition_report(reason: String, new_technique: bool) -> String:
 	match reason:
 		"fin_contenu":
 			if biome_run:
+				if _solo_biome_rooms() and run.has("rooms_visited"):
+					return "FIN DU CONTENU DISPONIBLE — retour au Refuge. Le boss final est à venir."
 				return "FIN DU CONTENU DISPONIBLE — boss des Puits vaincu (ce n'est pas la fin du jeu)\nLes Crêtes brisées, la Forêt engloutie et le boss final arrivent plus tard."
 			# Revue UX J7 : annoncer clairement la fin de la démo (sans fausse victoire finale).
 			var text: String = "FIN DE LA DÉMO — Palier 1 franchi · fin du contenu disponible (expédition non achevée)"
@@ -1702,8 +1838,8 @@ func _on_conflict_resolved(state: ConflictState) -> void:
 
 
 ## Refonte V4 : sorties réorientées dans le nouveau déroulé (copie modifiée, l'ancienne définition reste intacte).
-## Refuge : à gauche les Puits (jouables), à droite les Crêtes (fermées, « à venir »). Fin de la route des Puits :
-## l'antre du boss du biome (lieu du repaire, sans communauté). Retour : fin du contenu disponible.
+## Les portes du Refuge suivent la disponibilité du mode courant.
+## L’essai publié conserve le trajet des Puits via a1 et le repaire.
 func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 	var to_refuge_soon: bool = id == SectorDefs.START and biome_mode
 	if not to_refuge_soon and not (biome_run and id != SectorDefs.START):
@@ -1714,9 +1850,13 @@ func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 		# Le graphe du monde décide : biome jouable = sortie ouverte ; sinon fermée et annoncée « à venir ».
 		var biome: StringName = WorldGraph.starts()[BIOME_EXITS.find(gid)]
 		var title: String = WorldGraph.biome(biome)["title"]
-		if WorldGraph.is_available(biome):
+		var room_start := WorldGraph.room_start(biome) if _solo_biome_rooms() else &""
+		if room_start != &"" or WorldGraph.is_available(biome):
 			out["label"] = "%s%s" % [title, " ↑" if gid == &"exit_a" else ""]
 			out["requires_clear"] = false
+			if room_start != &"":
+				out["to"] = room_start
+				out["entry"] = "arrival"
 		else:
 			out["label"] = "%s (à venir)" % title
 			out["closed_label"] = out["label"]
@@ -1755,7 +1895,10 @@ func _spawn_tier_boss(def: Dictionary) -> void:
 	b.rng_seed = boss_seed
 	b.position = def["boss"]
 	if biome_run:
-		b.title_override = "Boss des Puits (provisoire)"
+		match encounter:
+			BiomeLayout.BOSS: b.title_override = "Le Geôlier"
+			BiomeLayout.CRETES_BOSS: b.title_override = "Le Souverain"
+			_: b.title_override = "Boss des Puits (provisoire)"
 		b.show_banner = false
 	actors.add_child(b)
 	b.setup_team(present_heroes().size())
@@ -1825,16 +1968,54 @@ func _place_team(at: Vector2) -> void:
 
 ## Passage d'un secteur à l'autre : l'équipe garde ses PV (pas de soin en changeant de branche).
 func _take_gate(gate: SectorGate) -> void:
+	if gate == null or net == null:
+		return
+	var destination: StringName = gate.data["to"]
+	var biome: StringName = gate.data.get("biome", &"")
+	var starts_rooms := encounter == SectorDefs.START and WorldGraph.room_start(biome) == destination and biome != &""
+	if starts_rooms or _room_entry != "":
+		if not gate.is_open or not gates.has(gate) or not _solo_biome_rooms():
+			return
+	if gate.data["to"] == SectorDefs.START:
+		# Retour par le dispositif provisoire après le chef : fin du contenu disponible.
+		_arrival_reason = "fin_contenu" if String(run.get("chief_defeated", "")) != "" \
+			or String(run.get("biome_boss_defeated", "")) != "" else "retour"
+	var opens_shortcut := _room_returns() and encounter == BiomeLayout.SHORTCUT_FROM and gate.id() == BiomeLayout.SHORTCUT
+	_travel_to_sector(gate.data["to"], gate.data["entry"], starts_rooms, opens_shortcut)
+
+
+func _travel_to_sector(destination: StringName, entry: String, starts_rooms: bool = false,
+		opens_shortcut: bool = false) -> bool:
 	var keep: Dictionary = {}
 	for slot: int in heroes:
 		var h := hero_for_slot(slot)
 		if h != null:
 			keep[slot] = {"hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns()}
-	if gate.data["to"] == SectorDefs.START:
-		# Retour par le dispositif provisoire après le chef : fin du contenu disponible.
-		_arrival_reason = "fin_contenu" if String(run.get("chief_defeated", "")) != "" \
-			or String(run.get("biome_boss_defeated", "")) != "" else "retour"
-	load_sector(gate.data["to"], gate.data["entry"])
+	var previous_biome: String = String(run.get("biome", BIOME_START))
+	var previous_boss: String = String(run.get("boss_id", ""))
+	if starts_rooms:
+		for biome: StringName in WorldGraph.starts():
+			if WorldGraph.room_start(biome) == destination:
+				run["biome"] = String(biome)
+				run["boss_id"] = String(WorldGraph.biome(biome)["boss_id"])
+				break
+		if destination == BiomeLayout.ENTRY:
+			run["puits_layout_version"] = BiomeLayout.MERCHANT_VERSION
+	if not starts_rooms and _room_returns():
+		_remember_room_offers()
+	var previous_version := sector_version
+	load_sector(destination, entry)
+	if sector_version == previous_version and (starts_rooms or destination == BiomeLayout.ENTRY or _room_entry != ""):
+		if starts_rooms:
+			run.erase("puits_layout_version")
+			run["biome"] = previous_biome
+			run["boss_id"] = previous_boss
+		return false
+	if opens_shortcut:
+		run[BiomeRoomState.SHORTCUT_FIELD] = true
+		var shortcut := gate_by_id(BiomeLayout.SHORTCUT)
+		if shortcut != null:
+			shortcut.is_open = true
 	for slot: int in keep:
 		var h := hero_for_slot(slot)
 		if h != null:
@@ -1842,8 +2023,175 @@ func _take_gate(gate: SectorGate) -> void:
 			h.zone_cd.remaining = keep[slot]["z"]
 			h.dodge_cd.remaining = keep[slot]["d"]
 			h.restore_extra_cooldowns(keep[slot]["cds"])
+	if _room_entry != "" and encounter in [BiomeLayout.EXIT, BiomeLayout.CRETES_EXIT, BiomeLayout.FORET_EXIT]:
+		hud.banner = "Consultez la carte du monde dans la pause pour choisir la suite."
 	# Entrée validée d'un secteur d'expédition = point de reprise technique cohérent.
-	write_recovery(gate.data["entry"])
+	write_recovery(entry)
+	return true
+
+
+func _solo_biome_rooms() -> bool:
+	return biome_rooms_enabled and net != null and net.mode == NetSync.Mode.SOLO
+
+
+func can_view_world_map() -> bool:
+	return _solo_biome_rooms() and biome_run and (encounter == SectorDefs.START or _room_entry != "")
+
+
+func world_map_context() -> Dictionary:
+	if not can_view_world_map() or encounter == SectorDefs.START:
+		return {}
+	return {
+		"biome_id": run.get("biome"),
+		"defeated_boss_id": run.get("biome_boss_defeated"),
+		WorldGraph.SECRET_VICTORIES: run.get(WorldGraph.SECRET_VICTORIES, []),
+		"completed_biomes": run.get("completed_biomes", []),
+	}
+
+
+func can_travel_world_map(destination: StringName) -> bool:
+	if not can_view_world_map() or _room_entry.is_empty():
+		return false
+	var source: StringName
+	match encounter:
+		BiomeLayout.EXIT: source = BiomeLayout.PUITS
+		BiomeLayout.CRETES_EXIT: source = BiomeLayout.CRETES
+		BiomeLayout.FORET_EXIT: source = BiomeLayout.FORET
+		_: return false
+	var h := local_hero()
+	return h != null and not h.is_dead() \
+		and WorldGraph.can_travel(source, destination, world_map_context(), true)
+
+
+func travel_world_map(destination: StringName) -> bool:
+	if not can_travel_world_map(destination):
+		return false
+	var previous := run.duplicate(true)
+	var completed: Array = run.get("completed_biomes", [])
+	completed.append(run["biome"])
+	run["completed_biomes"] = completed
+	for key: String in ["biome_boss_defeated", BiomeRoomState.FIELD, BiomeRoomState.SHORTCUT_FIELD,
+			"rooms_visited", "room_rewards", "puits_descent", "puits_layout_version"]:
+		run.erase(key)
+	if not _travel_to_sector(WorldGraph.room_start(destination), "arrival", true):
+		run = previous
+		return false
+	return true
+
+
+func can_view_biome_map() -> bool:
+	return _solo_biome_rooms() and biome_run and _room_entry != "" \
+		and run.get("biome") == String(BiomeLayout.PUITS)
+
+
+func biome_map_chart() -> Dictionary:
+	if not can_view_biome_map():
+		return {}
+	var plan := BiomeLayout.build_puits(run.get("puits_descent", {}), _room_returns(),
+		_layout_has_secret(), int(run.get("puits_layout_version", 0)))
+	return BiomeMap.revealed(plan, run, encounter)
+
+
+## Accès aux bornes limité au plan qui conserve l'état des salles revisitées.
+func biome_teleport_stations() -> Array[StringName]:
+	if not can_view_biome_map() or not _room_returns():
+		return []
+	return BiomeRoomState.discovered_stations(run)
+
+
+func biome_teleport_destination() -> StringName:
+	var stations := biome_teleport_stations()
+	if stations.size() != 2 or encounter not in stations or _remaining != 0:
+		return &""
+	var h := local_hero()
+	if h == null or h.is_dead():
+		return &""
+	return stations[1] if encounter == stations[0] else stations[0]
+
+
+func teleport_in_biome(destination: StringName) -> bool:
+	if destination == &"" or destination != biome_teleport_destination():
+		return false
+	# Ces deux salles sans combat réutilisent leur arrivée normale sur sol plein.
+	return _travel_to_sector(destination, "arrival")
+
+
+func _room_returns() -> bool:
+	return _room_entry != "" and (_layout_has_returns()
+		or run.get("biome") in [String(BiomeLayout.CRETES), String(BiomeLayout.FORET)])
+
+
+func _layout_has_returns() -> bool:
+	return run.get("puits_layout_version") in BiomeLayout.RETURN_VERSIONS
+
+
+func _layout_has_secret() -> bool:
+	return _layout_uses_secret_rule() and BiomeLayout.has_secret(world.world_seed)
+
+
+func _layout_uses_secret_rule() -> bool:
+	return run.get("puits_layout_version") in BiomeLayout.SECRET_VERSIONS
+
+
+func _layout_has_altar() -> bool:
+	var version: Variant = run.get("puits_layout_version")
+	return version is int and version in BiomeLayout.ALTAR_VERSIONS
+
+
+func _layout_has_merchant() -> bool:
+	var version: Variant = run.get("puits_layout_version")
+	return version is int and version == BiomeLayout.MERCHANT_VERSION
+
+
+func _remember_room_offers() -> void:
+	var state := BiomeRoomState.edit(run, encounter)
+	var offers: Array[Dictionary] = []
+	for child: Node in actors.get_children():
+		var p := child as RewardPedestal
+		if p != null and p.active and not p.is_taken and p.offer_kind != &"coffre":
+			offers.append({"kind": p.offer_kind, "id": p.offer_id, "pos": p.position})
+	state["offers"] = offers
+	if branch_altar != null:
+		state["altar"] = branch_altar.position
+
+
+func _restore_room_rewards(def: Dictionary, state: Dictionary) -> void:
+	for offer: Dictionary in state.get("offers", []):
+		_add_reward(NetSync.HOST_SLOT, offer, offer["pos"])
+	if state.has("altar"):
+		_show_branch_altar(state["altar"])
+	if def.has("chest") and not state.get("chest_taken", false):
+		var chest := RewardPedestal.new()
+		chest.setup(NetSync.HOST_SLOT, &"coffre", &"")
+		chest.position = def["chest"]
+		actors.add_child(chest)
+		chest.taken.connect(_on_room_chest_taken)
+
+
+func _on_room_chest_taken(_slot: int, _kind: StringName, _id: StringName, _destroyed: StringName) -> void:
+	var state := BiomeRoomState.edit(run, encounter)
+	if state.get("chest_taken", false):
+		return
+	state["chest_taken"] = true
+	run["biome_gold"] = int(run.get("biome_gold", 0)) + ROOM_CHEST_GOLD
+	hud.banner = "Coffre de la réserve · +%d or d’expédition" % ROOM_CHEST_GOLD
+
+
+func _on_room_block_broken(block: Breakable) -> void:
+	var state := BiomeRoomState.edit(run, encounter)
+	var broken: Array = state.get_or_add("broken", [])
+	broken.append(block.rect)
+	var secret_gate := gate_by_id(BiomeLayout.SECRET_GATE)
+	if secret_gate != null and block.rect == BiomeLayout.SECRET_WALL:
+		secret_gate.is_open = true
+		secret_gate.show()
+		secret_gate.queue_redraw()
+		_secret_hint_pending = false
+
+
+func _record_room_enemy_defeat(enemy: Enemy) -> void:
+	if _room_returns() and enemy.has_meta(ROOM_POST):
+		BiomeRoomState.record_defeat(BiomeRoomState.edit(run, encounter), enemy.get_meta(ROOM_POST))
 
 
 ## Demande du joueur local (touche ou menu pause) ; l'hôte décide pour l'invité.
@@ -1931,7 +2279,7 @@ func _physics_process(delta: float) -> void:
 	if _respawn_timer >= 0.0:
 		_respawn_timer -= delta
 		if _respawn_timer < 0.0:
-			if SectorDefs.is_run_sector(encounter):
+			if _is_expedition_sector():
 				# Échec de l'expédition : retour au refuge (aucune récompense de victoire).
 				_arrival_reason = "echec"
 				load_sector(SectorDefs.START)
@@ -1940,7 +2288,19 @@ func _physics_process(delta: float) -> void:
 				# Rencontre de test : rejouée entière (ennemis compris).
 				load_sector(encounter)
 		return
+	if _secret_hint_pending:
+		_update_secret_hint()
+	if biome_merchant != null:
+		biome_merchant.update_offer(local_hero(), run, delta)
 	_process_gates(delta)
+
+
+func _update_secret_hint() -> void:
+	var h := local_hero()
+	if _secret_hint_pending and h != null and not h.is_dead() \
+			and h.global_position.distance_to(BiomeLayout.SECRET_HINT_POINT) <= BiomeLayout.SECRET_HINT_RADIUS:
+		_secret_hint_pending = false
+		Sfx.play(&"puits_chains")
 
 
 ## Passage de groupe : toute l'équipe présente, debout, dans la même sortie ouverte.
@@ -1990,7 +2350,8 @@ func _process(_delta: float) -> void:
 			mist_marker.prompt = ""
 	if branch_altar != null:
 		var caption: String = "Autel d'armes" if biome_run else "Autel des branches"
-		if (not biome_run or (h != null and h.data != null and h.data.hero_id == BranchAltar.HERO)) \
+		if encounter != BiomeLayout.ALTAR \
+				and (not biome_run or (h != null and h.data != null and h.data.hero_id == BranchAltar.HERO)) \
 				and branch_altar.in_reach(h) and not npc_talk.is_open() and not npc_talk._blocked():
 			var next := _altar_next()
 			var action: String = ProgressDefs.PATHS[next]["label"] if next != &"" else "examiner"
@@ -2006,16 +2367,17 @@ func _process(_delta: float) -> void:
 
 
 func _on_hero_died() -> void:
-	if _resolved or _is_remote_view():
+	if (_resolved and not _room_won) or _is_remote_view():
 		return
 	for h: Hero in present_heroes():
 		if not h.is_dead():
 			return  # Il reste quelqu'un debout : réanimation possible.
 	hud.banner = "Équipe à terre"
 	Sfx.play(&"defeat")
+	_room_won = false
 	_record_outcome("defeat")
 	# Revue J6 : tuer le jeu pendant « Équipe à terre » ne doit pas effacer l'échec.
-	if SectorDefs.is_run_sector(encounter) and encounter != SectorDefs.START:
+	if _is_expedition_sector() and encounter != SectorDefs.START:
 		_fallen_this_run.clear()
 		for h: Hero in heroes.values():
 			if h.is_dead() and not h.member.is_empty():
@@ -2025,9 +2387,33 @@ func _on_hero_died() -> void:
 				_fallen_this_run.append(entry)
 		_patch_recovery(func(s: Dictionary) -> void:
 			s["failed"] = true
-			s["fallen_this_run"] = _fallen_this_run.duplicate(true))
+			s["fallen_this_run"] = _fallen_this_run.duplicate(true), _room_entry != "")
 	if auto_respawn:
 		_respawn_timer = RESPAWN_DELAY
+
+
+## Rencontre d'essai : réemploie le combat du Ferrailleur dans la cave des remparts.
+func _spawn_cretes_secret_boss() -> void:
+	var guardian := Bestiary.create(&"mini_boss_puits")
+	if guardian == null:
+		return
+	guardian.position = Vector2(360, 336)  # Sol plein de la deuxième terrasse de la cave.
+	guardian.defeated.connect(_on_cretes_secret_boss_defeated)
+	actors.add_child(guardian)
+
+
+func _on_cretes_secret_boss_defeated(enemy: Enemy) -> void:
+	if not _solo_biome_rooms() or not biome_run or encounter != BiomeLayout.CRETES_CAVE \
+			or not is_instance_valid(enemy) or enemy.get_parent() != actors or enemy.is_queued_for_deletion():
+		return
+	var victories: Variant = run.get(WorldGraph.SECRET_VICTORIES, [])
+	if not victories is Array:
+		victories = []
+	if WorldGraph.has_secret_victory(run, WorldGraph.CRETES_SECRET_BOSS):
+		return
+	victories.append(String(WorldGraph.CRETES_SECRET_BOSS))
+	run[WorldGraph.SECRET_VICTORIES] = victories
+	hud.banner = "Une route secrète apparaît sur la carte du monde."
 
 
 ## Refonte : mini-boss FACULTATIF du biome. Il ne compte pas pour ouvrir la sortie (on peut l'éviter).
@@ -2038,6 +2424,8 @@ func _spawn_biome_miniboss(pos: Vector2) -> void:
 	if kind == &"" or not ResourceLoader.exists(Bestiary.script_path(kind)):
 		return
 	var mb: Beast = Bestiary.create(kind)
+	if mb == null:
+		return
 	mb.position = pos
 	actors.add_child(mb)
 	mb.defeated.connect(_on_biome_miniboss_defeated.bind(biome, kind))
@@ -2045,7 +2433,8 @@ func _spawn_biome_miniboss(pos: Vector2) -> void:
 	hud.banner = "Un mini-boss facultatif garde ce secteur : une âme pour la quête de la Faucheuse"
 
 
-func _on_biome_miniboss_defeated(_enemy: Enemy, biome: StringName, kind: StringName) -> void:
+func _on_biome_miniboss_defeated(enemy: Enemy, biome: StringName, kind: StringName) -> void:
+	_record_room_enemy_defeat(enemy)
 	biome_miniboss = null
 	Sfx.play(&"victory")
 	var fresh: bool = profile != null and profile.record_soul(biome, kind)
@@ -2061,7 +2450,9 @@ func _on_biome_miniboss_defeated(_enemy: Enemy, biome: StringName, kind: StringN
 func _on_enemy_defeated(enemy: Enemy) -> void:
 	if not enemy.is_inside_tree() or enemy.get_parent() != actors:
 		return
-	_award_kill(enemy)
+	_record_room_enemy_defeat(enemy)
+	if encounter != SectorDefs.GEOLIER_TEST:
+		_award_kill(enemy)
 	Servant.register_corpse(enemy)  # V3.3 : la Faucheuse pourra le relever
 	_remaining -= 1
 	# Une rencontre déjà perdue ne peut plus être gagnée (ex. zone du Mage qui explose après le wipe).
@@ -2071,6 +2462,9 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 	for h: Hero in present_heroes():
 		if h.is_dead():
 			h.revive_in_place()
+	_room_won = _room_entry != ""
+	if _room_returns():
+		BiomeRoomState.edit(run, encounter)["cleared"] = true
 	var outcome := _record_outcome("victory")
 	var names: Array[String] = []
 	for slot: int in outcome["slots"]:
@@ -2084,7 +2478,11 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		Sfx.play(&"victory")
 		run["biome_boss_defeated"] = String(run.get("boss_id", ""))
 		session_note("boss du biome vaincu (%s)" % String(run.get("biome", "")))
-		hud.banner = "Boss vaincu ! Fin du contenu disponible — le retour au refuge est ouvert"
+		match encounter:
+			BiomeLayout.BOSS: hud.banner = "Geôlier vaincu ! La sortie des Puits est ouverte"
+			BiomeLayout.CRETES_BOSS: hud.banner = "Souverain vaincu ! La sortie des Crêtes est ouverte"
+			BiomeLayout.FORET_BOSS: hud.banner = "Esprit vaincu ! La sortie de la Forêt est ouverte"
+			_: hud.banner = "Boss vaincu ! Fin du contenu disponible — le retour au refuge est ouvert"
 		_spawn_boss_relics(StringName(String(run.get("boss_id", ""))), Vector2(70 + 60, 320))
 	elif kind == "lair":
 		world.record_tier_boss_victory()
@@ -2105,6 +2503,8 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		hud.banner = "Palier 1 franchi (provisoire) — %s bat en retraite, retour ouvert" % who
 		_spawn_rewards(Vector2(70 + 60, 320))  # récompenses individuelles du combat de chef (J5-b)
 	elif kind == "test":
+		if encounter == SectorDefs.GEOLIER_TEST:
+			_spawn_boss_relics(&"boss_geolier", Vector2(130, 320))
 		hud.banner = "Victoire d'équipe (%s) — 1 / 2 / 3 pour recommencer" % " + ".join(names) if heroes.size() > 1 else "Rencontre terminée — 1 / 2 / 3 pour recommencer"
 	else:
 		hud.banner = "Secteur dégagé"
@@ -2114,10 +2514,16 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		if kind == "route" and not gates.is_empty():
 			# Combat important (secteur de route nettoyé) : une récompense par joueur, près de la sortie.
 			var foot := RunGraph.gate_foot(gates[0].data)
-			_spawn_rewards(foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0),
-				true, _route_reward_elite)
+			var anchor := foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0)
+			if encounter == BiomeLayout.DESCENTE:
+				var def: Dictionary = sector_def()
+				var spot := NpcPlacer.find_spot(def, anchor.x, foot.y, 0.0, float(def["width"]), [],
+					INF, NpcPlacer.ENTRY_MARGIN, false)
+				anchor = spot if NpcPlacer.valid(spot) else foot
+			_spawn_rewards(anchor, true, _route_reward_elite)
 			_offer_upgrades(foot + Vector2(-110.0 if foot.x > float(sector_def()["width"]) / 2.0 else 110.0, 0))
-			_spawn_branch_altar()
+			if encounter != BiomeLayout.DESCENTE or not _layout_has_altar():
+				_spawn_branch_altar()
 			if String(run.get("horde_sector", "")) == String(encounter):
 				run["horde_sector"] = ""
 				hud.banner = "Horde vaincue : +%d essence" % HORDE_ESSENCE
@@ -2272,6 +2678,10 @@ func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: St
 		guide.note_reward_taken(slot)
 	if kind == &"arme":
 		_weapon_altar_taken = true
+		if encounter == BiomeLayout.ALTAR:
+			var state := BiomeRoomState.edit(run, encounter)
+			state[BiomeRoomState.ALTAR_TAKEN] = true
+			state["offers"] = []
 		for node: Node in actors.get_children():
 			var p := node as RewardPedestal
 			if p != null and p.offer_kind == &"arme" and not p.is_taken:
@@ -2314,13 +2724,6 @@ func _record_outcome(result: String) -> Dictionary:
 
 
 # --- Sauvegardes (J6) ---------------------------------------------------------------
-
-## Monde sauvegardé (sauvegarde normale). Absent : nouveau monde (graine propre tirée au hasard).
-## Illisible et sans copie de secours valide : nouveau monde, fichier altéré mis de côté.
-func _load_world_save() -> void:
-	_load_world_only()
-	_load_profile()
-
 
 ## Profil du joueur local (unité 7) : fichier séparé. Absent : créé depuis le monde relu (migration
 ## sans perte). Ses techniques sont ajoutées au monde chargé (catalogue personnel conservé d'un monde
@@ -2420,6 +2823,8 @@ func hero_snapshot(h: Hero) -> Dictionary:
 		"souls": h.kit.soul_gauge().snapshot() if h.kit != null and h.kit.soul_gauge() != null else []}
 	if biome_run and not h.loadout.weapon_upgrades.is_empty():
 		snapshot["weapon_upgrades"] = h.loadout.weapon_upgrades.duplicate()
+	if _room_returns() and not h.run_upgrades.is_empty():
+		snapshot["run_upgrades"] = h.run_upgrades.duplicate()
 	return snapshot
 
 
@@ -2437,7 +2842,8 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 			h.member = world.living_member(restored)
 			guest_members[h.data.hero_id] = h.member["seed"]
 	h.loadout.clear()
-	for r: Variant in s.get("relics", []):
+	var saved_relics: Variant = s.get("relics", [])  # revue ChatGPT : une valeur non tableau ne fait plus planter
+	for r: Variant in (saved_relics if saved_relics is Array else []):
 		var id := StringName(String(r))
 		if RelicDefs.ORDER.has(id) and RelicDefs.usable_by(id, h.data.hero_id):
 			h.loadout.add(id)
@@ -2446,6 +2852,13 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 		for upgrade: Variant in weapons:
 			if upgrade is String or upgrade is StringName:
 				h.loadout.add_weapon_upgrade(StringName(upgrade), h.data.hero_id)
+	if _room_returns():
+		h.run_upgrades.clear()
+		var perks: Variant = s.get("run_upgrades", [])
+		if perks is Array:
+			for perk: Variant in perks:
+				if perk is String or perk is StringName:
+					h.add_run_upgrade(StringName(perk))
 	h.stat_relics.clear()
 	var bonus: Variant = s.get("bonus", [])  # champ facultatif : les anciennes reprises n'en ont pas
 	if bonus is Array:
@@ -2471,10 +2884,12 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 ## Point de reprise technique à l'entrée d'un secteur d'expédition (hôte/solo seulement) :
 ## monde, épisode du conflit, route et chemin, inventaires — tous à CET instant.
 func write_recovery(entry: String) -> void:
-	if save_dir == "" or _is_remote_view() or not SectorDefs.is_run_sector(encounter) or encounter == SectorDefs.START:
+	if save_dir == "" or _is_remote_view() or not _is_expedition_sector() or encounter == SectorDefs.START:
 		return
 	if not expedition_live():
 		return
+	if _room_returns():
+		_remember_room_offers()
 	var hs: Dictionary = {}
 	for slot: int in heroes:
 		var h := hero_for_slot(slot)
@@ -2485,6 +2900,15 @@ func write_recovery(entry: String) -> void:
 		"flow": "biomes" if biome_run else "communautes",
 		"guest_token": net._guest_token, "guest_earned": net._guest_earned.duplicate(), "mode": String(net_config.get("mode", "solo")),
 		"saved_at": Time.get_datetime_string_from_system(), "gen": current_gen.duplicate()}
+	if _room_entry != "":
+		snap["entry"] = _room_entry
+		var plan := BiomeLayout.regional_plan(StringName(run["biome"]), world.world_seed)
+		if plan.is_empty():
+			snap["biome_layout"] = BiomeLayout.checkpoint(world.world_seed, encounter, _room_entry,
+				sector_def(), run["puits_descent"], _room_returns(), _layout_has_secret(),
+				int(run.get("puits_layout_version", 0)))
+		else:
+			snap["biome_layout"] = BiomeLayout.room_checkpoint(world.world_seed, encounter, _room_entry, sector_def(), plan)
 	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap)
 	save_log.append(("reprise écrite : %s" % encounter) if ok else "échec écriture reprise : " + SaveStore.last_error)
 	if not ok:
@@ -2502,10 +2926,21 @@ static func recovery_flow(snap: Dictionary) -> String:
 ## Reprise après une panne de l'hôte : début du dernier secteur, état complet de cette entrée.
 ## L'invité retrouve sa place (et son héros, ses reliques) en se reconnectant avec son jeton.
 func restore_recovery(snap: Dictionary) -> void:
+	if snap.has("biome_layout"):
+		var problem := _recovery_header_problem(snap)
+		if problem == "":
+			_open_room_recovery(snap, true)
+		elif problem != "perime":
+			_note_save_problem("Reprise conservée (%s)." % problem)
+		return
 	var sector := StringName(String(snap.get("sector", "")))
 	if not ENCOUNTERS.has(sector) or not SectorDefs.is_run_sector(sector) or sector == SectorDefs.START:
 		abandon_recovery(snap)
 		return
+	_restore_sector_recovery(snap, sector)
+
+
+func _restore_sector_recovery(snap: Dictionary, sector: StringName) -> void:
 	world = _world_from_recovery(snap)
 	_merge_profile_into_world()
 	biome_run = recovery_flow(snap) == "biomes"  # anciennes reprises : ancien déroulé
@@ -2513,6 +2948,9 @@ func restore_recovery(snap: Dictionary) -> void:
 		biome_mode = true  # l'expédition suivante reste dans le nouveau déroulé
 	conflict = null if biome_run or (snap.get("conflict", {}) as Dictionary).is_empty() else ConflictState.from_dict(snap["conflict"])
 	run = (snap.get("run", {}) as Dictionary).duplicate(true)
+	if snap.has("biome_layout") and run.get("biome") == String(BiomeLayout.PUITS) \
+			and snap["biome_layout"]["version"] == BiomeLayout.LEGACY_VERSION:
+		run["puits_descent"] = MapPool.identity(BiomeLayout.descent_def({}))
 	if not run.has("map_mode"):
 		# Ancienne reprise : une expédition qui n'a enregistré aucune carte générée reste J7 jusqu'à sa fin.
 		run["map_mode"] = "j8" if not (snap.get("gen", {}) as Dictionary).is_empty() else "j7"
@@ -2540,7 +2978,8 @@ func restore_recovery(snap: Dictionary) -> void:
 		if h != null:
 			apply_hero_snapshot(h, hs[slot])
 	recovered_from = {"sector": sector, "entry": snap.get("entry", ""), "saved_at": snap.get("saved_at", "")}
-	hud.banner = "Reprise technique : début du secteur « %s »" % ENCOUNTERS[sector]["title"]
+	var title: String = sector_def()["title"] if snap.has("biome_layout") else ENCOUNTERS[sector]["title"]
+	hud.banner = "Reprise technique : début du secteur « %s »" % title
 	if _resume_warning != "":
 		hud.banner += "\n" + _resume_warning
 		_resume_warning = ""
@@ -2588,16 +3027,33 @@ func abandon_recovery(snap: Dictionary, reason: String = "abandon") -> void:
 ## Point de reprise utilisable ? "" = oui ; "perime" = expédition déjà conclue au refuge ; sinon
 ## description du défaut (données manquantes ou de mauvais type : jamais de plantage).
 func recovery_problem(snap: Dictionary) -> String:
+	var problem := _recovery_header_problem(snap)
+	if problem == "" and snap.has("biome_layout") and snap.get("failed", false) != true:
+		return _room_recovery_problem(snap)
+	return problem
+
+
+func _recovery_header_problem(snap: Dictionary) -> String:
 	for key: String in ["world", "conflict", "run", "heroes"]:
 		if not (snap.get(key) is Dictionary):
 			return "donnée « %s » manquante ou invalide" % key
 	var sector: Variant = snap.get("sector")
-	if not (sector is StringName or sector is String) or not ENCOUNTERS.has(StringName(String(sector))) \
-			or not SectorDefs.is_run_sector(StringName(String(sector))) or StringName(String(sector)) == SectorDefs.START:
+	var room_format: bool = snap.has("biome_layout")
+	if room_format and not snap.get("failed", false) is bool:
+		return "état de défaite invalide"
+	if not (sector is StringName or sector is String):
+		return "secteur invalide"
+	var id := StringName(sector)
+	if not room_format and (not ENCOUNTERS.has(id) or not SectorDefs.is_run_sector(id) or id == SectorDefs.START):
 		return "secteur invalide"
 	var flow: String = recovery_flow(snap)
 	if flow == "":
 		return "déroulé inconnu"
+	if room_format and not _solo_biome_rooms():
+		return "salles des biomes indisponibles"
+	if room_format and (flow != "biomes" or not snap.get("mode", "solo") is String
+			or snap.get("mode", "solo") != "solo"):
+		return "reprise de salle réservée au solo sans communautés"
 	if flow == "biomes" and String(net_config.get("mode", "solo")) != "solo":
 		return "reprise sans communautés : solo seulement"
 	if flow == "biomes":
@@ -2615,6 +3071,119 @@ func recovery_problem(snap: Dictionary) -> String:
 	for e: Dictionary in world.expedition_log:
 		if int(e.get("expedition", -1)) == exp_id and exp_id > 0:
 			return "perime"
+	if room_format and (exp_id <= 0 or not snap["world"].get("expeditions_started") is int
+			or snap["world"].get("expeditions_started") != exp_id
+			or not snap["world"].get("world_seed") is int
+			or (_world_from_file and snap["world"]["world_seed"] != world.world_seed)):
+		return "identité de l’expédition invalide"
+	return ""
+
+
+## Une défaite déjà acquise prévaut même si le plan ou le terrain a changé.
+func _open_room_recovery(snap: Dictionary, resume: bool) -> void:
+	if snap.get("failed", false) == true:
+		abandon_recovery(snap, "echec")
+		return
+	var problem := _room_recovery_problem(snap)
+	if not resume or problem != "":
+		abandon_recovery(snap)
+		if problem != "":
+			hud.banner += "\nPoint de reprise inutilisable (%s) : expédition comptée comme abandonnée" % problem
+			save_log.append("reprise de salle inutilisable : " + problem)
+		return
+	_restore_sector_recovery(snap, StringName(snap["sector"]))
+
+
+func _room_recovery_problem(snap: Dictionary) -> String:
+	var pin: Variant = snap["biome_layout"]
+	var seed: int = snap["world"]["world_seed"]
+	var id := StringName(snap["sector"])
+	var entry: Variant = snap.get("entry")
+	var saved_run: Dictionary = snap["run"]
+	# Types vérifiés d'abord : comparer un texte à un nombre est une erreur en GDScript (CI 47497874004).
+	if not pin is Dictionary or not pin.get("seed") is int or not pin.get("version") is int \
+			or pin.get("seed") != seed or not saved_run.get("biome") is String:
+		return "graine ou plan du biome incompatible"
+	var biome := StringName(saved_run["biome"])
+	if biome != BiomeLayout.PUITS:
+		return _regional_recovery_problem(biome, seed, id, entry, pin, saved_run)
+	var version: int = pin["version"]
+	var descent: Variant = saved_run.get("puits_descent", {})
+	var returns: bool = version in BiomeLayout.RETURN_VERSIONS
+	var altar := version in BiomeLayout.ALTAR_VERSIONS
+	var merchant := version == BiomeLayout.MERCHANT_VERSION
+	var secret := version in BiomeLayout.SECRET_VERSIONS and BiomeLayout.has_secret(seed)
+	if not descent is Dictionary or not ((version == BiomeLayout.LEGACY_VERSION and descent.is_empty())
+			or ((version == BiomeLayout.VERSION or returns) and not descent.is_empty())):
+		return "version ou sélection du plan des Puits incompatible"
+	if not saved_run.get("puits_layout_version", 0) is int \
+			or saved_run.get("puits_layout_version", 0) != (version if returns else 0):
+		return "version de la visite des Puits incompatible"
+	var plan := BiomeLayout.build_puits(descent, returns, secret, int(version))
+	if returns and not BiomeRoomState.valid(saved_run, plan["rooms"]):
+		return "état de visite des Puits invalide"
+	if not pin.get("fingerprint") is String or pin.get("fingerprint") != BiomeLayout.fingerprint(plan):
+		return "empreinte du plan des Puits incompatible"
+	var def := BiomeLayout.room_def(id, descent, returns, secret, altar, merchant)
+	if def.is_empty() or (id != BiomeLayout.DESCENTE and BiomeLayout.descent_def(descent).is_empty()):
+		return "terrain des Puits indisponible ou incompatible"
+	if not entry is String or not def["entries"].has(entry):
+		return "salle ou arrivée inconnue"
+	if id == BiomeLayout.SECRET and not BiomeRoomState.secret_open(saved_run):
+		return "accès au cachot secret fermé"
+	if not pin.get("room") is String or not pin.get("entry") is String \
+			or not pin.get("terrain") is Dictionary or not pin.get("arrival") is Vector2:
+		return "identité de salle invalide"
+	var terrain_pin: Dictionary = pin["terrain"]
+	var expected_terrain: Dictionary = def["room_terrain"]
+	for field: Variant in expected_terrain:
+		if typeof(terrain_pin.get(field)) != typeof(expected_terrain[field]):
+			return "identité de salle invalide"
+	if pin != BiomeLayout.checkpoint(seed, id, entry, def, descent, returns, secret, version):
+		return "identité de la salle, de son arrivée ou de son terrain incompatible"
+	return _room_progress_problem(saved_run)
+
+
+func _regional_recovery_problem(biome: StringName, seed: int, id: StringName, entry: Variant,
+		pin: Dictionary, saved_run: Dictionary) -> String:
+	var plan := BiomeLayout.regional_plan(biome, seed)
+	if plan.is_empty() or pin["version"] != plan["version"]:
+		return "plan du biome incompatible"
+	var boss_id: Variant = saved_run.get("boss_id")
+	var defeated: Variant = saved_run.get("biome_boss_defeated", "")
+	if not boss_id is String or boss_id != String(WorldGraph.biome(biome)["boss_id"]) \
+			or not defeated is String or defeated not in ["", boss_id]:
+		return "identité du boss incompatible"
+	if not BiomeRoomState.valid(saved_run, plan["rooms"]):
+		return "état de visite du biome invalide"
+	var def := BiomeLayout.regional_room_def(id, plan)
+	if def.is_empty() or not entry is String or not def["entries"].has(entry):
+		return "salle ou arrivée inconnue"
+	if not pin.get("fingerprint") is String or not pin.get("room") is String \
+			or not pin.get("entry") is String or not pin.get("arrival") is Vector2 or not pin.get("terrain") is Dictionary:
+		return "identité de salle invalide"
+	var terrain: Dictionary = pin["terrain"]
+	for field: Variant in def["room_terrain"]:
+		if typeof(terrain.get(field)) != typeof(def["room_terrain"][field]):
+			return "identité de terrain invalide"
+	if pin != BiomeLayout.room_checkpoint(seed, id, entry, def, plan):
+		return "identité de la salle, de son arrivée ou de son terrain incompatible"
+	return _room_progress_problem(saved_run)
+
+
+func _room_progress_problem(saved_run: Dictionary) -> String:
+	if not WorldGraph.valid_completed_biomes(saved_run.get("completed_biomes", []), StringName(saved_run["biome"])):
+		return "historique des biomes invalide"
+	for key: String in ["rooms_visited", "room_rewards"]:
+		if not saved_run.get(key, {}) is Dictionary:
+			return "état de salle invalide"
+	var visited: Dictionary = saved_run.get("rooms_visited", {})
+	for room: Variant in visited:
+		if not room is String or not visited[room] is bool:
+			return "état de salle invalide"
+	var gold: Variant = saved_run.get("biome_gold", 0)
+	if not gold is int or gold < 0:
+		return "or temporaire invalide"
 	return ""
 
 
@@ -2633,15 +3202,23 @@ func _discard_invalid_recovery(problem: String) -> void:
 
 
 ## Réécrit une partie du point de reprise (sans toucher à l'instant d'entrée du secteur).
-func _patch_recovery(patch: Callable) -> void:
+func _patch_recovery(patch: Callable, terminal_room: bool = false) -> void:
 	if save_dir == "" or _is_remote_view():
 		return
 	var path: String = SaveStore.recovery_path(save_dir)
 	var snap := SaveStore.read(path, "reprise")
 	if snap.is_empty():
 		return
+	if terminal_room and (not snap.has("biome_layout") or snap.get("sector") != encounter
+			or snap.get("sector_version") != sector_version):
+		return
 	patch.call(snap)
-	SaveStore.write(path, "reprise", snap)
+	if terminal_room:
+		if not SaveStore.write(path, "reprise", snap, true) or SaveStore.last_warning != "":
+			_note_save_problem("Échec de l’enregistrement de la défaite (%s)" %
+				(SaveStore.last_error if SaveStore.last_error != "" else SaveStore.last_warning))
+	else:
+		SaveStore.write(path, "reprise", snap)
 
 
 # --- Membres de clans -------------------------------------------------------
@@ -3016,9 +3593,13 @@ func _notification(what: int) -> void:
 # --- Pause et fermeture volontaire (stabilisation J6) ------------------------------
 
 ## Expédition en cours qu'une fermeture volontaire ferait abandonner (hôte ou solo seulement).
+func _is_expedition_sector() -> bool:
+	return _room_entry != "" or SectorDefs.is_run_sector(encounter)
+
+
 func quit_is_abandon() -> bool:
 	return not _is_remote_view() and expedition_live() \
-		and SectorDefs.is_run_sector(encounter) and encounter != SectorDefs.START
+		and _is_expedition_sector() and encounter != SectorDefs.START
 
 
 func pause_stops_world() -> bool:
@@ -3401,6 +3982,9 @@ func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st:
 		if profile == null:
 			return
 		var level_before: int = ProgressBook.level(profile.progress, hero_id)
+		if _room_entry != "" and gold > 0:
+			run["biome_gold"] = int(run.get("biome_gold", 0)) + gold
+			gold = 0
 		var opened := ProgressBook.add_rewards(profile.progress, hero_id, xp, gold, essence, st)
 		_run_gold += gold
 		if ProgressBook.level(profile.progress, hero_id) > level_before:

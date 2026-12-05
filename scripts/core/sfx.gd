@@ -44,6 +44,8 @@ const SPECS: Dictionary = {
 	&"beast_die": ["noise_sweep", 500.0, 80.0, 0.3, 0.3, 0.6],
 }
 
+const PUITS_CHAINS: Array = ["chains", 1460.0, 900.0, 0.56, 0.24, 0.22]
+
 static var _instance: Sfx
 ## Compteur de lectures (tests : les sons sont réellement déclenchés, même sans carte son).
 static var played: Dictionary = {}
@@ -79,6 +81,8 @@ static func play(id: StringName, pitch: float = 1.0) -> void:
 
 
 func _play(id: StringName, pitch: float) -> void:
+	if id == &"puits_chains" and not _streams.has(id):
+		_streams[id] = _synth(PUITS_CHAINS)
 	if not _streams.has(id):
 		return
 	var now: float = Time.get_ticks_msec() / 1000.0
@@ -123,6 +127,9 @@ func _synth(spec: Array) -> AudioStreamWAV:
 				var a: float = clampf(f / 2000.0, 0.05, 0.9)
 				lp = lerpf(lp, w, a)
 				s = lp
+			"chains":
+				var ring: float = pow(1.0 - fposmod(t * 3.0, 1.0), 6.0)
+				s = (sin(phase) * 0.55 + sin(phase * 1.47) * 0.45) * ring
 			"shimmer":
 				s = sin(phase) * 0.6 + sin(phase * 2.01) * 0.3 * sin(t * 18.0)
 			_:

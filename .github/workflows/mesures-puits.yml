@@ -1,0 +1,83 @@
+name: Mesures des Puits et du Web
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  mesures:
+    # Dépôt privé indisponible (facturation) : lancé à la main sur la branche d'essais publique.
+    if: github.repository == 'trakot-tech/roguelite-branches-dev' || (github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/essais-v2')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Installer Godot et les modèles d’export
+        run: |
+          V=${GODOT_VERSION}
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_linux.x86_64.zip"
+          curl -fsSL -o tpl.tpz "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_export_templates.tpz"
+          unzip -q godot.zip
+          sudo mv Godot_v${V}-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates/${V}.stable
+          unzip -q tpl.tpz -d tpl
+          mv tpl/templates/* ~/.local/share/godot/export_templates/${V}.stable/
+      - name: Importer et mesurer en headless
+        run: |
+          mkdir -p out
+          timeout 900 godot --headless --path . --import > out/import.log 2>&1
+          XDG_DATA_HOME="$PWD/out/data" timeout 1500 godot --headless --path . --fixed-fps 60             res://tests/gen_mesures.tscn -- --out="$PWD/out/mesures-puits.md" > out/godot.log 2>&1
+          test "$(grep -c '^## .*graine' out/mesures-puits.md)" -eq 12
+          if grep -F 'SCRIPT ERROR' out/godot.log; then exit 1; fi
+      - name: Exporter uniquement la variante Web de mesure
+        run: |
+          mkdir -p build
+          python3 - <<'PY'
+          from pathlib import Path
+
+          # L’export Web standard exclut tests/. N’embarquer que les trois fichiers du banc.
+          for name in ("gen_mesures.tscn", "gen_mesures.gd", "gen_mesures_arena.gd"):
+              source = Path("tests") / name
+              target = Path("scripts/ai") / name
+              target.write_text(source.read_text().replace("res://tests/gen_mesures", "res://scripts/ai/gen_mesures"))
+
+          project = Path("project.godot")
+          original = 'run/main_scene="res://scenes/ui/main_menu.tscn"'
+          text = project.read_text()
+          assert text.count(original) == 1
+          project.write_text(text.replace(original, 'run/main_scene="res://scripts/ai/gen_mesures.tscn"'))
+          PY
+          timeout 900 godot --headless --path . --import > out/import-web.log 2>&1
+          godot --headless --path . --export-release Web build/index.html > out/export-web.log 2>&1
+          test -s build/index.wasm && test -s build/index.pck
+      - name: Vérifier la reprise après rechargement dans Chromium
+        run: |
+          pip install -q playwright
+          python -m playwright install --with-deps --only-shell chromium
+          python -m http.server 8060 --bind 127.0.0.1 --directory build > out/http.log 2>&1 &
+          trap 'kill "$!"' EXIT
+          curl --retry 5 --retry-connrefused -fsS -o /dev/null http://127.0.0.1:8060/
+          python tools/mesures_puits_web.py http://127.0.0.1:8060/ out
+      - name: Résumé
+        if: always()
+        run: |
+          for report in out/mesures-puits.md out/reprise-web.md; do
+            if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+      - name: Rapports et journaux
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesures-puits
+          path: |
+            out/*.md
+            out/*.json
+            out/*.log
+          retention-days: 14

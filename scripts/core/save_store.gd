@@ -31,7 +31,8 @@ static func recovery_path(dir: String) -> String:
 
 
 ## Écrit `payload` de façon atomique. Retourne vrai si le fichier final est en place et relisible.
-static func write(path: String, kind: String, payload: Dictionary) -> bool:
+## Une issue terminale peut remplacer aussi le secours une fois le principal vérifié.
+static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false) -> bool:
 	last_warning = ""
 	var dir: String = path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(dir):
@@ -77,6 +78,8 @@ static func write(path: String, kind: String, payload: Dictionary) -> bool:
 		var restored: bool = had_valid and _restore_from_backup(path, kind)
 		last_error = "fichier écrit illisible (%s)%s" % [why2, "" if restored or not had_valid else " ET restauration du secours impossible"]
 		return false
+	if terminal:
+		last_warning = "" if _refresh_backup(path, kind) else "issue non recopiée dans le secours"
 	last_error = ""
 	return true
 
