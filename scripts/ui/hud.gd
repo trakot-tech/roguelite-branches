@@ -351,7 +351,7 @@ func _update_team(right_bottom: float) -> float:
 	if local_visible:
 		var tag := "J%d · " % hero.player_slot if coop_visible else ""
 		_status.text = "%s%s · PV %d/%d\n%s" % [
-			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active) + _techniques(hero) + "\n" + ultimate_line(hero)]
+			tag, hero.member_label(), hero.health.hp, hero.health.max_hp, _cooldowns(hero, hero.mastery_active) + _techniques(hero) + " · " + ultimate_short(hero)]
 		var souls: SoulGauge = hero.kit.soul_gauge() if hero.kit != null else null
 		if souls != null:
 			_status.text += "\n" + soul_line(souls)
@@ -414,14 +414,18 @@ static func ultimate_line(h: Hero) -> String:
 	return "✦ %s %d/100 · %.1f s%s" % [label, floori(charge), ceilf(left * 10.0) / 10.0, status]
 
 
-## Version courte pour le partenaire, ajoutée à sa ligne de recharges (le bloc coop reste compact).
+## Version courte, ajoutée à la ligne des recharges (joueur et partenaire) : le bloc en haut à gauche reste compact.
+## Le nom de l'ultime équipé se choisit et se lit au Refuge (menu pause).
 static func ultimate_short(h: Hero) -> String:
 	var equipped := h.displayed_ultimate()
 	var charge: float = equipped.get("charge", 0.0)
 	var left: float = equipped.get("remaining", 0.0)
 	if charge >= Hero.ULTIMATE_CHARGE_MAX and left <= 0.0:
 		return "✦ prêt"
-	return "✦ %d/100" % floori(charge)
+	var text := "✦ %d/100" % floori(charge)
+	if left > 0.0:
+		text += " · %.1f s" % (ceilf(left * 10.0) / 10.0)
+	return text
 
 
 ## V3.4b : compétence du bouton de voie (Faucheuse avec une compétence de rang 8 ou 9) et sa recharge.

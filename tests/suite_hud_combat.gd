@@ -51,7 +51,7 @@ func _check_hud(t: Node, large: bool) -> void:
 	t.check(hud._status.get_rect().end.y <= hud._hero_hp.position.y
 		and hud._hero_hp.get_rect().end.y <= hud._coop.position.y
 		and hud._coop.get_rect().end.y <= hud._partner_hp.position.y
-		and hud._partner_hp.get_rect().end.y < 180.0, "HUD coop : bloc compact et lignes sans recouvrement")
+		and hud._partner_hp.get_rect().end.y < 180.0, "HUD coop : bloc compact et lignes sans recouvrement (bas du bloc %.0f px)" % hud._partner_hp.get_rect().end.y)
 
 	hud.encounter_name = "Repaire"
 	hud.run_info = {"route": "A"}

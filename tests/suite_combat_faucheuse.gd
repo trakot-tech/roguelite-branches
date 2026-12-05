@@ -158,7 +158,9 @@ func _spectral_credit() -> void:
 	await t._frames(5)
 	hero.intent.dodge_pressed = true
 	await t._frames(15)
-	var enemy := _grunt(world, hero.global_position + Vector2(0.0, -59.0))
+	# Placé dans le dernier tiers de la frappe haute, quelle que soit la portée (l'Éveil l'allonge).
+	var reach: float = kit._reach(hero, FaucheuseKit.COMBO[0]["size"]).x
+	var enemy := _grunt(world, hero.global_position + Vector2(0.0, -(15.0 + 6.0 + 0.85 * reach)))
 	var hits: Array[DamageInfo] = []
 	enemy.damaged.connect(func(info: DamageInfo) -> void: hits.append(info))
 	await t._frames(2)
