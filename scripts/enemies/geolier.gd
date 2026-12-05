@@ -175,3 +175,42 @@ func _active_process(_delta: float) -> void:
 
 func telegraph_rects() -> Array[Rect2]:
 	return _strike_zones if phase == Phase.WINDUP or phase == Phase.ACTIVE else []
+
+
+# --- Deux joueurs (lot 5, salle de test seulement) ------------------------
+
+## Si l'invité part, le Geôlier repasse aux réglages solo en gardant la même part de vie.
+func leave_team() -> void:
+	if not coop:
+		return
+	var share: float = float(health.hp) / float(maxi(health.max_hp, 1))
+	coop = false
+	health.max_hp = max_hp
+	health.hp = clampi(int(ceil(share * max_hp)), 1 if health.hp > 0 else 0, max_hp)
+
+
+func net_type() -> StringName:
+	return &"geolier"
+
+
+## L'invité reçoit les zones annoncées calculées par l'hôte, et la pose du changement de phase.
+func net_state() -> Dictionary:
+	var s := super()
+	s["gz"] = _strike_zones.duplicate()
+	s["pu"] = maxf(_phase_pose_until - _clock, 0.0)
+	return s
+
+
+func apply_net_state(s: Dictionary) -> void:
+	super(s)
+	# Valeurs par défaut : un message sans ces champs reste lisible.
+	var zones: Array[Rect2] = []
+	var raw: Variant = s.get("gz", [])
+	if raw is Array:
+		for z: Variant in raw:
+			if z is Rect2:
+				zones.append(z)
+	_strike_zones = zones
+	var pose: Variant = s.get("pu", 0.0)
+	_phase_pose_until = _clock + (float(pose) if pose is float or pose is int else 0.0)
+	queue_redraw()

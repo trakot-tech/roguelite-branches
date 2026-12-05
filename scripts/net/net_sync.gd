@@ -1047,6 +1047,7 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"lair_decor": "res://scripts/world/lair_decor.gd",
 	&"boss_puits": "res://scripts/enemies/boss_puits.gd",
 	&"boss_cretes": "res://scripts/enemies/boss_cretes.gd",
+	&"geolier": "res://scripts/enemies/geolier.gd",
 	&"pedestal": "res://scripts/world/reward_pedestal.gd",
 	&"fx_flash": "res://scripts/world/fx_flash.gd",
 	&"imprint": "res://scripts/world/imprint.gd",

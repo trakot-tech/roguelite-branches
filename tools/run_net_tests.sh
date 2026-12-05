@@ -107,6 +107,12 @@ RUN_TIMEOUT=330 run_pair 11_chefs 24650 chiefs
 echo "== Scénario 12 (J5-a) : chefs avec mauvaise connexion simulée (100 ms par sens, 3 % de pertes)"
 RUN_TIMEOUT=330 run_pair 12_chefs_lag 24651 chiefs --lag=100 --loss=0.03
 
+echo "== Scénario 12b (V4) : le Geôlier à deux instances (salle de test, mode développeur)"
+RUN_TIMEOUT=330 run_pair 12b_geolier 24652 geolier --dev
+
+echo "== Scénario 12c (V4) : le Geôlier avec mauvaise connexion simulée (100 ms par sens, 3 % de pertes)"
+RUN_TIMEOUT=330 run_pair 12c_geolier_lag 24653 geolier --dev --lag=100 --loss=0.03
+
 echo "== Scénario 13 (J5-b/c) : butin individuel pris par l'invité, synergie Mage (invité) -> Sabreur (hôte)"
 run_pair 13_progression 24670 progression
 
