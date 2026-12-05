@@ -137,6 +137,8 @@ var _seen_parries: Array = []
 ## Statistiques de session (équilibrage, rapports de bots).
 var damage_taken: int = 0
 var hits_taken: int = 0
+## Esquives parfaites constatées par la simulation, sur la durée de vie de ce héros.
+var perfect_dodges: int = 0
 
 @onready var health: Health = $Health
 @onready var _body_collision: CollisionShape2D = $CollisionShape2D
@@ -160,6 +162,7 @@ func apply_data(new_data: HeroData) -> void:
 	if data != null and new_data != null and data.hero_id != new_data.hero_id:
 		mastery.restore(null, false)
 	_dodge_can_earn_mastery = false
+	_dodge_can_count_perfect = false
 	data = new_data
 	if data == null:
 		return
@@ -256,6 +259,7 @@ func set_absent(value: bool) -> void:
 	absent = value
 	visible = not value
 	if value:
+		_dodge_can_count_perfect = false
 		_cancel_revive()
 		cancel_act()
 		remove_from_group(&"heroes")
@@ -280,9 +284,9 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		return true  # coup traité : il ne retouchera pas à l'image suivante
 	var hp_before: int = health.hp
 	if not health.apply_damage(info):
-		if _dodge_can_earn_mastery and state == State.DODGE and health.is_invulnerable() \
+		if state == State.DODGE and health.is_invulnerable() \
 				and info.amount > 0 and info.source_slot == 0 and (source is Enemy or source is EnemyProjectile):
-			_credit_dodge()
+			_confirm_evade()
 		return false
 	damage_taken += info.amount
 	hits_taken += 1
@@ -381,6 +385,7 @@ var mastery := RunMastery.new()
 ## Activée uniquement dans les secteurs d'expédition, hors refuge.
 var mastery_active: bool = false
 var _dodge_can_earn_mastery: bool = false
+var _dodge_can_count_perfect: bool = false
 var _dodge_origin_rect: Rect2
 ## Compteur de touches (relique Écho de frappe).
 var echo_count: int = 0
@@ -897,7 +902,9 @@ func try_dodge() -> bool:
 	velocity = dir * data.dodge_speed * dodge_reach()
 	_dodge_struck.clear()
 	_dodge_can_earn_mastery = mastery_active and not predicted and not predicting and not health.is_invulnerable()
-	if _dodge_can_earn_mastery:
+	_dodge_can_count_perfect = not predicted and not predicting and not replaying \
+		and not absent and not health.is_invulnerable() and multiplayer.is_server()
+	if _dodge_can_earn_mastery or _dodge_can_count_perfect:
 		_dodge_origin_rect = _body_rect()
 	health.grant_invulnerability(data.dodge_iframes + 0.02 * mastery_tier(RunMastery.Track.DODGE))
 	if spare:
@@ -913,8 +920,18 @@ func try_dodge() -> bool:
 
 ## Appelé à la résolution d'un coup de mêlée de zone qui aurait touché au départ.
 func check_melee_evade(rect: Rect2) -> void:
-	if _dodge_can_earn_mastery and state == State.DODGE and _dodge_origin_rect.intersects(rect) \
+	if (_dodge_can_earn_mastery or _dodge_can_count_perfect) and state == State.DODGE \
+			and _dodge_origin_rect.intersects(rect) \
 			and not _body_rect().intersects(rect):
+		_confirm_evade()
+
+
+func _confirm_evade() -> void:
+	if _dodge_can_count_perfect and not predicted and not predicting and not replaying \
+			and not absent and not health.is_dead() and multiplayer.is_server():
+		_dodge_can_count_perfect = false
+		perfect_dodges += 1
+	if _dodge_can_earn_mastery:
 		_credit_dodge()
 
 
@@ -1070,6 +1087,7 @@ func _process_dodge(delta: float) -> void:
 		_dodge_strike()
 	_dodge_time -= delta
 	if _dodge_time <= 0.0:
+		_dodge_can_count_perfect = false
 		state = State.NORMAL
 		velocity = Vector2(_dodge_dir.x * data.run_speed, _dodge_dir.y * data.run_speed * 0.5)
 

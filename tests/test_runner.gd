@@ -170,6 +170,12 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_v4_faune.gd")
 	print("--- Refonte V4 : plan du refuge ---")
 	await _suite("res://tests/suite_v4_refuge.gd")
+	print("--- Refonte V4 : autels en jeu ---")
+	await _suite("res://tests/suite_v4_autels_jeu.gd")
+	print("--- Refonte V4 : commandes de combat ---")
+	await _suite("res://tests/suite_combat_commandes.gd")
+	print("--- Refonte V4 : esquive parfaite ---")
+	await _suite("res://tests/suite_combat_esquive.gd")
 
 
 # --- Aides ----------------------------------------------------------------

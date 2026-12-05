@@ -5,11 +5,25 @@ extends RefCounted
 ## conservée). Transmis à l'invité sous forme d'indices compacts.
 
 var relics: Array[StringName] = []
+## Améliorations de la refonte solo, hors emplacements de reliques.
+var weapon_upgrades: Array[StringName] = []
 var technique: StringName = &""
 
 
 func has(id: StringName) -> bool:
-	return relics.has(id)
+	if relics.has(id):
+		return true
+	for upgrade: StringName in weapon_upgrades:
+		if WeaponUpgrades.ALL[upgrade]["legacy_id"] == id:
+			return true
+	return false
+
+
+func add_weapon_upgrade(id: StringName, hero: StringName) -> bool:
+	if not WeaponUpgrades.usable_by(id, hero) or has(WeaponUpgrades.ALL[id]["legacy_id"]):
+		return false
+	weapon_upgrades.append(id)
+	return true
 
 
 func is_full() -> bool:
@@ -18,7 +32,7 @@ func is_full() -> bool:
 
 ## Ajoute si une place est libre (et sans doublon). Retourne vrai si ajoutée.
 func add(id: StringName) -> bool:
-	if is_full() or relics.has(id) or not RelicDefs.ALL.has(id):
+	if is_full() or has(id) or not RelicDefs.ALL.has(id):
 		return false
 	relics.append(id)
 	return true
@@ -26,7 +40,7 @@ func add(id: StringName) -> bool:
 
 ## Remplacement volontaire : l'ancienne relique est DÉTRUITE pour la suite de l'expédition.
 func replace(slot: int, id: StringName) -> StringName:
-	if slot < 0 or slot >= relics.size() or relics.has(id):
+	if slot < 0 or slot >= relics.size() or has(id):
 		return &""
 	var old: StringName = relics[slot]
 	relics[slot] = id
@@ -35,6 +49,7 @@ func replace(slot: int, id: StringName) -> StringName:
 
 func clear() -> void:
 	relics.clear()
+	weapon_upgrades.clear()
 	technique = &""
 
 

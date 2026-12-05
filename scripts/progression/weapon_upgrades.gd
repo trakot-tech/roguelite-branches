@@ -37,13 +37,8 @@ static func offer(hero_id: Variant, biome_id: Variant, owned: Array, seed: int, 
 		return candidates
 	var owned_ids: Dictionary = _known_ids(owned)
 	for id: StringName in ALL:
-		var entry: Dictionary = ALL[id]
-		var required_hero: StringName = entry["hero"]
-		var biomes: Array = entry["biomes"]
-		var excluded_heroes: Array = entry.get("excluded_heroes", [])
-		if owned_ids.has(id) or (required_hero != &"" and required_hero != hero) or excluded_heroes.has(hero):
-			continue
-		if biomes.is_empty() or biomes.has(biome):
+		var biomes: Array = ALL[id]["biomes"]
+		if not owned_ids.has(id) and usable_by(id, hero) and (biomes.is_empty() or biomes.has(biome)):
 			candidates.append(id)
 	# Ordre initial stable et tirage local sans remise.
 	# Tri par texte : le tri direct des StringName ne suit pas l'ordre alphabétique (stable d'un lancement à l'autre).
@@ -56,6 +51,15 @@ static func offer(hero_id: Variant, biome_id: Variant, owned: Array, seed: int, 
 		offers.append(candidates[chosen])
 		candidates.remove_at(chosen)
 	return offers
+
+
+static func usable_by(id: StringName, hero: StringName) -> bool:
+	var entry: Dictionary = ALL.get(id, {})
+	if entry.is_empty():
+		return false
+	var required_hero: StringName = entry["hero"]
+	var excluded_heroes: Array = entry.get("excluded_heroes", [])
+	return (required_hero == &"" or required_hero == hero) and not excluded_heroes.has(hero)
 
 
 static func legacy_effects(owned: Variant) -> Array[StringName]:

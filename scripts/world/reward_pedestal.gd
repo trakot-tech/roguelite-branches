@@ -16,7 +16,7 @@ const CONFIRM_TIME: float = 0.8
 static var local_slot: int = 1
 
 var owner_slot: int = 1
-var offer_kind: StringName = &"relic"  # &"relic", &"technique" ou &"upgrade" (V2.5 : amélioration d'expédition)
+var offer_kind: StringName = &"relic"  # Reliques, techniques et améliorations d’expédition.
 var offer_id: StringName = &""
 var is_taken: bool = false
 var selecting: bool = false
@@ -69,7 +69,7 @@ func _physics_process(delta: float) -> void:
 		hold = 0.0
 		return
 	var it: HeroIntent = h.intent
-	if offer_kind == &"technique" or offer_kind == &"upgrade" or offer_kind == &"bonus" or not h.loadout.is_full():
+	if offer_kind in [&"technique", &"upgrade", &"bonus", &"arme"] or not h.loadout.is_full():
 		selecting = false
 		hold = hold + delta if it.interact_held else 0.0
 		if hold >= TAKE_TIME:
@@ -94,6 +94,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _grant(h: Hero, replace_slot: int) -> void:
+	# La prise d'une amélioration d'arme est arbitrée par l'autel.
+	if offer_kind == &"arme" and (not active or is_taken or not can_grant.is_valid()):
+		return
 	if can_grant.is_valid() and not can_grant.call(h, offer_id, replace_slot):
 		_refuse()
 		return
@@ -109,20 +112,20 @@ func _grant(h: Hero, replace_slot: int) -> void:
 		if not (h.add_run_upgrade(offer_id) if offer_kind == &"upgrade" else h.add_stat_relic(offer_id)):
 			_refuse()
 			return
-		is_taken = true
-		Sfx.play(&"reward")
-		taken.emit(owner_slot, offer_kind, offer_id, &"")
-		queue_free()
-		return
 	var destroyed: StringName = &""
 	if offer_kind == &"technique":
 		h.loadout.technique = offer_id
-	elif replace_slot >= 0:
-		destroyed = h.loadout.replace(replace_slot, offer_id)
-		if destroyed == &"":
+	elif offer_kind == &"arme":
+		if h.data == null or not h.loadout.add_weapon_upgrade(offer_id, h.data.hero_id):
+			_refuse()
 			return
-	elif not h.loadout.add(offer_id):
-		return
+	elif offer_kind not in [&"upgrade", &"bonus"]:
+		if replace_slot >= 0:
+			destroyed = h.loadout.replace(replace_slot, offer_id)
+			if destroyed == &"":
+				return
+		elif not h.loadout.add(offer_id):
+			return
 	is_taken = true
 	Sfx.play(&"reward")
 	taken.emit(owner_slot, offer_kind, offer_id, destroyed)
@@ -130,6 +133,8 @@ func _grant(h: Hero, replace_slot: int) -> void:
 
 
 func offer_name() -> String:
+	if offer_kind == &"arme":
+		return String(WeaponUpgrades.ALL.get(offer_id, {}).get("name", offer_id))
 	if offer_kind == &"bonus":
 		return String(RelicStats.definition(offer_id).get("name", offer_id))
 	if offer_kind == &"upgrade":
@@ -138,6 +143,8 @@ func offer_name() -> String:
 
 
 func offer_desc() -> String:
+	if offer_kind == &"arme":
+		return String(WeaponUpgrades.ALL.get(offer_id, {}).get("desc", ""))
 	if offer_kind == &"bonus":
 		return String(RelicStats.definition(offer_id).get("desc", ""))
 	if offer_kind == &"upgrade":
@@ -159,12 +166,13 @@ func _draw() -> void:
 	else:
 		draw_rect(Rect2(-9, -8, 18, 8), Color(0.45, 0.42, 0.5, a))
 	var bob := roundf(sin(_clock * 3.0) * 2.0)
-	var icon := LoadoutIcons.texture(offer_id)
+	var icon_id: StringName = WeaponUpgrades.ALL.get(offer_id, {}).get("legacy_id", offer_id) if offer_kind == &"arme" else offer_id
+	var icon: Texture2D = LoadoutIcons.texture(icon_id)
 	var tint := Color(1, 1, 1, a)
 	var font := GameSettings.BODY_FONT
 	var font_size := GameSettings.FONT_NATIVE
 	var owner := owner_hero() if mine else null
-	var caption := offer_name() if icon != null and is_on_it(owner) else ""
+	var caption := offer_name() if (icon != null or offer_kind == &"arme") and is_on_it(owner) else ""
 	var width := font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var left := -8.0 if caption.is_empty() else -roundf((width + 18.0) / 2.0)
 	if icon != null:

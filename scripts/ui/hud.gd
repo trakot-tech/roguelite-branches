@@ -479,24 +479,23 @@ func _cd_text(cd: Cooldown) -> String:
 ## Reliques portées (5 emplacements [T]) et technique équipée pour l'expédition.
 func _loadout_text() -> String:
 	var lo: Loadout = hero.loadout
+	var lines: Array[String] = []
 	if not hero.stat_relics.is_empty():
-		# Refonte : reliques à bonus simples (les anciennes reliques n'y sont jamais proposées).
 		var simple: Array[String] = []
 		for id: StringName in hero.stat_relics:
 			simple.append(String(RelicStats.definition(id).get("name", id)))
-		var text := "Reliques %d/%d : %s" % [simple.size(), RelicDefs.SLOTS, " · ".join(simple)]
-		if lo.technique != &"":
-			text += "\nTechnique : %s%s" % [LoadoutIcons.badge(lo.technique), TechniqueDefs.display_name(lo.technique)]
-		return text
-	if lo.relics.is_empty() and lo.technique == &"":
-		return ""
-	var names: Array[String] = []
-	for id: StringName in lo.relics:
-		names.append(LoadoutIcons.badge(id) + RelicDefs.short_name(id))
-	var line := "Reliques %d/%d : %s" % [lo.relics.size(), RelicDefs.SLOTS, " · ".join(names) if not names.is_empty() else "—"]
+		lines.append("Reliques %d/%d : %s" % [simple.size(), RelicDefs.SLOTS, " · ".join(simple)])
+	elif not lo.relics.is_empty() or (lo.technique != &"" and lo.weapon_upgrades.is_empty()):
+		var names: Array[String] = []
+		for id: StringName in lo.relics:
+			names.append(LoadoutIcons.badge(id) + RelicDefs.short_name(id))
+		lines.append("Reliques %d/%d : %s" % [lo.relics.size(), RelicDefs.SLOTS, " · ".join(names) if not names.is_empty() else "—"])
 	if lo.technique != &"":
-		line += "\nTechnique : %s%s" % [LoadoutIcons.badge(lo.technique), TechniqueDefs.display_name(lo.technique)]
-	return line
+		lines.append("Technique : %s%s" % [LoadoutIcons.badge(lo.technique), TechniqueDefs.display_name(lo.technique)])
+	for id: StringName in lo.weapon_upgrades:
+		var upgrade: Dictionary = WeaponUpgrades.ALL[id]
+		lines.append("%s — %s" % [upgrade["name"], upgrade["desc"]])
+	return "\n".join(lines)
 
 
 ## Debout sur SON piédestal : offre, puis (emplacements pleins) choix explicite de la relique à
@@ -507,6 +506,8 @@ func _reward_text() -> String:
 		if p == null or p.owner_slot != hero.player_slot or not p.is_on_it(hero):
 			continue
 		var kind: String = "Technique" if p.offer_kind == &"technique" else "Relique"
+		if p.offer_kind == &"arme":
+			kind = "Amélioration d'arme"
 		var text := "%s%s : %s\n%s" % [LoadoutIcons.badge(p.offer_id), kind, p.offer_name(), p.offer_desc()]
 		if p.refused:
 			return text + "\nCette récompense était destinée à un autre héros : elle ne peut pas être prise"
