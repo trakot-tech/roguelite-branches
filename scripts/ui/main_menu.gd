@@ -563,12 +563,19 @@ func _start_arena(cfg: Dictionary) -> void:
 		launch_requested.emit(cfg)
 		return
 	var arena: TestArena = ARENA_SCENE.instantiate()
+	var rooms: bool = bool(cfg.get("biomes", false)) and String(cfg.get("mode", "solo")) == "solo" \
+		and OS.get_cmdline_user_args().has("--biome-rooms")
+	if rooms and String(cfg.get("save_dir", "")) != "":
+		# Revue lot 4 : les salles expérimentales ont leur propre dossier ; leur reprise ne bloque
+		# jamais l'essai publié « les Puits ».
+		cfg["save_dir"] = String(cfg["save_dir"]) + "_salles"
 	arena.net_config = cfg
 	arena.start_encounter = cfg.get("encounter", SectorDefs.START)
 	# J8 : routes générées sur demande (--generated) ; par défaut et dans les scénarios de test, on garde
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.
 	arena.generated_routes = bool(cfg.get("generated", false))
 	arena.biome_mode = bool(cfg.get("biomes", false)) and String(cfg.get("mode", "solo")) == "solo"
+	arena.biome_rooms_enabled = rooms
 	if cfg.has("net_test"):
 		var driver: Node = load(NET_TEST_DRIVER).new()
 		driver.name = "NetTestDriver"

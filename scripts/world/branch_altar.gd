@@ -58,6 +58,7 @@ static func placement(def: Dictionary, reserved: Array) -> Vector2:
 		foot.x - 280.0, foot.x + 280.0, reserved, 64.0, NpcPlacer.ENTRY_MARGIN, false)
 	if NpcPlacer.valid(point):
 		return point
-	var entry: Vector2 = def["entries"]["from_refuge"]
+	var entries: Dictionary = def["entries"]
+	var entry: Vector2 = entries["from_refuge"] if entries.has("from_refuge") else entries["arrival"]
 	return NpcPlacer.find_spot(def, entry.x + 100.0, entry.y, entry.x - 32.0, entry.x + 300.0,
 		reserved, 64.0, 40.0, false)

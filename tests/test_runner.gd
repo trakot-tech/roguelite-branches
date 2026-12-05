@@ -182,6 +182,12 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_gen_plan.gd")
 	print("--- Génération V4 : définitions chargeables des Puits ---")
 	await _suite("res://tests/suite_gen_chargement.gd")
+	print("--- Génération V4 : reprise et format ---")
+	await _suite("res://tests/suite_gen_reprise.gd")
+	print("--- Génération V4 : parcours des Puits ---")
+	await _suite("res://tests/suite_gen_parcours.gd")
+	print("--- Génération V4 : tirage et repli des Puits ---")
+	await _suite("res://tests/suite_gen_tirage.gd")
 
 
 # --- Aides ----------------------------------------------------------------

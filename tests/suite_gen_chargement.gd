@@ -6,7 +6,10 @@ const ARENA_SCENE: PackedScene = preload("res://scenes/arena/test_arena.tscn")
 func run(t: Node) -> void:
 	await _check_existing_route(t, false)
 	await _check_existing_route(t, true)
+	var bestiary_was: bool = Bestiary.enabled
+	Bestiary.enabled = false
 	await _check_rooms(t)
+	Bestiary.enabled = bestiary_was
 
 
 func _arena(t: Node, biomes: bool) -> TestArena:
@@ -49,7 +52,8 @@ func _check_existing_route(t: Node, biomes: bool) -> void:
 func _check_rooms(t: Node) -> void:
 	var arena := _arena(t, true)
 	arena.biome_rooms_enabled = true
-	var card: Dictionary = MapPool.load_def(&"a1", 0)
+	var draw := SectorBuilder.draw_puits_descent(arena.world.world_seed, int(arena.run["expedition"]))
+	var card := MapPool.load_identity(draw)
 	var site: Dictionary = SiteDug.def(SectorDefs.LAIR)
 	t.check(not card.is_empty(), "Chargement V4 : la carte de descente existe dans le réservoir")
 	if card.is_empty():
@@ -61,8 +65,9 @@ func _check_rooms(t: Node) -> void:
 	var old_actors: Array[Node] = arena.actors.get_children()
 	var old_level: Array[Node] = arena.level.get_children()
 	var count: int = (card["grunts"] as Array).size() + (card["lanceurs"] as Array).size()
-	t.check(count > 0 and old_actors.size() == count and arena._remaining == count,
-		"Chargement V4 : les postes de la descente donnent des ennemis comptés dans la rencontre")
+	t.check(count > 1 and old_actors.size() == count and arena._remaining == count - 1
+		and arena.biome_miniboss != null,
+		"Chargement V4 : la descente remplace un poste par le Ferrailleur facultatif")
 
 	arena.load_sector(BiomeLayout.CACHOT, "inconnue")
 	_check_arrival(t, arena, BiomeLayout.CACHOT, site, "from_carrefour")
@@ -83,8 +88,8 @@ func _check_arrival(t: Node, arena: TestArena, id: StringName, source: Dictionar
 	var source_terrain: TerrainGrid = source["terrain"]
 	t.check(arena.encounter == id and terrain != null and terrain.checksum() == source_terrain.checksum()
 		and arena.terrain_skin != null and arena.hud.encounter_name == def["title"]
-		and arena.gates.is_empty() and arena.current_gen.is_empty(),
-		"Chargement V4 : terrain réemployé et habillé pour %s, sans porte ni identité historique" % id)
+		and arena.gates.size() == 1 and arena.current_gen.is_empty(),
+		"Chargement V4 : terrain réemployé et habillé pour %s, avec une porte et sans identité historique" % id)
 	var surfaces := RunGraph.surfaces(def)
 	var support: int = RunGraph.surface_at(surfaces, point, 0.1)
 	t.check(def["entries"].get("arrival") == point and arena.local_hero().global_position.is_equal_approx(point)

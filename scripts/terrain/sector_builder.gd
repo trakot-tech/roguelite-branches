@@ -22,6 +22,37 @@ static func is_generated(id: StringName) -> bool:
 	return SectorDefs.SECTORS.has(id) and SectorDefs.SECTORS[id].has("generated")
 
 
+## Essaie au plus trois cartes distinctes, dans l'ordre cyclique du réservoir.
+## Le chargeur injectable sert à exercer les échecs sans modifier les ressources.
+static func draw_puits_descent(seed: int, expedition: int, load_card: Callable = Callable()) -> Dictionary:
+	if not load_card.is_valid():
+		load_card = MapPool.load_def
+	var count := MapPool.size(&"a1") if MapPool.has_pool(&"a1") else 0
+	var first := MapPool.pick(seed, expedition, &"a1")
+	for attempt: int in mini(count, 3):
+		var def: Dictionary = load_card.call(&"a1", (first + attempt) % count)
+		var identity := MapPool.identity(def)
+		if not identity.is_empty():
+			return identity
+	return puits_descent_fallback()["gen"]
+
+
+## Terrain creusé du repaire, réemployé sans boss ni obstacle destructible.
+static func puits_descent_fallback() -> Dictionary:
+	var def := SiteDug.def(SectorDefs.LAIR)
+	def["entries"] = {"from_refuge": def["entries"]["from_carrefour"]}
+	def["fragile"] = []
+	def.erase("nav_terrain")
+	def["boss"] = null
+	def.erase("tier_boss")
+	def["grunts"] = [Vector2(280, 320), Vector2(420, 320)]
+	def["lanceurs"] = []
+	var checksum := SiteDug.identity_checksum(def["terrain"], def)
+	def["gen"] = {"p": "site:puits_descente", "v": SiteDug.VERSION,
+		"c": (checksum + var_to_str(def["grunts"])).sha256_text()}
+	return def
+
+
 ## Génère (hôte, solo) : la recherche d'une tentative valide (validation complète).
 static func build(id: StringName, seed_value: int) -> Dictionary:
 	var base: Dictionary = SectorDefs.SECTORS[id]

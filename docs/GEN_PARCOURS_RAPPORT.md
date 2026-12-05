@@ -1,0 +1,7 @@
+# Génération V4 — Parcours des Puits
+
+En solo, lancer le jeu avec l'argument utilisateur `--biome-rooms`, puis choisir l'essai de la refonte. Le Refuge mène à l'entrée des Puits, au cachot, à la descente, à l'antre du Geôlier et à la salle de sortie avant le retour au Refuge. Les quatre salles fixes réemploient le site creusé du repaire. La descente réemploie la carte prévalidée `a1` d'indice 0. Le réglage est désactivé par défaut. Les reprises de l'essai V4 qui désignent `a1` ou le repaire continuent sur ce trajet.
+
+Le nettoyage de la descente ouvre sa porte et donne accès au butin et à l'autel d'arme. Le Ferrailleur reste facultatif et son âme est unique par profil. Le Geôlier garde une porte indépendante et donne sa relique à la victoire. Seul le passage de la sortie au Refuge marque la fin du contenu disponible. Chaque porte du plan sauvegarde le point d'entrée de la salle suivante. Une défaite conserve son issue même si la salle a déjà été nettoyée.
+
+La suite `suite_gen_parcours.gd` utilise l'arène, les portes et les fichiers de reprise réels avec le Sabreur et le Mage. Elle positionne les héros aux portes et déclenche la mort des ennemis pour isoler les transitions, les verrous, les gains et le bilan de défaite. Le paramètre du bestiaire est restauré après les scénarios. La vérification locale se limite au diff et à la relecture. L'exécution du jeu et de la suite est réservée à GitHub Actions.
