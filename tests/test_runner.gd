@@ -220,10 +220,10 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_v4_miniboss_foret.gd")
 	print("--- Génération V4 : âmes des Crêtes et de la Forêt ---")
 	await _suite("res://tests/suite_gen_ames.gd")
-	print("--- Refonte V4 : Geôlier, salle de test, phases et poses ---")
-	await _suite("res://tests/suite_geolier.gd")
 	print("--- Refonte V4 : montage de la mesure solo du Geôlier ---")
 	await _suite("res://tests/suite_geolier_mesure.gd")
+	print("--- Refonte V4 : Geôlier, salle de test, phases, poses et enchaînements ---")
+	await _suite("res://tests/suite_geolier.gd")
 
 
 # --- Aides ----------------------------------------------------------------
