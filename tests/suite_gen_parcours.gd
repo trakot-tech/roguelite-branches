@@ -114,16 +114,15 @@ func _claim(arena: TestArena, pedestal: RewardPedestal) -> StringName:
 
 func _victory(arena: TestArena, dir: String, hero_id: StringName) -> TestArena:
 	_closed(arena, "la descente avant nettoyage")
-	var optional := arena.biome_miniboss
-	t.check(optional != null and optional.is_alive() and arena._remaining > 0
+	t.check(arena.biome_miniboss == null and arena._remaining > 0
 		and arena._remaining == arena.actors.get_children().filter(
-			func(node: Node) -> bool: return node is Enemy and node != optional).size(),
-		"Parcours Puits : le Ferrailleur est vivant et exclu du décompte")
+			func(node: Node) -> bool: return node is Enemy).size(),
+		"Parcours Puits : la descente contient uniquement les ennemis du nettoyage")
 	var catalogue: Dictionary = BiomeFauna.BIOMES[BiomeLayout.PUITS]["species"]
 	var spawned: Array[StringName] = []
 	for node: Node in arena.actors.get_children():
 		var beast := node as Beast
-		if beast != null and beast != optional:
+		if beast != null:
 			spawned.append(beast.species)
 	var fauna: Array = arena.last_fauna.get("beasts", [])
 	var expected: Array = fauna.map(func(spawn: Dictionary) -> StringName: return spawn["kind"])
@@ -131,8 +130,8 @@ func _victory(arena: TestArena, dir: String, hero_id: StringName) -> TestArena:
 		and spawned.all(func(species: StringName) -> bool: return catalogue.has(species)),
 		"Parcours Puits : composition régionale instanciée dans la descente")
 	_clear_descent(arena)
-	t.check(optional != null and optional.is_alive() and arena.run["corruption"] == TestArena.RUN_CORRUPTION_STEP,
-		"Parcours Puits : la descente est nettoyée avec le Ferrailleur encore en vie")
+	t.check(arena._remaining == 0 and arena.run["corruption"] == TestArena.RUN_CORRUPTION_STEP,
+		"Parcours Puits : le nettoyage de la descente avance la corruption une fois")
 	var bonuses := _offers(arena, &"bonus")
 	var weapons := _offers(arena, &"arme")
 	t.check(bonuses.size() == 1 and arena.branch_altar != null and not weapons.is_empty(),
@@ -193,14 +192,16 @@ func _check_boss(arena: TestArena) -> void:
 
 func _check_defeat(arena: TestArena) -> void:
 	_clear_descent(arena)
-	var optional := arena.biome_miniboss
-	t.check(optional != null and optional.is_alive(), "Parcours Puits : le Ferrailleur reste dangereux après nettoyage")
-	if optional == null:
+	if not _cross(arena, PASSAGE, BiomeLayout.BOSS):
 		return
-	arena.hero.receive_hit(DamageInfo.make(arena.hero.health.max_hp * 10, &"ferrailleur"), optional)
+	var geolier := arena.tier_boss
+	t.check(geolier != null and geolier.is_alive(), "Parcours Puits : le Geôlier attend après le nettoyage")
+	if geolier == null:
+		return
+	arena.hero.receive_hit(DamageInfo.make(arena.hero.health.max_hp * 10, &"geolier"), geolier)
 	var snapshot := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
 	t.check(arena.hero.is_dead() and snapshot.get("failed") == true,
-		"Parcours Puits : la mort après nettoyage marque la reprise de défaite")
+		"Parcours Puits : la mort dans l’antre marque la reprise de défaite")
 	arena._physics_process(TestArena.RESPAWN_DELAY + 0.1)
 	var log_entries := arena.world.expedition_log
 	t.check(arena.encounter == SectorDefs.START and log_entries.size() == 1

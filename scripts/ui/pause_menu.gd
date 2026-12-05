@@ -39,6 +39,9 @@ var _options: OptionsPanel
 var _progress: ProgressPanel
 var _btn_prog: Button
 var _box: VBoxContainer
+var _btn_map: Button
+var _biome_map: BiomeMap
+var _btn_teleport: Button
 
 
 func _init() -> void:
@@ -130,6 +133,7 @@ func open(ask_quit: bool) -> void:
 
 
 func close() -> void:
+	_hide_biome_map()
 	visible = false
 	confirming = false
 	resume_requested.emit()
@@ -148,6 +152,8 @@ func skip_guide() -> void:
 
 
 func _show_progress() -> void:
+	if _btn_map != null:
+		_btn_map.hide()
 	_btn_guide.visible = false
 	_btn_swap.visible = false
 	_btn_prog.visible = false
@@ -159,6 +165,8 @@ func _show_progress() -> void:
 
 
 func _show_options() -> void:
+	if _btn_map != null:
+		_btn_map.hide()
 	_btn_guide.visible = false
 	_btn_swap.visible = false
 	_btn_prog.visible = false
@@ -170,6 +178,8 @@ func _show_options() -> void:
 
 ## Comment jouer (adapté au clavier ou à la manette) ; « Reprendre » ramène à la pause.
 func _show_help() -> void:
+	if _btn_map != null:
+		_btn_map.hide()
 	helping = true
 	_btn_guide.visible = false
 	_btn_swap.visible = false
@@ -183,6 +193,17 @@ func _show_help() -> void:
 
 
 func _show_pause() -> void:
+	_hide_biome_map()
+	if arena != null and arena.can_view_biome_map():
+		if _btn_map == null:
+			_btn_map = Button.new()
+			_btn_map.text = "Carte locale"
+			_btn_map.add_theme_font_size_override("font_size", GameSettings.font(12))
+			_btn_map.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
+			_btn_map.pressed.connect(_show_biome_map)
+			_box.add_child(_btn_map)
+			_box.move_child(_btn_map, _btn_a.get_index() + 1)
+		_btn_map.show()
 	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = true
 	_btn_guide.visible = guide_running()
@@ -200,16 +221,70 @@ func _show_pause() -> void:
 	_btn_a.grab_focus()
 
 
+func _show_biome_map() -> void:
+	if arena == null:
+		return
+	var chart := arena.biome_map_chart()
+	if chart.is_empty():
+		return
+	if _biome_map == null:
+		_biome_map = BiomeMap.new()
+		_box.add_child(_biome_map)
+		_box.move_child(_biome_map, _btn_a.get_index())
+	for c: Control in [_btn_swap, _btn_prog, _btn_guide, _btn_map, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+		if c != null:
+			c.hide()
+	_title.text = "Carte des Puits"
+	_text.text = "En doré, votre salle actuelle."
+	_biome_map.show_chart(chart, arena.biome_teleport_stations())
+	var destination := arena.biome_teleport_destination()
+	if destination != &"":
+		if _btn_teleport == null:
+			_btn_teleport = Button.new()
+			_btn_teleport.add_theme_font_size_override("font_size", GameSettings.font(12))
+			_btn_teleport.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
+			_btn_teleport.pressed.connect(_on_teleport)
+			_box.add_child(_btn_teleport)
+			_box.move_child(_btn_teleport, _btn_a.get_index() + 1)
+		_btn_teleport.text = "Voyager vers la borne · %s" % BiomeMap.ROOMS[destination][1]
+		_btn_teleport.show()
+	elif _btn_teleport != null:
+		_btn_teleport.hide()
+	_btn_a.text = "Retour"
+	_btn_a.grab_focus()
+
+
+func _on_teleport() -> void:
+	if arena != null and _map_is_open() and arena.teleport_in_biome(arena.biome_teleport_destination()):
+		close()
+
+
+func _map_is_open() -> bool:
+	return _biome_map != null and _biome_map.visible
+
+
+func _hide_biome_map() -> void:
+	if _btn_teleport != null:
+		_btn_teleport.hide()
+	if _btn_map != null:
+		_btn_map.hide()
+	if _biome_map != null:
+		_biome_map.hide()
+
+
 ## Message ajouté au-dessus du texte de pause.
 func say(text: String) -> void:
 	_text.text = text + "\n" + _text.text
 
 
 func on_main_page() -> bool:
-	return not confirming and not helping and not _options.visible and not _progress.visible
+	return not confirming and not helping and not _options.visible and not _progress.visible and not _map_is_open()
 
 
 func _show_confirm() -> void:
+	if _map_is_open():
+		_btn_b.show()
+	_hide_biome_map()
 	confirming = true
 	_btn_guide.visible = false
 	_btn_swap.visible = false
@@ -227,6 +302,10 @@ func _show_confirm() -> void:
 
 
 func _on_a() -> void:
+	if _map_is_open():
+		_show_pause()
+		_btn_map.grab_focus()
+		return
 	if helping or (confirming and to_menu):
 		_show_pause()
 		return
@@ -248,7 +327,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
 		return
 	if event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel"):
-		if confirming or helping or _progress.visible:
+		if _map_is_open():
+			_on_a()
+		elif confirming or helping or _progress.visible:
 			_show_pause()
 		else:
 			close()

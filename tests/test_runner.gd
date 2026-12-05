@@ -188,6 +188,14 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_gen_parcours.gd")
 	print("--- Génération V4 : tirage et repli des Puits ---")
 	await _suite("res://tests/suite_gen_tirage.gd")
+	print("--- Génération V4 : détour, retour et raccourci ---")
+	await _suite("res://tests/suite_gen_retours.gd")
+	print("--- Génération V4 : carte locale des Puits ---")
+	await _suite("res://tests/suite_gen_carte_locale.gd")
+	print("--- Génération V4 : téléporteurs des Puits ---")
+	await _suite("res://tests/suite_gen_teleporteurs.gd")
+	print("--- Génération V4 : premier secret des Puits ---")
+	await _suite("res://tests/suite_gen_secret.gd")
 
 
 # --- Aides ----------------------------------------------------------------

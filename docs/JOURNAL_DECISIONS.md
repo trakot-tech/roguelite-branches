@@ -195,3 +195,11 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Parcours des Puits.** Le parcours solo de la refonte s'active avec `--biome-rooms`. L'entrée, le cachot, l'antre et la sortie réemploient le repaire creusé. La porte de la descente exige le nettoyage de ses monstres, avec Ferrailleur facultatif. Le Geôlier ouvre la sortie, puis le passage au Refuge enregistre la fin du contenu disponible. Voir `docs/GEN_PARCOURS_RAPPORT.md`.
 
 - **05/12 [D] délégué — Tirage des salles des Puits.** La descente part du tirage déterministe du réservoir `a1` pour la graine du monde et le numéro d’expédition. Après trois cartes indisponibles, elle reprend le repaire creusé avec deux postes de combat et sans boss. La reprise épingle la carte ou le repli dès la première salle. Voir `docs/GEN_TIRAGE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Détour et raccourci des Puits.** Le cachot dessert une réserve facultative dont le coffre contient 15 or d’expédition. Le passage entre l’antre et la réserve se débloque en le franchissant depuis l’antre. Les salles visitées gardent leurs éliminations, obstacles détruits et offres restantes au prochain point d’entrée. Les plans des reprises V1 et V2 restent jouables sur leur tracé d’origine. Voir `docs/GEN_RETOURS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Carte locale des Puits.** La pause des salles expérimentales en solo propose un schéma qui révèle les salles à l’arrivée et les liaisons entre salles visitées. Le raccourci apparaît une fois déverrouillé. La carte réutilise la navigation de la pause et l’historique de la reprise. Voir `docs/GEN_CARTE_LOCALE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Téléporteurs des Puits.** L’Entrée et la Réserve servent de bornes sur le plan avec retours. Après avoir visité les deux à pied, on voyage de l’une à l’autre depuis la carte locale. Le trajet reprend l’arrivée au sol et le point de reprise d’une porte. Voir `docs/GEN_TELEPORTEURS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Premier secret des Puits.** Sur les nouvelles expéditions des salles, les graines paires placent le Ferrailleur derrière un mur fissuré du Cachot. Des chaînes tintent à proximité et un impact de zone ouvre le seuil. Le retour reste libre pendant le combat. Voir `docs/GEN_SECRET_RAPPORT.md`.

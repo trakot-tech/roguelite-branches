@@ -505,6 +505,8 @@ func _reward_text() -> String:
 		var p := node as RewardPedestal
 		if p == null or p.owner_slot != hero.player_slot or not p.is_on_it(hero):
 			continue
+		if p.offer_kind == &"coffre":
+			return "%s\n%s" % [p.offer_name(), InputHints.hold(&"interact", "ouvrir")]
 		var kind: String = "Technique" if p.offer_kind == &"technique" else "Relique"
 		if p.offer_kind == &"arme":
 			kind = "Amélioration d'arme"

@@ -1,0 +1,85 @@
+class_name BiomeRoomState
+extends RefCounted
+## État des visites de l'expédition, enregistré avec le prochain point d'entrée.
+## Les occupants sont identifiés par leur poste initial, jamais par leur position au combat.
+
+const FIELD: String = "puits_room_state"
+const SHORTCUT_FIELD: String = "puits_shortcut_open"
+
+
+## La première arrivée par les portes suffit à découvrir chaque borne.
+static func discovered_stations(run: Dictionary) -> Array[StringName]:
+	var stations: Array[StringName] = []
+	if run.get("biome") != String(BiomeLayout.PUITS):
+		return stations
+	var visited: Dictionary = run.get("rooms_visited", {})
+	for room: StringName in [BiomeLayout.ENTRY, BiomeLayout.RESERVE]:
+		if visited.get(String(room), false) == true:
+			stations.append(room)
+	return stations
+
+
+static func read(run: Dictionary, room: StringName) -> Dictionary:
+	var rooms: Dictionary = run.get(FIELD, {})
+	return rooms.get(String(room), {})
+
+
+static func edit(run: Dictionary, room: StringName) -> Dictionary:
+	var rooms: Dictionary = run.get_or_add(FIELD, {})
+	return rooms.get_or_add(String(room), {})
+
+
+static func secret_open(run: Dictionary) -> bool:
+	return BiomeLayout.SECRET_WALL in read(run, BiomeLayout.CACHOT).get("broken", [])
+
+
+static func defeated(state: Dictionary, post: Vector2) -> bool:
+	return (state.get("defeated", {}) as Dictionary).has(post)
+
+
+static func record_defeat(state: Dictionary, post: Vector2) -> void:
+	var posts: Dictionary = state.get_or_add("defeated", {})
+	posts[post] = true
+
+
+static func valid(run: Dictionary, rooms: Dictionary) -> bool:
+	if not run.get(SHORTCUT_FIELD, false) is bool or not run.get(FIELD, {}) is Dictionary:
+		return false
+	var states: Dictionary = run.get(FIELD, {})
+	for room: Variant in states:
+		if not room is String or not rooms.has(StringName(room)) or not states[room] is Dictionary:
+			return false
+		var state: Dictionary = states[room]
+		if not state.get("cleared", false) is bool or not state.get("chest_taken", false) is bool \
+				or not state.get("defeated", {}) is Dictionary or not state.get("offers", []) is Array \
+				or not state.get("broken", []) is Array \
+				or not state.get("altar", Vector2.INF) is Vector2:
+			return false
+		for post: Variant in state.get("defeated", {}):
+			if not post is Vector2 or not post.is_finite():
+				return false
+		if state.has("altar") and not state["altar"].is_finite():
+			return false
+		for rect: Variant in state.get("broken", []):
+			if not rect is Rect2 or not rect.is_finite():
+				return false
+		for offer: Variant in state.get("offers", []):
+			if not _valid_offer(offer):
+				return false
+	if states.has(String(BiomeLayout.SECRET)) and not secret_open(run):
+		return false
+	return true
+
+
+static func _valid_offer(offer: Variant) -> bool:
+	if not offer is Dictionary or not offer.get("pos") is Vector2 or not offer["pos"].is_finite():
+		return false
+	var id: Variant = offer.get("id")
+	if not (id is String or id is StringName):
+		return false
+	match offer.get("kind"):
+		&"arme": return WeaponUpgrades.ALL.has(id)
+		&"upgrade": return ProgressDefs.UPGRADES.has(id)
+		&"bonus": return not RelicStats.definition(StringName(id)).is_empty()
+		&"technique": return TechniqueDefs.ALL.has(id)
+	return false

@@ -1,0 +1,84 @@
+class_name BiomeMap
+extends Control
+## Carte schématique des Puits. Le plan complet ne sert qu'à filtrer les visites.
+
+const ROOMS: Dictionary = {
+	BiomeLayout.ENTRY: [Vector2(80, 36), "Entrée"],
+	BiomeLayout.CACHOT: [Vector2(250, 36), "Cachot"],
+	BiomeLayout.RESERVE: [Vector2(420, 36), "Réserve"],
+	BiomeLayout.SECRET: [Vector2(80, 108), "Cachot secret"],
+	BiomeLayout.DESCENTE: [Vector2(250, 108), "Descente"],
+	BiomeLayout.BOSS: [Vector2(250, 180), "Antre"],
+	BiomeLayout.EXIT: [Vector2(420, 180), "Sortie"],
+}
+const ROOM_BOX := Vector2(156, 36)
+const CURRENT_COLOR := Color("#ffe4a3")
+const KNOWN_COLOR := Color("#bac7d4")
+
+var chart: Dictionary = {}
+var _stations: Array[StringName] = []
+
+
+static func revealed(plan: Dictionary, run: Dictionary, current: StringName) -> Dictionary:
+	var visited: Dictionary = run.get("rooms_visited", {})
+	var rooms: Array[StringName] = []
+	for id: StringName in plan["rooms"]:
+		if id == current or visited.get(String(id), false) == true:
+			rooms.append(id)
+
+	var links: Array[Array] = []
+	var shortcut: Array = plan.get("shortcut", [])
+	var shortcut_open: bool = run.get(BiomeRoomState.SHORTCUT_FIELD, false)
+	for pair: Array in plan["connections"]:
+		if pair[0] not in rooms or pair[1] not in rooms:
+			continue
+		if not shortcut_open and shortcut.size() == 2:
+			var ends := [String(pair[0]), String(pair[1])]
+			if shortcut == ends or shortcut == [ends[1], ends[0]]:
+				continue
+		links.append(pair)
+	return {"current": current, "rooms": rooms, "connections": links}
+
+
+func _init() -> void:
+	custom_minimum_size = Vector2(500, 220)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func show_chart(data: Dictionary, stations: Array[StringName] = []) -> void:
+	chart = data
+	_stations = stations
+	show()
+	queue_redraw()
+
+
+func _draw() -> void:
+	var offset := Vector2((size.x - custom_minimum_size.x) / 2.0, 0)
+	for pair: Array in chart.get("connections", []):
+		if ROOMS.has(pair[0]) and ROOMS.has(pair[1]):
+			var start: Vector2 = offset + ROOMS[pair[0]][0]
+			var finish: Vector2 = offset + ROOMS[pair[1]][0]
+			if BiomeLayout.RESERVE in pair and BiomeLayout.BOSS in pair:
+				# Le tracé contourne la Descente sans croiser l'axe principal.
+				var antre: Vector2 = offset + ROOMS[BiomeLayout.BOSS][0]
+				var reserve: Vector2 = offset + ROOMS[BiomeLayout.RESERVE][0]
+				draw_polyline(PackedVector2Array([antre, offset + Vector2(335, 180),
+					offset + Vector2(335, 88), offset + Vector2(420, 88), reserve]), KNOWN_COLOR, 2.0)
+			else:
+				draw_line(start, finish, KNOWN_COLOR, 2.0)
+	var font := get_theme_default_font()
+	var font_size := GameSettings.font(12)
+	for id: StringName in chart.get("rooms", []):
+		if not ROOMS.has(id):
+			continue
+		var center: Vector2 = offset + ROOMS[id][0]
+		var label: String = ROOMS[id][1]
+		if id in _stations:
+			label += " · Borne"
+		var color := CURRENT_COLOR if id == chart["current"] else KNOWN_COLOR
+		var rect := Rect2(center - ROOM_BOX / 2.0, ROOM_BOX)
+		draw_rect(rect, Color("#202b38"))
+		draw_rect(rect, color, false, 2.0 if id == chart["current"] else 1.0)
+		var baseline := center.y + (font.get_ascent(font_size) - font.get_descent(font_size)) / 2.0
+		draw_string(font, Vector2(rect.position.x + 4.0, baseline), label,
+			HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 8.0, font_size, color)
