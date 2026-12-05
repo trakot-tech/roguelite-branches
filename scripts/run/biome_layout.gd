@@ -79,6 +79,50 @@ const _CRETES_PASSAGE_PROFILES: Array = [
 	[[0, 40], [20, 38], [35, 36], [50, 38], [60, 40]],
 ]
 
+const FORET_VERSION: int = 1
+const FORET: StringName = &"biome_foret"
+const FORET_ENTRY: StringName = &"foret_entree"
+const FORET_ROOTS: StringName = &"foret_racines"
+const FORET_GLADE: StringName = &"foret_clairiere"
+const FORET_PASSAGE: StringName = &"foret_passage"
+const FORET_BOSS: StringName = &"foret_arbre"
+const FORET_EXIT: StringName = &"foret_sortie"
+const FORET_FALLBACK: int = 0
+
+const _FORET_ROOMS: Dictionary = {
+	FORET_ENTRY: &"entry", FORET_ROOTS: &"racines", FORET_GLADE: &"clairiere",
+	FORET_PASSAGE: &"passage_racines", FORET_BOSS: &"boss", FORET_EXIT: &"exit",
+}
+const _FORET_CONNECTIONS: Array = [
+	[FORET_ENTRY, FORET_ROOTS], [FORET_ROOTS, FORET_GLADE],
+	[FORET_ROOTS, FORET_PASSAGE], [FORET_PASSAGE, FORET_BOSS], [FORET_BOSS, FORET_EXIT],
+]
+const _FORET_TITLES: Dictionary = {
+	FORET_ENTRY: "Lisière des racines", FORET_ROOTS: "Chemin des racines",
+	FORET_GLADE: "Clairière du marais", FORET_PASSAGE: "Sous les racines",
+	FORET_BOSS: "Pied du grand arbre", FORET_EXIT: "Trouée de la Forêt",
+}
+const _FORET_THRESHOLDS: Dictionary = {
+	FORET_ENTRY: {FORET_ROOTS: Vector2i(528, 480)},
+	FORET_ROOTS: {
+		FORET_ENTRY: Vector2i(80, 128), FORET_GLADE: Vector2i(304, 352),
+		FORET_PASSAGE: Vector2i(560, 512),
+	},
+	FORET_GLADE: {FORET_ROOTS: Vector2i(80, 128)},
+	FORET_PASSAGE: {FORET_ROOTS: Vector2i(80, 128), FORET_BOSS: Vector2i(560, 512)},
+	FORET_BOSS: {FORET_PASSAGE: Vector2i(80, 128), FORET_EXIT: Vector2i(560, 512)},
+	FORET_EXIT: {FORET_BOSS: Vector2i(80, 128)},
+}
+const _FORET_PASSAGE_PROFILES: Array = [
+	[[0, 40]], # Galerie sèche de repli.
+	[[0, 40], [21, 38], [36, 36], [49, 38], [59, 40]],
+	[[0, 40], [22, 42], [36, 44], [49, 42], [59, 40]],
+]
+const _FORET_ROOT_STATIONS: Dictionary = {
+	FORET_ENTRY: "Racines jumelles de la lisière",
+	FORET_GLADE: "Racine en arche de la clairière",
+}
+
 
 static func has_secret(seed: int) -> bool:
 	return posmod(seed, 2) == 0
@@ -154,6 +198,8 @@ static func fingerprint(plan: Dictionary) -> String:
 		parts.append(plan["shortcut"])
 	if plan["biome_id"] is StringName and plan["biome_id"] == CRETES:
 		parts.append([plan["version"], plan["passage"]])
+	if plan["biome_id"] is StringName and plan["biome_id"] == FORET:
+		parts.append([plan["version"], plan["passage"]])
 	return var_to_str(parts).sha256_text()
 
 
@@ -162,6 +208,10 @@ static func checkpoint(seed: int, id: StringName, entry: String, def: Dictionary
 		returns: bool = false, secret: bool = false,
 		version: int = 0) -> Dictionary:
 	var plan := build_puits(descent, returns, secret, version)
+	return room_checkpoint(seed, id, entry, def, plan)
+
+
+static func room_checkpoint(seed: int, id: StringName, entry: String, def: Dictionary, plan: Dictionary) -> Dictionary:
 	return {"version": plan.get("version", LEGACY_VERSION), "seed": seed, "fingerprint": fingerprint(plan),
 		"room": String(id), "entry": entry, "terrain": def["room_terrain"],
 		"arrival": def["entries"][entry]}
@@ -390,7 +440,7 @@ static func validate(plan: Dictionary) -> Array[String]:
 		errors.append("La halte de soins doit être un détour du cachot")
 
 	var shortcut: Variant = plan.get("shortcut", [])
-	if version in RETURN_VERSIONS and (shortcut != [String(SHORTCUT_FROM), String(SHORTCUT_TO)]
+	if version in RETURN_VERSIONS and (not shortcut is Array or shortcut != [String(SHORTCUT_FROM), String(SHORTCUT_TO)]
 			or SHORTCUT_TO not in neighbors[SHORTCUT_FROM]):
 		errors.append("Raccourci des Puits invalide")
 	var visited: Dictionary = {ENTRY: true}
@@ -410,7 +460,7 @@ static func validate(plan: Dictionary) -> Array[String]:
 	return errors
 
 
-## Plan fermé au jeu par WorldGraph. Le choix du passage se fixe à la construction.
+## Plan des Crêtes. Le choix du passage se fixe à la construction.
 static func build_cretes(seed: int, available_passages: Array[int] = [1, 2]) -> Dictionary:
 	var first := 1 + posmod(seed, 2)
 	var second := 3 - first
@@ -545,3 +595,158 @@ static func _cretes_foot(grid: TerrainGrid, x: int) -> Vector2:
 		if grid.is_solid(col, row):
 			return Vector2(x, row * TerrainGrid.CELL)
 	return Vector2.INF
+
+
+## Plan de la Forêt. Le choix du passage se fixe à la construction.
+static func build_foret(seed: int, available_passages: Array[int] = [1, 2]) -> Dictionary:
+	var first := 1 + posmod(seed, 2)
+	var second := 3 - first
+	var passage := FORET_FALLBACK
+	for candidate: int in [first, second]:
+		if candidate in available_passages:
+			passage = candidate
+			break
+	return {
+		"biome_id": FORET, "version": FORET_VERSION, "passage": passage,
+		"rooms": _FORET_ROOMS.duplicate(),
+		"connections": _FORET_CONNECTIONS.duplicate(true),
+	}
+
+
+## Le lot fixe le tracé. L'ordre des connexions et leur orientation sont libres.
+static func validate_foret(plan: Dictionary) -> Array[String]:
+	var biome_id: Variant = plan.get("biome_id")
+	var version: Variant = plan.get("version")
+	var passage: Variant = plan.get("passage")
+	var rooms: Variant = plan.get("rooms")
+	var connections: Variant = plan.get("connections")
+	if not biome_id is StringName or biome_id != FORET or not version is int or version != FORET_VERSION \
+			or not passage is int or passage < 0 or passage >= _FORET_PASSAGE_PROFILES.size() \
+			or not rooms is Dictionary or not connections is Array:
+		return ["Structure du plan de la Forêt invalide"]
+	if rooms.size() != _FORET_ROOMS.size():
+		return ["Liste des salles de la Forêt invalide"]
+	for id: Variant in rooms:
+		if not id is StringName or not _FORET_ROOMS.has(id):
+			return ["Identifiant de salle de la Forêt invalide"]
+		var kind: Variant = rooms[id]
+		if not kind is StringName or kind != _FORET_ROOMS[id]:
+			return ["Type de salle de la Forêt invalide"]
+
+	var missing := _FORET_CONNECTIONS.duplicate()
+	for pair: Variant in connections:
+		if not pair is Array or pair.size() != 2 or not pair[0] is StringName or not pair[1] is StringName:
+			return ["Connexion de la Forêt invalide"]
+		var index := missing.find(pair)
+		if index < 0:
+			index = missing.find([pair[1], pair[0]])
+		if index < 0:
+			return ["Connexion de la Forêt inconnue ou en double"]
+		missing.remove_at(index)
+	if not missing.is_empty():
+		return ["Connexion obligatoire de la Forêt absente"]
+	return []
+
+
+## Les seuils et les repères de voyage ont chacun une arrivée sur le sol.
+static func foret_room_def(id: StringName, plan: Dictionary) -> Dictionary:
+	if not _FORET_ROOMS.has(id) or not validate_foret(plan).is_empty():
+		return {}
+	var passage: int = plan["passage"] if id == FORET_PASSAGE else FORET_FALLBACK
+	var grid := _foret_terrain(id, passage)
+	var size := grid.size_px()
+	var solid := grid.merged_rects(TerrainGrid.SOLID)
+	solid.append(Rect2(0, -64, size.x, 64))
+	var entries: Dictionary = {}
+	var gates: Array[Dictionary] = []
+	var def := {
+		"kind": "lair" if id == FORET_BOSS else "room",
+		"route": "", "title": _FORET_TITLES[id], "terrain": grid,
+		"width": size.x, "height": size.y, "top": 0.0, "bottom": size.y,
+		"solid": solid, "platforms": [], "hazards": [], "fragile": [],
+		"grunts": [], "lanceurs": [], "dummies": [], "trouvailles": [], "sources": [],
+		"boss": null, "entries": entries, "gates": gates,
+	}
+	if id == FORET_ENTRY:
+		entries["arrival"] = _foret_foot(grid, 96)
+	if id == FORET_BOSS:
+		def["boss"] = _foret_foot(grid, 320)
+		def["boss_id"] = &"boss_esprit"
+	if _FORET_ROOT_STATIONS.has(id):
+		entries["root_station"] = _foret_foot(grid, 272)
+		def["travel_station"] = {
+			"kind": &"passage_racines", "entry": "root_station",
+			"label": _FORET_ROOT_STATIONS[id],
+		}
+
+	var thresholds: Dictionary = _FORET_THRESHOLDS[id]
+	for to: StringName in thresholds:
+		var positions: Vector2i = thresholds[to]
+		var feet := _foret_foot(grid, positions.x)
+		entries[String(to)] = _foret_foot(grid, positions.y)
+		var requires_clear := id == FORET_BOSS and to == FORET_EXIT
+		gates.append({
+			"id": to, "rect": Rect2(feet - Vector2(20, 60), Vector2(40, 60)),
+			"to": to, "entry": String(id), "label": "Vers %s" % _FORET_TITLES[to],
+			"requires_clear": requires_clear,
+			"closed_label": "Vaincre l’Esprit" if requires_clear else "",
+		})
+	def["room_terrain"] = {
+		"p": "site:%s" % id, "v": FORET_VERSION, "passage": passage,
+		"c": SiteDug.identity_checksum(grid, def),
+	}
+	return def
+
+
+## Creuse dans un massif plein. Le passage et le détour gardent un sol continu.
+static func _foret_terrain(id: StringName, passage: int) -> TerrainGrid:
+	var grid := TerrainGrid.new(80, 48, TerrainGrid.SOLID)
+	grid.style = &"foret"
+	var profile: Array = [[0, 40]]
+	var ceiling := 0
+	match id:
+		FORET_ROOTS:
+			profile = [[0, 40], [23, 38], [57, 40]]
+		FORET_GLADE:
+			profile = [[0, 40], [26, 42], [50, 40]]
+		FORET_PASSAGE:
+			profile = _FORET_PASSAGE_PROFILES[passage]
+			ceiling = 17
+	var step := 0
+	for x: int in range(2, grid.width - 2):
+		if step + 1 < profile.size() and x == profile[step + 1][0]:
+			step += 1
+		var floor_row: int = profile[step][1]
+		for y: int in range(ceiling, floor_row):
+			grid.set_cell(x, y, TerrainGrid.AIR)
+			if ceiling == 0:
+				grid.set_back(x, y, TerrainGrid.BACK_SKY)
+	return grid
+
+
+static func _foret_foot(grid: TerrainGrid, x: int) -> Vector2:
+	# La rangée 24 est sous la voûte et au-dessus du sol de tous les profils.
+	var col := grid.to_cell(Vector2(x, 0)).x
+	for row: int in range(24, grid.height):
+		if grid.is_solid(col, row):
+			return Vector2(x, row * TerrainGrid.CELL)
+	return Vector2.INF
+
+static func regional_plan(biome: StringName, seed: int) -> Dictionary:
+	match biome:
+		CRETES: return build_cretes(seed)
+		FORET: return build_foret(seed)
+	return {}
+
+
+static func regional_room_def(id: StringName, plan: Dictionary) -> Dictionary:
+	var def: Dictionary
+	match plan["biome_id"]:
+		CRETES: def = cretes_room_def(id, plan)
+		FORET: def = foret_room_def(id, plan)
+		_: return {}
+	if not def.is_empty() and id in [CRETES_EXIT, FORET_EXIT]:
+		var grid: TerrainGrid = def["terrain"]
+		def["gates"].append(_passage(&"retour_refuge", _cretes_foot(grid, 528), SectorDefs.START, "home"))
+		def["room_terrain"]["c"] = SiteDug.identity_checksum(grid, def)
+	return def

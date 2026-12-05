@@ -213,3 +213,11 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Mesures des Puits et du Web.** Trois graines communes aux deux héros, avec détour limité à la Réserve et son coffre. Les durées simulées hors Refuge et Antre sont relevées à part des transitions réelles et des consultations du graphe en cache. La reprise Web est vérifiée au retour de la Réserve dans un export de mesure privé. Voir `docs/GEN_MESURES_RAPPORT.md`.
 
 - **05/12 [D] délégué — Plan des Crêtes.** Les remparts desservent une cave facultative et une corniche à deux profils franchissables dans les deux sens. La galerie horizontale sert de repli fixe. Le passage du bastion à la sortie exige la victoire sur le Souverain. Les Crêtes restent « à venir ». Voir `docs/GEN_CRETES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Plan de la Forêt.** Le voyage rapide emprunte des passages entre les racines, repérés par les racines jumelles de la lisière et la racine en arche de la clairière. La clairière du marais est un détour, et une galerie sèche assure le repli sous les racines. Voir `docs/GEN_FORET_RAPPORT.md`.
+
+- **05/12 [D] délégué — Trois départs expérimentaux au Refuge.** Les trois parcours réutilisent les seuils existants et ramènent au Refuge après leur boss. Le Souverain reprend le combat du chef des Crêtes et l’Esprit celui du boss d’essai. Les deux parcours restent réservés au solo avec les salles expérimentales. Voir `docs/GEN_DEPARTS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Carte globale et suite après boss.** Le premier départ passe par les seuils du Refuge. Le choix suivant se fait dans la carte de pause depuis la sortie, après le boss principal. Chaque biome est franchi au plus une fois par expédition. Une liaison secrète apparaît dès la victoire secrète de cette expédition et devient praticable après le boss principal, avec les routes normales à portée. Le final figure « à venir ». Voir `docs/GEN_DESTINATIONS_RAPPORT.md`.
+
+- **05/12 [D] délégué — Route secrète des Crêtes.** Une rencontre d’essai dans la cave des remparts révèle le passage vers les Puits dès la victoire. Le départ se fait depuis la sortie après le Souverain et respecte le trajet de l’expédition. Le combat réemploie le Ferrailleur avec une victoire propre à la cave et sans attribution d’âme. Voir `docs/GEN_ROUTE_SECRETE_RAPPORT.md`.

@@ -1,61 +1,61 @@
 extends RefCounted
 
-const Layout = BiomeLayout
+
 
 
 func run(t: Node) -> void:
-	var plan := Layout.build_cretes(20)
+	var plan := BiomeLayout.build_cretes(20)
 	_check_plan(t, plan)
 	_check_rooms(t, plan)
 	_check_passages(t, plan)
-	var availability: Variant = WorldGraph.biome(Layout.CRETES).get("status")
+	var availability: Variant = WorldGraph.biome(BiomeLayout.CRETES).get("status")
 	t.check(availability is StringName and availability == &"a_venir"
-		and not WorldGraph.is_available(Layout.CRETES)
-		and not WorldGraph.can_travel(Layout.PUITS, Layout.CRETES,
-			{"biome_id": Layout.PUITS, "defeated_boss_id": &"boss_geolier"}),
+		and not WorldGraph.is_available(BiomeLayout.CRETES)
+		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES,
+			{"biome_id": BiomeLayout.PUITS, "defeated_boss_id": &"boss_geolier"}),
 		"Crêtes : le biome reste fermé, même après la victoire sur le Geôlier")
 
 
 func _check_plan(t: Node, plan: Dictionary) -> void:
 	var links := [
-		[Layout.CRETES_ENTRY, Layout.CRETES_RAMPARTS],
-		[Layout.CRETES_RAMPARTS, Layout.CRETES_CAVE],
-		[Layout.CRETES_RAMPARTS, Layout.CRETES_PASSAGE],
-		[Layout.CRETES_PASSAGE, Layout.CRETES_BOSS],
-		[Layout.CRETES_BOSS, Layout.CRETES_EXIT],
+		[BiomeLayout.CRETES_ENTRY, BiomeLayout.CRETES_RAMPARTS],
+		[BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_CAVE],
+		[BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_PASSAGE],
+		[BiomeLayout.CRETES_PASSAGE, BiomeLayout.CRETES_BOSS],
+		[BiomeLayout.CRETES_BOSS, BiomeLayout.CRETES_EXIT],
 	]
-	t.check(Layout.validate_cretes(plan).is_empty() and plan["connections"] == links,
+	t.check(BiomeLayout.validate_cretes(plan).is_empty() and plan["connections"] == links,
 		"Crêtes : axe des remparts au bastion, cave en détour et sortie derrière le boss")
-	var fingerprint := Layout.fingerprint(plan)
-	var reordered := Layout.build_cretes(20)
+	var fingerprint := BiomeLayout.fingerprint(plan)
+	var reordered := BiomeLayout.build_cretes(20)
 	reordered["connections"].reverse()
 	reordered["connections"][0].reverse()
-	t.check(fingerprint.length() == 64 and Layout.validate_cretes(reordered).is_empty()
-		and Layout.fingerprint(reordered) == fingerprint and plan["connections"] == links,
+	t.check(fingerprint.length() == 64 and BiomeLayout.validate_cretes(reordered).is_empty()
+		and BiomeLayout.fingerprint(reordered) == fingerprint and plan["connections"] == links,
 		"Crêtes : l’ordre des liaisons ne change pas l’empreinte et les plans sont indépendants")
 
 	var broken := plan.duplicate(true)
 	broken["connections"].pop_back()
-	t.check(not Layout.validate_cretes(broken).is_empty(),
+	t.check(not BiomeLayout.validate_cretes(broken).is_empty(),
 		"Crêtes : une sortie isolée invalide le plan")
-	broken["connections"].append([Layout.CRETES_PASSAGE, Layout.CRETES_EXIT])
-	t.check(not Layout.validate_cretes(broken).is_empty(),
+	broken["connections"].append([BiomeLayout.CRETES_PASSAGE, BiomeLayout.CRETES_EXIT])
+	t.check(not BiomeLayout.validate_cretes(broken).is_empty(),
 		"Crêtes : impossible de relier la sortie en contournant le bastion")
 	broken = plan.duplicate(true)
-	broken["connections"].append([Layout.CRETES_CAVE, Layout.CRETES_RAMPARTS])
-	t.check(not Layout.validate_cretes(broken).is_empty(),
+	broken["connections"].append([BiomeLayout.CRETES_CAVE, BiomeLayout.CRETES_RAMPARTS])
+	t.check(not BiomeLayout.validate_cretes(broken).is_empty(),
 		"Crêtes : la liaison inverse du détour ne peut pas être déclarée deux fois")
 	broken = plan.duplicate(true)
 	broken["passage"] = "0"
-	t.check(not Layout.validate_cretes(broken).is_empty()
-		and Layout.cretes_room_def(Layout.CRETES_PASSAGE, broken).is_empty(),
+	t.check(not BiomeLayout.validate_cretes(broken).is_empty()
+		and BiomeLayout.cretes_room_def(BiomeLayout.CRETES_PASSAGE, broken).is_empty(),
 		"Crêtes : une variante mal typée est refusée au chargement")
 
 
 func _check_rooms(t: Node, plan: Dictionary) -> void:
 	var defs: Dictionary = {}
 	for room_id: StringName in plan["rooms"]:
-		var definition := Layout.cretes_room_def(room_id, plan)
+		var definition := BiomeLayout.cretes_room_def(room_id, plan)
 		t.check(not definition.is_empty(), "Crêtes : définition chargeable de %s" % room_id)
 		if definition.is_empty():
 			return
@@ -76,7 +76,7 @@ func _check_rooms(t: Node, plan: Dictionary) -> void:
 				expected.append(link[0])
 		for gate: Dictionary in room["gates"]:
 			var to: Variant = gate.get("to")
-			var known := to is StringName and to in expected
+			var known: bool = to is StringName and to in expected
 			t.check(known, "Crêtes : seuil unique prévu par le plan depuis %s" % id)
 			if not known:
 				continue
@@ -84,7 +84,7 @@ func _check_rooms(t: Node, plan: Dictionary) -> void:
 			var arrival: Variant = defs[to]["entries"].get(gate["entry"])
 			var requires_clear: Variant = gate.get("requires_clear")
 			t.check(arrival is Vector2 and requires_clear is bool
-				and requires_clear == (id == Layout.CRETES_BOSS and to == Layout.CRETES_EXIT),
+				and requires_clear == (id == BiomeLayout.CRETES_BOSS and to == BiomeLayout.CRETES_EXIT),
 				"Crêtes : arrivée valide et verrou réservé à la sortie du Souverain (%s → %s)" % [id, to])
 			var foot := RunGraph.gate_foot(gate)
 			for start: Vector2 in room["entries"].values():
@@ -96,7 +96,7 @@ func _check_rooms(t: Node, plan: Dictionary) -> void:
 		var boss_id: Variant = room.get("boss_id")
 		var chief: Variant = room.get("chief")
 		t.check((boss is Vector2 and boss_id is StringName and boss_id == &"boss_souverain"
-			and chief is StringName and chief == &"cretes") if id == Layout.CRETES_BOSS else boss == null,
+			and chief is StringName and chief == &"cretes") if id == BiomeLayout.CRETES_BOSS else boss == null,
 			"Crêtes : le Souverain est placé uniquement dans le bastion (%s)" % id)
 
 
@@ -123,17 +123,17 @@ func _check_ground(t: Node, id: StringName, grid: TerrainGrid, room: Dictionary)
 
 
 func _check_passages(t: Node, plan: Dictionary) -> void:
-	var other := Layout.build_cretes(21)
-	var fallback := Layout.build_cretes(20, [])
-	t.check(Layout.build_cretes(20) == plan and plan != other
-		and Layout.build_cretes(20, [2]) == other
-		and Layout.build_cretes(21, []) == fallback and fallback != plan and fallback != other,
+	var other := BiomeLayout.build_cretes(21)
+	var fallback := BiomeLayout.build_cretes(20, [])
+	t.check(BiomeLayout.build_cretes(20) == plan and plan != other
+		and BiomeLayout.build_cretes(20, [2]) == other
+		and BiomeLayout.build_cretes(21, []) == fallback and fallback != plan and fallback != other,
 		"Crêtes : tirage stable, seconde variante disponible puis repli fixe")
 	var checksums: Dictionary = {}
 	var fingerprints: Dictionary = {}
 	for selected: Dictionary in [plan, other, fallback]:
-		var room := Layout.cretes_room_def(Layout.CRETES_PASSAGE, selected)
-		var reloaded := Layout.cretes_room_def(Layout.CRETES_PASSAGE, selected.duplicate(true))
+		var room := BiomeLayout.cretes_room_def(BiomeLayout.CRETES_PASSAGE, selected)
+		var reloaded := BiomeLayout.cretes_room_def(BiomeLayout.CRETES_PASSAGE, selected.duplicate(true))
 		t.check(not room.is_empty() and not reloaded.is_empty(), "Crêtes : passage reconstructible")
 		if room.is_empty() or reloaded.is_empty():
 			continue
@@ -144,19 +144,19 @@ func _check_passages(t: Node, plan: Dictionary) -> void:
 			"Crêtes : terrain, arrivées et seuils identiques au rechargement du passage")
 		if checksum is String:
 			checksums[checksum] = true
-		fingerprints[Layout.fingerprint(selected)] = true
+		fingerprints[BiomeLayout.fingerprint(selected)] = true
 		var grid: TerrainGrid = room.get("terrain")
 		t.check(grid != null, "Crêtes : grille du passage présente")
 		if grid == null:
 			continue
-		_check_ground(t, Layout.CRETES_PASSAGE, grid, room)
+		_check_ground(t, BiomeLayout.CRETES_PASSAGE, grid, room)
 		var builds := ReachSim.builds
 		var sim := ReachSim.new(grid)
 		sim.build()
 		sim.build_links()
 		ReachSim.builds = builds
-		var west := sim.nearest_spot(room["entries"][String(Layout.CRETES_RAMPARTS)])
-		var east := sim.nearest_spot(room["entries"][String(Layout.CRETES_BOSS)])
+		var west := sim.nearest_spot(room["entries"][String(BiomeLayout.CRETES_RAMPARTS)])
+		var east := sim.nearest_spot(room["entries"][String(BiomeLayout.CRETES_BOSS)])
 		t.check(west != east and not sim.human_path(west, east).is_empty()
 			and not sim.human_path(east, west).is_empty(),
 			"Crêtes : le passage relie les remparts au bastion dans les deux sens")

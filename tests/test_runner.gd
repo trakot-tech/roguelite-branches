@@ -206,6 +206,14 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_gen_mesures.gd")
 	print("--- Génération V4 : plan des Crêtes ---")
 	await _suite("res://tests/suite_gen_cretes.gd")
+	print("--- Génération V4 : plan de la Forêt ---")
+	await _suite("res://tests/suite_gen_foret.gd")
+	print("--- Génération V4 : trois départs au Refuge ---")
+	await _suite("res://tests/suite_gen_departs.gd")
+	print("--- Génération V4 : destinations après boss ---")
+	await _suite("res://tests/suite_gen_destinations.gd")
+	print("--- Génération V4 : condition de route secrète ---")
+	await _suite("res://tests/suite_gen_route_secrete.gd")
 
 
 # --- Aides ----------------------------------------------------------------

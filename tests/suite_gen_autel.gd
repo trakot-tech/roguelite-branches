@@ -157,7 +157,7 @@ func _choose_and_resume(arena: TestArena, dir: String) -> TestArena:
 		p._physics_process(RewardPedestal.TAKE_TIME)
 	hero.intent.interact_held = false
 	t.check(hero.loadout.weapon_upgrades == [chosen] and hero.loadout.has(effect)
-		and hero.loadout.relics.is_empty() and arena.run.get("biome_gold") == gold and _weapons(arena).is_empty(),
+		and hero.loadout.relics.is_empty() and arena.run.get("biome_gold", 0) == gold and _weapons(arena).is_empty(),
 		"Halte : un seul effet accordé, sans coût en or ni emplacement de relique")
 	if not _cross(arena, BACK, CACHOT):
 		return arena

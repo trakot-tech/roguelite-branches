@@ -50,6 +50,7 @@ const PHASE2_RECOVERY_MULT: float = 0.7
 var charge := AttackSpec.make(&"boss_charge", &"charge", 0.75, CHARGE_MAX / CHARGE_SPEED, 0.8, CHARGE_DAMAGE)
 var slam := AttackSpec.make(&"boss_slam", &"slam", 0.85, 0.12, 0.9, SLAM_DAMAGE)
 var volley := AttackSpec.make(&"boss_volley", &"volley", 0.65, 0.1, 0.7, ORB_DAMAGE)
+var title_override: String = ""
 var boss_phase: int = 1
 var rng := RandomNumberGenerator.new()
 
@@ -72,6 +73,10 @@ func _ready() -> void:
 	slam.knockback = Vector2(180, -200)
 	volley.knockback = Vector2(90, -60)
 	_stand_body = body_size
+
+
+func boss_title() -> String:
+	return title_override if title_override != "" else "Boss provisoire"
 
 
 func orb_count() -> int:

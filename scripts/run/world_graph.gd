@@ -5,6 +5,8 @@ extends RefCounted
 const FINAL_ID: StringName = &"boss_final"
 const NORMAL: StringName = &"normal"
 const SECRET: StringName = &"secret"
+const CRETES_SECRET_BOSS: StringName = &"boss_secret_cave_cretes"
+const SECRET_VICTORIES: String = "defeated_secret_bosses"
 
 const _STARTS: Array[StringName] = [&"biome_puits", &"biome_cretes", &"biome_foret"]
 const _BIOMES: Dictionary = {
@@ -31,6 +33,7 @@ const _EXITS: Dictionary = {
 	&"biome_cretes": [
 		{"to": &"biome_foret", "type": NORMAL},
 		{"to": FINAL_ID, "type": NORMAL},
+		{"to": &"biome_puits", "type": SECRET, "secret_boss_id": CRETES_SECRET_BOSS},
 	],
 	&"biome_foret": [
 		{"to": &"biome_cretes", "type": NORMAL},
@@ -48,37 +51,78 @@ static func biome(id: StringName) -> Dictionary:
 	return definition.duplicate(true)
 
 
-## Le contexte de l'expédition indique le biome courant et son boss vaincu.
-## Les sorties à venir restent visibles. can_travel vérifie aussi la disponibilité.
+## Les routes normales sont connues d'emblée. Un secret appartient à cette expédition.
+static func visible_routes(id: StringName, run_state: Dictionary) -> Array[Dictionary]:
+	var routes: Array[Dictionary] = []
+	for edge: Dictionary in _EXITS.get(id, []):
+		if edge["type"] == NORMAL or has_secret_victory(run_state, edge["secret_boss_id"]):
+			routes.append(edge.duplicate(true))
+	return routes
+
+
+static func has_secret_victory(run_state: Dictionary, target: StringName) -> bool:
+	var victories: Variant = run_state.get(SECRET_VICTORIES, [])
+	if victories is Array:
+		for boss_id: Variant in victories:
+			if (boss_id is String or boss_id is StringName) and StringName(boss_id) == target:
+				return true
+	return false
+
+
+## Le boss doit correspondre au biome courant. Les visites déjà achevées bornent le trajet.
 static func exits_after(id: StringName, run_state: Dictionary) -> Array[Dictionary]:
 	var exits: Array[Dictionary] = []
-	var definition: Dictionary = _BIOMES.get(id, {})
-	if definition.is_empty() or run_state.get("biome_id") != id:
+	var definition := biome(id)
+	var current: Variant = run_state.get("biome_id")
+	var defeated: Variant = run_state.get("defeated_boss_id")
+	var completed: Variant = run_state.get("completed_biomes", [])
+	if definition.is_empty() or not (current is String or current is StringName) \
+			or StringName(current) != id or not (defeated is String or defeated is StringName) \
+			or StringName(defeated) != definition["boss_id"] or not valid_completed_biomes(completed, id):
 		return exits
-	if run_state.get("defeated_boss_id") != definition["boss_id"]:
-		return exits
-	var secret_bosses: Variant = run_state.get("defeated_secret_bosses", [])
-	for edge: Dictionary in _EXITS.get(id, []):
-		if edge["type"] == NORMAL:
-			exits.append(edge.duplicate(true))
-		elif edge["type"] == SECRET and secret_bosses is Array:
-			if secret_bosses.has(edge["secret_boss_id"]):
-				exits.append(edge.duplicate(true))
+	for edge: Dictionary in visible_routes(id, run_state):
+		if String(edge["to"]) not in completed:
+			exits.append(edge)
 	return exits
 
 
-static func can_travel(from: StringName, to: StringName, run_state: Dictionary) -> bool:
-	if not is_available(from) or not is_available(to):
+static func valid_completed_biomes(completed: Variant, current: StringName) -> bool:
+	if not completed is Array:
+		return false
+	var seen: Dictionary = {}
+	for id: Variant in completed:
+		if not id is String or not _STARTS.has(StringName(id)) or StringName(id) == current or seen.has(id):
+			return false
+		seen[id] = true
+	return true
+
+
+static func can_travel(from: StringName, to: StringName, run_state: Dictionary, rooms: bool = false) -> bool:
+	if not destination_available(from, rooms) or not destination_available(to, rooms):
 		return false
 	for edge: Dictionary in exits_after(from, run_state):
-		if edge["to"] == to:
+		if edge["to"] == to and (rooms or edge["type"] == NORMAL):
 			return true
 	return false
 
 
+static func destination_available(id: StringName, rooms: bool) -> bool:
+	return room_start(id) != &"" if rooms else is_available(id)
+
+
 static func is_available(id: StringName) -> bool:
 	var definition: Dictionary = _BIOMES.get(id, {})
-	return definition.get("status") == &"jouable"
+	var status: Variant = definition.get("status")
+	return status is StringName and status == &"jouable"
+
+
+## Disponibilité des départs dans le mode expérimental solo.
+static func room_start(id: StringName) -> StringName:
+	match id:
+		&"biome_puits": return BiomeLayout.ENTRY
+		&"biome_cretes": return BiomeLayout.CRETES_ENTRY
+		&"biome_foret": return BiomeLayout.FORET_ENTRY
+	return &""
 
 
 static func validate() -> Array[String]:
