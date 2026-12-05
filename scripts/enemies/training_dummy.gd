@@ -1,12 +1,14 @@
 class_name TrainingDummy
 extends StaticBody2D
 ## Mannequin d'entraînement (J1-a) : encaisse les coups sans riposter, affiche les dégâts
-## et un DPS glissant sur 3 s pour comparer Sabreur et Mage. PV « infinis ».
+## et le total glissant sur 3 s pour comparer les enchaînements. PV « infinis ».
 
 const DPS_WINDOW: float = 3.0
 const POPUP_TIME: float = 0.6
 const FONT_SIZE: int = 12
 const POPUP_SLOTS: int = 4
+const POPUP_RISE: float = 10.0
+const POPUP_SPACING: float = 24.0
 
 var total_damage: int = 0
 
@@ -40,11 +42,13 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 	# Chaque nouveau chiffre prend une « case » libre (décalage vertical + alternance gauche/droite)
 	# pour ne pas recouvrir les précédents.
 	var slot: int = _free_popup_slot()
-	_popups.append({"text": str(info.amount), "slot": slot, "x": -10.0 if slot % 2 == 0 else 4.0, "dy": -float(slot) * 11.0, "t": POPUP_TIME})
+	_popups.append({"text": str(info.amount), "slot": slot, "x": -8.0 if slot % 2 == 0 else 8.0,
+		"dy": -float(slot) * POPUP_SPACING, "t": POPUP_TIME})
 	_flash = 0.08
 	_shake = 0.12
 	if health.hp * 2 < health.max_hp:
 		health.reset()
+	queue_redraw()
 	return true
 
 
@@ -64,8 +68,18 @@ func _free_popup_slot() -> int:
 func popup_positions() -> Array[Vector2]:
 	var out: Array[Vector2] = []
 	for p: Dictionary in _popups:
-		out.append(Vector2(float(p["x"]), float(p["dy"])))
+		out.append(_popup_position(p))
 	return out
+
+
+func _popup_position(p: Dictionary) -> Vector2:
+	var elapsed: float = 1.0 - float(p["t"]) / POPUP_TIME
+	var rise: float = elapsed * POPUP_RISE * GameSettings.effects_scale()
+	return Vector2(float(p["x"]), -62.0 + float(p["dy"]) - rise)
+
+
+func recent_damage() -> int:
+	return roundi(dps() * DPS_WINDOW)
 
 
 func dps() -> float:
@@ -100,16 +114,19 @@ func _draw() -> void:
 		var size := Vector2(32, 44)
 		draw_texture_rect_region(_sheet, Rect2(Vector2(-16, -44), size),
 			Rect2(Vector2(frame * 32, 0), size))
-	var font: Font = GameSettings.BODY_FONT
-	if dps() > 0.0:
-		var label := "DPS %d" % roundi(dps())
-		draw_string_outline(font, Vector2(-22, -44), label, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, 3, Color.BLACK)
-		draw_string(font, Vector2(-22, -44), label, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, Color(1, 0.95, 0.6))
+	var recent: int = recent_damage()
+	if recent > 0:
+		_draw_damage_text(Vector2(0, -46), "%d dégâts / %d s" % [recent, int(DPS_WINDOW)], Color(1, 0.95, 0.6))
 	for p: Dictionary in _popups:
-		var rise: float = (1.0 - float(p["t"]) / POPUP_TIME) * 18.0
-		var pos := Vector2(float(p["x"]), -58.0 + float(p["dy"]) - rise)
-		draw_string_outline(font, pos, p["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, 3, Color.BLACK)
-		draw_string(font, pos, p["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, Color.WHITE)
+		_draw_damage_text(_popup_position(p), p["text"], Color.WHITE)
+
+
+func _draw_damage_text(center: Vector2, label: String, color: Color) -> void:
+	var font: Font = GameSettings.BODY_FONT
+	var width: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
+	var pos := Vector2(roundf(center.x - width * 0.5), roundf(center.y))
+	draw_string_outline(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, 3, Color.BLACK)
+	draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, color)
 
 
 func _ready() -> void:

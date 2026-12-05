@@ -190,4 +190,5 @@ static func default_entry(id: StringName) -> String:
 
 
 static func is_run_sector(id: StringName) -> bool:
-	return SECTORS[id]["kind"] != "test"
+	# Les salles d'essai du plan n'appartiennent pas encore aux expéditions sauvegardées.
+	return SECTORS.has(id) and SECTORS[id]["kind"] != "test"

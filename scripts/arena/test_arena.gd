@@ -173,6 +173,8 @@ var conflict: ConflictState
 ## Refonte en 3 biomes (V4) : expédition du NOUVEAU déroulé, sans communautés ni conflit. Faux dans l'ancien
 ## déroulé, où c'est l'épisode du conflit qui marque l'expédition en cours.
 var biome_run: bool = false
+## Lot 2 : chargement direct des salles du plan en solo, sans raccord aux portes.
+var biome_rooms_enabled: bool = false
 ## Refonte : mini-boss facultatif du secteur en cours (null s'il n'y en a pas).
 var biome_miniboss: Beast = null
 ## Dernier tirage de faune d'un secteur de route (pour les tests).
@@ -257,7 +259,9 @@ func _ready() -> void:
 		session_log = SessionLog.new()
 		add_child(session_log)
 		session_log.open("Mode : %s ; héros choisi : %s%s" % [net_config.get("mode", "?"), net_config.get("hero", "?"), " ; mode développeur" if dev_mode else ""])
-		sector_entered.connect(func(id: StringName, _e: String) -> void: session_log.sector(String(id), ENCOUNTERS[id]["title"]))
+		sector_entered.connect(func(id: StringName, _e: String) -> void:
+			var title: String = ENCOUNTERS[id]["title"] if ENCOUNTERS.has(id) else sector_def()["title"]
+			session_log.sector(String(id), title))
 		encounter_outcome.connect(func(o: Dictionary) -> void: session_log.note("issue de la rencontre %s : %s" % [o["enc"], "victoire" if o["result"] == "victory" else "équipe à terre"]))
 		if String(net_config.get("mode", "")) != "client":
 			_watch_local_hero(hero)
@@ -804,6 +808,13 @@ func load_encounter(id: StringName) -> void:
 ## Charge un secteur. Hôte/solo : géométrie, sorties, ennemis, et équipe placée à l'entrée.
 ## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
 func load_sector(id: StringName, entry: String = "") -> void:
+	var room: Dictionary = {}
+	if not ENCOUNTERS.has(id):
+		if not biome_rooms_enabled or not biome_run or net.mode != NetSync.Mode.SOLO:
+			return
+		room = BiomeLayout.room_def(id)
+		if room.is_empty():
+			return
 	# L'équipe quitte le carrefour (sortie, échec) avant la fin de la bataille : elle se termine sans elle.
 	if conflict_director != null:
 		conflict_director.resolve_offscreen()
@@ -816,8 +827,10 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	_current_def = {}
 	current_gen = {}
 	_client_loading = false
-	var def: Dictionary = ENCOUNTERS[id]
-	if SectorBuilder.is_generated(id):
+	var def: Dictionary = room if not room.is_empty() else ENCOUNTERS[id]
+	if not room.is_empty():
+		_current_def = room
+	elif SectorBuilder.is_generated(id):
 		var gdef := _generated_def(id)
 		if gdef.has("terrain"):
 			def = gdef
@@ -834,7 +847,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	if net.is_host() and not current_gen.is_empty():
 		net.host_begin_map_visit()
 	if entry == "" or not def["entries"].has(entry):
-		entry = SectorDefs.default_entry(id)
+		entry = SectorDefs.default_entry(id) if room.is_empty() else (def["entries"] as Dictionary).keys()[0]
 	# Retirer de l'arbre tout de suite : un ancien nœud ne doit plus simuler, ni être vu
 	# par les groupes (HUD, bot), ni décompter la nouvelle rencontre.
 	var old: Array[Node] = []
@@ -962,7 +975,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 				if id == SectorDefs.START:
 					h.kit.reset_run(h)  # V3.2 : chaque expédition repart avec une jauge d'âmes vide
 	Servant.clear_corpses()  # V3.3 : les cadavres ne suivent pas d'une salle à l'autre
-	if not _restoring:
+	if not _restoring and room.is_empty():
 		_track_run(id, def)
 	for pos: Vector2 in def["dummies"]:
 		_spawn(DUMMY_SCENE, pos)

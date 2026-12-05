@@ -176,6 +176,12 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_combat_commandes.gd")
 	print("--- Refonte V4 : esquive parfaite ---")
 	await _suite("res://tests/suite_combat_esquive.gd")
+	print("--- Refonte V4 : retour du mannequin ---")
+	await _suite("res://tests/suite_combat_mannequin.gd")
+	print("--- Génération V4 : plan minimal des Puits ---")
+	await _suite("res://tests/suite_gen_plan.gd")
+	print("--- Génération V4 : définitions chargeables des Puits ---")
+	await _suite("res://tests/suite_gen_chargement.gd")
 
 
 # --- Aides ----------------------------------------------------------------
