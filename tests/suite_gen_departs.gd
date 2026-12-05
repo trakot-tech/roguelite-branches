@@ -1,7 +1,7 @@
 extends RefCounted
 
 const ARENA := preload("res://scenes/arena/test_arena.tscn")
-const P := BiomeLayout
+
 
 var t: Node
 
@@ -17,12 +17,12 @@ func run(runner: Node) -> void:
 	var auto_quit := tree.auto_accept_quit
 	var paused := tree.paused
 	await _published()
-	await _expedition(&"exit_a", P.PUITS, &"boss_geolier",
-		[P.ENTRY, P.CACHOT, P.DESCENTE, P.BOSS, P.EXIT], "Le Geôlier")
-	await _expedition(&"exit_b", P.CRETES, &"boss_souverain",
-		[P.CRETES_ENTRY, P.CRETES_RAMPARTS, P.CRETES_PASSAGE, P.CRETES_BOSS, P.CRETES_EXIT], "Le Souverain")
-	await _expedition(&"exit_c", P.FORET, &"boss_esprit",
-		[P.FORET_ENTRY, P.FORET_ROOTS, P.FORET_PASSAGE, P.FORET_BOSS, P.FORET_EXIT], "L’Esprit")
+	await _expedition(&"exit_a", BiomeLayout.PUITS, &"boss_geolier",
+		[BiomeLayout.ENTRY, BiomeLayout.CACHOT, BiomeLayout.DESCENTE, BiomeLayout.BOSS, BiomeLayout.EXIT], "Le Geôlier")
+	await _expedition(&"exit_b", BiomeLayout.CRETES, &"boss_souverain",
+		[BiomeLayout.CRETES_ENTRY, BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_PASSAGE, BiomeLayout.CRETES_BOSS, BiomeLayout.CRETES_EXIT], "Le Souverain")
+	await _expedition(&"exit_c", BiomeLayout.FORET, &"boss_esprit",
+		[BiomeLayout.FORET_ENTRY, BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_BOSS, BiomeLayout.FORET_EXIT], "L’Esprit")
 	Sfx.played = sounds
 	Servant.corpses.assign(corpses)
 	SaveStore.last_error = save_error
@@ -74,7 +74,7 @@ func _expedition(gate_id: StringName, biome: StringName, boss_id: StringName,
 				"Départs %s : le boss verrouille la sortie" % biome)
 		else:
 			t.check(false, "Départs %s : seuil de sortie et héros présents" % biome)
-		var enemy: Enemy = arena.boss if biome == P.FORET else arena.tier_boss
+		var enemy: Enemy = arena.boss if biome == BiomeLayout.FORET else arena.tier_boss
 		t.check(enemy != null and enemy.has_method("boss_title") and enemy.call("boss_title") == title, "Départs %s : %s est instancié" % [biome, title])
 		if enemy != null:
 			enemy._die()
@@ -83,7 +83,7 @@ func _expedition(gate_id: StringName, biome: StringName, boss_id: StringName,
 		if hero != null:
 			hero.health.hp = 37
 		if _cross(arena, _gate_id(biome, rooms[4]), rooms[4]):
-			if biome != P.PUITS:
+			if biome != BiomeLayout.PUITS:
 				_check_pin(arena, dir)
 			await t._cleanup(arena)
 			arena = _arena(dir, true)
@@ -91,7 +91,7 @@ func _expedition(gate_id: StringName, biome: StringName, boss_id: StringName,
 			t.check(arena.encounter == rooms[4] and arena.recovered_from.get("sector") == rooms[4]
 				and arena.run.get("biome") == String(biome) and arena.run.get("biome_boss_defeated") == String(boss_id)
 				and hero != null and hero.health.hp == 37, "Départs %s : la reprise conserve le biome, la victoire et les PV" % biome)
-			var return_id := &"puits_passage" if biome == P.PUITS else &"retour_refuge"
+			var return_id := &"puits_passage" if biome == BiomeLayout.PUITS else &"retour_refuge"
 			if _cross(arena, return_id, SectorDefs.START):
 				var log_entries := arena.world.expedition_log
 				t.check(log_entries.size() == 1 and log_entries[0]["outcome"] == "fin_contenu"
@@ -120,7 +120,7 @@ func _reach_boss(arena: TestArena, gate_id: StringName, biome: StringName, boss_
 	t.check(arena.run.get("biome") == String(biome) and arena.run.get("boss_id") == String(boss_id)
 		and arena.conflict == null, "Départs %s : l'expédition sélectionne son biome et son boss" % biome)
 	for step: int in range(1, 4):
-		if arena.encounter == P.DESCENTE:
+		if arena.encounter == BiomeLayout.DESCENTE:
 			for node: Node in arena.actors.get_children():
 				var enemy := node as Enemy
 				if enemy != null:
@@ -131,7 +131,7 @@ func _reach_boss(arena: TestArena, gate_id: StringName, biome: StringName, boss_
 
 
 func _gate_id(biome: StringName, target: StringName) -> StringName:
-	return &"puits_passage" if biome == P.PUITS else target
+	return &"puits_passage" if biome == BiomeLayout.PUITS else target
 
 
 func _cross(arena: TestArena, id: StringName, target: StringName) -> bool:

@@ -12,6 +12,8 @@ extends RefCounted
 ## entries {nom: position}, gates [{id, rect, to, entry, label, requires_clear}],
 ## solid, platforms, hazards, dummies, grunts, lanceurs, trouvailles, boss, tint.
 
+const GEOLIER_TEST: StringName = &"geolier_test"
+
 const SECTORS: Dictionary = {
 	# --- Expédition -----------------------------------------------------------
 	&"refuge": {
@@ -117,6 +119,13 @@ const SECTORS: Dictionary = {
 		"fragile": [{"rect": Rect2(214, 272, 14, 48), "res": 3}, {"rect": Rect2(412, 272, 14, 48), "res": 3}, {"rect": Rect2(312, 302, 16, 18), "res": 1}],
 		"hazards": [], "dummies": [], "grunts": [], "lanceurs": [], "trouvailles": [],
 		"boss": Vector2(470, 320), "tier_boss": true,
+	},
+	# La géométrie est chargée depuis SiteDug dans TestArena.
+	&"geolier_test": {
+		"title": "Test : Geôlier des Puits",
+		"kind": "test", "route": "",
+		"entries": {"home": Vector2(60, 264)}, "gates": [],
+		"solid": [], "platforms": [],
 	},
 	# J5-a : rencontres de TEST des deux chefs (même géométrie que le repaire, chef imposé).
 	&"chef_puits": {

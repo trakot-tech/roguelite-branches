@@ -1,7 +1,7 @@
 extends RefCounted
 
 const ARENA := preload("res://scenes/arena/test_arena.tscn")
-const P := BiomeLayout
+
 const FINAL := WorldGraph.FINAL_ID
 
 var t: Node
@@ -34,20 +34,20 @@ func run(runner: Node) -> void:
 
 
 func _check_graph() -> void:
-	var context := {"biome_id": P.PUITS}
-	t.check(WorldGraph.visible_routes(P.PUITS, context).size() == 2
-		and not WorldGraph.can_travel(P.PUITS, P.CRETES, context, true),
+	var context := {"biome_id": BiomeLayout.PUITS}
+	t.check(WorldGraph.visible_routes(BiomeLayout.PUITS, context).size() == 2
+		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, context, true),
 		"Destinations : la carte précède le choix et la victoire")
 	context["defeated_boss_id"] = &"boss_geolier"
-	t.check(WorldGraph.can_travel(P.PUITS, P.CRETES, context, true)
-		and WorldGraph.can_travel(P.PUITS, P.FORET, context, true)
-		and not WorldGraph.can_travel(P.PUITS, P.CRETES, context),
+	t.check(WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, context, true)
+		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET, context, true)
+		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, context),
 		"Destinations : deux suites normales expérimentales après le Geôlier")
-	context["biome_id"] = P.CRETES
-	t.check(not WorldGraph.can_travel(P.CRETES, P.FORET, context, true),
+	context["biome_id"] = BiomeLayout.CRETES
+	t.check(not WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.FORET, context, true),
 		"Destinations : une victoire des Puits ne valide pas les Crêtes")
 	context["defeated_boss_id"] = 1
-	t.check(WorldGraph.exits_after(P.CRETES, context).is_empty(),
+	t.check(WorldGraph.exits_after(BiomeLayout.CRETES, context).is_empty(),
 		"Destinations : une victoire mal typée est refusée")
 	for start: StringName in WorldGraph.starts():
 		t.check(_all_normal_paths_end(start, []),
@@ -97,17 +97,17 @@ func _check_travel() -> void:
 	t.check(menu.visible and menu.on_main_page() and menu._btn_world_map != null and menu._btn_world_map.has_focus(),
 		"Destinations : Retour rétablit la pause et le focus du bouton de carte")
 	menu.close()
-	if _cross(arena, &"exit_b", P.CRETES_ENTRY) and _cross(arena, P.CRETES_RAMPARTS, P.CRETES_RAMPARTS) \
-			and _cross(arena, P.CRETES_PASSAGE, P.CRETES_PASSAGE) and _cross(arena, P.CRETES_BOSS, P.CRETES_BOSS):
+	if _cross(arena, &"exit_b", BiomeLayout.CRETES_ENTRY) and _cross(arena, BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_RAMPARTS) \
+			and _cross(arena, BiomeLayout.CRETES_PASSAGE, BiomeLayout.CRETES_PASSAGE) and _cross(arena, BiomeLayout.CRETES_BOSS, BiomeLayout.CRETES_BOSS):
 		var before := arena.sector_version
-		t.check(not arena.travel_world_map(P.FORET) and arena.sector_version == before,
+		t.check(not arena.travel_world_map(BiomeLayout.FORET) and arena.sector_version == before,
 			"Destinations : aucun départ avant la victoire régionale")
 		var sovereign := arena.tier_boss
 		t.check(sovereign != null, "Destinations : le Souverain est présent")
 		if sovereign != null:
 			sovereign._die()
-		if _cross(arena, P.CRETES_EXIT, P.CRETES_EXIT):
-			t.check(not arena.travel_world_map(FINAL) and arena.encounter == P.CRETES_EXIT,
+		if _cross(arena, BiomeLayout.CRETES_EXIT, BiomeLayout.CRETES_EXIT):
+			t.check(not arena.travel_world_map(FINAL) and arena.encounter == BiomeLayout.CRETES_EXIT,
 				"Destinations : le final à venir reste inaccessible après victoire")
 			var h := arena.local_hero()
 			t.check(h != null, "Destinations : le héros est présent à la sortie")
@@ -125,7 +125,7 @@ func _check_travel() -> void:
 			if choice != null:
 				choice.pressed.emit()
 				var arrival := arena.local_hero()
-				t.check(arena.encounter == P.FORET_ENTRY and not menu.visible and arrival != null
+				t.check(arena.encounter == BiomeLayout.FORET_ENTRY and not menu.visible and arrival != null
 					and arrival.health.hp == 37 and arena.run.get("biome_gold") is int and arena.run["biome_gold"] == 15
 					and arena.world.expeditions_started == expedition and arena.world.expedition_log.is_empty(),
 					"Destinations : la carte mène en Forêt dans la même expédition avec les PV et l’or")
@@ -146,20 +146,20 @@ func _check_travel() -> void:
 
 func _check_resumed_forest(arena: TestArena) -> void:
 	var completed: Variant = arena.run.get("completed_biomes")
-	t.check(arena.encounter == P.FORET_ENTRY and completed is Array and completed == [String(P.CRETES)]
-		and not arena.run.has("biome_boss_defeated") and not arena.travel_world_map(P.CRETES),
+	t.check(arena.encounter == BiomeLayout.FORET_ENTRY and completed is Array and completed == [String(BiomeLayout.CRETES)]
+		and not arena.run.has("biome_boss_defeated") and not arena.travel_world_map(BiomeLayout.CRETES),
 		"Destinations : la reprise conserve le trajet et repart avant le boss de la Forêt")
-	if not _cross(arena, P.FORET_ROOTS, P.FORET_ROOTS) or not _cross(arena, P.FORET_PASSAGE, P.FORET_PASSAGE) \
-			or not _cross(arena, P.FORET_BOSS, P.FORET_BOSS):
+	if not _cross(arena, BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_ROOTS) or not _cross(arena, BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_PASSAGE) \
+			or not _cross(arena, BiomeLayout.FORET_BOSS, BiomeLayout.FORET_BOSS):
 		return
 	var spirit := arena.boss
 	t.check(spirit != null, "Destinations : l’Esprit est présent après reprise")
 	if spirit != null:
 		spirit._die()
-	if not _cross(arena, P.FORET_EXIT, P.FORET_EXIT):
+	if not _cross(arena, BiomeLayout.FORET_EXIT, BiomeLayout.FORET_EXIT):
 		return
-	var exits := WorldGraph.exits_after(P.FORET, arena.world_map_context())
-	t.check(exits.size() == 1 and exits[0]["to"] == FINAL and not arena.travel_world_map(P.CRETES),
+	var exits := WorldGraph.exits_after(BiomeLayout.FORET, arena.world_map_context())
+	t.check(exits.size() == 1 and exits[0]["to"] == FINAL and not arena.travel_world_map(BiomeLayout.CRETES),
 		"Destinations : la victoire suivante laisse le chemin du final et ferme la boucle")
 	if _cross(arena, &"retour_refuge", SectorDefs.START):
 		var log_entries := arena.world.expedition_log

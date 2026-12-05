@@ -219,7 +219,9 @@ func _show_pause() -> void:
 			_btn_world_map.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
 			_btn_world_map.pressed.connect(_show_world_map)
 			_box.add_child(_btn_world_map)
-			_box.move_child(_btn_world_map, _btn_a.get_index() + 1)
+			# Correctif CI : la carte du monde vient APRÈS la carte locale (Reprendre → Carte locale → Carte du monde).
+			var after: Control = _btn_map if _btn_map != null else _btn_a
+			_box.move_child(_btn_world_map, after.get_index() + 1)
 		_btn_world_map.show()
 	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = true

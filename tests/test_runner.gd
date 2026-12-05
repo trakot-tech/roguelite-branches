@@ -214,6 +214,14 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_gen_destinations.gd")
 	print("--- Génération V4 : condition de route secrète ---")
 	await _suite("res://tests/suite_gen_route_secrete.gd")
+	print("--- Refonte V4 : mini-boss des Crêtes ---")
+	await _suite("res://tests/suite_v4_miniboss_cretes.gd")
+	print("--- Refonte V4 : mini-boss de la Forêt ---")
+	await _suite("res://tests/suite_v4_miniboss_foret.gd")
+	print("--- Génération V4 : âmes des Crêtes et de la Forêt ---")
+	await _suite("res://tests/suite_gen_ames.gd")
+	print("--- Refonte V4 : Geôlier, salle de test et phases 1 et 2 ---")
+	await _suite("res://tests/suite_geolier.gd")
 
 
 # --- Aides ----------------------------------------------------------------

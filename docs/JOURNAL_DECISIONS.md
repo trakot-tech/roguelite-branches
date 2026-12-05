@@ -221,3 +221,15 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Carte globale et suite après boss.** Le premier départ passe par les seuils du Refuge. Le choix suivant se fait dans la carte de pause depuis la sortie, après le boss principal. Chaque biome est franchi au plus une fois par expédition. Une liaison secrète apparaît dès la victoire secrète de cette expédition et devient praticable après le boss principal, avec les routes normales à portée. Le final figure « à venir ». Voir `docs/GEN_DESTINATIONS_RAPPORT.md`.
 
 - **05/12 [D] délégué — Route secrète des Crêtes.** Une rencontre d’essai dans la cave des remparts révèle le passage vers les Puits dès la victoire. Le départ se fait depuis la sortie après le Souverain et respecte le trajet de l’expédition. Le combat réemploie le Ferrailleur avec une victoire propre à la cave et sans attribution d’âme. Voir `docs/GEN_ROUTE_SECRETE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Mini-boss des Crêtes.** Le Guetteur des remparts annonce une colonne de vent à courte portée et une rafale frontale en hauteur à distance. Sous la moitié des PV, ses récupérations diminuent de 25 %. Son identifiant correspond à l'âme des Crêtes dans la quête de la Faucheuse. La créature est livrée hors parcours. Voir `docs/v4/MINIBOSS_CRETES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Mini-boss de la Forêt.** La Souche noyée annonce deux bandes de racines séparées par un passage sûr, ou une poche de spores fixée à l'aplomb de sa cible. Sous la moitié des PV, ses récupérations diminuent de 25 %. Son identifiant correspond à la troisième âme de la Faucheuse. La créature est livrée hors parcours. Voir `docs/v4/MINIBOSS_FORET_RAPPORT.md`.
+
+- **05/12 [D] délégué — Âmes des salles expérimentales.** Le Guetteur occupe une terrasse des remparts et la Souche une zone plane de la clairière du marais. La victoire secrète de la cave garde son propre combat. Les deux nouvelles rencontres facultatives utilisent le poste initial pour mémoriser leur défaite et le profil existant pour l’âme. Voir `docs/GEN_AMES_RAPPORT.md`.
+
+- **05/12 [D] délégué — Geôlier, prototype de phase 1.** L’essai solo développeur reprend le repaire creusé avec le sprite et le signal sonore existants. Le verrou utilise une bande basse de 36 px et la grille couvre la hauteur de la salle. Les deux impacts durent 0,10 s et les annonces sont espacées d’au moins 0,50 s après la récupération. Voir `docs/GEOLIER_RAPPORT.md`.
+
+- **05/12 [D] délégué — Geôlier, phase 2 en salle de test.** La seconde grille s’écarte de 80 px vers l’extérieur, avec 32 px libres entre les deux marques. La sélection utilise les collisions présentes pour vérifier une sortie à pied ou, pour une bande basse, un saut tenu. La traîne reprend la hauteur de 36 px du verrou et les deux nouveaux impacts durent 0,10 s. Voir `docs/GEOLIER_PHASE2_RAPPORT.md`.
+
+- **05/12 [D] délégué — Geôlier, victoire des trois héros.** La salle développeur offre la Clef sur un socle personnel via le circuit des reliques de boss. Les mesures simulent les attaques primaires de départ et les placements d’esquive. Voir `docs/GEOLIER_VICTOIRES_RAPPORT.md`.

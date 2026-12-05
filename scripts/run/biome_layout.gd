@@ -527,6 +527,8 @@ static func cretes_room_def(id: StringName, plan: Dictionary) -> Dictionary:
 	def.erase("gen")
 	if id == CRETES_ENTRY:
 		def["entries"]["arrival"] = _cretes_foot(grid, 96)
+	if id == CRETES_RAMPARTS:
+		def["miniboss_post"] = _cretes_foot(grid, 420)
 
 	var thresholds: Dictionary = _CRETES_THRESHOLDS[id]
 	for to: StringName in thresholds:
@@ -669,6 +671,8 @@ static func foret_room_def(id: StringName, plan: Dictionary) -> Dictionary:
 	}
 	if id == FORET_ENTRY:
 		entries["arrival"] = _foret_foot(grid, 96)
+	if id == FORET_GLADE:
+		def["miniboss_post"] = _foret_foot(grid, 304)
 	if id == FORET_BOSS:
 		def["boss"] = _foret_foot(grid, 320)
 		def["boss_id"] = &"boss_esprit"

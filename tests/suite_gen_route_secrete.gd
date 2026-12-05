@@ -1,7 +1,7 @@
 extends RefCounted
 
 const ARENA := preload("res://scenes/arena/test_arena.tscn")
-const P := BiomeLayout
+
 
 var t: Node
 
@@ -30,20 +30,20 @@ func run(runner: Node) -> void:
 
 
 func _check_graph() -> void:
-	var context := {"biome_id": P.CRETES, "defeated_boss_id": &"boss_souverain"}
+	var context := {"biome_id": BiomeLayout.CRETES, "defeated_boss_id": &"boss_souverain"}
 	for invalid: Variant in [[], [&"mini_boss_puits", 17], 17]:
 		context[WorldGraph.SECRET_VICTORIES] = invalid
-		t.check(not _revealed(context) and not WorldGraph.can_travel(P.CRETES, P.PUITS, context, true)
-			and WorldGraph.can_travel(P.CRETES, P.FORET, context, true),
+		t.check(not _revealed(context) and not WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.PUITS, context, true)
+			and WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.FORET, context, true),
 			"Route secrète : une victoire absente, étrangère ou mal typée laisse la Forêt seule praticable")
 	context[WorldGraph.SECRET_VICTORIES] = [WorldGraph.CRETES_SECRET_BOSS]
-	t.check(_revealed(context) and WorldGraph.can_travel(P.CRETES, P.PUITS, context, true)
-		and WorldGraph.can_travel(P.CRETES, P.FORET, context, true)
-		and not WorldGraph.can_travel(P.CRETES, P.PUITS, context),
+	t.check(_revealed(context) and WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.PUITS, context, true)
+		and WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.FORET, context, true)
+		and not WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.PUITS, context),
 		"Route secrète : le bon boss ajoute les Puits dans le mode expérimental")
-	context["completed_biomes"] = [String(P.PUITS)]
-	t.check(not WorldGraph.can_travel(P.CRETES, P.PUITS, context, true)
-		and WorldGraph.can_travel(P.CRETES, P.FORET, context, true),
+	context["completed_biomes"] = [String(BiomeLayout.PUITS)]
+	t.check(not WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.PUITS, context, true)
+		and WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.FORET, context, true),
 		"Route secrète : le trajet interdit de revisiter les Puits")
 
 
@@ -63,12 +63,12 @@ func _arena(dir: String) -> TestArena:
 func _check_encounter(dir: String) -> void:
 	var arena := _arena(dir)
 	var profile := arena.profile
-	if profile == null or not profile.record_soul(P.PUITS, &"mini_boss_puits") or not arena._save_profile():
+	if profile == null or not profile.record_soul(BiomeLayout.PUITS, &"mini_boss_puits") or not arena._save_profile():
 		t.check(false, "Route secrète : création d’un profil avec l’âme permanente du Ferrailleur")
 		await t._cleanup(arena)
 		return
-	if not _cross(arena, &"exit_b", P.CRETES_ENTRY) or not _cross(arena, P.CRETES_RAMPARTS, P.CRETES_RAMPARTS) \
-			or not _cross(arena, P.CRETES_CAVE, P.CRETES_CAVE):
+	if not _cross(arena, &"exit_b", BiomeLayout.CRETES_ENTRY) or not _cross(arena, BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_RAMPARTS) \
+			or not _cross(arena, BiomeLayout.CRETES_CAVE, BiomeLayout.CRETES_CAVE):
 		await t._cleanup(arena)
 		return
 	var guardian := _guardian(arena)
@@ -78,10 +78,10 @@ func _check_encounter(dir: String) -> void:
 		await t._cleanup(arena)
 		return
 	guardian._die()
-	t.check(_revealed(arena.world_map_context()) and not arena.travel_world_map(P.PUITS)
-		and WorldGraph.exits_after(P.CRETES, arena.world_map_context()).is_empty() and profile.souls_count() == 1,
+	t.check(_revealed(arena.world_map_context()) and not arena.travel_world_map(BiomeLayout.PUITS)
+		and WorldGraph.exits_after(BiomeLayout.CRETES, arena.world_map_context()).is_empty() and profile.souls_count() == 1,
 		"Route secrète : la victoire révèle la liaison avant le Souverain, sans donner d’âme")
-	if not _cross(arena, P.CRETES_RAMPARTS, P.CRETES_RAMPARTS):
+	if not _cross(arena, BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_RAMPARTS):
 		await t._cleanup(arena)
 		return
 	var snapshot := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
@@ -94,29 +94,29 @@ func _check_encounter(dir: String) -> void:
 			"Route secrète : ce point d’entrée reste lisible au format des anciennes reprises")
 	await t._cleanup(arena)
 	arena = _arena(dir)
-	t.check(arena.encounter == P.CRETES_RAMPARTS and _revealed(arena.world_map_context()),
+	t.check(arena.encounter == BiomeLayout.CRETES_RAMPARTS and _revealed(arena.world_map_context()),
 		"Route secrète : le passage du seuil enregistre la victoire pour la reprise")
-	if _cross(arena, P.CRETES_CAVE, P.CRETES_CAVE):
+	if _cross(arena, BiomeLayout.CRETES_CAVE, BiomeLayout.CRETES_CAVE):
 		t.check(_guardian(arena) == null, "Route secrète : le gardien vaincu ne revient pas après reprise")
-		if _cross(arena, P.CRETES_RAMPARTS, P.CRETES_RAMPARTS):
+		if _cross(arena, BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_RAMPARTS):
 			_check_departure(arena)
 	await t._cleanup(arena)
 
 
 func _check_departure(arena: TestArena) -> void:
-	if not _cross(arena, P.CRETES_PASSAGE, P.CRETES_PASSAGE) or not _cross(arena, P.CRETES_BOSS, P.CRETES_BOSS):
+	if not _cross(arena, BiomeLayout.CRETES_PASSAGE, BiomeLayout.CRETES_PASSAGE) or not _cross(arena, BiomeLayout.CRETES_BOSS, BiomeLayout.CRETES_BOSS):
 		return
 	var sovereign := arena.tier_boss
 	t.check(sovereign != null, "Route secrète : le Souverain garde toujours la sortie")
 	if sovereign == null:
 		return
 	sovereign._die()
-	if not _cross(arena, P.CRETES_EXIT, P.CRETES_EXIT):
+	if not _cross(arena, BiomeLayout.CRETES_EXIT, BiomeLayout.CRETES_EXIT):
 		return
 	var victories: Variant = arena.run.get(WorldGraph.SECRET_VICTORIES)
 	arena.run.erase(WorldGraph.SECRET_VICTORIES)
-	t.check(not arena.travel_world_map(P.PUITS) and arena.encounter == P.CRETES_EXIT
-		and arena.can_travel_world_map(P.FORET),
+	t.check(not arena.travel_world_map(BiomeLayout.PUITS) and arena.encounter == BiomeLayout.CRETES_EXIT
+		and arena.can_travel_world_map(BiomeLayout.FORET),
 		"Route secrète : à la sortie, le Souverain seul ouvre la route normale")
 	if victories is Array:
 		arena.run[WorldGraph.SECRET_VICTORIES] = victories
@@ -140,15 +140,15 @@ func _check_departure(arena: TestArena) -> void:
 	if secret_choice != null:
 		var expedition := arena.world.expeditions_started
 		secret_choice.pressed.emit()
-		t.check(arena.encounter == P.ENTRY and arena.world.expeditions_started == expedition,
+		t.check(arena.encounter == BiomeLayout.ENTRY and arena.world.expeditions_started == expedition,
 			"Route secrète : le bouton mène aux Puits dans la même expédition")
 	if menu.visible:
 		menu.close()
 
 
 func _revealed(context: Dictionary) -> bool:
-	for edge: Dictionary in WorldGraph.visible_routes(P.CRETES, context):
-		if edge["type"] == WorldGraph.SECRET and edge["to"] == P.PUITS:
+	for edge: Dictionary in WorldGraph.visible_routes(BiomeLayout.CRETES, context):
+		if edge["type"] == WorldGraph.SECRET and edge["to"] == BiomeLayout.PUITS:
 			return true
 	return false
 

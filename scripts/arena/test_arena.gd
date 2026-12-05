@@ -300,12 +300,16 @@ func _ready() -> void:
 	hero.died.connect(_on_hero_died)
 	hero.progress_stat.connect(_on_progress_stat.bind(hero))
 	var mode: String = net_config.get("mode", "solo")
+	if start_encounter == SectorDefs.GEOLIER_TEST and (not dev_mode or mode != "solo"):
+		start_encounter = SectorDefs.START
 	var chosen: HeroData = hero_data_by_id(net_config.get("hero", &""))
 	faucheuse_trial = StringName(String(net_config.get("hero", ""))) == &"faucheuse"
 	if chosen != null and mode != "client":
 		hero.data = chosen
 		hero.apply_data(chosen)
-	if net_config.has("save_dir"):
+	if start_encounter == SectorDefs.GEOLIER_TEST:
+		save_dir = ""
+	elif net_config.has("save_dir"):
 		save_dir = net_config["save_dir"]
 	profile = PlayerProfile.new()
 	# Invité : le profil (catalogue personnel + membres de clan) est chargé dans _start_client.
@@ -829,6 +833,10 @@ func load_encounter(id: StringName) -> void:
 ## Charge un secteur. Hôte/solo : géométrie, sorties, ennemis, et équipe placée à l'entrée.
 ## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
 func load_sector(id: StringName, entry: String = "") -> void:
+	var geolier_test: bool = id == SectorDefs.GEOLIER_TEST
+	if geolier_test and (not dev_mode or net_config.get("mode", "solo") != "solo" \
+			or net.is_host() or net.is_client() or _is_expedition_sector()):
+		return
 	var room: Dictionary = {}
 	if not ENCOUNTERS.has(id):
 		if not biome_run or not _solo_biome_rooms():
@@ -864,6 +872,11 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	var def: Dictionary = room if not room.is_empty() else ENCOUNTERS[id]
 	if not room.is_empty():
 		_current_def = room
+	elif geolier_test:
+		def = SiteDug.def(SectorDefs.LAIR)
+		for key: String in ["title", "kind", "entries", "gates"]:
+			def[key] = ENCOUNTERS[id][key]
+		_current_def = def
 	elif SectorBuilder.is_generated(id):
 		var gdef := _generated_def(id)
 		if gdef.has("terrain"):
@@ -961,7 +974,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 			level.add_child(terrain_skin)
 			terrain_skin.build(skin_grid)
 		# Fond peint du lieu s'il existe (comme J7) ; sinon le dégradé et les silhouettes de TerrainSkin restent.
-		var decor_id: StringName = id
+		var decor_id: StringName = SectorDefs.LAIR if geolier_test else id
 		if not room.is_empty() and run.get("biome") == String(BiomeLayout.PUITS):
 			decor_id = &"a1" if id == BiomeLayout.DESCENTE else SectorDefs.LAIR
 		var place: StringName = SectorDecor.place_for(decor_id)
@@ -1050,6 +1063,12 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		_spawn_biome_miniboss(BiomeLayout.SECRET_POST)
 		if biome_miniboss != null:
 			biome_miniboss.set_meta(ROOM_POST, BiomeLayout.SECRET_POST)
+	if room.has("miniboss_post"):
+		var regional_post: Vector2 = room["miniboss_post"]
+		if not BiomeRoomState.defeated(room_state, regional_post):
+			_spawn_biome_miniboss(regional_post)
+			if biome_miniboss != null:
+				biome_miniboss.set_meta(ROOM_POST, regional_post)
 	if biome_run and def["kind"] == "route" and not (inhabitants["grunts"] as Array).is_empty() \
 			and (room.is_empty() or not _layout_uses_secret_rule()):
 		var mini_post: Vector2 = (inhabitants["grunts"] as Array).pop_back()
@@ -1129,7 +1148,18 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		if returns:
 			blk.broken.connect(_on_room_block_broken)
 	if def["boss"] != null and not room_state.get("cleared", false):
-		if bool(def.get("tier_boss", false)):
+		if geolier_test:
+			var geolier := Geolier.new()
+			geolier.rng_seed = boss_seed
+			geolier.position = def["boss"]
+			geolier.room_width = width
+			geolier.ceiling_y = top
+			geolier.floor_y = geolier.position.y
+			actors.add_child(geolier)
+			geolier.defeated.connect(_on_enemy_defeated)
+			tier_boss = geolier
+			_remaining += 1
+		elif bool(def.get("tier_boss", false)):
 			_spawn_tier_boss(def)
 			if returns and tier_boss != null:
 				tier_boss.set_meta(ROOM_POST, tier_boss.position)
@@ -2421,7 +2451,8 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 	if not enemy.is_inside_tree() or enemy.get_parent() != actors:
 		return
 	_record_room_enemy_defeat(enemy)
-	_award_kill(enemy)
+	if encounter != SectorDefs.GEOLIER_TEST:
+		_award_kill(enemy)
 	Servant.register_corpse(enemy)  # V3.3 : la Faucheuse pourra le relever
 	_remaining -= 1
 	# Une rencontre déjà perdue ne peut plus être gagnée (ex. zone du Mage qui explose après le wipe).
@@ -2472,6 +2503,8 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		hud.banner = "Palier 1 franchi (provisoire) — %s bat en retraite, retour ouvert" % who
 		_spawn_rewards(Vector2(70 + 60, 320))  # récompenses individuelles du combat de chef (J5-b)
 	elif kind == "test":
+		if encounter == SectorDefs.GEOLIER_TEST:
+			_spawn_boss_relics(&"boss_geolier", Vector2(130, 320))
 		hud.banner = "Victoire d'équipe (%s) — 1 / 2 / 3 pour recommencer" % " + ".join(names) if heroes.size() > 1 else "Rencontre terminée — 1 / 2 / 3 pour recommencer"
 	else:
 		hud.banner = "Secteur dégagé"

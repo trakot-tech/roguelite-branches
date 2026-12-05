@@ -168,7 +168,7 @@ func _check_passages(t: Node, plan: Dictionary) -> void:
 		var identity: Variant = room.get("room_terrain")
 		var checksum: Variant = identity.get("c") if identity is Dictionary else null
 		var loaded_identity: Variant = reloaded.get("room_terrain")
-		var reconstructed := grid is TerrainGrid and identity is Dictionary and loaded_identity is Dictionary 			and checksum is String and not checksum.is_empty() and identity == loaded_identity 			and room["entries"] == reloaded["entries"] and room["gates"] == reloaded["gates"]
+		var reconstructed: bool = grid is TerrainGrid and identity is Dictionary and loaded_identity is Dictionary 			and checksum is String and not checksum.is_empty() and identity == loaded_identity 			and room["entries"] == reloaded["entries"] and room["gates"] == reloaded["gates"]
 		t.check(reconstructed, "Forêt : empreinte, seuils et arrivées reconstruits à l’identique")
 		if not reconstructed:
 			continue

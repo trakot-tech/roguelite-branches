@@ -35,6 +35,7 @@ var faction: StringName = &""
 var title_override: String = ""
 var show_banner: bool = true
 var boss_phase: int = 1
+var phase_two_enabled: bool = true
 var coop: bool = false
 var rng := RandomNumberGenerator.new()
 ## Attaques reçues par joueur (répartition de l'attention en coop).
@@ -112,7 +113,7 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 		info = boosted
 	_apply_coop_poise()  # équilibre à jour au moment même du coup (répit, mode coop)
 	var applied: bool = super(info, source)
-	if applied and boss_phase == 1 and health.hp * 2 <= health.max_hp and not health.is_dead():
+	if applied and phase_two_enabled and boss_phase == 1 and health.hp * 2 <= health.max_hp and not health.is_dead():
 		boss_phase = 2
 		_on_phase_two()
 		phase_changed.emit(2)
