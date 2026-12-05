@@ -51,7 +51,7 @@ func _ready() -> void:
 	_start_ms = Time.get_ticks_msec()
 	# Après les bots (-10) : le relais d'intention part avec la décision de la frame.
 	process_physics_priority = Combat.PRIORITY_BOT + 5
-	if scenario.begins_with("route") or scenario == "relay_client" or scenario == "chiefs" or scenario.begins_with("host_crash"):
+	if scenario.begins_with("route") or scenario == "relay_client" or scenario == "chiefs" or scenario == "geolier" or scenario.begins_with("host_crash"):
 		_timeout = 330.0
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
@@ -109,6 +109,8 @@ func _ready() -> void:
 			_host_divergence.call_deferred()
 		"chiefs":
 			_host_chiefs.call_deferred()
+		"geolier":
+			_host_geolier.call_deferred()
 		"progression":
 			_host_progression.call_deferred()
 		"supernatural":
@@ -319,7 +321,7 @@ func client_view() -> Dictionary:
 		"outcomes": arena.outcomes.duplicate(true), "snaps": net.snapshots_received,
 		"cam": arena.camera.global_position, "local_pos": lh.global_position if lh != null else Vector2.INF,
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
-		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "xp": _profile_xp()}
+		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp()}
 
 
 func report() -> Dictionary:
@@ -1137,6 +1139,117 @@ func _host_chiefs() -> void:
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)
+
+
+## Lot 5 du Geôlier (salle de test, hôte en mode développeur) : annonces identiques chez l'invité,
+## combat à deux jusqu'à la victoire, une offre par héros, puis retour aux réglages solo au départ de l'invité.
+func _host_geolier() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (Geolier, latence simulee %d ms, perte %.0f %%)" % [net.sim_latency_ms, net.sim_loss * 100.0])
+	await wait_s(0.5)
+	arena.load_sector(SectorDefs.GEOLIER_TEST)
+	await wait_s(1.0)
+	var g := arena.tier_boss as Geolier
+	var v := await report()
+	var ct: Dictionary = v.get("types", {})
+	check(g != null and int(ct.get(&"geolier", 0)) == 1, "Geolier : l'invite voit le meme Geolier")
+	if g == null:
+		await _geolier_end()
+		return
+	check(g.coop and g.health.max_hp == int(round(g.max_hp * TierBoss.COOP_HP_MULT)),
+		"Geolier : points de vie a deux (x1,4) : %d" % g.health.max_hp)
+	# Annonce provoquée : l'invité doit voir exactement les zones calculées par l'hôte.
+	# Revue ChatGPT : boss à son point d'apparition, héros sur le sol dégagé du même côté du pilier (x = 412).
+	var spawn: Vector2 = g.global_position
+	place(host_hero(), 440.0)
+	place(guest_hero(), 430.0)
+	g.target = host_hero()
+	g.start_attack(g.falling_grid)
+	await wait_s(0.25 + net.sim_latency_ms / 500.0)
+	var host_zones: Array[Rect2] = g.telegraph_rects()
+	v = await report()
+	var guest_zones: Array = v.get("gz", [])
+	var same: bool = not host_zones.is_empty() and guest_zones.size() == host_zones.size()
+	for i: int in range(mini(guest_zones.size(), host_zones.size())):
+		same = same and guest_zones[i] == host_zones[i]
+	check(same,
+		"Geolier : l'invite voit la meme zone de grille annoncee que l'hote (%d / %d)" % [guest_zones.size(), host_zones.size()])
+	# Combat libre à deux jusqu'à la victoire.
+	g.global_position = spawn
+	var host_bot := HeroBot.new()
+	host_bot.hero = host_hero()
+	host_bot.noise_seed = 1
+	arena.add_child(host_bot)
+	var guest_bot := HeroBot.new()
+	guest_bot.hero = guest_hero()
+	guest_bot.noise_seed = 2
+	_relay = HeroIntent.new()
+	guest_bot.out_intent = _relay
+	arena.add_child(guest_bot)
+	var targets: Dictionary = {}
+	var won := false
+	var t0: int = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 60000:
+		await wait_s(0.5)
+		if not is_instance_valid(g) or g.health.is_dead():
+			won = true
+			break
+		if arena.present_heroes().all(func(h: Hero) -> bool: return h.is_dead()):
+			break
+		if g.target != null:
+			targets[g.target.player_slot] = true
+	var alive: int = arena.present_heroes().filter(func(h: Hero) -> bool: return not h.is_dead()).size()
+	var left_hp: int = g.health.hp if is_instance_valid(g) else 0
+	print("NET mesure Geolier : apres %.0f s de combat par robots, PV restants %d / %d, heros debout %d" % [(Time.get_ticks_msec() - t0) / 1000.0, left_hp, g.health.max_hp if is_instance_valid(g) else 0, alive])
+	host_bot.queue_free()
+	guest_bot.queue_free()
+	_relay = null
+	client_intent({"move": 0.0, "attack_held": false, "jump_held": false, "interact_held": false})
+	check(left_hp < (g.health.max_hp if is_instance_valid(g) else 0) or won,
+		"Geolier : les robots lui infligent de vrais degats (PV %d)" % left_hp)
+	# Les robots ne sont pas réglés pour ce boss : l'hôte l'achève, la victoire reste décidée par l'hôte.
+	if not won and is_instance_valid(g) and not g.health.is_dead():
+		g._die()
+		won = true
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	v = await report()
+	check(won and int((v.get("types", {}) as Dictionary).get(&"pedestal", 0)) == 2,
+		"Geolier : victoire repliquee, l'invite voit les 2 socles de recompense")
+	check(targets.has(1) and targets.has(2), "Geolier : il vise tour a tour les deux heros (cibles vues : %s)" % str(targets.keys()))
+	var offers: Dictionary = {}
+	for n: Node in arena.actors.get_children():
+		if n is RewardPedestal and not n.is_queued_for_deletion():
+			offers[(n as RewardPedestal).owner_slot] = int(offers.get((n as RewardPedestal).owner_slot, 0)) + 1
+	check(int(offers.get(1, 0)) == 1 and int(offers.get(2, 0)) == 1, "Geolier : une seule offre par heros apres la victoire (%s)" % str(offers))
+	# Départ de l'invité en plein combat : réglages solo, même part de vie.
+	arena.load_sector(SectorDefs.GEOLIER_TEST)
+	await wait_s(1.0)
+	g = arena.tier_boss as Geolier
+	if g == null:
+		check(false, "Geolier : la salle se recharge pour le test de depart")
+		await _geolier_end()
+		return
+	g.health.hp = g.health.max_hp / 2
+	var share: float = float(g.health.hp) / float(g.health.max_hp)
+	c_quit.rpc_id(net._guest_peer, 0)
+	var solo := await wait_until(func() -> bool: return is_instance_valid(g) and not g.coop, 15.0)
+	check(solo and g.health.max_hp == g.max_hp and absf(float(g.health.hp) / float(g.health.max_hp) - share) < 0.01,
+		"Geolier : depart de l'invite, retour aux reglages solo avec la meme part de vie (%d / %d)" % [g.health.hp, g.health.max_hp])
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+func _geolier_end() -> void:
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(1)
+
+
+func _client_geolier_zones() -> Array:
+	for n: Node in arena.actors.get_children():
+		if n is Geolier and not n.is_queued_for_deletion():
+			return (n as Geolier).telegraph_rects()
+	return []
 
 
 func _client_tier_boss_count() -> int:

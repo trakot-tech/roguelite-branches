@@ -300,7 +300,8 @@ func _ready() -> void:
 	hero.died.connect(_on_hero_died)
 	hero.progress_stat.connect(_on_progress_stat.bind(hero))
 	var mode: String = net_config.get("mode", "solo")
-	if start_encounter == SectorDefs.GEOLIER_TEST and (not dev_mode or mode != "solo"):
+	# Lot 5 : la salle du Geôlier s'ouvre aussi à l'hôte en mode développeur (essai à deux).
+	if start_encounter == SectorDefs.GEOLIER_TEST and (not dev_mode or mode == "client"):
 		start_encounter = SectorDefs.START
 	var chosen: HeroData = hero_data_by_id(net_config.get("hero", &""))
 	faucheuse_trial = StringName(String(net_config.get("hero", ""))) == &"faucheuse"
@@ -381,7 +382,10 @@ func _start_host() -> void:
 	if hud.is_help_visible():
 		hud.toggle_help()
 	session_note("hébergement (port %d) — adresse locale non journalisée" % int(net_config.get("port", NetSync.DEFAULT_PORT)))
-	net.guest_left.connect(func(_s: int) -> void: hud.banner = "Invité déconnecté — sa place est gardée")
+	net.guest_left.connect(func(_s: int) -> void:
+		hud.banner = "Invité déconnecté — sa place est gardée"
+		if is_instance_valid(tier_boss) and tier_boss is Geolier:
+			(tier_boss as Geolier).leave_team())
 	net.guest_returned.connect(func(_s: int) -> void: hud.banner = "Invité de retour")
 	net.guest_joined.connect(func(_s: int) -> void: hud.banner = "")
 
@@ -834,8 +838,9 @@ func load_encounter(id: StringName) -> void:
 ## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
 func load_sector(id: StringName, entry: String = "") -> void:
 	var geolier_test: bool = id == SectorDefs.GEOLIER_TEST
-	if geolier_test and (not dev_mode or net_config.get("mode", "solo") != "solo" \
-			or net.is_host() or net.is_client() or _is_expedition_sector()):
+	# Lot 5 : hôte en mode développeur ; l'invité suit la salle choisie par l'hôte.
+	if geolier_test and ((not dev_mode and not net.is_client()) \
+			or (_is_expedition_sector() and encounter != SectorDefs.START)):
 		return
 	var room: Dictionary = {}
 	if not ENCOUNTERS.has(id):
@@ -1156,6 +1161,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 			geolier.ceiling_y = top
 			geolier.floor_y = geolier.position.y
 			actors.add_child(geolier)
+			geolier.setup_team(present_heroes().size())
 			geolier.defeated.connect(_on_enemy_defeated)
 			tier_boss = geolier
 			_remaining += 1
@@ -3978,6 +3984,9 @@ func _on_progress_stat(stat: StringName, h: Hero) -> void:
 
 ## Donne XP, or, essence et compteurs de défis à un joueur : le local dans son profil, l'invité par le réseau.
 func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st: Dictionary) -> void:
+	# Revue ChatGPT (lot 5) : la salle d'essai du Geôlier ne touche à aucun profil (hôte ni invité).
+	if encounter == SectorDefs.GEOLIER_TEST:
+		return
 	if slot == local_slot:
 		if profile == null:
 			return

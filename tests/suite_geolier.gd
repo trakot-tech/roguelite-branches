@@ -13,6 +13,7 @@ func run(t: Node) -> void:
 	var corpses := Servant.corpses.duplicate()
 	_check_poses(t)
 	await _check_access(t)
+	_check_leave_team(t)
 	await _check_edges(t, &"geolier_verrou", Rect2(200, 284, 60, 36), 0.85, 16)
 	await _check_edges(t, &"geolier_grille", Rect2(206, 0, 48, 320), 1.05, 18)
 	await _check_escape(t, false, false)
@@ -69,6 +70,27 @@ func _check_poses(t: Node) -> void:
 	boss.free()
 
 
+func _check_leave_team(t: Node) -> void:
+	var boss := Geolier.new()
+	t.add_child(boss)
+	boss.setup_team(2)
+	var coop_hp: int = boss.health.max_hp
+	boss.health.hp = coop_hp / 2
+	boss.leave_team()
+	t.check(coop_hp == int(round(760 * TierBoss.COOP_HP_MULT)) and not boss.coop and boss.health.max_hp == 760
+		and boss.health.hp == 380, "Geôlier : départ de l'invité, réglages solo et même part de vie (%d / %d)" % [boss.health.hp, boss.health.max_hp])
+	var state: Dictionary = boss.net_state()
+	state.erase("gz")
+	state.erase("pu")
+	var copy := Geolier.new()
+	t.add_child(copy)
+	copy.apply_net_state(state)
+	t.check(copy.telegraph_rects().is_empty() and copy.net_type() == &"geolier",
+		"Geôlier : un ancien message sans zones reste lisible")
+	boss.free()
+	copy.free()
+
+
 func _check_access(t: Node) -> void:
 	var arena: TestArena = ARENA.instantiate()
 	arena.net_config = {"net_test": true}
@@ -80,8 +102,9 @@ func _check_access(t: Node) -> void:
 	arena.dev_mode = true
 	arena.net_config["mode"] = "host"
 	arena.load_sector(SectorDefs.GEOLIER_TEST)
-	t.check(arena.encounter == &"training" and arena.sector_version == version,
-		"Geôlier : accès refusé en mode hôte, même en mode développeur")
+	# Lot 5 : l'hôte en mode développeur ouvre la salle (essai à deux).
+	t.check(arena.encounter == SectorDefs.GEOLIER_TEST and arena.tier_boss is Geolier,
+		"Geôlier : accès accordé à l'hôte en mode développeur (essai à deux)")
 	await t._cleanup(arena)
 
 
