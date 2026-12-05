@@ -20,7 +20,7 @@ func run(t: Node) -> void:
 	var hp_before: int = boss.health.hp
 	second.ultimate_cd.start(20.0)
 	t.check(boss.receive_hit(bolt, shot) and hp_before - boss.health.hp == 12
-		and first.ultimate_charge == 0 and second.ultimate_charge == 1.5,
+		and first.ultimate_charge == 0 and second.ultimate_charge == 12.0 * Hero.ULTIMATE_CHARGE_PER_HP,
 		"Jauge : le projectile crédite sa place pour les PV retirés après la garde, même en recharge")
 	shot.free()
 
@@ -30,9 +30,9 @@ func run(t: Node) -> void:
 	t.check(not foe.receive_hit(slash, first) and first.ultimate_charge == 0 and foe.health.hp == 7,
 		"Jauge : une cible invulnérable refuse le coup et le crédit")
 	foe.health.tick(1.0)
-	t.check(foe.receive_hit(slash, first) and first.ultimate_charge == 0.875 + Hero.ULTIMATE_KILL_BONUS,
+	t.check(foe.receive_hit(slash, first) and first.ultimate_charge == 7.0 * Hero.ULTIMATE_CHARGE_PER_HP + Hero.ULTIMATE_KILL_BONUS,
 		"Jauge : le coup fatal rapporte les PV restants et la prime d'élimination")
-	t.check(not foe.receive_hit(slash, first) and first.ultimate_charge == 0.875 + Hero.ULTIMATE_KILL_BONUS,
+	t.check(not foe.receive_hit(slash, first) and first.ultimate_charge == 7.0 * Hero.ULTIMATE_CHARGE_PER_HP + Hero.ULTIMATE_KILL_BONUS,
 		"Jauge : une seconde tentative sur la même victime ne rapporte rien")
 
 	var large_foe: Enemy = _spawn_target(world, 900)
@@ -41,7 +41,7 @@ func run(t: Node) -> void:
 		"Jauge : les gains sont plafonnés")
 	second.predicted = true
 	var proxy_target: Enemy = _spawn_target(world, 10)
-	t.check(proxy_target.receive_hit(bolt, null) and second.ultimate_charge == 1.5,
+	t.check(proxy_target.receive_hit(bolt, null) and second.ultimate_charge == 12.0 * Hero.ULTIMATE_CHARGE_PER_HP,
 		"Jauge : un héros prédit ne reçoit pas de crédit")
 	await t._cleanup(world)
 	await _excluded_hits(t)

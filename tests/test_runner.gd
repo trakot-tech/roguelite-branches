@@ -258,6 +258,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_poses_faucheuse.gd")
 	await _suite("res://tests/suite_gen_visible_lot1.gd")
 	await _suite("res://tests/suite_gen_visible_correctifs.gd")
+	await _suite("res://tests/suite_combat_mage_esquive.gd")
 
 
 # --- Aides ----------------------------------------------------------------
