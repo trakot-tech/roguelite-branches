@@ -484,7 +484,9 @@ func test_repaire_door_and_cover() -> void:
 	while not won[0] and n < 240 * 60:
 		await t._frames(1)
 		n += 1
-	t.check(won[0] and gate.is_open, "u10 repaire : chef vaincu en %.0f s, porte de retour ouverte" % (n / 60.0))
+	var boss_hp: int = arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else -1
+	t.check(won[0] and is_instance_valid(gate) and gate.is_open,
+		"u10 repaire : chef vaincu en %.0f s, porte de retour ouverte (PV restants %d)" % [n / 60.0, boss_hp])
 	for b: HeroBot in bots:
 		b.set_plan([] as Array[Vector2], &"lair_return")
 		b.offense_enabled = false

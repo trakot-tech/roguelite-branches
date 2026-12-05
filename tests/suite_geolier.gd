@@ -336,11 +336,14 @@ func _check_chains(t: Node) -> void:
 	replica.set_physics_process(false)
 	await t._frames(3)
 
+	# Les requêtes d’impact lisent le corps dans le serveur physique.
 	boss.start_attack(boss.lock_strike)
 	hero.position.x = 275.0
+	await t._frames(2)
 	_finish_impact(boss)
 	t.check(boss.phase == Enemy.Phase.RECOVERY and boss.get_threats().is_empty()
-		and boss.boss_title().contains("Ouverture") and hero.hits_taken == 0,
+		and boss.boss_title().contains("Ouverture") and hero.hits_taken == 0
+		and is_equal_approx(boss.phase_time, 1.35),
 		"Geôlier : sortir du verrou laisse une fenêtre de riposte sans danger")
 	boss.step(boss.lock_strike.recovery + 0.01)
 	boss.step(0.49)
@@ -361,6 +364,7 @@ func _check_chains(t: Node) -> void:
 	t.check(boss.telegraph_rects().size() == 2 and replica.telegraph_rects() == boss.telegraph_rects(),
 		"Geôlier : l'invité reçoit les deux marques de la double chute")
 	hero.position.x = 270.0
+	await t._frames(2)
 	_finish_impact(boss)
 	boss.step(boss.double_grid.recovery + 0.01)
 	boss.step(0.51)
@@ -368,6 +372,7 @@ func _check_chains(t: Node) -> void:
 		and _matches_threat(boss, Rect2(200, 284, 120, 36), true) and hero.hits_taken == 0,
 		"Geôlier : double chute puis annonce indépendante de la traîne")
 	hero.position.x = 350.0
+	await t._frames(2)
 	_finish_impact(boss)
 	t.check(boss.phase == Enemy.Phase.RECOVERY and is_equal_approx(boss.phase_time, 1.85)
 		and boss.get_threats().is_empty() and hero.hits_taken == 0,
@@ -375,11 +380,13 @@ func _check_chains(t: Node) -> void:
 
 	boss.start_attack(boss.double_grid)
 	hero.position.x = 390.0
+	await t._frames(2)
 	_finish_impact(boss)
 	boss.step(boss.double_grid.recovery + 0.01)
 	boss.step(0.51)
 	t.check(boss.current == boss.delayed_grid and _matches_threat(boss, Rect2(330, 0, 36, 320), true)
-		and hero.hits_taken == 0 and is_equal_approx(boss.next_gap(), 0.50),
+		and hero.hits_taken == 0 and is_equal_approx(boss.next_gap(), 0.50)
+		and is_equal_approx(boss.phase_time, 1.65),
 		"Geôlier : hors de portée, la grille étroite remplace la traîne et coupe l’approche")
 	await t._cleanup(world)
 
@@ -406,6 +413,7 @@ func _check_opening(t: Node) -> void:
 		and is_equal_approx(boss.next_gap(), 0.85),
 		"Geôlier : la garde atténue les dégâts du joueur sans modifier le coup partagé")
 	hero.position.x = 380.0
+	await t._frames(2)
 	_finish_impact(boss)
 	boss.receive_hit(hit, hero)
 	t.check(boss.health.hp == hp - 28 and boss.boss_title().contains("Ouverture")

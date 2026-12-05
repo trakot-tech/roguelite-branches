@@ -60,6 +60,7 @@ func _physics_process(delta: float) -> void:
 	_clock += delta
 	it.move = 0.0
 	it.aim = Vector2.ZERO
+	it.shoot = 0
 	it.attack_held = false
 	it.interact_held = false
 	_jump_hold = maxf(_jump_hold - delta, 0.0)
@@ -82,6 +83,11 @@ func _physics_process(delta: float) -> void:
 		handled = true
 	elif defense_enabled:
 		handled = _defend(threats)
+	if not handled and _lair_jump_direction != 0.0:
+		if not hero.is_on_floor() or _jump_hold > 0.0:
+			it.move = _lair_jump_direction
+			return
+		_lair_jump_direction = 0.0
 	if handled:
 		if offense_enabled and not it.dodge_pressed:
 			_keep_firing()
@@ -121,12 +127,14 @@ var _stuck_time: float = 0.0
 var _air_target_x: float = NAN
 ## Vrai si le saut en cours sert à éviter un danger (la défense garde alors la main en l'air).
 var _defensive_jump: bool = false
+var _lair_jump_direction: float = 0.0
 
 
 func set_plan(points: Array[Vector2], gate: StringName) -> void:
 	nav_points = points.duplicate()
 	nav_gate = gate
 	_air_target_x = NAN
+	_lair_jump_direction = 0.0
 
 
 ## Ennemi vivant assez proche et à notre hauteur pour être combattu.
@@ -134,6 +142,10 @@ func _enemy_engaged() -> bool:
 	var e := _nearest_enemy()
 	if e == null:
 		return false
+	# Ce boss garde sa position derrière les piliers. La porte verrouillée
+	# ne fournit aucun point d’approche et le graphe omet les blocs destructibles.
+	if e is Geolier and nav_arena != null and nav_arena.encounter == SectorDefs.LAIR:
+		return true
 	var near: bool = absf(e.global_position.x - hero.global_position.x) <= ENGAGE_RANGE \
 		and absf(e.global_position.y - hero.global_position.y) <= ENGAGE_HEIGHT
 	if not near:
@@ -250,6 +262,11 @@ func _navigate(delta: float) -> void:
 		# En plein saut sur terrain généré, frôler la porte ne coupe pas le mouvement.
 		if gate.contains(hero) and (hero.is_on_floor() or nav_arena.nav_sim() == null):
 			last_action = "attend (sortie)"
+			return
+	if nav_arena.encounter == SectorDefs.LAIR and hero.is_on_floor():
+		var toward: float = signf(goal.x - hero.global_position.x)
+		if _lair_breakable_ahead(toward):
+			_advance_in_lair(toward)
 			return
 	_go_to(goal, delta)
 
@@ -632,6 +649,10 @@ func _impact_time(t: Dictionary) -> float:
 
 func _defend(threats: Array[Dictionary]) -> bool:
 	var me := hero_rect()
+	if nav_arena != null and nav_arena.encounter == SectorDefs.LAIR:
+		var boss := nav_arena.tier_boss as Geolier
+		if is_instance_valid(boss) and boss.is_alive() and _defend_geolier(boss, threats, me):
+			return true
 	var urgent: Dictionary = {}
 	var best_time: float = INF
 	for t: Dictionary in threats:
@@ -691,6 +712,59 @@ func _defend(threats: Array[Dictionary]) -> bool:
 			return true
 
 
+## Les colonnes restent fixes. Choisir une issue praticable dans l'ensemble des marques,
+## puis rester à l'abri jusqu'à l'impact si l'approche y ferait rentrer.
+func _defend_geolier(boss: Geolier, threats: Array[Dictionary], body: Rect2) -> bool:
+	var zones: Array[Rect2] = []
+	var when: float = INF
+	for threat: Dictionary in threats:
+		if threat["id"] == boss.get_instance_id():
+			zones.append(threat["rect"])
+			when = minf(when, float(threat["time_to_hit"]))
+	if zones.is_empty():
+		return false
+	var toward: float = signf(boss.global_position.x - hero.global_position.x)
+	var approach := Rect2(body.position + Vector2(toward * 24.0, 0), body.size)
+	var left: float = 0.0
+	var right: float = 0.0
+	var wait_outside: bool = false
+	for zone: Rect2 in zones:
+		var safe_edge := zone.grow(DANGER_MARGIN)
+		if safe_edge.intersects(body):
+			left = minf(left, safe_edge.position.x - body.end.x - 1.0)
+			right = maxf(right, safe_edge.end.x - body.position.x + 1.0)
+		wait_outside = wait_outside or safe_edge.intersects(approach)
+	if left == 0.0:
+		if wait_outside:
+			last_action = "attend (Geôlier)"
+		return wait_outside
+	var travel: float = 0.0
+	for candidate: float in [left, right]:
+		var motion := Vector2(candidate, 0)
+		var destination := Rect2(body.position + motion, body.size)
+		if zones.any(func(zone: Rect2) -> bool: return zone.grow(DANGER_MARGIN).intersects(destination)):
+			continue
+		if not hero.test_move(hero.global_transform, motion) and (travel == 0.0 or absf(candidate) < absf(travel)):
+			travel = candidate
+	if travel != 0.0 and absf(travel) < hero.data.run_speed * maxf(0.0, when - 0.08):
+		_out.move = signf(travel)
+		last_action = "dégage (Geôlier)"
+	elif travel == 0.0 and zones.size() == 1 and zones[0].size.y <= Geolier.LOCK_HEIGHT \
+			and hero.is_on_floor() and when >= 0.18 and when <= 0.34 \
+			and not hero.test_move(hero.global_transform, Vector2(0, -Geolier.LOCK_HEIGHT)):
+		_jump()
+		_defensive_jump = true
+		last_action = "saut (Geôlier)"
+	elif when < 0.22 and hero.dodge_cd.is_ready():
+		_dodge(signf(travel) if travel != 0.0 else -toward)
+		last_action = "esquive (Geôlier)"
+	elif travel != 0.0:
+		_out.move = signf(travel)
+	else:
+		last_action = "attend (Geôlier)"
+	return true
+
+
 ## Traversée d'un secteur généré sans ennemi à portée de combat : les tirs lointains ne font pas rebrousser chemin.
 func _pushing_through() -> bool:
 	return nav_arena != null and nav_arena.nav_sim() != null and not _enemy_engaged()
@@ -742,7 +816,10 @@ func _keep_firing() -> void:
 	if target == null or not _clean_first_strike(target):
 		return
 	var toward: float = signf(target.global_position.x - hero.global_position.x)
-	if toward == float(hero.facing):
+	if target is Geolier and nav_arena != null and nav_arena.encounter == SectorDefs.LAIR:
+		_out.shoot = HeroIntent.encode_aim(MageKit._aim_point(target) - MageKit._muzzle(hero))
+		_out.attack_held = MageKit._clear_shot(hero, target)
+	elif toward == float(hero.facing):
 		_out.attack_held = true
 
 
@@ -790,7 +867,13 @@ func _attack() -> void:
 			_jump()
 		last_action = "vise (%s)" % target.name
 		return
-	var tsim: ReachSim = nav_arena.nav_sim() if nav_arena != null else null
+	var lair_geolier: bool = target is Geolier and nav_arena != null and nav_arena.encounter == SectorDefs.LAIR
+	if lair_geolier:
+		var close_enough: bool = dist <= SABREUR_RANGE if hero.data.kind == HeroData.Kind.SABREUR else dist <= MAGE_MAX
+		if not close_enough or not MageKit._clear_shot(hero, target):
+			_advance_in_lair(toward)
+			return
+	var tsim: ReachSim = nav_arena.nav_sim() if nav_arena != null and not lair_geolier else null
 	if hero.data.kind == HeroData.Kind.SABREUR:
 		if dist > SABREUR_RANGE:
 			if tsim != null and (absf(target.global_position.y - hero.global_position.y) > 6.0 or not _edge.is_empty()):
@@ -812,18 +895,36 @@ func _attack() -> void:
 		if dist > MAGE_MAX:
 			_out.move = 0.0 if _hazard_ahead(toward) else toward
 			last_action = "approche"
-		elif dist < MAGE_MIN and not hero.is_on_wall():
+		elif dist < MAGE_MIN and not hero.is_on_wall() and not lair_geolier:
 			_out.move = 0.0 if _hazard_ahead(-toward, true) else -toward
 			_out.attack_held = float(hero.facing) == toward
 			last_action = "recule"
 		else:
-			_out.move = toward * 0.25
+			_out.move = toward * 0.25 if not lair_geolier or dist > MAGE_MIN else 0.0
+			if lair_geolier:
+				_out.shoot = HeroIntent.encode_aim(MageKit._aim_point(target) - MageKit._muzzle(hero))
 			_out.attack_held = true
 			_out.attack_pressed = true
 			if not grimoire_zone and hero.zone_cd.is_ready() and dist > 30.0 and dist < 85.0 and _zone_is_safe():
 				_out.zone_pressed = true
 			_use_techniques(dist < MageKit.STAR_REACH + 40.0, true)
 			last_action = "tir"
+
+
+## Les piliers (48 px) et la caisse sont des corps physiques absents du graphe.
+## Garder l'élan du saut jusqu'au sol pour ne pas se rasseoir sur le bord du bloc.
+func _advance_in_lair(toward: float) -> void:
+	_out.move = toward
+	last_action = "approche (Geôlier)"
+	if hero.is_on_floor() and hero.test_move(hero.global_transform, Vector2(toward * 14.0, 0)):
+		_lair_jump_direction = toward
+		_jump()
+
+
+func _lair_breakable_ahead(toward: float) -> bool:
+	var collision := KinematicCollision2D.new()
+	return hero.test_move(hero.global_transform, Vector2(toward * 14.0, 0), collision) \
+		and collision.get_collider() is Breakable
 
 
 func _use_techniques(ultimate_ok: bool, tech_ok: bool) -> void:

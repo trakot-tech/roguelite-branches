@@ -232,6 +232,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_geolier_reglage.gd")
 	print("--- Refonte V4 : grille retardée du Geôlier à distance ---")
 	await _suite("res://tests/suite_geolier_distance.gd")
+	print("--- Geôlier : approche des robots depuis le Carrefour ---")
+	await _suite("res://tests/suite_geolier_ci.gd")
 
 
 # --- Aides ----------------------------------------------------------------

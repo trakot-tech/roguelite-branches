@@ -738,12 +738,19 @@ func _host_route(route: String, cut: bool = false) -> void:
 	runner.route = route
 	arena.add_child(runner)
 	var transitions: Array[Dictionary] = []
+	var start_ms: int = Time.get_ticks_msec()
+	var victory_ms: Array[int] = [-1]
+	arena.encounter_cleared.connect(func(sector: StringName) -> void:
+		if sector == SectorDefs.LAIR:
+			victory_ms[0] = Time.get_ticks_msec() - start_ms)
 	arena.sector_entered.connect(func(sector: StringName, entry: String) -> void:
 		var at: Vector2 = SectorDefs.SECTORS[sector]["entries"][entry]
 		var ok: bool = arena.heroes.size() == 2
 		for h: Hero in arena.present_heroes():
 			ok = ok and h.global_position.distance_to(at) < 40.0
-		transitions.append({"sector": sector, "together": ok}))
+		var elapsed: int = Time.get_ticks_msec() - start_ms
+		transitions.append({"sector": sector, "together": ok})
+		print("NET mesure route %s : %s à %.2f s" % [route, sector, elapsed / 1000.0]))
 	runner.start(arena, [host_bot, guest_bot])
 	var bestiary_on: bool = Bestiary.active()
 	var xp_start: int = int((await report()).get("xp", 0)) if bestiary_on else 0
@@ -752,7 +759,7 @@ func _host_route(route: String, cut: bool = false) -> void:
 	var checked: Dictionary = {}
 	var sync_ok: bool = true
 	var cut_done: bool = false
-	var deadline: int = Time.get_ticks_msec() + 300000
+	var deadline: int = start_ms + 1000 * int(_arg("--route-limit", "300"))
 	# Au-delà de 120 ms par sens, le bot de l'invité (piloté par relais : ~2 aller-retours de retard, boucle tout-ou-rien)
 	# oscille autour de ses points de passage et n'atteint pas la porte : limite du BOT, pas du jeu. Assistance de test :
 	# si le secteur ne change pas pendant 15 s, l'invité est replacé à côté de l'hôte (position autoritaire de l'hôte,
@@ -793,7 +800,7 @@ func _host_route(route: String, cut: bool = false) -> void:
 		var same: bool = v.get("enc", &"") == sector and v.get("heroes", {}).size() == 2 and v.get("gates", -1) == arena.gates.size()
 		var ht := _client_types()  # côté hôte, même calcul sur ses propres acteurs
 		var ct: Dictionary = v.get("types", {})
-		for type: StringName in [&"lanceur", &"boss", &"trouvaille", &"reserve", &"boss_puits", &"boss_cretes", &"breakable"]:
+		for type: StringName in [&"lanceur", &"boss", &"trouvaille", &"reserve", &"boss_puits", &"boss_cretes", &"geolier", &"breakable"]:
 			if int(ht.get(type, 0)) != int(ct.get(type, 0)):
 				same = false
 		if bestiary_on:
@@ -824,9 +831,10 @@ func _host_route(route: String, cut: bool = false) -> void:
 	check(cut_done or not cut, "Coupure : realisee en cours d'expedition")
 	if net.sim_latency_ms >= 120:
 		print("NET info : %d regroupements de l'invite assistes (bot relaye trop lent a %d ms par sens)" % [assists, net.sim_latency_ms])
-	if not runner.done:
+	if not runner.done or victory_ms[0] < 0:
 		_print_stuck(-1)
-	check(runner.done, "Expedition route %s a deux instances : %s" % [route, str(runner.visited)])
+	print("NET mesure route %s : victoire à %.2f s (absence = -1)" % [route, victory_ms[0] / 1000.0 if victory_ms[0] >= 0 else -1.0])
+	check(runner.done and victory_ms[0] >= 0, "Expedition route %s a deux instances : %s" % [route, str(runner.visited)])
 	var all_together: bool = not transitions.is_empty() and transitions.all(func(tr: Dictionary) -> bool: return tr["together"])
 	check(all_together, "Transitions : %d changements de secteur, les deux heros arrivent toujours ensemble" % transitions.size())
 	check(sync_ok, "Synchronisation : a chaque secteur, l'invite affiche le meme secteur, les memes sorties et les memes entites")

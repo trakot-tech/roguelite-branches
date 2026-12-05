@@ -160,7 +160,10 @@ func _run_route(arena: TestArena, route: String, bots: Array[HeroBot]) -> Dictio
 	var together: Array[bool] = [true]
 	var trouvailles: Array[Dictionary] = [{}]
 	var banners: Array[String] = []
+	var times: Dictionary = {}
+	var frames_elapsed: Array[int] = [0]
 	arena.sector_entered.connect(func(sector: StringName, entry: String) -> void:
+		times[String(sector)] = frames_elapsed[0] / 60.0
 		var at: Vector2 = SectorDefs.SECTORS[sector]["entries"][entry]
 		for h: Hero in arena.present_heroes():
 			if h.global_position.distance_to(at) > 40.0:
@@ -168,12 +171,17 @@ func _run_route(arena: TestArena, route: String, bots: Array[HeroBot]) -> Dictio
 		if sector == SectorDefs.START:
 			return
 		trouvailles[0] = arena.run["trouvailles"].duplicate())
-	arena.encounter_cleared.connect(func(_e: StringName) -> void: banners.append(arena.hud.banner))
-	var n: int = 0
-	while not runner.done and n < int(ROUTE_TIMEOUT_S * 60.0):
+	arena.encounter_cleared.connect(func(sector: StringName) -> void:
+		banners.append(arena.hud.banner)
+		if sector == SectorDefs.LAIR:
+			times["victoire"] = frames_elapsed[0] / 60.0)
+	while not runner.done and frames_elapsed[0] < int(ROUTE_TIMEOUT_S * 60.0):
+		frames_elapsed[0] += 1
 		await frames(1)
-		n += 1
-	return {"done": runner.done, "visited": runner.visited, "time": n / 60.0, "together": together[0],
+	var boss_hp: int = arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else -1
+	print("MESURE parcours %s : jalons %s, PV du boss restant %d" % [route, times, boss_hp])
+	return {"done": runner.done, "won": times.has("victoire"), "visited": runner.visited,
+		"time": frames_elapsed[0] / 60.0, "together": together[0],
 		"trouvailles": trouvailles[0], "banners": banners}
 
 
@@ -205,7 +213,7 @@ func test_route_end_to_end_coop(route: String) -> void:
 		arena.add_child(bot)
 		bots.append(bot)
 	var r := await _run_route(arena, route, bots)
-	t.check(r["done"], "Parcours coop route %s : les deux heros vont du refuge au repaire et reviennent (%.0f s) %s" % [route, r["time"], str(r["visited"])])
+	t.check(r["done"] and r["won"], "Parcours coop route %s : les deux heros vont du refuge au repaire et reviennent (%.0f s) %s" % [route, r["time"], str(r["visited"])])
 	t.check(r["together"] and arena.heroes.size() == 2, "Parcours coop route %s : a chaque transition, les deux heros arrivent ensemble a l'entree (ni perdu, ni double)" % route)
 	t.check(int(r["trouvailles"].get(1, 0)) == 1 and int(r["trouvailles"].get(2, 0)) == 1, "Parcours coop route %s : trouvaille ramassee par CHAQUE joueur (recompense individuelle) %s" % [route, str(r["trouvailles"])])
 	await free_arena(arena)

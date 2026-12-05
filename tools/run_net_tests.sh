@@ -78,10 +78,10 @@ run_pair() { # nom, port, scénario hôte, options supplémentaires (communes au
 }
 
 echo "== Scénario 5 (J3) : expédition complète route A à deux instances (refuge → A → carrefour → repaire → refuge)"
-run_pair 5_route_a 24580 route_a
+RUN_TIMEOUT=150 run_pair 5_route_a 24580 route_a --route-limit=120
 
 echo "== Scénario 6 (J3) : route B avec latence SIMULÉE 60 ms par sens et 2 % de pertes (≠ vrai test Internet)"
-run_pair 6_route_b_lag 24581 route_b --lag=60 --loss=0.02
+RUN_TIMEOUT=150 run_pair 6_route_b_lag 24581 route_b --route-limit=120 --lag=60 --loss=0.02
 
 echo "== Scénario 7 (J3) : joueurs devant deux sorties différentes, puis regroupement"
 run_pair 7_divergence 24582 divergence
