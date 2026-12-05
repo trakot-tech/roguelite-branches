@@ -121,7 +121,8 @@ func _check_sanctuary(arena: TestArena) -> void:
 	for biome: String in soul_map:
 		biomes.append(StringName(biome))
 	biomes.sort()
-	t.check(biomes == [&"biome_cretes", &"biome_foret"] and not quest.sanctuary_open(),
+	# Correctif CI : sort() ne range pas les StringName par ordre alphabétique ; on compare comme un ensemble.
+	t.check(biomes.size() == 2 and biomes.has(&"biome_cretes") and biomes.has(&"biome_foret") and not quest.sanctuary_open(),
 		"Âmes : les Crêtes et la Forêt donnent deux âmes distinctes et le Sanctuaire reste fermé")
 	var puits_awarded := arena.profile.record_soul(BiomeLayout.PUITS, &"mini_boss_puits")
 	var saved := arena._save_profile()

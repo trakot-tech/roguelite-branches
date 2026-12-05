@@ -85,7 +85,7 @@ func _ready() -> void:
 
 ## Nom affiché (HUD) ; surchargé par chaque chef.
 func boss_title() -> String:
-	return "Chef"
+	return title_override if title_override != "" else "Chef"
 
 
 ## Coop : PV modérément augmentés (×1,4), cadence légèrement accrue, attention partagée.

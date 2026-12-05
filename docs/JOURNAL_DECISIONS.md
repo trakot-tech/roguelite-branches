@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-05 | Geôlier lot 4 : armure ardoise et treuil de bronze, poses des coups lues dans une planche dédiée à la salle de test, geste du contrepoids affiché dans la pause déjà prévue. | [D] délégué | docs/GEOLIER_POSES_RAPPORT.md |
 | 2026-11-26 | Direction générale du nouveau système **validée par le joueur** (surtout A) ; passe légère demandée (variété A, relief et répétitions B, rencontres B à 6–7, pas 10, statistiques inchangées). J8-b toujours interdit sans accord. Livré : J8-a v3.1, générateur version 8, proposition B à 7 ennemis (inactive). | [V] direction / [P] passe | docs/J8A_V31_RAPPORT.md |
 | 2026-11-24 | Direction structurelle des générateurs A et B **validée par le joueur** ; rendu visuel définitif NON validé. Phase ciblée demandée avant J8-b : boucles A, variété et temps B, relief, proposition de rencontres, régressions, captures, revues. J8-b interdit sans autorisation explicite ; géométrie J7 conservée en secours. | [V] décision du joueur | Périmètre |
 | 2026-11-24 | J8-a v3 livré : boucle véritable exigée, cinq sous-sols B, générateur version 6, budget en essais, atterrissage nominal d au moins 3 px, ronces toujours au fond d une fosse. Rencontres : proposition seulement, inactive. | [P] à examiner | docs/J8A_V3_RAPPORT.md |

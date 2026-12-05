@@ -11,6 +11,7 @@ const FIGHT_LIMIT: float = 59.0
 func run(t: Node) -> void:
 	var sounds := Sfx.played.duplicate()
 	var corpses := Servant.corpses.duplicate()
+	_check_poses(t)
 	await _check_access(t)
 	await _check_edges(t, &"geolier_verrou", Rect2(200, 284, 60, 36), 0.85, 16)
 	await _check_edges(t, &"geolier_grille", Rect2(206, 0, 48, 320), 1.05, 18)
@@ -28,6 +29,44 @@ func run(t: Node) -> void:
 	await _check_starter_victory(t, FAUCHEUSE)
 	Sfx.played = sounds
 	Servant.corpses.assign(corpses)
+
+
+func _check_poses(t: Node) -> void:
+	var boss := Geolier.new()
+	var id: StringName = boss.art_id()
+	var poses: Array[StringName] = [&"idle", &"walk", &"verrou_windup", &"verrou_active",
+		&"grille_windup", &"grille_active", &"double_grille_windup", &"double_grille_active",
+		&"traine_windup", &"traine_active", &"phase_change", &"dead"]
+	if not SpriteArt.has_sheet(id):
+		t.check(false, "Geôlier : planche importée")
+		boss.free()
+		return
+	var sheet: Dictionary = SpriteCatalog.SHEETS[id]
+	var texture := load(sheet["tex"]) as Texture2D
+	var image: Image = texture.get_image()
+	t.check(image.get_size() == Vector2i(64, 64 * poses.size())
+		and sheet["pivot"] == Vector2i(32, 64), "Geôlier : dimensions et pivot de la planche")
+	for row: int in poses.size():
+		var pose: StringName = poses[row]
+		var expected := Rect2i(0, row * 64, 64, 64)
+		var src := Rect2i(SpriteArt.frame_source(id, pose, 0.0))
+		t.check(SpriteArt.has_anim(id, pose) and src == expected
+			and not image.get_region(expected).is_invisible(),
+			"Geôlier : pose %s présente en 64 × 64" % pose)
+	t.check(boss.art_anim() == &"idle", "Geôlier : sélection du repos")
+	boss.velocity.x = 10.0
+	t.check(boss.art_anim() == &"walk", "Geôlier : sélection de la marche")
+	var attacks: Array[AttackSpec] = [boss.lock_strike, boss.falling_grid, boss.double_grid, boss.counterweight_drag]
+	for index: int in attacks.size():
+		boss.current = attacks[index]
+		var row: int = 2 + 2 * index
+		boss.phase = Enemy.Phase.WINDUP
+		t.check(boss.art_anim() == poses[row], "Geôlier : sélection de l’annonce %s" % boss.current.id)
+		boss.phase = Enemy.Phase.ACTIVE
+		t.check(boss.art_anim() == poses[row + 1], "Geôlier : sélection de la frappe %s" % boss.current.id)
+	boss.phase = Enemy.Phase.DEAD
+	t.check(boss.art_anim() == &"dead", "Geôlier : sélection de la défaite")
+	boss.free()
 
 
 func _check_access(t: Node) -> void:
@@ -232,7 +271,8 @@ func _check_transition(t: Node) -> void:
 	boss.step(0.02)
 	t.check(boss.phase == Enemy.Phase.IDLE and boss.boss_phase == 2 and transitions == [2]
 		and boss.boss_title().contains("Contrepoids libéré") and boss.get_threats().is_empty()
-		and hero.hits_taken == 1 and is_equal_approx(boss._gap, 0.50),
+		and hero.hits_taken == 1 and is_equal_approx(boss._gap, 0.50)
+		and boss.art_anim() == &"phase_change",
 		"Geôlier : une libération inoffensive puis une pause de 0,50 s")
 	boss.step(0.49)
 	t.check(boss.phase == Enemy.Phase.IDLE and boss.get_threats().is_empty(),

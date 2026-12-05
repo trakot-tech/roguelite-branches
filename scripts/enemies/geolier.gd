@@ -8,6 +8,7 @@ const LOCK_HEIGHT: float = 36.0
 const GRID_WIDTH: float = 48.0
 const GRID_SPACING: float = 80.0
 const ESCAPE_MARGIN: float = 2.0
+const PHASE_POSE_TIME: float = 0.45
 
 var lock_strike := AttackSpec.make(&"geolier_verrou", &"melee", 0.85, 0.1, 0.9, 16)
 var falling_grid := AttackSpec.make(&"geolier_grille", &"slam", 1.05, 0.1, 0.9, 18)
@@ -18,6 +19,7 @@ var ceiling_y: float = 0.0
 var floor_y: float = 320.0
 
 var _strike_zones: Array[Rect2] = []
+var _phase_pose_until: float = 0.0
 
 
 func _init() -> void:
@@ -54,12 +56,23 @@ func _on_attack_finished() -> void:
 func _release_counterweight() -> void:
 	if boss_phase == 1 and health.hp * 2 <= health.max_hp and not health.is_dead():
 		boss_phase = 2
-		Sfx.play(&"warn")
+		_phase_pose_until = _clock + PHASE_POSE_TIME
+		Sfx.play(&"clang")
 		phase_changed.emit(2)
 
 
 func art_id() -> StringName:
-	return &"boss_puits"
+	return &"geolier"
+
+
+func art_anim() -> StringName:
+	if phase == Phase.IDLE and _clock < _phase_pose_until:
+		return &"phase_change"
+	if current != null and (phase == Phase.WINDUP or phase == Phase.ACTIVE):
+		var move: String = String(current.id).trim_prefix("geolier_")
+		var suffix: String = "_windup" if phase == Phase.WINDUP else "_active"
+		return StringName(move + suffix)
+	return super()
 
 
 func attack_by_id(id: StringName) -> AttackSpec:
@@ -148,7 +161,7 @@ func _on_windup_start(spec: AttackSpec) -> void:
 		_strike_zones = [_low_zone(reach)]
 	else:
 		_strike_zones = _grid_zones(spec == double_grid, target._body_rect())
-	Sfx.play(&"warn")
+	Sfx.play(&"clack" if spec == lock_strike else &"clang")
 
 
 func _on_active_start(_spec: AttackSpec) -> void:
