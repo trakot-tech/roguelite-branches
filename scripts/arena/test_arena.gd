@@ -3984,6 +3984,9 @@ func _on_progress_stat(stat: StringName, h: Hero) -> void:
 
 ## Donne XP, or, essence et compteurs de défis à un joueur : le local dans son profil, l'invité par le réseau.
 func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st: Dictionary) -> void:
+	# Revue ChatGPT (lot 5) : la salle d'essai du Geôlier ne touche à aucun profil (hôte ni invité).
+	if encounter == SectorDefs.GEOLIER_TEST:
+		return
 	if slot == local_slot:
 		if profile == null:
 			return

@@ -1159,19 +1159,23 @@ func _host_geolier() -> void:
 	check(g.coop and g.health.max_hp == int(round(g.max_hp * TierBoss.COOP_HP_MULT)),
 		"Geolier : points de vie a deux (x1,4) : %d" % g.health.max_hp)
 	# Annonce provoquée : l'invité doit voir exactement les zones calculées par l'hôte.
-	place(host_hero(), 300.0)
-	place(guest_hero(), 250.0)
-	g.global_position.x = 520.0
+	# Revue ChatGPT : boss à son point d'apparition, héros sur le sol dégagé du même côté du pilier (x = 412).
+	var spawn: Vector2 = g.global_position
+	place(host_hero(), 440.0)
+	place(guest_hero(), 430.0)
 	g.target = host_hero()
 	g.start_attack(g.falling_grid)
 	await wait_s(0.25 + net.sim_latency_ms / 500.0)
 	var host_zones: Array[Rect2] = g.telegraph_rects()
 	v = await report()
 	var guest_zones: Array = v.get("gz", [])
-	check(not host_zones.is_empty() and guest_zones.size() == host_zones.size()
-		and (guest_zones.is_empty() or guest_zones[0] == host_zones[0]),
+	var same: bool = not host_zones.is_empty() and guest_zones.size() == host_zones.size()
+	for i: int in range(mini(guest_zones.size(), host_zones.size())):
+		same = same and guest_zones[i] == host_zones[i]
+	check(same,
 		"Geolier : l'invite voit la meme zone de grille annoncee que l'hote (%d / %d)" % [guest_zones.size(), host_zones.size()])
 	# Combat libre à deux jusqu'à la victoire.
+	g.global_position = spawn
 	var host_bot := HeroBot.new()
 	host_bot.hero = host_hero()
 	host_bot.noise_seed = 1
@@ -1201,6 +1205,8 @@ func _host_geolier() -> void:
 	guest_bot.queue_free()
 	_relay = null
 	client_intent({"move": 0.0, "attack_held": false, "jump_held": false, "interact_held": false})
+	check(left_hp < (g.health.max_hp if is_instance_valid(g) else 0) or won,
+		"Geolier : les robots lui infligent de vrais degats (PV %d)" % left_hp)
 	# Les robots ne sont pas réglés pour ce boss : l'hôte l'achève, la victoire reste décidée par l'hôte.
 	if not won and is_instance_valid(g) and not g.health.is_dead():
 		g._die()

@@ -235,3 +235,4 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 - **05/12 [D] délégué — Geôlier, victoire des trois héros.** La salle développeur offre la Clef sur un socle personnel via le circuit des reliques de boss. Les mesures simulent les attaques primaires de départ et les placements d’esquive. Voir `docs/GEOLIER_VICTOIRES_RAPPORT.md`.
 - [D] 05/12 Geôlier lot 5 (Claude, ChatGPT indisponible) : essai à deux en salle de test pour l'hôte en mode développeur ; zones annoncées et pose de phase envoyées à l'invité (champs gz/pu, valeurs par défaut) ; départ de l'invité = réglages solo, même part de vie. Antre et coop actuelle inchangées.
+- [D] 05/12 Revue ChatGPT du lot 5 Geôlier : corrigé (aucun gain de profil dans la salle d'essai, placement des robots, comparaison de toutes les zones). Limite acceptée : un invité d'une version plus ancienne ne voit pas le Geôlier (salle réservée au mode développeur).
