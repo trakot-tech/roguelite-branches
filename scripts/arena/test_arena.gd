@@ -1996,7 +1996,7 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		run["biome_boss_defeated"] = String(run.get("boss_id", ""))
 		session_note("boss du biome vaincu (%s)" % String(run.get("biome", "")))
 		hud.banner = "Boss vaincu ! Fin du contenu disponible — le retour au refuge est ouvert"
-		_spawn_rewards(Vector2(70 + 60, 320))
+		_spawn_boss_relics(StringName(String(run.get("boss_id", ""))), Vector2(70 + 60, 320))
 	elif kind == "lair":
 		world.record_tier_boss_victory()
 		Sfx.play(&"victory")
@@ -2055,6 +2055,31 @@ func _spawn_rewards(anchor: Vector2, reseed: bool = true, elite: StringName = &"
 		if h == null:
 			continue
 		var offer := roll_offer(h, elite)
+		if offer.is_empty():
+			continue
+		_add_reward(slot, offer, anchor + Vector2(-30.0 * i, 0))
+		i += 1
+
+
+## Refonte : chaque joueur reçoit la relique propre au boss vaincu (RelicStats, champ boss_id).
+## Sans relique pour ce boss (ou déjà portée), on retombe sur le tirage ordinaire.
+func _spawn_boss_relics(boss_id: StringName, anchor: Vector2) -> void:
+	if _is_remote_view():
+		return
+	var relic: StringName = &""
+	for def: Dictionary in RelicStats.ALL:
+		if def.get("boss_id", &"") == boss_id:
+			relic = def["id"]
+	var slots: Array = heroes.keys()
+	slots.sort()
+	var i: int = 0
+	for slot: int in slots:
+		var h := hero_for_slot(slot)
+		if h == null:
+			continue
+		var offer: Dictionary = {"kind": &"bonus", "id": relic}
+		if relic == &"" or h.stat_relics.has(relic) or h.stat_relics.size() >= RelicDefs.SLOTS:
+			offer = roll_offer(h)
 		if offer.is_empty():
 			continue
 		_add_reward(slot, offer, anchor + Vector2(-30.0 * i, 0))

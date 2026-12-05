@@ -94,6 +94,15 @@ func _check_slice() -> void:
 	t.check(back.is_open and String(arena.run.get("biome_boss_defeated", "")) == "boss_geolier"
 		and arena.world.tier_boss_defeats == chiefs_before and String(arena.run.get("chief_defeated", "")) == "",
 		"V4 tranche : boss vaincu, retour ouvert, aucun palier ni chef de communauté enregistré")
+	var boss_relic: bool = false
+	for n: Node in arena.actors.get_children():
+		var ped := n as RewardPedestal
+		if ped != null and ped.offer_kind == &"bonus" and ped.offer_id == &"clef_du_geolier":
+			boss_relic = true
+	t.check(boss_relic, "V4 tranche : la victoire offre la relique du boss (Clef du Geôlier)")
+	var hh: Hero = arena.get_node("Hero")
+	hh.add_stat_relic(&"clef_du_geolier")
+	t.check("Clef du Geôlier" in arena.hud._loadout_text(), "V4 tranche : les reliques simples s'affichent à l'écran")
 	await _go(arena, &"lair_return")
 	var last: Dictionary = arena.world.expedition_log[-1] if not arena.world.expedition_log.is_empty() else {}
 	t.check(arena.encounter == SectorDefs.START and String(last.get("outcome", "")) == "fin_contenu"
@@ -101,8 +110,8 @@ func _check_slice() -> void:
 		and String((arena._clan_report.get("report", {}) as Dictionary).get("title", "")) == "FIN DU CONTENU DISPONIBLE"
 		and arena.hud.report_panel != null,
 		"V4 tranche : retour = fin du contenu disponible, jamais présentée comme une victoire finale")
-	t.check(arena.biome_run and arena.conflict == null,
-		"V4 tranche : l'expédition suivante repart dans le nouveau déroulé")
+	t.check(arena.biome_run and arena.conflict == null and hh.stat_relics.is_empty(),
+		"V4 tranche : l'expédition suivante repart dans le nouveau déroulé, sans les reliques de la précédente")
 	arena.queue_free()
 	await _frames(2)
 

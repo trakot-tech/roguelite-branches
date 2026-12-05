@@ -479,6 +479,15 @@ func _cd_text(cd: Cooldown) -> String:
 ## Reliques portées (5 emplacements [T]) et technique équipée pour l'expédition.
 func _loadout_text() -> String:
 	var lo: Loadout = hero.loadout
+	if not hero.stat_relics.is_empty():
+		# Refonte : reliques à bonus simples (les anciennes reliques n'y sont jamais proposées).
+		var simple: Array[String] = []
+		for id: StringName in hero.stat_relics:
+			simple.append(String(RelicStats.definition(id).get("name", id)))
+		var text := "Reliques %d/%d : %s" % [simple.size(), RelicDefs.SLOTS, " · ".join(simple)]
+		if lo.technique != &"":
+			text += "\nTechnique : %s%s" % [LoadoutIcons.badge(lo.technique), TechniqueDefs.display_name(lo.technique)]
+		return text
 	if lo.relics.is_empty() and lo.technique == &"":
 		return ""
 	var names: Array[String] = []
