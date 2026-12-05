@@ -11,6 +11,7 @@ var t: Node
 func run(runner: Node) -> void:
 	t = runner
 	_check_menu()
+	_check_no_elites()
 	await _check_slice()
 	await _check_old_menu_flow()
 
@@ -58,6 +59,10 @@ func _check_slice() -> void:
 	var arena := await _new_arena(dir, true)
 	var to_puits: SectorGate = arena.gate_by_id(&"exit_a")
 	var to_cretes: SectorGate = arena.gate_by_id(&"exit_b")
+	var to_foret: SectorGate = arena.gate_by_id(&"exit_c")
+	t.check(to_foret != null and not to_foret.is_open and "Forêt" in String(to_foret.data["label"])
+		and "à venir" in String(to_foret.data["label"]) and int(arena.run.get("corruption", -1)) == 0,
+		"V4 tranche : trois sorties au refuge (Forêt fermée « à venir »), corruption de l'expédition à zéro")
 	t.check(arena.biome_run and arena.conflict == null and to_puits.is_open and not to_cretes.is_open
 		and "Puits" in String(to_puits.data["label"]) and "à venir" in String(to_cretes.data["label"]),
 		"V4 tranche : au refuge, les Puits sont ouverts, les Crêtes fermées et annoncées « à venir »")
@@ -101,12 +106,33 @@ func _check_slice() -> void:
 	await _frames(2)
 
 
+## Refonte : aucun élite (Q72) ; l'ancien jeu garde exactement ses tirages.
+func _check_no_elites() -> void:
+	var spots: Array = []
+	for i: int in 6:
+		spots.append(Vector2(100 + 80 * i, 320))
+	var elites_old: int = 0
+	var elites_new: int = 0
+	var same_default: bool = true
+	for s: int in 200:
+		var old: Dictionary = Bestiary.compose(spots, 2, s, 40)
+		var neu: Dictionary = Bestiary.compose(spots, 2, s, 40, false)
+		same_default = same_default and old == Bestiary.compose(spots, 2, s, 40, true)
+		for b: Dictionary in old["beasts"]:
+			elites_old += 1 if int(b["variant"]) == 1 else 0
+		for b: Dictionary in neu["beasts"]:
+			elites_new += 1 if int(b["variant"]) == 1 else 0
+	t.check(elites_new == 0 and elites_old > 0 and same_default,
+		"V4 tranche : aucun élite dans la refonte (ancien jeu : %d élites sur 200 tirages, inchangé)" % elites_old)
+
+
 ## Sans le bouton de la refonte, rien ne change : carrefour au bout de la route A, conflit en place.
 func _check_old_menu_flow() -> void:
 	var dir := "user://test_v4_tranche/ancien"
 	_wipe(dir)
 	var arena := await _new_arena(dir, false)
-	t.check(not arena.biome_run and arena.conflict != null and arena.gate_by_id(&"exit_b").is_open,
+	t.check(not arena.biome_run and arena.conflict != null and arena.gate_by_id(&"exit_b").is_open
+		and arena.gate_by_id(&"exit_c") == null,
 		"V4 tranche : sans la refonte, le refuge garde ses deux routes ouvertes et le conflit")
 	await _go(arena, &"exit_a")
 	t.check(arena.gate_by_id(&"a1_exit").data["to"] == SectorDefs.CONVERGENCE,

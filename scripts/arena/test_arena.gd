@@ -104,6 +104,13 @@ var generated_routes: bool = false
 var biome_mode: bool = false
 ## Biome de départ jouable de la tranche et son boss (WorldGraph).
 const BIOME_START: StringName = &"biome_puits"
+## Refonte : hausse de la corruption de l'expédition par secteur de route nettoyé [T].
+const RUN_CORRUPTION_STEP: int = 15
+## Refonte : sortie physique du refuge vers chaque biome de départ (WorldGraph.starts(), même ordre).
+## La troisième (Forêt) n'existe pas dans l'ancien refuge : elle est ajoutée au sol, entre les deux autres.
+const BIOME_EXITS: Array[StringName] = [&"exit_a", &"exit_b", &"exit_c"]
+const FOREST_GATE: Dictionary = {"id": &"exit_c", "rect": Rect2(600, 260, 40, 60), "to": &"b1", "entry": "from_refuge",
+	"label": "", "requires_clear": true}
 ## J8-b u6b : quand generated_routes est vrai, la carte d'un secteur généré vient par défaut du RÉSERVOIR de
 ## cartes prévalidées (MapPool : lecture + habillage, jamais de génération ni de validation). Faux = le générateur
 ## (option PC / outils). Sans réservoir livré, le générateur sert aussi.
@@ -913,7 +920,10 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		var hz := Hazard.new()
 		hz.setup(r, not _is_remote_view())
 		level.add_child(hz)
-	for g: Dictionary in def["gates"]:
+	var gate_defs: Array = (def["gates"] as Array).duplicate()
+	if id == SectorDefs.START and biome_mode:
+		gate_defs.append(FOREST_GATE)
+	for g: Dictionary in gate_defs:
 		var gate := SectorGate.new()
 		gate.setup(_biome_gate(id, g))
 		level.add_child(gate)
@@ -958,9 +968,10 @@ func load_sector(id: StringName, entry: String = "") -> void:
 	# V2.4 : une partie des postes de fantassins accueille les espèces du bestiaire (palier de la profondeur).
 	if def["kind"] == "route" and Bestiary.active():
 		var depth: int = maxi(1, (run.get("path", []) as Array).size() - 1)
-		var taint: int = world.corruption_of(String(def["route"]))
+		# Refonte : corruption de l'expédition seulement (remise à zéro à chaque départ), jamais d'élite.
+		var taint: int = int(run.get("corruption", 0)) if biome_run else world.corruption_of(String(def["route"]))
 		var fauna: Dictionary = Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth, taint),
-			hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)]), taint)
+			hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)]), taint, not biome_run)
 		if bool(fauna.get("horde", false)):
 			hud.banner = "Horde corrompue ! Essence en prime si le secteur est nettoyé"
 			run["horde_sector"] = String(id)
@@ -1518,6 +1529,7 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 			run["phenomena"] = {}
 			run["supernatural_intro"] = false
 			run["boss_id"] = String(WorldGraph.biome(BIOME_START)["boss_id"])
+			run["corruption"] = 0  # décision du joueur (04/12) : la corruption repart de zéro à chaque expédition
 		return
 	run["path"].append(String(id))
 	if def["route"] != "":
@@ -1637,12 +1649,18 @@ func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 		return g
 	var out: Dictionary = g.duplicate(true)
 	var gid := StringName(String(g["id"]))
-	if id == SectorDefs.START and gid == &"exit_a":
-		out["label"] = "%s ↑" % WorldGraph.biome(BIOME_START)["title"]
-	elif id == SectorDefs.START and gid == &"exit_b":
-		out["label"] = "%s (à venir)" % WorldGraph.biome(&"biome_cretes")["title"]
-		out["closed_label"] = out["label"]
-		out["requires_clear"] = true  # fermée : contenu pas encore jouable
+	if id == SectorDefs.START and gid in BIOME_EXITS:
+		# Le graphe du monde décide : biome jouable = sortie ouverte ; sinon fermée et annoncée « à venir ».
+		var biome: StringName = WorldGraph.starts()[BIOME_EXITS.find(gid)]
+		var title: String = WorldGraph.biome(biome)["title"]
+		if WorldGraph.is_available(biome):
+			out["label"] = "%s%s" % [title, " ↑" if gid == &"exit_a" else ""]
+			out["requires_clear"] = false
+		else:
+			out["label"] = "%s (à venir)" % title
+			out["closed_label"] = out["label"]
+			out["requires_clear"] = true  # fermée : contenu pas encore jouable
+		out["biome"] = biome
 	elif id == &"a1" and gid == &"a1_exit":
 		out["to"] = SectorDefs.LAIR
 		out["entry"] = "from_carrefour"
@@ -2000,6 +2018,9 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		hud.banner = "Victoire d'équipe (%s) — 1 / 2 / 3 pour recommencer" % " + ".join(names) if heroes.size() > 1 else "Rencontre terminée — 1 / 2 / 3 pour recommencer"
 	else:
 		hud.banner = "Secteur dégagé"
+		if kind == "route" and biome_run:
+			# Refonte : la corruption monte pendant l'expédition seulement.
+			run["corruption"] = mini(100, int(run.get("corruption", 0)) + RUN_CORRUPTION_STEP)
 		if kind == "route" and not gates.is_empty():
 			# Combat important (secteur de route nettoyé) : une récompense par joueur, près de la sortie.
 			var foot := RunGraph.gate_foot(gates[0].data)
