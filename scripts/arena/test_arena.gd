@@ -175,6 +175,8 @@ var conflict: ConflictState
 var biome_run: bool = false
 ## Refonte : mini-boss facultatif du secteur en cours (null s'il n'y en a pas).
 var biome_miniboss: Beast = null
+## Dernier tirage de faune d'un secteur de route (pour les tests).
+var last_fauna: Dictionary = {}
 var conflict_director: ConflictDirector
 ## Invité : dernier résumé du conflit reçu de l'hôte (affichage, tests).
 var conflict_view: Dictionary = {}
@@ -976,8 +978,11 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		var depth: int = maxi(1, (run.get("path", []) as Array).size() - 1)
 		# Refonte : corruption de l'expédition seulement (remise à zéro à chaque départ), jamais d'élite.
 		var taint: int = int(run.get("corruption", 0)) if biome_run else world.corruption_of(String(def["route"]))
-		var fauna: Dictionary = Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth, taint),
-			hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)]), taint, not biome_run)
+		var fauna_seed: int = hash([world.world_seed, int(run.get("expedition", 0)), depth, String(id)])
+		# Refonte : chaque biome a son propre bestiaire (BiomeFauna), jamais d'élite.
+		var fauna: Dictionary = BiomeFauna.compose(StringName(String(run.get("biome", ""))), inhabitants["grunts"], depth, fauna_seed) \
+			if biome_run else Bestiary.compose(inhabitants["grunts"], Bestiary.tier_for(depth, taint), fauna_seed, taint)
+		last_fauna = fauna  # lu par les tests : ce que le tirage a décidé pour ce secteur
 		if bool(fauna.get("horde", false)):
 			hud.banner = "Horde corrompue ! Essence en prime si le secteur est nettoyé"
 			run["horde_sector"] = String(id)

@@ -46,7 +46,8 @@ static func offer(hero_id: Variant, biome_id: Variant, owned: Array, seed: int, 
 		if biomes.is_empty() or biomes.has(biome):
 			candidates.append(id)
 	# Ordre initial stable et tirage local sans remise.
-	candidates.sort()
+	# Tri par texte : le tri direct des StringName ne suit pas l'ordre alphabétique (stable d'un lancement à l'autre).
+	candidates.sort_custom(func(a: StringName, b: StringName) -> bool: return String(a) < String(b))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var offers: Array[StringName] = []

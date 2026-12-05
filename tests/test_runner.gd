@@ -166,6 +166,10 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_v4_quete.gd")
 	print("--- Refonte V4 : mini-boss des Puits ---")
 	await _suite("res://tests/suite_v4_miniboss.gd")
+	print("--- Refonte V4 : faune des biomes ---")
+	await _suite("res://tests/suite_v4_faune.gd")
+	print("--- Refonte V4 : plan du refuge ---")
+	await _suite("res://tests/suite_v4_refuge.gd")
 
 
 # --- Aides ----------------------------------------------------------------

@@ -56,6 +56,8 @@ func _check_menu() -> void:
 func _check_slice() -> void:
 	var dir := "user://test_v4_tranche/puits"
 	_wipe(dir)
+	var bestiary_was: bool = Bestiary.enabled
+	Bestiary.enabled = true  # le lanceur le coupe pour les anciennes suites ; la refonte en a besoin
 	var arena := await _new_arena(dir, true)
 	var to_puits: SectorGate = arena.gate_by_id(&"exit_a")
 	var to_cretes: SectorGate = arena.gate_by_id(&"exit_b")
@@ -73,6 +75,7 @@ func _check_slice() -> void:
 	t.check(arena.encounter == &"a1" and arena.conflict == null and arena.expedition_live()
 		and String(snap.get("flow", "")) == "biomes" and String(arena.run.get("biome", "")) == "biome_puits",
 		"V4 tranche : route des Puits, expédition en cours sans conflit, reprise du nouveau déroulé")
+	_check_puits_fauna(arena)
 	await _check_miniboss_soul(arena)
 	_check_bonus_relics(arena)
 	var exit: SectorGate = arena.gate_by_id(&"a1_exit")
@@ -96,8 +99,8 @@ func _check_slice() -> void:
 		and arena.world.tier_boss_defeats == chiefs_before and String(arena.run.get("chief_defeated", "")) == "",
 		"V4 tranche : boss vaincu, retour ouvert, aucun palier ni chef de communauté enregistré")
 	var boss_relic: bool = false
-	for n: Node in arena.actors.get_children():
-		var ped := n as RewardPedestal
+	for node: Node in arena.actors.get_children():
+		var ped := node as RewardPedestal
 		if ped != null and ped.offer_kind == &"bonus" and ped.offer_id == &"clef_du_geolier":
 			boss_relic = true
 	t.check(boss_relic, "V4 tranche : la victoire offre la relique du boss (Clef du Geôlier)")
@@ -113,8 +116,37 @@ func _check_slice() -> void:
 		"V4 tranche : retour = fin du contenu disponible, jamais présentée comme une victoire finale")
 	t.check(arena.biome_run and arena.conflict == null and hh.stat_relics.is_empty(),
 		"V4 tranche : l'expédition suivante repart dans le nouveau déroulé, sans les reliques de la précédente")
+	Bestiary.enabled = bestiary_was
 	arena.queue_free()
 	await _frames(2)
+
+
+## Refonte : la route des Puits place exactement les monstres tirés par le bestiaire des Puits.
+func _check_puits_fauna(arena: TestArena) -> void:
+	var drawn: Array = arena.last_fauna.get("beasts", [])
+	var placed: Array[StringName] = []
+	var wrong: bool = false
+	for c: Node in arena.actors.get_children():
+		var bst := c as Beast
+		if bst == null or bst == arena.biome_miniboss:
+			continue
+		placed.append(bst.species)
+		wrong = wrong or not (BiomeFauna.BIOMES[&"biome_puits"]["species"] as Dictionary).has(bst.species) \
+			or bst.variant == Beast.Variant.ELITE
+	var expected: Array[StringName] = []
+	for b: Dictionary in drawn:
+		expected.append(b["kind"])
+	placed.sort()
+	expected.sort()
+	t.check(Bestiary.active() and placed == expected and not wrong,
+		"V4 tranche : la route des Puits place les %d monstres tirés dans le bestiaire des Puits, sans élite" % placed.size())
+	var spots: Array = []
+	for i: int in 6:
+		spots.append(Vector2(100 + 80 * i, 320))
+	var some: int = 0
+	for s: int in 50:
+		some += (BiomeFauna.compose(&"biome_puits", spots, 1, s)["beasts"] as Array).size()
+	t.check(some > 0, "V4 tranche : le bestiaire des Puits produit bien des monstres au premier secteur")
 
 
 ## Refonte : le mini-boss facultatif des Puits garde une âme de la quête ; il ne bloque pas la sortie.

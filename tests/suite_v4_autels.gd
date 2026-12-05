@@ -23,7 +23,9 @@ func _check_restrictions(t: Node) -> void:
 	for biome: StringName in WorldGraph.starts():
 		var faucheuse: Array[StringName] = WeaponUpgrades.offer(&"faucheuse", biome, [], 0, 100)
 		faucheuse.sort()
-		t.check(faucheuse == [&"autel_braise_captive", &"autel_echo_frappe", &"autel_pas_de_vent", &"autel_sang_froid"],
+		var allowed: Array[StringName] = [&"autel_braise_captive", &"autel_echo_frappe", &"autel_pas_de_vent", &"autel_sang_froid"]
+		# Comparaison sans ordre : le tri des StringName ne suit pas l'ordre alphabétique.
+		t.check(faucheuse.size() == allowed.size() and allowed.all(func(x: StringName) -> bool: return faucheuse.has(x)),
 			"Autels V4 : seuls les effets compatibles sont proposés à la Faucheuse dans %s" % biome)
 		var sabreur: Array[StringName] = WeaponUpgrades.offer(&"sabreur", biome, [], 0, 100)
 		t.check(sabreur.has(&"autel_lame_remanente") and not sabreur.has(&"autel_grimoire_reactions")
