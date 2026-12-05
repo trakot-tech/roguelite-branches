@@ -62,7 +62,7 @@ func _ready() -> void:
 
 
 func boss_title() -> String:
-	return "Chef du Puits"
+	return title_override if title_override != "" else "Chef du Puits"
 
 
 func net_type() -> StringName:

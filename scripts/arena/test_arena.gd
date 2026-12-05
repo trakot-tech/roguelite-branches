@@ -99,6 +99,11 @@ var sector_version: int = 0
 ## J8 : routes A et B GÉNÉRÉES (terrain sculpté). Désactivé par défaut : les tests historiques
 ## gardent la géométrie J7 ; le menu l'active pour le jeu réel ; l'invité suit toujours l'hôte.
 var generated_routes: bool = false
+## Refonte V4 (essai, solo) : les expéditions suivent le NOUVEAU déroulé (Refuge → Puits → boss du biome), sans
+## communautés. Choisi au menu ; faux par défaut et dans tous les tests historiques.
+var biome_mode: bool = false
+## Biome de départ jouable de la tranche et son boss (WorldGraph).
+const BIOME_START: StringName = &"biome_puits"
 ## J8-b u6b : quand generated_routes est vrai, la carte d'un secteur généré vient par défaut du RÉSERVOIR de
 ## cartes prévalidées (MapPool : lecture + habillage, jamais de génération ni de validation). Faux = le générateur
 ## (option PC / outils). Sans réservoir livré, le générateur sert aussi.
@@ -158,6 +163,9 @@ var gate_hint: String = ""
 var world: WorldState = WorldState.new()
 ## Épisode du conflit de l'expédition en cours (données d'expédition, null hors expédition).
 var conflict: ConflictState
+## Refonte en 3 biomes (V4) : expédition du NOUVEAU déroulé, sans communautés ni conflit. Faux dans l'ancien
+## déroulé, où c'est l'épisode du conflit qui marque l'expédition en cours.
+var biome_run: bool = false
 var conflict_director: ConflictDirector
 ## Invité : dernier résumé du conflit reçu de l'hôte (affichage, tests).
 var conflict_view: Dictionary = {}
@@ -907,7 +915,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		level.add_child(hz)
 	for g: Dictionary in def["gates"]:
 		var gate := SectorGate.new()
-		gate.setup(g)
+		gate.setup(_biome_gate(id, g))
 		level.add_child(gate)
 		gates.append(gate)
 	if SectorDecor.SECTOR_PLACE.has(id):
@@ -1016,9 +1024,10 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		_spawn_intro_at_convergence(entry, def["entries"][entry])
 	else:
 		_spawn_phenomenon(id)
-	_spawn_npcs(id, def)
-	_spawn_amber(id, def)
-	_spawn_mist_marker(id, def)
+	if not biome_run:  # PNJ, relevé d'ambre et filet : quêtes de l'ancien monde (communautés)
+		_spawn_npcs(id, def)
+		_spawn_amber(id, def)
+		_spawn_mist_marker(id, def)
 	_sync_mist_veil()
 	_place_team(def["entries"][entry])
 	camera.reset_smoothing()
@@ -1500,31 +1509,49 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 			"supernatural_intro": start["supernatural_intro"], "boss_faction": "",
 			"phenomena": start["phenomena"], "phenomena_seen": [], "techniques_before": world.techniques_unlocked.size(),
 			"map_mode": "j8" if generated_routes else "j7", "brume": mist_plan}
+		if biome_mode:
+			# Nouveau déroulé : pas d'épisode de conflit, pas de brume des filets ni de manifestation.
+			conflict = null
+			biome_run = true
+			run["biome"] = String(BIOME_START)
+			run["brume"] = []
+			run["phenomena"] = {}
+			run["supernatural_intro"] = false
+			run["boss_id"] = String(WorldGraph.biome(BIOME_START)["boss_id"])
 		return
 	run["path"].append(String(id))
 	if def["route"] != "":
 		run["route"] = def["route"]
 
 
+## Une expédition est-elle vraiment en cours (hôte ou solo) ? Ancien déroulé : un épisode de conflit attaché
+## au monde. Nouveau déroulé (V4) : `biome_run`. Un épisode « détaché » (secteur chargé à part) ne compte pas.
+func expedition_live() -> bool:
+	return biome_run or (conflict != null and not conflict.detached)
+
+
 ## Fin de l'expédition précédente (retour au refuge, quelle qu'en soit l'issue) : un épisode jamais
-## atteint se déroule hors présence ; puis consommation / regain des communautés.
+## atteint se déroule hors présence ; puis consommation / regain des communautés (ancien déroulé seulement).
 func _end_expedition() -> void:
-	if conflict == null:
+	if conflict == null and not biome_run:
 		return
-	if not conflict.resolved:
+	if conflict != null and not conflict.resolved:
 		ConflictDirector.resolve_unwitnessed(conflict)
 		_on_conflict_resolved(conflict)
-	if not conflict.detached:
-		conflict.settle_knowledge(world)
-		_last_conflict_cause = conflict.alignment_cause
-		world.end_expedition()
+	if expedition_live():
+		if conflict != null:
+			conflict.settle_knowledge(world)
+			_last_conflict_cause = conflict.alignment_cause
+		if not biome_run:
+			world.end_expedition()  # eau et forces des communautés : ancien déroulé seulement
 		if profile != null:
 			profile.count_expedition(PlayerProfile.expedition_key(world.world_seed, int(run.get("expedition", world.expeditions_started))))
 		var reason: String = _arrival_reason if _arrival_reason != "" else "retour"
 		var walked: String = String(run.get("route", ""))  # V2.6 : corruption de la région traversée
-		world.shift_corruption(walked, WorldState.CORRUPTION_STEP_VISIT + (WorldState.CORRUPTION_STEP_FAIL if reason == "echec" else 0))
-		if String(run.get("chief_defeated", "")) != "":
-			world.shift_corruption(walked, WorldState.CORRUPTION_STEP_CHIEF)
+		if not biome_run:  # refonte : aucune modification durable des biomes (décision du joueur du 04/12)
+			world.shift_corruption(walked, WorldState.CORRUPTION_STEP_VISIT + (WorldState.CORRUPTION_STEP_FAIL if reason == "echec" else 0))
+			if String(run.get("chief_defeated", "")) != "":
+				world.shift_corruption(walked, WorldState.CORRUPTION_STEP_CHIEF)
 		if reason == "echec" and profile != null and _run_gold > 0:
 			ProgressBook.lose_run_gold(profile.progress, _run_gold)  # V2.5 : la moitié de l'or de l'expédition
 		_run_gold = 0
@@ -1532,17 +1559,18 @@ func _end_expedition() -> void:
 		var tech_before: int = int(run.get("techniques_before", world.techniques_unlocked.size()))
 		world.record_expedition_end(reason, {"route": run.get("route", ""), "boss_faction": run.get("boss_faction", ""),
 			"chief_defeated": run.get("chief_defeated", ""), "phenomena_seen": run.get("phenomena_seen", []).duplicate(),
-			"alignment": conflict.alignment, "volontaire": _voluntary_quit})
+			"alignment": conflict.alignment if conflict != null else &"", "volontaire": _voluntary_quit})
 		_arrival_banner = _expedition_report(reason, world.techniques_unlocked.size() > tech_before)
 		_arrival_report = ExpeditionReport.build(reason, {"members_text": members_text, "voluntary": _voluntary_quit, "new_technique": world.techniques_unlocked.size() > tech_before,
 			"new_discoveries": (run.get("new_discoveries", []) as Array).size(), "discoveries": world.discoveries.size(),
-			"techniques": world.techniques_unlocked.size(), "alignment": String(conflict.alignment), "chief_defeated": String(run.get("chief_defeated", "")),
-			"water_puits": world.water(WorldState.PUITS), "water_cretes": world.water(WorldState.CRETES)})
+			"techniques": world.techniques_unlocked.size(), "alignment": String(conflict.alignment) if conflict != null else "", "chief_defeated": String(run.get("chief_defeated", "")),
+			"water_puits": world.water(WorldState.PUITS), "water_cretes": world.water(WorldState.CRETES), "biomes": biome_run})
 		_clan_report = {"id": PlayerProfile.expedition_key(world.world_seed, world.expeditions_started),
 			"report": _arrival_report}
 		session_note("fin d'expédition n°%d : %s — %s" % [world.expeditions_started, reason, _arrival_banner])
 	_arrival_reason = ""
 	conflict = null
+	biome_run = false
 
 
 ## Bilan affiché au refuge. Trois notions jamais confondues [V] : « palier franchi », « fin du
@@ -1550,6 +1578,8 @@ func _end_expedition() -> void:
 func _expedition_report(reason: String, new_technique: bool) -> String:
 	match reason:
 		"fin_contenu":
+			if biome_run:
+				return "FIN DU CONTENU DISPONIBLE — boss des Puits vaincu (ce n'est pas la fin du jeu)\nLes Crêtes brisées, la Forêt engloutie et le boss final arrivent plus tard."
 			# Revue UX J7 : annoncer clairement la fin de la démo (sans fausse victoire finale).
 			var text: String = "FIN DE LA DÉMO — Palier 1 franchi · fin du contenu disponible (expédition non achevée)"
 			if new_technique:
@@ -1598,9 +1628,35 @@ func _on_conflict_resolved(state: ConflictState) -> void:
 			hud.banner = "Les %s repoussent le pillage" % WorldState.faction_name(state.defender)
 
 
+## Refonte V4 : sorties réorientées dans le nouveau déroulé (copie modifiée, l'ancienne définition reste intacte).
+## Refuge : à gauche les Puits (jouables), à droite les Crêtes (fermées, « à venir »). Fin de la route des Puits :
+## l'antre du boss du biome (lieu du repaire, sans communauté). Retour : fin du contenu disponible.
+func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
+	var to_refuge_soon: bool = id == SectorDefs.START and biome_mode
+	if not to_refuge_soon and not (biome_run and id != SectorDefs.START):
+		return g
+	var out: Dictionary = g.duplicate(true)
+	var gid := StringName(String(g["id"]))
+	if id == SectorDefs.START and gid == &"exit_a":
+		out["label"] = "%s ↑" % WorldGraph.biome(BIOME_START)["title"]
+	elif id == SectorDefs.START and gid == &"exit_b":
+		out["label"] = "%s (à venir)" % WorldGraph.biome(&"biome_cretes")["title"]
+		out["closed_label"] = out["label"]
+		out["requires_clear"] = true  # fermée : contenu pas encore jouable
+	elif id == &"a1" and gid == &"a1_exit":
+		out["to"] = SectorDefs.LAIR
+		out["entry"] = "from_carrefour"
+		out["label"] = "→ Antre du boss"
+	elif id == SectorDefs.LAIR and gid == &"lair_return":
+		out["label"] = "Refuge (fin du contenu disponible)"
+	return out
+
+
 ## Repaire : préparé pour J5, l'occupant est le chef du camp OPPOSÉ à l'équipe (jamais
 ## « la communauté qui tient le territoire »). Le boss reste le boss provisoire en J4.
 func _lair_title(base: String) -> String:  # titre court : il tient dans le HUD
+	if biome_run:
+		return "Antre — boss des %s" % WorldGraph.biome(StringName(String(run.get("biome", BIOME_START))))["title"].trim_prefix("Les ")
 	var bf: String = String(run.get("boss_faction", ""))
 	if bf == "":
 		return base
@@ -1612,16 +1668,23 @@ func _lair_title(base: String) -> String:  # titre court : il tient dans le HUD
 ## Repaire chargé sans conflit (outil/test) : chef du Puits par défaut [P] (documenté).
 func _spawn_tier_boss(def: Dictionary) -> void:
 	var bf := StringName(String(def.get("chief", run.get("boss_faction", ""))))
+	if biome_run and not def.has("chief"):
+		bf = WorldState.PUITS  # boss provisoire du biome des Puits : le chef du Puits, sans communauté
 	if bf == &"":
 		bf = WorldState.PUITS
 	var b: TierBoss = BossPuits.new() if bf == WorldState.PUITS else BossCretes.new()
 	b.rng_seed = boss_seed
 	b.position = def["boss"]
+	if biome_run:
+		b.title_override = "Boss des Puits (provisoire)"
+		b.show_banner = false
 	actors.add_child(b)
 	b.setup_team(present_heroes().size())
 	b.defeated.connect(_on_enemy_defeated)
 	tier_boss = b
 	_remaining += 1
+	if biome_run:
+		return  # nouveau déroulé : pas d'étendards ni de jarres d'eau des communautés
 	var decor := LairDecor.new()
 	decor.setup(bf, world.water(bf), def["width"])
 	actors.add_child(decor)
@@ -1639,7 +1702,7 @@ func _on_trouvaille(slot: int, pos: Vector2) -> void:
 	var first: bool = false
 	var place: String = "%s:%d,%d" % [encounter, int(pos.x), int(pos.y)]
 	var new_places: Array = run.get("new_discoveries", [])
-	if not _is_remote_view() and SectorDefs.is_run_sector(encounter) and conflict != null and not conflict.detached:
+	if not _is_remote_view() and SectorDefs.is_run_sector(encounter) and expedition_live():
 		first = world.record_discovery(place)
 		if first:
 			new_places.append(place)
@@ -1690,7 +1753,8 @@ func _take_gate(gate: SectorGate) -> void:
 			keep[slot] = {"hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns()}
 	if gate.data["to"] == SectorDefs.START:
 		# Retour par le dispositif provisoire après le chef : fin du contenu disponible.
-		_arrival_reason = "fin_contenu" if String(run.get("chief_defeated", "")) != "" else "retour"
+		_arrival_reason = "fin_contenu" if String(run.get("chief_defeated", "")) != "" \
+			or String(run.get("biome_boss_defeated", "")) != "" else "retour"
 	load_sector(gate.data["to"], gate.data["entry"])
 	for slot: int in keep:
 		var h := hero_for_slot(slot)
@@ -1907,7 +1971,14 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 	for g: SectorGate in gates:
 		if g.data["requires_clear"]:
 			g.is_open = true
-	if kind == "lair":
+	if kind == "lair" and biome_run:
+		# Nouveau déroulé : boss du biome vaincu. Aucun palier, aucune communauté, aucune technique de chef.
+		Sfx.play(&"victory")
+		run["biome_boss_defeated"] = String(run.get("boss_id", ""))
+		session_note("boss du biome vaincu (%s)" % String(run.get("biome", "")))
+		hud.banner = "Boss vaincu ! Fin du contenu disponible — le retour au refuge est ouvert"
+		_spawn_rewards(Vector2(70 + 60, 320))
+	elif kind == "lair":
 		world.record_tier_boss_victory()
 		Sfx.play(&"victory")
 		session_note("chef vaincu (%s) — palier 1 franchi" % String(run.get("boss_faction", "")))
@@ -2209,7 +2280,7 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 func write_recovery(entry: String) -> void:
 	if save_dir == "" or _is_remote_view() or not SectorDefs.is_run_sector(encounter) or encounter == SectorDefs.START:
 		return
-	if conflict == null or conflict.detached:
+	if not expedition_live():
 		return
 	var hs: Dictionary = {}
 	for slot: int in heroes:
@@ -2217,13 +2288,22 @@ func write_recovery(entry: String) -> void:
 		if h != null:
 			hs[slot] = hero_snapshot(h)
 	var snap: Dictionary = {"sector": encounter, "entry": entry, "sector_version": sector_version,
-		"world": world.to_dict(), "conflict": conflict.to_dict(), "run": run.duplicate(true), "heroes": hs,
+		"world": world.to_dict(), "conflict": conflict.to_dict() if conflict != null else {}, "run": run.duplicate(true), "heroes": hs,
+		"flow": "biomes" if biome_run else "communautes",
 		"guest_token": net._guest_token, "guest_earned": net._guest_earned.duplicate(), "mode": String(net_config.get("mode", "solo")),
 		"saved_at": Time.get_datetime_string_from_system(), "gen": current_gen.duplicate()}
 	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap)
 	save_log.append(("reprise écrite : %s" % encounter) if ok else "échec écriture reprise : " + SaveStore.last_error)
 	if not ok:
 		_note_save_problem("POINT DE REPRISE NON ENREGISTRÉ (%s)" % SaveStore.last_error)
+
+
+## Déroulé d'une reprise : « communautes » (champ absent = ancienne reprise) ou « biomes » ; "" = valeur inconnue.
+static func recovery_flow(snap: Dictionary) -> String:
+	var f: Variant = snap.get("flow", "communautes")
+	if f is String and f in ["communautes", "biomes"]:
+		return f
+	return ""
 
 
 ## Reprise après une panne de l'hôte : début du dernier secteur, état complet de cette entrée.
@@ -2235,7 +2315,10 @@ func restore_recovery(snap: Dictionary) -> void:
 		return
 	world = _world_from_recovery(snap)
 	_merge_profile_into_world()
-	conflict = ConflictState.from_dict(snap["conflict"]) if not (snap.get("conflict", {}) as Dictionary).is_empty() else null
+	biome_run = recovery_flow(snap) == "biomes"  # anciennes reprises : ancien déroulé
+	if biome_run:
+		biome_mode = true  # l'expédition suivante reste dans le nouveau déroulé
+	conflict = null if biome_run or (snap.get("conflict", {}) as Dictionary).is_empty() else ConflictState.from_dict(snap["conflict"])
 	run = (snap.get("run", {}) as Dictionary).duplicate(true)
 	if not run.has("map_mode"):
 		# Ancienne reprise : une expédition qui n'a enregistré aucune carte générée reste J7 jusqu'à sa fin.
@@ -2290,7 +2373,9 @@ func _world_from_recovery(snap: Dictionary) -> WorldState:
 func abandon_recovery(snap: Dictionary, reason: String = "abandon") -> void:
 	world = _world_from_recovery(snap)
 	_merge_profile_into_world()
-	conflict = ConflictState.from_dict(snap["conflict"])
+	biome_run = recovery_flow(snap) == "biomes"
+	biome_mode = biome_mode or biome_run
+	conflict = null if biome_run or (snap.get("conflict", {}) as Dictionary).is_empty() else ConflictState.from_dict(snap["conflict"])
 	run = (snap["run"] as Dictionary).duplicate(true)
 	if reason == "echec":
 		_fallen_this_run.assign(WorldState._dicts(snap.get("fallen_this_run")))
@@ -2317,7 +2402,18 @@ func recovery_problem(snap: Dictionary) -> String:
 	if not (sector is StringName or sector is String) or not ENCOUNTERS.has(StringName(String(sector))) \
 			or not SectorDefs.is_run_sector(StringName(String(sector))) or StringName(String(sector)) == SectorDefs.START:
 		return "secteur invalide"
-	if not ConflictState.is_valid_dict(snap["conflict"]):
+	var flow: String = recovery_flow(snap)
+	if flow == "":
+		return "déroulé inconnu"
+	if flow == "biomes" and String(net_config.get("mode", "solo")) != "solo":
+		return "reprise sans communautés : solo seulement"
+	if flow == "biomes":
+		# Nouveau déroulé : jamais d'épisode de conflit, jamais le carrefour des communautés.
+		if not (snap["conflict"] as Dictionary).is_empty():
+			return "épisode du conflit dans une reprise sans communautés"
+		if StringName(String(sector)) == SectorDefs.CONVERGENCE:
+			return "carrefour dans une reprise sans communautés"
+	elif not ConflictState.is_valid_dict(snap["conflict"]):
 		return "épisode du conflit invalide"
 	for slot: Variant in snap["heroes"]:
 		if not (slot is int) or not (snap["heroes"][slot] is Dictionary):
@@ -2728,7 +2824,7 @@ func _notification(what: int) -> void:
 
 ## Expédition en cours qu'une fermeture volontaire ferait abandonner (hôte ou solo seulement).
 func quit_is_abandon() -> bool:
-	return not _is_remote_view() and conflict != null and not conflict.detached \
+	return not _is_remote_view() and expedition_live() \
 		and SectorDefs.is_run_sector(encounter) and encounter != SectorDefs.START
 
 

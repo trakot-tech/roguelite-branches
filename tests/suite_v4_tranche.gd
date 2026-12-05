@@ -1,0 +1,115 @@
+extends RefCounted
+## Refonte V4, lot J1 : première tranche du nouveau déroulé (essai, solo).
+## Refuge → les Puits (route A) → antre du boss → fin du contenu disponible, sans aucune communauté.
+
+const ARENA_SCENE: PackedScene = preload("res://scenes/arena/test_arena.tscn")
+const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
+
+var t: Node
+
+
+func run(runner: Node) -> void:
+	t = runner
+	_check_menu()
+	await _check_slice()
+	await _check_old_menu_flow()
+
+
+func _frames(n: int) -> void:
+	await t._frames(n)
+
+
+func _wipe(d: String) -> void:
+	if DirAccess.dir_exists_absolute(d):
+		for f: String in DirAccess.get_files_at(d):
+			DirAccess.remove_absolute(d.path_join(f))
+
+
+func _new_arena(save_dir: String, biomes: bool) -> TestArena:
+	var arena: TestArena = ARENA_SCENE.instantiate()
+	arena.start_encounter = SectorDefs.START
+	arena.auto_respawn = false
+	arena.save_dir = save_dir
+	arena.quit_after_abandon = false
+	arena.biome_mode = biomes
+	var h: Hero = arena.get_node("Hero")
+	h.data = SABREUR
+	h.use_device_input = false
+	t.add_child(arena)
+	await _frames(2)
+	return arena
+
+
+func _go(arena: TestArena, gate_id: StringName) -> void:
+	arena._take_gate(arena.gate_by_id(gate_id))
+	await _frames(2)
+
+
+func _check_menu() -> void:
+	var cfg: Dictionary = MainMenu.REFONTE_CONFIG
+	t.check(cfg["biomes"] == true and cfg["mode"] == "solo" and String(cfg["save_dir"]) != MainMenu.SAVE_DIR
+		and String(cfg["save_dir"]) != "" and cfg["guide"] == false,
+		"V4 tranche : le bouton du menu lance le nouveau déroulé en solo, dans une sauvegarde à part")
+
+
+func _check_slice() -> void:
+	var dir := "user://test_v4_tranche/puits"
+	_wipe(dir)
+	var arena := await _new_arena(dir, true)
+	var to_puits: SectorGate = arena.gate_by_id(&"exit_a")
+	var to_cretes: SectorGate = arena.gate_by_id(&"exit_b")
+	t.check(arena.biome_run and arena.conflict == null and to_puits.is_open and not to_cretes.is_open
+		and "Puits" in String(to_puits.data["label"]) and "à venir" in String(to_cretes.data["label"]),
+		"V4 tranche : au refuge, les Puits sont ouverts, les Crêtes fermées et annoncées « à venir »")
+	t.check(SectorDefs.SECTORS[SectorDefs.START]["gates"][1]["label"] == "B : Basses terres →",
+		"V4 tranche : la définition de l'ancien refuge n'est pas modifiée")
+	await _go(arena, &"exit_a")
+	var snap: Dictionary = SaveStore.read(SaveStore.recovery_path(dir), "reprise")
+	t.check(arena.encounter == &"a1" and arena.conflict == null and arena.expedition_live()
+		and String(snap.get("flow", "")) == "biomes" and String(arena.run.get("biome", "")) == "biome_puits",
+		"V4 tranche : route des Puits, expédition en cours sans conflit, reprise du nouveau déroulé")
+	var exit: SectorGate = arena.gate_by_id(&"a1_exit")
+	t.check(exit != null and exit.data["to"] == SectorDefs.LAIR, "V4 tranche : la route des Puits mène à l'antre du boss (pas au carrefour)")
+	await _go(arena, &"a1_exit")
+	t.check(arena.encounter == SectorDefs.LAIR and arena.conflict == null and arena.tier_boss is BossPuits
+		and arena.hud.encounter_name.begins_with("Antre") and not arena.tier_boss.show_banner
+		and not arena.tier_boss.boss_title().begins_with("Chef"),
+		"V4 tranche : l'antre accueille le boss des Puits, sans épisode de conflit")
+	var back: SectorGate = arena.gate_by_id(&"lair_return")
+	t.check(back != null and not back.is_open, "V4 tranche : le retour au refuge reste fermé avant la victoire")
+	var chiefs_before: int = arena.world.tier_boss_defeats
+	var boss := arena.tier_boss
+	var n: int = 0
+	while is_instance_valid(boss) and boss.is_alive() and n < 40:
+		boss.receive_hit(DamageInfo.from_player(1, 400, &"test"), null)
+		await _frames(6)
+		n += 1
+	await _frames(10)
+	t.check(back.is_open and String(arena.run.get("biome_boss_defeated", "")) == "boss_geolier"
+		and arena.world.tier_boss_defeats == chiefs_before and String(arena.run.get("chief_defeated", "")) == "",
+		"V4 tranche : boss vaincu, retour ouvert, aucun palier ni chef de communauté enregistré")
+	await _go(arena, &"lair_return")
+	var last: Dictionary = arena.world.expedition_log[-1] if not arena.world.expedition_log.is_empty() else {}
+	t.check(arena.encounter == SectorDefs.START and String(last.get("outcome", "")) == "fin_contenu"
+		and "FIN DU CONTENU DISPONIBLE" in arena.hud.banner and "pas la fin du jeu" in arena.hud.banner
+		and String((arena._clan_report.get("report", {}) as Dictionary).get("title", "")) == "FIN DU CONTENU DISPONIBLE"
+		and arena.hud.report_panel != null,
+		"V4 tranche : retour = fin du contenu disponible, jamais présentée comme une victoire finale")
+	t.check(arena.biome_run and arena.conflict == null,
+		"V4 tranche : l'expédition suivante repart dans le nouveau déroulé")
+	arena.queue_free()
+	await _frames(2)
+
+
+## Sans le bouton de la refonte, rien ne change : carrefour au bout de la route A, conflit en place.
+func _check_old_menu_flow() -> void:
+	var dir := "user://test_v4_tranche/ancien"
+	_wipe(dir)
+	var arena := await _new_arena(dir, false)
+	t.check(not arena.biome_run and arena.conflict != null and arena.gate_by_id(&"exit_b").is_open,
+		"V4 tranche : sans la refonte, le refuge garde ses deux routes ouvertes et le conflit")
+	await _go(arena, &"exit_a")
+	t.check(arena.gate_by_id(&"a1_exit").data["to"] == SectorDefs.CONVERGENCE,
+		"V4 tranche : sans la refonte, la route A mène toujours au carrefour")
+	arena.queue_free()
+	await _frames(2)

@@ -58,7 +58,7 @@ func _draw() -> void:
 		draw_rect(Rect2(r.position.x - 3, r.position.y - 3, 3, r.size.y + 3), col)
 		draw_rect(Rect2(r.end.x, r.position.y - 3, 3, r.size.y + 3), col)
 		draw_rect(Rect2(r.position.x - 3, r.position.y - 4, r.size.x + 6, 3), col)
-	var label: String = data["label"] if is_open else "fermé"
+	var label: String = data["label"] if is_open else String(data.get("closed_label", "fermé"))
 	if not label.is_empty():
 		var font: Font = GameSettings.TITLE_FONT
 		var font_size: int = GameSettings.FONT_NATIVE
