@@ -1153,19 +1153,7 @@ func load_sector(id: StringName, entry: String = "") -> void:
 		if returns:
 			blk.broken.connect(_on_room_block_broken)
 	if def["boss"] != null and not room_state.get("cleared", false):
-		if geolier_test:
-			var geolier := Geolier.new()
-			geolier.rng_seed = boss_seed
-			geolier.position = def["boss"]
-			geolier.room_width = width
-			geolier.ceiling_y = top
-			geolier.floor_y = geolier.position.y
-			actors.add_child(geolier)
-			geolier.setup_team(present_heroes().size())
-			geolier.defeated.connect(_on_enemy_defeated)
-			tier_boss = geolier
-			_remaining += 1
-		elif bool(def.get("tier_boss", false)):
+		if geolier_test or bool(def.get("tier_boss", false)):
 			_spawn_tier_boss(def)
 			if returns and tier_boss != null:
 				tier_boss.set_meta(ROOM_POST, tier_boss.position)
@@ -1877,9 +1865,8 @@ func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 	return out
 
 
-## Repaire : préparé pour J5, l'occupant est le chef du camp OPPOSÉ à l'équipe (jamais
-## « la communauté qui tient le territoire »). Le boss reste le boss provisoire en J4.
-func _lair_title(base: String) -> String:  # titre court : il tient dans le HUD
+## L'occupant du repaire est choisi par l'allégeance au carrefour.
+func _lair_title(base: String) -> String:
 	if biome_run:
 		return "Antre — boss des %s" % WorldGraph.biome(StringName(String(run.get("biome", BIOME_START))))["title"].trim_prefix("Les ")
 	var bf: String = String(run.get("boss_faction", ""))
@@ -1888,31 +1875,37 @@ func _lair_title(base: String) -> String:  # titre court : il tient dans le HUD
 	return "Repaire — %s" % WorldState.chief_label(StringName(bf))
 
 
-## Repaire : l'occupant est le chef du camp OPPOSÉ à l'équipe (actes au carrefour). Même lieu ;
-## détails selon l'occupant (étendard, jarres = eau réelle de sa communauté).
-## Repaire chargé sans conflit (outil/test) : chef du Puits par défaut [P] (documenté).
 func _spawn_tier_boss(def: Dictionary) -> void:
+	var geolier_test: bool = encounter == SectorDefs.GEOLIER_TEST
 	var bf := StringName(String(def.get("chief", run.get("boss_faction", ""))))
-	if biome_run and not def.has("chief"):
-		bf = WorldState.PUITS  # boss provisoire du biome des Puits : le chef du Puits, sans communauté
-	if bf == &"":
+	if bf == &"" or (biome_run and not def.has("chief")):
 		bf = WorldState.PUITS
-	var b: TierBoss = BossPuits.new() if bf == WorldState.PUITS else BossCretes.new()
+	var b: TierBoss
+	if geolier_test or encounter == BiomeLayout.BOSS or (encounter == SectorDefs.LAIR and bf == WorldState.PUITS):
+		var geolier := Geolier.new()
+		geolier.room_width = def["width"]
+		geolier.ceiling_y = def.get("top", 360.0 - float(def["height"]))
+		var spawn: Vector2 = def["boss"]
+		geolier.floor_y = spawn.y
+		if not geolier_test:
+			geolier.faction = WorldState.PUITS
+			geolier.show_banner = not biome_run
+		b = geolier
+	else:
+		b = BossPuits.new() if bf == WorldState.PUITS else BossCretes.new()
 	b.rng_seed = boss_seed
 	b.position = def["boss"]
-	if biome_run:
-		match encounter:
-			BiomeLayout.BOSS: b.title_override = "Le Geôlier"
-			BiomeLayout.CRETES_BOSS: b.title_override = "Le Souverain"
-			_: b.title_override = "Boss des Puits (provisoire)"
+	if biome_run and not geolier_test:
+		if encounter == BiomeLayout.CRETES_BOSS:
+			b.title_override = "Le Souverain"
 		b.show_banner = false
 	actors.add_child(b)
 	b.setup_team(present_heroes().size())
 	b.defeated.connect(_on_enemy_defeated)
 	tier_boss = b
 	_remaining += 1
-	if biome_run:
-		return  # nouveau déroulé : pas d'étendards ni de jarres d'eau des communautés
+	if biome_run or geolier_test:
+		return  # pas de décor de communauté dans les salles des biomes ni dans l'essai
 	var decor := LairDecor.new()
 	decor.setup(bf, world.water(bf), def["width"])
 	actors.add_child(decor)
@@ -2507,7 +2500,10 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		# Défaite non canonique (retraite) ; fin du contenu actuel : palier franchi, retour
 		# provisoire — JAMAIS « expédition réussie ».
 		hud.banner = "Palier 1 franchi (provisoire) — %s bat en retraite, retour ouvert" % who
-		_spawn_rewards(Vector2(70 + 60, 320))  # récompenses individuelles du combat de chef (J5-b)
+		if enemy is Geolier:
+			_spawn_boss_relics(&"boss_geolier", Vector2(130, 320))
+		else:
+			_spawn_rewards(Vector2(130, 320))  # récompenses individuelles du chef des Crêtes
 	elif kind == "test":
 		if encounter == SectorDefs.GEOLIER_TEST:
 			_spawn_boss_relics(&"boss_geolier", Vector2(130, 320))

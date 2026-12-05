@@ -81,7 +81,7 @@ func _check_slice() -> void:
 	var exit: SectorGate = arena.gate_by_id(&"a1_exit")
 	t.check(exit != null and exit.data["to"] == SectorDefs.LAIR, "V4 tranche : la route des Puits mène à l'antre du boss (pas au carrefour)")
 	await _go(arena, &"a1_exit")
-	t.check(arena.encounter == SectorDefs.LAIR and arena.conflict == null and arena.tier_boss is BossPuits
+	t.check(arena.encounter == SectorDefs.LAIR and arena.conflict == null and arena.tier_boss is Geolier
 		and arena.hud.encounter_name.begins_with("Antre") and not arena.tier_boss.show_banner
 		and not arena.tier_boss.boss_title().begins_with("Chef"),
 		"V4 tranche : l'antre accueille le boss des Puits, sans épisode de conflit")

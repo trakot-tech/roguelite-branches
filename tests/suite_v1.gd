@@ -1373,7 +1373,7 @@ func test_bilan_expedition() -> void:
 				"Bilan (%s) : perdu = reliques/equipement, monde = camp et reserves" % tag)
 			var title: String = rp.labels[0].text
 			if victory:
-				t.check(title == "PALIER 1 FRANCHI" and all.contains("pas achevée") and all.contains("Chef du Puits vaincu") and not all.to_lower().contains("victoire finale") and not all.contains("réussie"),
+				t.check(title == "PALIER 1 FRANCHI" and all.contains("pas achevée") and all.contains("Geôlier vaincu") and not all.to_lower().contains("victoire finale") and not all.contains("réussie"),
 					"Bilan (%s) : palier franchi, expedition non achevee, jamais de fausse victoire finale" % tag)
 			else:
 				t.check(title == "EXPÉDITION ÉCHOUÉE" and all.contains("aucun chef vaincu") and not all.to_lower().contains("palier 1 franchi"),

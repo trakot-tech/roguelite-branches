@@ -60,12 +60,14 @@ func _physics_process(delta: float) -> void:
 	_clock += delta
 	it.move = 0.0
 	it.aim = Vector2.ZERO
+	it.shoot = 0
 	it.attack_held = false
 	it.interact_held = false
 	_jump_hold = maxf(_jump_hold - delta, 0.0)
 	it.jump_held = _jump_hold > 0.0
 	if hero.is_on_floor() and _jump_hold <= 0.0:
 		_defensive_jump = false
+		_defensive_jump_direction = 0.0
 	var handled: bool = false
 	# Debout dans un danger de sol (ronces, braises armées) : en sortir d'abord, sauf menace
 	# imminente (un joueur ne reste pas à esquiver sur place dans les épines).
@@ -82,6 +84,11 @@ func _physics_process(delta: float) -> void:
 		handled = true
 	elif defense_enabled:
 		handled = _defend(threats)
+	if not handled and _lair_jump_direction != 0.0:
+		if not hero.is_on_floor() or _jump_hold > 0.0:
+			it.move = _lair_jump_direction
+			return
+		_lair_jump_direction = 0.0
 	if handled:
 		if offense_enabled and not it.dodge_pressed:
 			_keep_firing()
@@ -121,12 +128,15 @@ var _stuck_time: float = 0.0
 var _air_target_x: float = NAN
 ## Vrai si le saut en cours sert à éviter un danger (la défense garde alors la main en l'air).
 var _defensive_jump: bool = false
+var _defensive_jump_direction: float = 0.0
+var _lair_jump_direction: float = 0.0
 
 
 func set_plan(points: Array[Vector2], gate: StringName) -> void:
 	nav_points = points.duplicate()
 	nav_gate = gate
 	_air_target_x = NAN
+	_lair_jump_direction = 0.0
 
 
 ## Ennemi vivant assez proche et à notre hauteur pour être combattu.
@@ -134,6 +144,10 @@ func _enemy_engaged() -> bool:
 	var e := _nearest_enemy()
 	if e == null:
 		return false
+	# Ce boss garde sa position derrière les piliers. La porte verrouillée
+	# ne fournit aucun point d’approche et le graphe omet les blocs destructibles.
+	if e is Geolier and nav_arena != null and nav_arena.encounter == SectorDefs.LAIR:
+		return true
 	var near: bool = absf(e.global_position.x - hero.global_position.x) <= ENGAGE_RANGE \
 		and absf(e.global_position.y - hero.global_position.y) <= ENGAGE_HEIGHT
 	if not near:
@@ -250,6 +264,11 @@ func _navigate(delta: float) -> void:
 		# En plein saut sur terrain généré, frôler la porte ne coupe pas le mouvement.
 		if gate.contains(hero) and (hero.is_on_floor() or nav_arena.nav_sim() == null):
 			last_action = "attend (sortie)"
+			return
+	if nav_arena.encounter == SectorDefs.LAIR and hero.is_on_floor():
+		var toward: float = signf(goal.x - hero.global_position.x)
+		if _lair_breakable_ahead(toward):
+			_advance_in_lair(toward)
 			return
 	_go_to(goal, delta)
 
@@ -632,6 +651,24 @@ func _impact_time(t: Dictionary) -> float:
 
 func _defend(threats: Array[Dictionary]) -> bool:
 	var me := hero_rect()
+	if _jump_hold > 0.0 and _defensive_jump_direction != 0.0:
+		_out.move = _defensive_jump_direction
+		return true
+	# La mesure en salle de test n'a pas d'arène de navigation.
+	var checked_geoliers: Array[int] = []
+	for threat: Dictionary in threats:
+		var id: Variant = threat["id"]
+		if not id is int or checked_geoliers.has(id):
+			continue
+		# L'émetteur peut avoir disparu depuis l'annonce : vérifier avant de le convertir.
+		var emitter: Object = instance_from_id(id)
+		if not is_instance_valid(emitter):
+			continue
+		var boss := emitter as Geolier
+		if boss != null:
+			checked_geoliers.append(id)
+			if _defend_geolier(boss, threats, me):
+				return true
 	var urgent: Dictionary = {}
 	var best_time: float = INF
 	for t: Dictionary in threats:
@@ -681,6 +718,9 @@ func _defend(threats: Array[Dictionary]) -> bool:
 			# Coup au corps à corps / frappe au sol : sortir de la zone.
 			var rect: Rect2 = urgent["rect"]
 			var exit_dist: float = (rect.end.x - me.position.x) if away > 0.0 else (me.end.x - rect.position.x)
+			var escape_dist: float = exit_dist + DANGER_MARGIN + 1.0
+			if _escape_blocked(away * escape_dist):
+				return _escape_ground_attack([rect], me, best_time, away, String(kind))
 			var can_walk: bool = exit_dist <= hero.data.run_speed * maxf(best_time - 0.05, 0.0)
 			if not can_walk and hero.dodge_cd.is_ready():
 				_dodge(away)
@@ -689,6 +729,97 @@ func _defend(threats: Array[Dictionary]) -> bool:
 				_out.move = away
 				last_action = "recule (%s)" % kind
 			return true
+
+
+## Les colonnes restent fixes. Choisir une issue praticable dans l'ensemble des marques,
+## puis rester à l'abri jusqu'à l'impact si l'approche y ferait rentrer.
+func _defend_geolier(boss: Geolier, threats: Array[Dictionary], body: Rect2) -> bool:
+	var zones: Array[Rect2] = []
+	var when: float = INF
+	for threat: Dictionary in threats:
+		var id: Variant = threat["id"]
+		if id is int and id == boss.get_instance_id():
+			zones.append(threat["rect"])
+			when = minf(when, float(threat["time_to_hit"]))
+	if zones.is_empty():
+		return false
+	var toward: float = signf(boss.global_position.x - hero.global_position.x)
+	var approach := Rect2(body.position + Vector2(toward * 24.0, 0), body.size)
+	for zone: Rect2 in zones:
+		if zone.grow(DANGER_MARGIN).intersects(body):
+			var away: float = -toward if toward != 0.0 else -float(hero.facing)
+			return _escape_ground_attack(zones, body, when, away, "Geôlier")
+	for zone: Rect2 in zones:
+		if zone.grow(DANGER_MARGIN).intersects(approach):
+			last_action = "attend (Geôlier)"
+			return true
+	return false
+
+
+func _escape_blocked(travel: float) -> bool:
+	return (hero.is_on_wall() and hero.get_wall_normal().x * travel < 0.0) \
+		or hero.test_move(hero.global_transform, Vector2(travel, 0.0))
+
+
+func _escape_ground_attack(zones: Array[Rect2], body: Rect2, when: float, away: float, label: String) -> bool:
+	var exits: Array[float] = []
+	var rise: float = 0.0
+	for zone: Rect2 in zones:
+		var danger := zone.grow(DANGER_MARGIN)
+		if danger.intersects(body):
+			rise = maxf(rise, body.end.y - danger.position.y + 1.0)
+		var left: float = danger.position.x - body.end.x - 1.0
+		var right: float = danger.end.x - body.position.x + 1.0
+		if left < 0.0:
+			exits.append(left)
+		if right > 0.0:
+			exits.append(right)
+
+	var travel: float = 0.0
+	var jump_travel: float = 0.0
+	var apex_time: float = hero.data.jump_velocity / hero.data.gravity
+	var lift: float = hero.data.jump_velocity * apex_time * 0.4
+	var raised := hero.global_transform
+	raised.origin.y -= lift
+	var can_rise: bool = hero.is_on_floor() \
+		and not hero.test_move(hero.global_transform, Vector2(0.0, -lift))
+	for candidate: float in exits:
+		var motion := Vector2(candidate, 0.0)
+		var destination := Rect2(body.position + motion, body.size)
+		if zones.any(func(zone: Rect2) -> bool: return zone.grow(DANGER_MARGIN).intersects(destination)):
+			continue
+		if not _escape_blocked(candidate):
+			if travel == 0.0 or absf(candidate) < absf(travel):
+				travel = candidate
+		elif can_rise and not hero.test_move(raised, motion):
+			if jump_travel == 0.0 or absf(candidate) < absf(jump_travel):
+				jump_travel = candidate
+
+	if travel != 0.0 and absf(travel) <= hero.data.run_speed * maxf(0.0, when - 0.08):
+		_out.move = signf(travel)
+		last_action = "dégage (%s)" % label
+	elif travel == 0.0 and can_rise and rise <= lift and when >= apex_time * 0.75 and when <= apex_time:
+		_jump()
+		_defensive_jump = true
+		last_action = "saut (%s)" % label
+	elif travel == 0.0 and jump_travel != 0.0 and when >= apex_time + absf(jump_travel) / hero.data.run_speed:
+		_defensive_jump_direction = signf(jump_travel)
+		_out.move = _defensive_jump_direction
+		_jump()
+		_defensive_jump = true
+		last_action = "saut par-dessus (%s)" % label
+	elif when < hero.data.dodge_iframes * 0.75 and hero.dodge_cd.is_ready():
+		var direction: float = signf(travel) if travel != 0.0 else away
+		if travel == 0.0 and _escape_blocked(8.0 * direction):
+			direction = -direction
+		_dodge(direction)
+		last_action = "esquive (%s)" % label
+	elif travel != 0.0:
+		_out.move = signf(travel)
+		last_action = "dégage (%s)" % label
+	else:
+		last_action = "attend (%s)" % label
+	return true
 
 
 ## Traversée d'un secteur généré sans ennemi à portée de combat : les tirs lointains ne font pas rebrousser chemin.
@@ -742,7 +873,10 @@ func _keep_firing() -> void:
 	if target == null or not _clean_first_strike(target):
 		return
 	var toward: float = signf(target.global_position.x - hero.global_position.x)
-	if toward == float(hero.facing):
+	if target is Geolier and nav_arena != null and nav_arena.encounter == SectorDefs.LAIR:
+		_out.shoot = HeroIntent.encode_aim(MageKit._aim_point(target) - MageKit._muzzle(hero))
+		_out.attack_held = MageKit._clear_shot(hero, target)
+	elif toward == float(hero.facing):
 		_out.attack_held = true
 
 
@@ -790,7 +924,13 @@ func _attack() -> void:
 			_jump()
 		last_action = "vise (%s)" % target.name
 		return
-	var tsim: ReachSim = nav_arena.nav_sim() if nav_arena != null else null
+	var lair_geolier: bool = target is Geolier and nav_arena != null and nav_arena.encounter == SectorDefs.LAIR
+	if lair_geolier:
+		var close_enough: bool = dist <= SABREUR_RANGE if hero.data.kind == HeroData.Kind.SABREUR else dist <= MAGE_MAX
+		if not close_enough or not MageKit._clear_shot(hero, target):
+			_advance_in_lair(toward)
+			return
+	var tsim: ReachSim = nav_arena.nav_sim() if nav_arena != null and not lair_geolier else null
 	if hero.data.kind == HeroData.Kind.SABREUR:
 		if dist > SABREUR_RANGE:
 			if tsim != null and (absf(target.global_position.y - hero.global_position.y) > 6.0 or not _edge.is_empty()):
@@ -812,18 +952,36 @@ func _attack() -> void:
 		if dist > MAGE_MAX:
 			_out.move = 0.0 if _hazard_ahead(toward) else toward
 			last_action = "approche"
-		elif dist < MAGE_MIN and not hero.is_on_wall():
+		elif dist < MAGE_MIN and not hero.is_on_wall() and not lair_geolier:
 			_out.move = 0.0 if _hazard_ahead(-toward, true) else -toward
 			_out.attack_held = float(hero.facing) == toward
 			last_action = "recule"
 		else:
-			_out.move = toward * 0.25
+			_out.move = toward * 0.25 if not lair_geolier or dist > MAGE_MIN else 0.0
+			if lair_geolier:
+				_out.shoot = HeroIntent.encode_aim(MageKit._aim_point(target) - MageKit._muzzle(hero))
 			_out.attack_held = true
 			_out.attack_pressed = true
 			if not grimoire_zone and hero.zone_cd.is_ready() and dist > 30.0 and dist < 85.0 and _zone_is_safe():
 				_out.zone_pressed = true
 			_use_techniques(dist < MageKit.STAR_REACH + 40.0, true)
 			last_action = "tir"
+
+
+## Les piliers (48 px) et la caisse sont des corps physiques absents du graphe.
+## Garder l'élan du saut jusqu'au sol pour ne pas se rasseoir sur le bord du bloc.
+func _advance_in_lair(toward: float) -> void:
+	_out.move = toward
+	last_action = "approche (Geôlier)"
+	if hero.is_on_floor() and hero.test_move(hero.global_transform, Vector2(toward * 14.0, 0)):
+		_lair_jump_direction = toward
+		_jump()
+
+
+func _lair_breakable_ahead(toward: float) -> bool:
+	var collision := KinematicCollision2D.new()
+	return hero.test_move(hero.global_transform, Vector2(toward * 14.0, 0), collision) \
+		and collision.get_collider() is Breakable
 
 
 func _use_techniques(ultimate_ok: bool, tech_ok: bool) -> void:

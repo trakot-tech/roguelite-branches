@@ -112,7 +112,7 @@ static func opposing(faction: StringName) -> StringName:
 
 ## Occupant du repaire (titre court pour le HUD).
 static func chief_label(faction: StringName) -> String:
-	return {PUITS: "chef du Puits", CRETES: "chef des Crêtes"}.get(faction, "chef ?")
+	return {PUITS: "Geôlier", CRETES: "chef des Crêtes"}.get(faction, "chef ?")
 
 
 static func faction_name(faction: StringName) -> String:

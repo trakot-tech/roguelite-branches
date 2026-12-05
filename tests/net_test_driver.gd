@@ -75,7 +75,7 @@ func _ready() -> void:
 	if _arg("--load-timeout", "") != "":
 		arena.client_load_timeout_s = float(_arg("--load-timeout", "10"))
 	if scenario == "client_version":
-		# 3 : sans PNJ. 4 : sans profil invité. Par défaut : protocole inconnu.
+		# 9 : dernière version avant l’activation du Geôlier en coop.
 		net.test_protocol = int(_arg("--protocol", "99"))
 	match scenario:
 		"core":
@@ -151,7 +151,7 @@ func _ready() -> void:
 					_finish(1))
 			net.join_refused.connect(func(reason: String) -> void:
 				print("NET refus recu : %s" % reason)
-				_finish(0 if reason == "Version incompatible" else 1))
+				_finish(0 if reason.begins_with("Version incompatible") and reason.contains(str(net.test_protocol)) and reason.contains("même version") else 1))
 			net.joined.connect(func(_s: int) -> void:
 				print("NET ECHEC accepte avec un autre protocole")
 				_finish(1))
@@ -738,12 +738,19 @@ func _host_route(route: String, cut: bool = false) -> void:
 	runner.route = route
 	arena.add_child(runner)
 	var transitions: Array[Dictionary] = []
+	var start_ms: int = Time.get_ticks_msec()
+	var victory_ms: Array[int] = [-1]
+	arena.encounter_cleared.connect(func(sector: StringName) -> void:
+		if sector == SectorDefs.LAIR:
+			victory_ms[0] = Time.get_ticks_msec() - start_ms)
 	arena.sector_entered.connect(func(sector: StringName, entry: String) -> void:
 		var at: Vector2 = SectorDefs.SECTORS[sector]["entries"][entry]
 		var ok: bool = arena.heroes.size() == 2
 		for h: Hero in arena.present_heroes():
 			ok = ok and h.global_position.distance_to(at) < 40.0
-		transitions.append({"sector": sector, "together": ok}))
+		var elapsed: int = Time.get_ticks_msec() - start_ms
+		transitions.append({"sector": sector, "together": ok})
+		print("NET mesure route %s : %s à %.2f s" % [route, sector, elapsed / 1000.0]))
 	runner.start(arena, [host_bot, guest_bot])
 	var bestiary_on: bool = Bestiary.active()
 	var xp_start: int = int((await report()).get("xp", 0)) if bestiary_on else 0
@@ -752,7 +759,7 @@ func _host_route(route: String, cut: bool = false) -> void:
 	var checked: Dictionary = {}
 	var sync_ok: bool = true
 	var cut_done: bool = false
-	var deadline: int = Time.get_ticks_msec() + 300000
+	var deadline: int = start_ms + 1000 * int(_arg("--route-limit", "300"))
 	# Au-delà de 120 ms par sens, le bot de l'invité (piloté par relais : ~2 aller-retours de retard, boucle tout-ou-rien)
 	# oscille autour de ses points de passage et n'atteint pas la porte : limite du BOT, pas du jeu. Assistance de test :
 	# si le secteur ne change pas pendant 15 s, l'invité est replacé à côté de l'hôte (position autoritaire de l'hôte,
@@ -793,7 +800,7 @@ func _host_route(route: String, cut: bool = false) -> void:
 		var same: bool = v.get("enc", &"") == sector and v.get("heroes", {}).size() == 2 and v.get("gates", -1) == arena.gates.size()
 		var ht := _client_types()  # côté hôte, même calcul sur ses propres acteurs
 		var ct: Dictionary = v.get("types", {})
-		for type: StringName in [&"lanceur", &"boss", &"trouvaille", &"reserve", &"boss_puits", &"boss_cretes", &"breakable"]:
+		for type: StringName in [&"lanceur", &"boss", &"trouvaille", &"reserve", &"boss_puits", &"boss_cretes", &"geolier", &"breakable"]:
 			if int(ht.get(type, 0)) != int(ct.get(type, 0)):
 				same = false
 		if bestiary_on:
@@ -824,9 +831,10 @@ func _host_route(route: String, cut: bool = false) -> void:
 	check(cut_done or not cut, "Coupure : realisee en cours d'expedition")
 	if net.sim_latency_ms >= 120:
 		print("NET info : %d regroupements de l'invite assistes (bot relaye trop lent a %d ms par sens)" % [assists, net.sim_latency_ms])
-	if not runner.done:
+	if not runner.done or victory_ms[0] < 0:
 		_print_stuck(-1)
-	check(runner.done, "Expedition route %s a deux instances : %s" % [route, str(runner.visited)])
+	print("NET mesure route %s : victoire à %.2f s (absence = -1)" % [route, victory_ms[0] / 1000.0 if victory_ms[0] >= 0 else -1.0])
+	check(runner.done and victory_ms[0] >= 0, "Expedition route %s a deux instances : %s" % [route, str(runner.visited)])
 	var all_together: bool = not transitions.is_empty() and transitions.all(func(tr: Dictionary) -> bool: return tr["together"])
 	check(all_together, "Transitions : %d changements de secteur, les deux heros arrivent toujours ensemble" % transitions.size())
 	check(sync_ok, "Synchronisation : a chaque secteur, l'invite affiche le meme secteur, les memes sorties et les memes entites")
@@ -1136,9 +1144,61 @@ func _host_chiefs() -> void:
 		var hits_taken: int = int(guest_hero().hits_taken)
 		check(int(gs.get("corrections", 999)) <= 2 * hits_taken + 5 and int(gs.get("snaps", 99)) <= hits_taken + 1,
 			"%s : prediction de l'invite stable au repaire (%d corrections, %d recalages francs pour %d coups recus)" % [chief, int(gs.get("corrections", -1)), int(gs.get("snaps", -1)), hits_taken])
+	if not _has_arg("--recette-trames"):
+		await _check_live_geolier()
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)
+
+
+## Le repaire de l'expédition, après résolution du conflit sans intervention.
+func _check_live_geolier() -> void:
+	arena.load_sector(SectorDefs.START)
+	arena.load_sector(SectorDefs.CONVERGENCE)
+	arena.load_sector(SectorDefs.LAIR)
+	var boss := arena.tier_boss as Geolier
+	var gate := arena.gate_by_id(&"lair_return")
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	var view := await report()
+	var types: Dictionary = view.get("types", {})
+	check(boss != null and boss.coop and boss.faction == WorldState.PUITS
+		and int(types.get(&"geolier", 0)) == 1 and int(types.get(&"boss_puits", 0)) == 0
+		and int(types.get(&"lair_decor", 0)) == 1
+		and int(view.get("boss_hp", -1)) == boss.health.max_hp
+		and view.get("enc", &"") == SectorDefs.LAIR,
+		"Repaire des Puits : Geôlier coop et décor répliqués, mêmes PV dans les deux instances")
+	check(gate != null and not gate.is_open, "Repaire des Puits : sortie fermée avant la victoire")
+	if boss == null or gate == null:
+		return
+	var xp_before: int = int(view.get("xp", 0))
+	var host_xp_before := _profile_xp()
+	# Les deux héros participent au coup de grâce simulé par l’hôte.
+	boss.last_hit_by[NetSync.HOST_SLOT] = boss._clock
+	boss.last_hit_by[NetSync.GUEST_SLOT] = boss._clock
+	boss._die()
+	var offers: Array[int] = []
+	for n: Node in arena.actors.get_children():
+		var p := n as RewardPedestal
+		if p != null and p.offer_kind == &"bonus" and p.offer_id == &"clef_du_geolier":
+			offers.append(p.owner_slot)
+	offers.sort()
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	view = await report()
+	types = view.get("types", {})
+	check(offers == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT] and int(types.get(&"pedestal", 0)) == 2,
+		"Repaire des Puits : une Clef personnelle par héros, deux socles répliqués")
+	check(_profile_xp() > host_xp_before and int(view.get("xp", 0)) > xp_before,
+		"Repaire des Puits : progression accordée aux deux héros par l’hôte")
+	check(gate.is_open and arena.outcomes[-1].get("slots", []) == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT],
+		"Repaire des Puits : victoire créditée aux deux héros, sortie ouverte")
+	var foot := RunGraph.gate_foot(gate.data)
+	host_hero().global_position = foot
+	guest_hero().global_position = foot + Vector2(-4, 0)
+	arena._process_gates(SectorGate.HOLD_TIME)
+	await wait_s(1.0 + net.sim_latency_ms / 500.0)
+	view = await report()
+	check(arena.encounter == SectorDefs.START and view.get("enc", &"") == SectorDefs.START,
+		"Repaire des Puits : retour effectif des deux joueurs au Refuge")
 
 
 ## Lot 5 du Geôlier (salle de test, hôte en mode développeur) : annonces identiques chez l'invité,
@@ -1209,6 +1269,10 @@ func _host_geolier() -> void:
 		"Geolier : les robots lui infligent de vrais degats (PV %d)" % left_hp)
 	# Les robots ne sont pas réglés pour ce boss : l'hôte l'achève, la victoire reste décidée par l'hôte.
 	if not won and is_instance_valid(g) and not g.health.is_dead():
+		# Héros tombés pendant le combat des robots : relevés, pour vérifier les récompenses de chacun.
+		for h: Hero in arena.present_heroes():
+			if h.is_dead():
+				h.revive_in_place()
 		g._die()
 		won = true
 	await wait_s(1.0 + net.sim_latency_ms / 500.0)
@@ -2186,8 +2250,8 @@ func _host_j8_version() -> void:
 func _host_j8_previous() -> void:
 	if not _compat_host_ready():
 		return
-	check(await wait_until(func() -> bool: return net.refusals == 2, SCENARIO_WAIT * 2),
-		"Version : les deux invités d'un ancien protocole sont refusés")
+	check(await wait_until(func() -> bool: return net.refusals == 3, SCENARIO_WAIT * 2),
+		"Version : les trois invités d'un ancien protocole sont refusés")
 	check(await wait_until(func() -> bool: return multiplayer.get_peers().is_empty(), SCENARIO_WAIT),
 		"Version : les pairs refusés sont partis")
 	check(not net.guest_connected() and arena.heroes.size() == 1,

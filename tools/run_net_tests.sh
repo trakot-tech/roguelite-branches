@@ -78,10 +78,10 @@ run_pair() { # nom, port, scénario hôte, options supplémentaires (communes au
 }
 
 echo "== Scénario 5 (J3) : expédition complète route A à deux instances (refuge → A → carrefour → repaire → refuge)"
-run_pair 5_route_a 24580 route_a
+RUN_TIMEOUT=150 run_pair 5_route_a 24580 route_a --route-limit=120
 
 echo "== Scénario 6 (J3) : route B avec latence SIMULÉE 60 ms par sens et 2 % de pertes (≠ vrai test Internet)"
-run_pair 6_route_b_lag 24581 route_b --lag=60 --loss=0.02
+RUN_TIMEOUT=150 run_pair 6_route_b_lag 24581 route_b --route-limit=120 --lag=60 --loss=0.02
 
 echo "== Scénario 7 (J3) : joueurs devant deux sorties différentes, puis regroupement"
 run_pair 7_divergence 24582 divergence
@@ -101,7 +101,7 @@ run_pair 9_conflit 24640 conflict
 echo "== Scénario 10 (J4) : conflit avec mauvaise connexion simulée (100 ms par sens, 5 % de pertes)"
 run_pair 10_conflit_lag 24641 conflict --lag=100 --loss=0.05
 
-echo "== Scénario 11 (J5-a) : les deux chefs de faction à deux instances (combat complet, synchronisation, trafic)"
+echo "== Scénario 11 (J5-a) : combats des chefs et victoire sur le Geôlier au repaire à deux instances"
 RUN_TIMEOUT=330 run_pair 11_chefs 24650 chiefs
 
 echo "== Scénario 12 (J5-a) : chefs avec mauvaise connexion simulée (100 ms par sens, 3 % de pertes)"
@@ -243,10 +243,10 @@ wait_net_signal() {
 	done
 }
 
-echo "== Scénario 37 : l'hôte protocole 5 refuse les protocoles 3 et 4"
+echo "== Scénario 37 : l'hôte protocole 10 refuse les protocoles 3, 4 et 9"
 RUN_TIMEOUT=360 run --host --bind=127.0.0.1 --port=24735 --hero=sabreur --net-test=j8_previous > "$OUT/37_hote.log" 2>&1 & H=$!
 if wait_net_signal "$H" "$OUT/37_hote.log" "NET info : hote pret"; then
-	for protocol in 3 4; do
+	for protocol in 3 4 9; do
 		RUN_TIMEOUT=100 run --join=127.0.0.1 --port=24735 --hero=mage --token=jeton-version37 --net-test=client_version --protocol="$protocol" --stay > "$OUT/37_invite${protocol}.log" 2>&1
 		verdict "invité protocole $protocol (refusé)" $?
 		grep -E "^NET (refus|ECHEC)" "$OUT/37_invite${protocol}.log"

@@ -5,7 +5,7 @@ const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 const MAGE: HeroData = preload("res://data/heroes/mage.tres")
 const FAUCHEUSE: HeroData = preload("res://data/heroes/faucheuse.tres")
 const BOSS_KEY: StringName = &"clef_du_geolier"
-const FIGHT_LIMIT: float = 59.0
+const FIGHT_LIMIT: float = 145.0
 
 
 func run(t: Node) -> void:
@@ -14,13 +14,19 @@ func run(t: Node) -> void:
 	_check_poses(t)
 	await _check_access(t)
 	_check_leave_team(t)
-	await _check_edges(t, &"geolier_verrou", Rect2(200, 284, 60, 36), 0.85, 16)
-	await _check_edges(t, &"geolier_grille", Rect2(206, 0, 48, 320), 1.05, 18)
+	await _check_edges(t, &"geolier_verrou", Rect2(200, 284, 60, 36), 0.85, 10, 1.35)
+	await _check_edges(t, &"geolier_grille", Rect2(206, 0, 48, 320), 1.05, 12, 1.35)
+	await _check_edges(t, &"geolier_grille_retardee", Rect2(212, 0, 36, 320), 1.65, 8, 1.65)
+	await _check_chains(t)
+	await _check_opening(t)
+	await _check_partner_escape(t)
+	await _check_delayed_escape(t, MAGE)
+	await _check_delayed_escape(t, FAUCHEUSE)
 	await _check_escape(t, false, false)
 	await _check_escape(t, false, true)
 	await _check_escape(t, true, false)
 	await _check_escape(t, true, true)
-	await _check_edges(t, &"geolier_traine", Rect2(200, 284, 120, 36), 1.10, 20, 1.40)
+	await _check_edges(t, &"geolier_traine", Rect2(200, 284, 120, 36), 1.10, 14, 1.85)
 	await _check_transition(t)
 	await _check_double_impact(t)
 	await _check_escape(t, false, true, true)
@@ -35,39 +41,43 @@ func run(t: Node) -> void:
 func _check_poses(t: Node) -> void:
 	var boss := Geolier.new()
 	var id: StringName = boss.art_id()
-	var poses: Array[StringName] = [&"idle", &"walk", &"verrou_windup", &"verrou_active",
-		&"grille_windup", &"grille_active", &"double_grille_windup", &"double_grille_active",
-		&"traine_windup", &"traine_active", &"phase_change", &"dead"]
+	var poses: Dictionary = {
+		&"idle": 4, &"walk": 4,
+		&"verrou_windup": 3, &"verrou_active": 1, &"verrou_recovery": 1,
+		&"grille_windup": 3, &"grille_active": 1, &"grille_recovery": 1,
+		&"grille_retardee_windup": 3, &"grille_retardee_active": 1, &"grille_retardee_recovery": 1,
+		&"double_grille_windup": 3, &"double_grille_active": 1, &"double_grille_recovery": 1,
+		&"traine_windup": 2, &"traine_active": 1, &"traine_recovery": 1,
+		&"phase_change": 2, &"dead": 1, &"rise": 1, &"retreat": 2,
+	}
+	boss.free()
 	if not SpriteArt.has_sheet(id):
 		t.check(false, "Geôlier : planche importée")
-		boss.free()
 		return
 	var sheet: Dictionary = SpriteCatalog.SHEETS[id]
 	var texture := load(sheet["tex"]) as Texture2D
+	var mask_texture := load(sheet["mask"]) as Texture2D
 	var image: Image = texture.get_image()
-	t.check(image.get_size() == Vector2i(64, 64 * poses.size())
-		and sheet["pivot"] == Vector2i(32, 64), "Geôlier : dimensions et pivot de la planche")
-	for row: int in poses.size():
-		var pose: StringName = poses[row]
-		var expected := Rect2i(0, row * 64, 64, 64)
-		var src := Rect2i(SpriteArt.frame_source(id, pose, 0.0))
-		t.check(SpriteArt.has_anim(id, pose) and src == expected
-			and not image.get_region(expected).is_invisible(),
-			"Geôlier : pose %s présente en 64 × 64" % pose)
-	t.check(boss.art_anim() == &"idle", "Geôlier : sélection du repos")
-	boss.velocity.x = 10.0
-	t.check(boss.art_anim() == &"walk", "Geôlier : sélection de la marche")
-	var attacks: Array[AttackSpec] = [boss.lock_strike, boss.falling_grid, boss.double_grid, boss.counterweight_drag]
-	for index: int in attacks.size():
-		boss.current = attacks[index]
-		var row: int = 2 + 2 * index
-		boss.phase = Enemy.Phase.WINDUP
-		t.check(boss.art_anim() == poses[row], "Geôlier : sélection de l’annonce %s" % boss.current.id)
-		boss.phase = Enemy.Phase.ACTIVE
-		t.check(boss.art_anim() == poses[row + 1], "Geôlier : sélection de la frappe %s" % boss.current.id)
-	boss.phase = Enemy.Phase.DEAD
-	t.check(boss.art_anim() == &"dead", "Geôlier : sélection de la défaite")
-	boss.free()
+	var mask: Image = mask_texture.get_image() if mask_texture != null else null
+	var size := Vector2i(4 * 64, 64 * poses.size())
+	t.check(image.get_size() == size and mask != null and mask.get_size() == size
+		and sheet["frame"] == Vector2i(64, 64) and sheet["pivot"] == Vector2i(32, 64),
+		"Geôlier : dimensions des planches, cases et pivot")
+	if image.get_size() != size or mask == null or mask.get_size() != size:
+		return
+	var row: int = 0
+	for pose: StringName in poses:
+		var info: Dictionary = SpriteArt.anim_info(id, pose)
+		var frames: int = poses[pose]
+		t.check(SpriteArt.has_anim(id, pose) and info["frames"] == frames,
+			"Geôlier : nombre d’images de %s" % pose)
+		for frame: int in frames:
+			var expected := Rect2i(frame * 64, row * 64, 64, 64)
+			var src := Rect2i(SpriteArt.frame_source(id, pose, float(frame) / float(info["fps"])))
+			t.check(src == expected and not image.get_region(expected).is_invisible()
+				and not mask.get_region(expected).is_invisible(),
+				"Geôlier : image %d de %s présente en 64 × 64" % [frame, pose])
+		row += 1
 
 
 func _check_leave_team(t: Node) -> void:
@@ -77,16 +87,22 @@ func _check_leave_team(t: Node) -> void:
 	var coop_hp: int = boss.health.max_hp
 	boss.health.hp = coop_hp / 2
 	boss.leave_team()
-	t.check(coop_hp == int(round(760 * TierBoss.COOP_HP_MULT)) and not boss.coop and boss.health.max_hp == 760
-		and boss.health.hp == 380, "Geôlier : départ de l'invité, réglages solo et même part de vie (%d / %d)" % [boss.health.hp, boss.health.max_hp])
+	t.check(coop_hp == int(round(Geolier.SOLO_HP * TierBoss.COOP_HP_MULT)) and not boss.coop and boss.health.max_hp == Geolier.SOLO_HP
+		and boss.health.hp == Geolier.SOLO_HP / 2, "Geôlier : départ de l'invité, réglages solo et même part de vie (%d / %d)" % [boss.health.hp, boss.health.max_hp])
+	boss.faction = WorldState.PUITS
+	boss.show_banner = true
 	var state: Dictionary = boss.net_state()
 	state.erase("gz")
 	state.erase("pu")
 	var copy := Geolier.new()
 	t.add_child(copy)
 	copy.apply_net_state(state)
-	t.check(copy.telegraph_rects().is_empty() and copy.net_type() == &"geolier",
-		"Geôlier : un ancien message sans zones reste lisible")
+	t.check(copy.show_banner and copy.faction == WorldState.PUITS,
+		"Geôlier : l’étendard des Puits est répliqué")
+	state.erase("gb")
+	copy.apply_net_state(state)
+	t.check(copy.telegraph_rects().is_empty() and not copy.show_banner and copy.net_type() == &"geolier",
+		"Geôlier : un ancien message sans zones ni étendard reste lisible")
 	boss.free()
 	copy.free()
 
@@ -109,7 +125,7 @@ func _check_access(t: Node) -> void:
 
 
 func _check_edges(t: Node, attack_id: StringName, expected: Rect2, windup: float, damage: int,
-		recovery: float = 0.9) -> void:
+		recovery: float) -> void:
 	var world: Node2D = t._make_world()
 	var boss := Geolier.new()
 	boss.position = Vector2(200, 320)
@@ -138,7 +154,7 @@ func _check_edges(t: Node, attack_id: StringName, expected: Rect2, windup: float
 	var stable: bool = true
 	var active_frames: int = 0
 	var warning_frames: int = 0
-	for frame: int in 85:
+	for frame: int in ceili((windup + spec.active) * Engine.physics_ticks_per_second) + 5:
 		await t._frames(1)
 		if boss.phase == Enemy.Phase.RECOVERY:
 			break
@@ -193,7 +209,7 @@ func _check_escape(t: Node, grid: bool, jump: bool, drag: bool = false) -> void:
 	var boss := arena.tier_boss as Geolier
 	var room := SiteDug.def(SectorDefs.LAIR)
 	var def: Dictionary = arena.sector_def()
-	t.check(arena.encounter == SectorDefs.GEOLIER_TEST and boss != null and boss.health.hp == 760
+	t.check(arena.encounter == SectorDefs.GEOLIER_TEST and boss != null and boss.health.hp == Geolier.SOLO_HP
 		and not SectorDefs.is_run_sector(arena.encounter) and arena.gates.is_empty(),
 		"Geôlier : le secteur développeur instancie le prototype hors expédition")
 	if boss == null:
@@ -271,13 +287,13 @@ func _check_transition(t: Node) -> void:
 	await t._frames(3)
 	var before: AttackSpec = boss.choose_attack()
 	t.check(before == boss.falling_grid, "Geôlier : à distance, la phase 1 choisit une grille simple")
-	boss.health.hp = 381
+	boss.health.hp = Geolier.SOLO_HP / 2 + 1
 	boss.step(0.01)
 	t.check(boss.boss_phase == 1 and transitions.is_empty(), "Geôlier : aucun changement au-dessus de 50 %")
 	boss.start_attack(boss.falling_grid)
 	var mark := Rect2(316, 0, 48, 320)
 	var crossed: bool = boss.receive_hit(DamageInfo.make(1, &"test_seuil"), null)
-	t.check(crossed and boss.health.hp == 380 and boss.boss_phase == 1
+	t.check(crossed and boss.health.hp == Geolier.SOLO_HP / 2 and boss.boss_phase == 1
 		and transitions.is_empty() and _matches_threat(boss, mark, true),
 		"Geôlier : à 50 % pendant l’annonce, la grille engagée reste intacte")
 	boss.step(1.05)
@@ -286,9 +302,9 @@ func _check_transition(t: Node) -> void:
 		"Geôlier : la grille de phase 1 frappe avant la libération")
 	boss.step(0.10)
 	t.check(boss.phase == Enemy.Phase.RECOVERY and boss.boss_phase == 1
-		and is_equal_approx(boss.phase_time, 0.90),
+		and is_equal_approx(boss.phase_time, 1.35),
 		"Geôlier : la récupération normale précède la libération")
-	boss.step(0.89)
+	boss.step(1.34)
 	t.check(boss.phase == Enemy.Phase.RECOVERY and transitions.is_empty(),
 		"Geôlier : le changement attend la fin de la récupération")
 	boss.step(0.02)
@@ -303,6 +319,157 @@ func _check_transition(t: Node) -> void:
 	boss.step(0.02)
 	t.check(boss.phase == Enemy.Phase.WINDUP and boss.current == boss.double_grid
 		and transitions == [2], "Geôlier : la grille suivante est double et le seuil reste acquis")
+	await t._cleanup(world)
+
+
+func _check_chains(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var boss := Geolier.new()
+	boss.position = Vector2(200, 320)
+	world.add_child(boss)
+	boss.set_physics_process(false)
+	var hero: Hero = _probe(t, world, Vector2(230, 320))
+	boss.target = hero
+	boss.facing = 1
+	var replica := Geolier.new()
+	world.add_child(replica)
+	replica.set_physics_process(false)
+	await t._frames(3)
+
+	# Les requêtes d’impact lisent le corps dans le serveur physique.
+	boss.start_attack(boss.lock_strike)
+	hero.position.x = 275.0
+	await t._frames(2)
+	_finish_impact(boss)
+	t.check(boss.phase == Enemy.Phase.RECOVERY and boss.get_threats().is_empty()
+		and boss.boss_title().contains("Ouverture") and hero.hits_taken == 0
+		and is_equal_approx(boss.phase_time, 1.35),
+		"Geôlier : sortir du verrou laisse une fenêtre de riposte sans danger")
+	boss.step(boss.lock_strike.recovery + 0.01)
+	boss.step(0.49)
+	t.check(boss.phase == Enemy.Phase.IDLE and boss.telegraph_rects().is_empty(),
+		"Geôlier : aucune superposition et une pause après l'ouverture")
+	boss.step(0.02)
+	replica.apply_net_state(boss.net_state())
+	var mark := Rect2(257, 0, 36, 320)
+	t.check(boss.current == boss.delayed_grid and _matches_threat(boss, mark, true)
+		and replica.current == replica.delayed_grid and _matches_threat(replica, mark, true)
+		and replica.boss_title().contains("Grille retardée") and hero.hits_taken == 0,
+		"Geôlier : verrou puis grille retardée sur la nouvelle position, répliquée à l'identique")
+
+	boss.boss_phase = 2
+	hero.position.x = 230.0
+	boss.start_attack(boss.double_grid)
+	replica.apply_net_state(boss.net_state())
+	t.check(boss.telegraph_rects().size() == 2 and replica.telegraph_rects() == boss.telegraph_rects(),
+		"Geôlier : l'invité reçoit les deux marques de la double chute")
+	hero.position.x = 270.0
+	await t._frames(2)
+	_finish_impact(boss)
+	boss.step(boss.double_grid.recovery + 0.01)
+	boss.step(0.51)
+	t.check(boss.current == boss.counterweight_drag
+		and _matches_threat(boss, Rect2(200, 284, 120, 36), true) and hero.hits_taken == 0,
+		"Geôlier : double chute puis annonce indépendante de la traîne")
+	hero.position.x = 350.0
+	await t._frames(2)
+	_finish_impact(boss)
+	t.check(boss.phase == Enemy.Phase.RECOVERY and is_equal_approx(boss.phase_time, 1.85)
+		and boss.get_threats().is_empty() and hero.hits_taken == 0,
+		"Geôlier : la traîne laisse une longue ouverture après le second dégagement")
+
+	boss.start_attack(boss.double_grid)
+	hero.position.x = 390.0
+	await t._frames(2)
+	_finish_impact(boss)
+	boss.step(boss.double_grid.recovery + 0.01)
+	boss.step(0.51)
+	t.check(boss.current == boss.delayed_grid and _matches_threat(boss, Rect2(330, 0, 36, 320), true)
+		and hero.hits_taken == 0 and is_equal_approx(boss.next_gap(), 0.50)
+		and is_equal_approx(boss.phase_time, 1.65),
+		"Geôlier : hors de portée, la grille étroite remplace la traîne et coupe l’approche")
+	await t._cleanup(world)
+
+
+func _finish_impact(boss: Geolier) -> void:
+	boss.step(boss.current.windup + 0.01)
+	boss.step(boss.current.active + 0.01)
+
+
+func _check_opening(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var boss := Geolier.new()
+	boss.position = Vector2(200, 320)
+	world.add_child(boss)
+	boss.set_physics_process(false)
+	var hero: Hero = _probe(t, world, Vector2(340, 320))
+	boss.target = hero
+	await t._frames(3)
+	var hit := DamageInfo.from_player(hero.player_slot, 20, &"test_ouverture")
+	var hp: int = boss.health.hp
+	boss.start_attack(boss.delayed_grid)
+	boss.receive_hit(hit, hero)
+	t.check(boss.health.hp == hp - 8 and hit.amount == 20
+		and is_equal_approx(boss.next_gap(), 0.85),
+		"Geôlier : la garde atténue les dégâts du joueur sans modifier le coup partagé")
+	hero.position.x = 380.0
+	await t._frames(2)
+	_finish_impact(boss)
+	boss.receive_hit(hit, hero)
+	t.check(boss.health.hp == hp - 28 and boss.boss_title().contains("Ouverture")
+		and boss.get_threats().is_empty() and hero.hits_taken == 0,
+		"Geôlier : l'ouverture permet au même coup d'infliger tous ses dégâts")
+	await t._cleanup(world)
+
+
+func _check_partner_escape(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var boss := Geolier.new()
+	boss.position = Vector2(200, 320)
+	world.add_child(boss)
+	boss.set_physics_process(false)
+	var host: Hero = _probe(t, world, Vector2(280, 320))
+	var guest: Hero = _probe(t, world, Vector2(360, 320))
+	guest.player_slot = 2
+	boss.target = host
+	for x: float in [343.0, 368.0]:
+		var block := Breakable.new()
+		block.setup(Rect2(x, 272, 9, 48), 3)
+		world.add_child(block)
+	await t._frames(3)
+	boss.start_attack(boss.double_grid)
+	t.check(_matches_threat(boss, Rect2(256, 0, 48, 320), true)
+		and guest.test_move(guest.global_transform, Vector2(-32, 0))
+		and guest.test_move(guest.global_transform, Vector2(32, 0)),
+		"Geôlier : la seconde marque est retirée quand l'invité pris dedans ne peut pas sortir")
+	await t._cleanup(world)
+
+
+func _check_delayed_escape(t: Node, data: HeroData) -> void:
+	var world: Node2D = t._make_world()
+	var boss := Geolier.new()
+	boss.position = Vector2(200, 320)
+	world.add_child(boss)
+	boss.set_physics_process(false)
+	var x: float = 275.0 if data == MAGE else 240.0
+	var hero: Hero = t._spawn_hero(world, data, x)
+	await t._frames(3)
+	boss.target = hero
+	boss.start_attack(boss.delayed_grid)
+	var mark: Rect2 = boss.telegraph_rects()[0]
+	var direction: float = 1.0 if data == MAGE else -1.0
+	var delta: float = 1.0 / float(Engine.physics_ticks_per_second)
+	for frame: int in ceili(1.9 / delta):
+		# Laisser une seconde passer, puis sortir à la portée utile de chaque héros.
+		if boss.phase_time < 0.65 and boss.phase == Enemy.Phase.WINDUP:
+			hero.intent.move = direction if absf(hero.position.x - x) < 30.0 else 0.0
+		await t._frames(1)
+		boss.step(delta)
+		if boss.phase == Enemy.Phase.RECOVERY:
+			break
+	t.check(boss.phase == Enemy.Phase.RECOVERY and hero.hits_taken == 0
+		and not mark.intersects(hero._body_rect()) and hero.is_on_floor(),
+		"Geôlier / %s : sortie à pied de la grille retardée sans technique" % data.display_name)
 	await t._cleanup(world)
 
 
@@ -331,7 +498,7 @@ func _check_double_impact(t: Node) -> void:
 		"Geôlier : la cible déplacée ne déplace aucune marque et l’annonce ne blesse pas")
 	boss.step(0.02)
 	t.check(boss.phase == Enemy.Phase.ACTIVE and boss.telegraph_rects() == expected
-		and first.health.max_hp - first.health.hp == 18 and second.health.max_hp - second.health.hp == 18,
+		and first.health.max_hp - first.health.hp == 12 and second.health.max_hp - second.health.hp == 12,
 		"Geôlier : les deux grilles frappent ensemble, jusque sur les gradins")
 	# Traverser vers l'autre colonne pendant le même impact, sans protection d'i-frames.
 	first.position.x = 380.0
@@ -342,8 +509,8 @@ func _check_double_impact(t: Node) -> void:
 	boss.step(0.06)
 	t.check(first.hits_taken == 1 and second.hits_taken == 1
 		and gap.hits_taken == 0 and outside.hits_taken == 0
-		and boss.phase == Enemy.Phase.RECOVERY and is_equal_approx(boss.phase_time, 0.90),
-		"Geôlier : touche unique sur les deux colonnes, intervalle et extérieur sûrs, repos de 0,90 s")
+		and boss.phase == Enemy.Phase.RECOVERY and is_equal_approx(boss.phase_time, 1.25),
+		"Geôlier : touche unique sur les deux colonnes, intervalle et extérieur sûrs, repos de 1,25 s")
 	await t._cleanup(world)
 
 
@@ -440,7 +607,7 @@ func _check_starter_victory(t: Node, data: HeroData) -> void:
 	t.add_child(arena)
 	var boss := arena.tier_boss as Geolier
 	var label: String = "Geôlier / %s" % data.display_name
-	t.check(boss != null and boss.health.hp == 760 and hero.data == data
+	t.check(boss != null and boss.health.hp == Geolier.SOLO_HP and hero.data == data
 		and hero.loadout.relics.is_empty() and hero.loadout.technique == &""
 		and hero.loadout.weapon_upgrades.is_empty() and hero.stat_relics.is_empty()
 		and hero.run_upgrades.is_empty() and hero.weapon_stage() == 0,

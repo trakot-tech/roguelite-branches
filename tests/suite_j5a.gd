@@ -223,7 +223,7 @@ func test_boss_follows_alignment_not_territory() -> void:
 	var arena := await arena_at(SectorDefs.START)
 	var b := await _lair_after(arena, false)
 	var bosses: int = arena.actors.get_children().filter(func(n: Node) -> bool: return n is TierBoss).size()
-	t.check(b is BossPuits and bosses == 1 and arena.conflict.alignment_cause == "inaction",
+	t.check(b is Geolier and bosses == 1 and arena.conflict.alignment_cause == "inaction",
 		"Repaire : sans intervention (soutien de fait aux Cretes) -> UN seul chef, celui du Puits (camp oppose)")
 	await free_arena(arena)
 	arena = await arena_at(SectorDefs.START)
@@ -238,6 +238,7 @@ func test_boss_follows_alignment_not_territory() -> void:
 func test_defeat_is_a_retreat_and_chief_returns() -> void:
 	var arena := await arena_at(SectorDefs.START)
 	var b := await _lair_after(arena, false)
+	b.phase = Enemy.Phase.RECOVERY
 	b.health.hp = 1
 	b.receive_hit(DamageInfo.from_player(1, 5, &"t"), null)
 	await frames(5)
@@ -250,7 +251,7 @@ func test_defeat_is_a_retreat_and_chief_returns() -> void:
 	arena.load_sector(SectorDefs.START)
 	await frames(2)
 	var b2 := await _lair_after(arena, false)
-	t.check(b2 is BossPuits and b2.is_alive() and b2.health.hp == b2.health.max_hp,
+	t.check(b2 is Geolier and b2.is_alive() and b2.health.hp == b2.health.max_hp,
 		"Recurrence : a l'expedition suivante, le meme chef peut revenir (pas de mort definitive, pas de successeur)")
 	await free_arena(arena)
 
