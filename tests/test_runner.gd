@@ -158,6 +158,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_v4_graphe.gd")
 	print("--- Refonte V4 : première tranche (les Puits) ---")
 	await _suite("res://tests/suite_v4_tranche.gd")
+	print("--- Refonte V4 : reliques ---")
+	await _suite("res://tests/suite_v4_reliques.gd")
 
 
 # --- Aides ----------------------------------------------------------------
