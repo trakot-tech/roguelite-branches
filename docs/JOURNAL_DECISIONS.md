@@ -183,3 +183,9 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Améliorations d'arme aux autels de la refonte.** Jusqu'à trois socles sur le sol près de l'autel après le nettoyage de la route. Un choix par passage, tiré à partir de la graine du monde, de l'expédition et du secteur. Les effets s'activent hors emplacements de reliques et suivent le point de reprise à l'entrée du secteur. Voir `docs/v4/AUTELS_RAPPORT.md`.
 
 - **05/12 [D] délégué — Détection de l'esquive parfaite (combat V4, lot 2).** Compteur local à la durée de vie du héros, crédité par l'hôte pendant l'esquive sur impact hostile bloqué ou sortie d'un rectangle de mêlée effectivement frappé. La maîtrise, les défis et les âmes conservent leurs règles actuelles. Voir `docs/COMBAT_ESQUIVE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Retour du mannequin (combat V4, lot 14).** Le total affiche les dégâts des trois dernières secondes. Les chiffres d'impact restent visibles 0,6 s et montent moins en effets réduits. Voir `docs/COMBAT_MANNEQUIN_RAPPORT.md`.
+
+- **05/12 [D] délégué — Génération V4, plan minimal des Puits.** Axe fixe entrée → cachot serré → grand puits vertical → antre du Geôlier → sortie, avec des identifiants propres aux salles. Cible de 5 à 10 min hors boss à mesurer après raccordement. Les options recommandées pour le raccourci, la Forêt, le secret, les haltes et les routes cachées sont retenues pour les lots correspondants. Voir `docs/GEN_PLAN_RAPPORT.md`.
+
+- **05/12 [D] délégué — Chargement des salles des Puits.** Le cachot réemploie le repaire creusé et la descente la carte `a1` d’indice 0 du réservoir. L’arène les charge sur demande directe en solo via `biome_rooms_enabled`, désactivé par défaut. Les portes et la reprise du nouveau plan seront raccordées dans les lots suivants. Voir `docs/GEN_CHARGEMENT_RAPPORT.md`.
