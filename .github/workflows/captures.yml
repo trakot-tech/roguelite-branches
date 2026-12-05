@@ -18,7 +18,7 @@ env:
 
 jobs:
   shots:
-    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    if: github.repository == 'trakot-tech/roguelite-branches-dev' || (github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/essais-v2')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
