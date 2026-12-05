@@ -164,6 +164,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_v4_autels.gd")
 	print("--- Refonte V4 : quête de la Faucheuse ---")
 	await _suite("res://tests/suite_v4_quete.gd")
+	print("--- Refonte V4 : mini-boss des Puits ---")
+	await _suite("res://tests/suite_v4_miniboss.gd")
 
 
 # --- Aides ----------------------------------------------------------------
