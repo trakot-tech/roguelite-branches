@@ -1504,6 +1504,7 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 				hh.mastery.restore(null, false)
 				hh.echo_count = 0
 				hh.run_upgrades.clear()  # V2.5 : améliorations d'expédition perdues au retour
+				hh.stat_relics.clear()  # refonte : reliques à bonus simples perdues aussi
 				hh.refresh_stats()
 		_run_gold = 0
 		conflict = ConflictState.new()
@@ -2103,6 +2104,8 @@ func roll_offer(h: Hero, elite: StringName = &"") -> Dictionary:
 		if p != null and p.owner_slot == h.player_slot and not p.is_taken and not p.is_queued_for_deletion():
 			pending.append(p.offer_id)
 	techs.assign(techs.filter(func(x: StringName) -> bool: return not pending.has(x)))
+	if biome_run:
+		return _roll_biome_offer(h, techs, pending)
 	var relics: Array[StringName] = []
 	var cumulative: Array[int] = []
 	var total: int = 0
@@ -2126,9 +2129,34 @@ func roll_offer(h: Hero, elite: StringName = &"") -> Dictionary:
 	return {}
 
 
+## Refonte : technique (30 %) ou relique à bonus simple commune, sans rareté ni poids régionaux.
+## Les reliques de boss (boss_id) sont réservées à la victoire sur ce boss.
+func _roll_biome_offer(h: Hero, techs: Array[StringName], pending: Array[StringName]) -> Dictionary:
+	var pool: Array[StringName] = []
+	for def: Dictionary in RelicStats.ALL:
+		var id: StringName = def["id"]
+		if def.has("boss_id") or h.stat_relics.has(id) or pending.has(id):
+			continue
+		if def["hero"] == &"" or def["hero"] == h.data.hero_id:
+			pool.append(id)
+	if h.stat_relics.size() >= RelicDefs.SLOTS:
+		pool.clear()
+	var roll: float = loot_rng.randf()
+	if not techs.is_empty() and (pool.is_empty() or roll < 0.3):
+		return {"kind": &"technique", "id": techs[loot_rng.randi_range(0, techs.size() - 1)]}
+	if pool.is_empty():
+		return {}
+	return {"kind": &"bonus", "id": pool[loot_rng.randi_range(0, pool.size() - 1)]}
+
+
 func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: StringName) -> void:
 	if guide != null:
 		guide.note_reward_taken(slot)
+	if kind == &"bonus":
+		var rdef: Dictionary = RelicStats.definition(id)
+		hud.banner = "J%d : relique « %s » — %s" % [slot, rdef.get("name", id), rdef.get("desc", "")]
+		session_note("relique simple J%d : %s" % [slot, id])
+		return
 	if kind == &"upgrade":
 		_close_upgrade_offer(slot)
 		hud.banner = "J%d : amélioration « %s » pour cette expédition" % [slot, ProgressDefs.UPGRADES[id]["label"]]
@@ -2258,7 +2286,7 @@ func _save_world() -> bool:
 ## État d'un héros à l'entrée du secteur (identifiants, jamais d'objets).
 func hero_snapshot(h: Hero) -> Dictionary:
 	return {"hero": h.data.hero_id, "hp": h.health.hp, "z": h.zone_cd.remaining, "d": h.dodge_cd.remaining, "cds": h.extra_cooldowns(),
-		"relics": h.loadout.relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
+		"relics": h.loadout.relics.duplicate(), "bonus": h.stat_relics.duplicate(), "tech": h.loadout.technique, "echo": h.echo_count,
 		"mastery": h.mastery.snapshot(), "zd": h.zone_cd.duration, "member_seed": h.member.get("seed", -1),
 		"souls": h.kit.soul_gauge().snapshot() if h.kit != null and h.kit.soul_gauge() != null else []}
 
@@ -2281,6 +2309,13 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 		var id := StringName(String(r))
 		if RelicDefs.ORDER.has(id) and RelicDefs.usable_by(id, h.data.hero_id):
 			h.loadout.add(id)
+	h.stat_relics.clear()
+	var bonus: Variant = s.get("bonus", [])  # champ facultatif : les anciennes reprises n'en ont pas
+	if bonus is Array:
+		for b: Variant in bonus:
+			if b is String or b is StringName:
+				h.add_stat_relic(StringName(b))
+	h.refresh_stats()
 	var tech := StringName(String(s.get("tech", "")))
 	if TechniqueDefs.ALL.has(tech) and TechniqueDefs.ALL[tech]["hero"] == h.data.hero_id:
 		h.loadout.technique = tech

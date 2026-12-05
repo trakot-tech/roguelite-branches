@@ -162,6 +162,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_v4_reliques.gd")
 	print("--- Refonte V4 : autels ---")
 	await _suite("res://tests/suite_v4_autels.gd")
+	print("--- Refonte V4 : quête de la Faucheuse ---")
+	await _suite("res://tests/suite_v4_quete.gd")
 
 
 # --- Aides ----------------------------------------------------------------

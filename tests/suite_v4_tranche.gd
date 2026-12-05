@@ -73,6 +73,7 @@ func _check_slice() -> void:
 	t.check(arena.encounter == &"a1" and arena.conflict == null and arena.expedition_live()
 		and String(snap.get("flow", "")) == "biomes" and String(arena.run.get("biome", "")) == "biome_puits",
 		"V4 tranche : route des Puits, expédition en cours sans conflit, reprise du nouveau déroulé")
+	_check_bonus_relics(arena)
 	var exit: SectorGate = arena.gate_by_id(&"a1_exit")
 	t.check(exit != null and exit.data["to"] == SectorDefs.LAIR, "V4 tranche : la route des Puits mène à l'antre du boss (pas au carrefour)")
 	await _go(arena, &"a1_exit")
@@ -104,6 +105,42 @@ func _check_slice() -> void:
 		"V4 tranche : l'expédition suivante repart dans le nouveau déroulé")
 	arena.queue_free()
 	await _frames(2)
+
+
+## Refonte : le butin propose des reliques à bonus simples (jamais les anciennes), qui changent les
+## statistiques, survivent à la reprise et ne sont jamais en double.
+func _check_bonus_relics(arena: TestArena) -> void:
+	var h: Hero = arena.get_node("Hero")
+	var kinds: Dictionary = {}
+	var old_relic: bool = false
+	for i: int in 40:
+		var o: Dictionary = arena.roll_offer(h)
+		kinds[o.get("kind", &"")] = true
+		if o.get("kind", &"") == &"bonus":
+			var d: Dictionary = RelicStats.definition(o["id"])
+			old_relic = old_relic or d.is_empty() or d.has("boss_id")
+		old_relic = old_relic or o.get("kind", &"") == &"relic"
+	t.check(kinds.has(&"bonus") and not old_relic,
+		"V4 tranche : le butin de la refonte propose des reliques à bonus simples (ni anciennes, ni de boss)")
+	var power_before: float = float(h.stats[&"power"])
+	var added: bool = h.add_stat_relic(&"eclat_de_silex")
+	var twice: bool = h.add_stat_relic(&"eclat_de_silex")
+	var wrong_hero: bool = h.add_stat_relic(&"verre_de_voile")  # réservée au Mage
+	t.check(added and not twice and not wrong_hero and is_equal_approx(float(h.stats[&"power"]), power_before + 0.04),
+		"V4 tranche : relique « Éclat de silex » = +4 % de dégâts, pas de doublon, réservée respectée")
+	var snap: Dictionary = arena.hero_snapshot(h)
+	h.stat_relics.clear()
+	h.refresh_stats()
+	arena.apply_hero_snapshot(h, snap)
+	t.check(h.stat_relics == [&"eclat_de_silex"] and is_equal_approx(float(h.stats[&"power"]), power_before + 0.04),
+		"V4 tranche : les reliques simples survivent à une reprise après panne")
+	var p := RewardPedestal.new()
+	p.setup(h.player_slot, &"bonus", &"sablier_de_poche")
+	t.check(p.offer_name() == "Sablier de poche" and "recharge" in p.offer_desc(),
+		"V4 tranche : le socle de récompense affiche le nom et l'effet de la relique simple")
+	p.free()
+	h.stat_relics.clear()
+	h.refresh_stats()
 
 
 ## Refonte : aucun élite (Q72) ; l'ancien jeu garde exactement ses tirages.

@@ -69,7 +69,7 @@ func _physics_process(delta: float) -> void:
 		hold = 0.0
 		return
 	var it: HeroIntent = h.intent
-	if offer_kind == &"technique" or offer_kind == &"upgrade" or not h.loadout.is_full():
+	if offer_kind == &"technique" or offer_kind == &"upgrade" or offer_kind == &"bonus" or not h.loadout.is_full():
 		selecting = false
 		hold = hold + delta if it.interact_held else 0.0
 		if hold >= TAKE_TIME:
@@ -105,8 +105,8 @@ func _grant(h: Hero, replace_slot: int) -> void:
 	if offer_kind == &"technique" and TechniqueDefs.ALL[offer_id]["hero"] != h.data.hero_id:
 		_refuse()
 		return
-	if offer_kind == &"upgrade":
-		if not h.add_run_upgrade(offer_id):
+	if offer_kind == &"upgrade" or offer_kind == &"bonus":
+		if not (h.add_run_upgrade(offer_id) if offer_kind == &"upgrade" else h.add_stat_relic(offer_id)):
 			_refuse()
 			return
 		is_taken = true
@@ -130,12 +130,16 @@ func _grant(h: Hero, replace_slot: int) -> void:
 
 
 func offer_name() -> String:
+	if offer_kind == &"bonus":
+		return String(RelicStats.definition(offer_id).get("name", offer_id))
 	if offer_kind == &"upgrade":
 		return String(ProgressDefs.UPGRADES.get(offer_id, {}).get("label", offer_id))
 	return TechniqueDefs.display_name(offer_id) if offer_kind == &"technique" else RelicDefs.display_name(offer_id)
 
 
 func offer_desc() -> String:
+	if offer_kind == &"bonus":
+		return String(RelicStats.definition(offer_id).get("desc", ""))
 	if offer_kind == &"upgrade":
 		return String(ProgressDefs.UPGRADES.get(offer_id, {}).get("text", ""))
 	if offer_kind == &"technique":

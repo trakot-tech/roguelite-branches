@@ -118,6 +118,8 @@ var progress_summary: Dictionary = {}
 ## V3.4 : image physique de la dernière perte de PV (coup ou affliction) ; -1 = jamais.
 var last_hurt_frame: int = -1
 var run_upgrades: Array[StringName] = []
+## Refonte : reliques à bonus simples (RelicStats) de l'expédition en cours, perdues au retour.
+var stat_relics: Array[StringName] = []
 ## Esquives supplémentaires disponibles pendant la recharge (talent « double dash »).
 ## Stade d'arme reçu de l'hôte (vue invitée).
 var _weapon_view: int = 0
@@ -1232,7 +1234,20 @@ func affliction_bits() -> int:
 # --- Progression (V2.5) -------------------------------------------------------
 
 func refresh_stats() -> void:
-	stats = HeroStats.compute(data.hero_id if data != null else &"", progress_summary, run_upgrades)
+	stats = HeroStats.compute(data.hero_id if data != null else &"", progress_summary, run_upgrades,
+		RelicStats.totals(stat_relics) if not stat_relics.is_empty() else {})
+
+
+## Refonte : relique à bonus simple ; une seule fois chacune, RelicDefs.SLOTS au plus. Vrai si ajoutée.
+func add_stat_relic(id: StringName) -> bool:
+	var def: Dictionary = RelicStats.definition(id)
+	if def.is_empty() or stat_relics.has(id) or stat_relics.size() >= RelicDefs.SLOTS:
+		return false
+	if data != null and def["hero"] != &"" and def["hero"] != data.hero_id:
+		return false
+	stat_relics.append(id)
+	refresh_stats()
+	return true
 
 
 ## Recharges des techniques : 1 = normal ; les talents et voies peuvent la réduire (plafonnée).
