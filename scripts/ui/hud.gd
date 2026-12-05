@@ -23,6 +23,7 @@ var partner: Hero
 ## Consigne de passage (sorties), état d'expédition et aller-retour réseau (invité).
 var gate_hint: String = ""
 var run_info: Dictionary = {}
+var corruption_text: String = ""
 var ping_ms: float = -1.0
 
 var encounter_name: String = ""
@@ -268,6 +269,8 @@ func _process(delta: float) -> void:
 	if ping_ms >= 0.0:
 		parts.append("Ping ~%d ms" % roundi(ping_ms))
 	_run.text = "   ".join(parts)
+	if not corruption_text.is_empty():
+		_run.text += ("\n" if not _run.text.is_empty() else "") + corruption_text
 	_banner.text = banner
 	var boss := _boss()
 	_boss_bar.visible = boss != null

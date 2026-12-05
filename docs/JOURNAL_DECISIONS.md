@@ -252,3 +252,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — CI de l’activation du Geôlier.** Les robots franchissent les piliers par les commandes normales et tiennent compte des marques fixes. Les parcours gardent leurs budgets de test et mesurent désormais l’arrivée, la victoire et le retour. Voir docs/GEOLIER_CI_CORRECTIFS.md.
 
 - **05/12 [D] délégué — Robot du Mage contre un pilier.** Le télégraphe du Geôlier déclenche le choix du bord libre dans les deux salles. Face à un recul bloqué, le robot privilégie la sortie à pied, puis le saut ou l'esquive selon le terrain et le délai. Voir `docs/ROBOT_MUR_RAPPORT.md`.
+
+- **05/12 [D] délégué — Corruption V4, lot 1.** Le total et les secteurs déjà crédités sont enregistrés ensemble dans la reprise dès le premier nettoyage. La reprise reste au point d’entrée pour le combat. Le HUD de route affiche le total et l’annonce de nettoyage indique le gain effectif. Voir `docs/CORRUPTION_LOT1_RAPPORT.md`.
