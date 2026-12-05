@@ -150,7 +150,7 @@ func _check_afflictions() -> void:
 	await t._frames(150)
 	t.check(h.health.hp < after_hit and h.afflictions.is_empty(), "Bestiaire : brûlure, le héros perd des PV peu à peu (%d) puis elle cesse" % (after_hit - h.health.hp))
 	h.receive_hit(DamageInfo.make(5, &"t", Vector2.ZERO, &"glace"), null)
-	t.check(h.slow_time > 1.0 and h.movement_state().size() == 33, "Bestiaire : givre, le héros est ralenti (prédit aussi chez l'invité)")
+	t.check(h.slow_time > 1.0 and h.movement_state().size() >= 33 and is_equal_approx(float(h.movement_state()[28]), h.slow_time), "Bestiaire : givre, le héros est ralenti (prédit aussi chez l'invité)")
 	await t._frames(40)
 	var x0: float = h.position.x
 	h.intent.move = 1.0

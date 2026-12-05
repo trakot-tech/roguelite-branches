@@ -172,5 +172,7 @@ func _spectral_credit() -> void:
 	t.check(hits.size() == 2 and hits[0].edge and not hits[0].derived
 		and hits[1].edge and hits[1].derived and hits[1].tag == &"double"
 		and hits[1].amount < hits[0].amount and hero.mastery.snapshot() == [1, 0, 0],
-		"Faucheuse : le double garde le tranchant de la frappe haute et ne recrédite pas la maîtrise")
+		"Faucheuse : le double garde le tranchant de la frappe haute et ne recrédite pas la maîtrise (%s, maîtrise %s, éveil %s)"
+		% [str(hits.map(func(i: DamageInfo) -> String: return "%s/%d/%s/%s" % [i.tag, i.amount, i.edge, i.derived])),
+			str(hero.mastery.snapshot()), str(kit.gauge.awakened)])
 	await t._cleanup(world)

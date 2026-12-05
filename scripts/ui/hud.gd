@@ -371,7 +371,7 @@ func _update_team(right_bottom: float) -> float:
 			state = "À TERRE"
 		_coop.text = "J%d · %s · %s" % [partner.player_slot, partner.member_label(), state]
 		if not partner.absent and not partner.is_dead():
-			_coop.text += "\n" + _cooldowns(partner) + "\n" + ultimate_line(partner)
+			_coop.text += "\n" + _cooldowns(partner) + " · " + ultimate_short(partner)
 		_coop.position = Vector2(8, bottom + 3.0)
 		_coop.size.y = _coop.get_minimum_size().y
 		bottom = _place_health_bar(_partner_hp, partner.health, _coop.position.y + _coop.size.y)
@@ -411,7 +411,17 @@ static func ultimate_line(h: Hero) -> String:
 	var left: float = equipped.get("remaining", 0.0)
 	var label := Hero.ultimate_name(equipped.get("id", &""))
 	var status := " · Prêt" if charge >= Hero.ULTIMATE_CHARGE_MAX and left <= 0.0 else ""
-	return "✦ %s\nCharge %d/100 · Recharge %.1f s%s" % [label, floori(charge), ceilf(left * 10.0) / 10.0, status]
+	return "✦ %s %d/100 · %.1f s%s" % [label, floori(charge), ceilf(left * 10.0) / 10.0, status]
+
+
+## Version courte pour le partenaire, ajoutée à sa ligne de recharges (le bloc coop reste compact).
+static func ultimate_short(h: Hero) -> String:
+	var equipped := h.displayed_ultimate()
+	var charge: float = equipped.get("charge", 0.0)
+	var left: float = equipped.get("remaining", 0.0)
+	if charge >= Hero.ULTIMATE_CHARGE_MAX and left <= 0.0:
+		return "✦ prêt"
+	return "✦ %d/100" % floori(charge)
 
 
 ## V3.4b : compétence du bouton de voie (Faucheuse avec une compétence de rang 8 ou 9) et sa recharge.

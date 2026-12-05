@@ -266,7 +266,12 @@ func _cross(arena: TestArena, id: StringName, destination: StringName) -> bool:
 	return arrived
 
 
+## Graine impaire (SEED) : pas de cachot secret, donc pas de Ferrailleur dans la descente
+## (décision « Premier secret des Puits », vérifiée par suite_gen_secret). Ces tests portent sur
+## la sauvegarde de l'âme et des gains : on fait apparaître le Ferrailleur ici, comme dans le jeu.
 func _kill_miniboss(arena: TestArena) -> void:
+	if not is_instance_valid(arena.biome_miniboss):
+		arena._spawn_biome_miniboss(arena.hero.global_position + Vector2(48, 0))
 	var enemy := arena.biome_miniboss
 	t.check(is_instance_valid(enemy), "Lot 1 : le Ferrailleur est présent dans la descente")
 	if is_instance_valid(enemy):

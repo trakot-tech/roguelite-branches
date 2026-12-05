@@ -28,7 +28,7 @@ func run(runner: Node) -> void:
 
 func _check_variants() -> void:
 	var fixtures := {
-		BiomeLayout.PUITS: [&"rat_geant", [Beast.Variant.GIVRE]],
+		BiomeLayout.PUITS: [&"chauve_souris", [Beast.Variant.GIVRE]],  # le rat n a pas de forme de givre
 		BiomeLayout.CRETES: [&"loup", [Beast.Variant.GIVRE, Beast.Variant.FOUDRE]],
 		BiomeLayout.FORET: [&"loup", [Beast.Variant.FOUDRE]],
 	}
