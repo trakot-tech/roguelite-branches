@@ -69,32 +69,45 @@ def web_wait(page, session, timeout):
 
 
 def wait_for_persistent_checkpoint(page, storage):
-    # IDBFS de Godot 4.7. Comparer les octets du principal avant le rechargement.
-    page.wait_for_function(
-        """async ({path, sha256}) => {
-            const db = await new Promise(resolve => {
-                const request = indexedDB.open("/userfs");
-                request.onupgradeneeded = () => request.transaction.abort();
-                request.onerror = () => resolve(null);
-                request.onsuccess = () => resolve(request.result);
-            });
-            if (!db) return false;
-            try {
-                const entry = await new Promise((resolve, reject) => {
-                    const request = db.transaction("FILE_DATA").objectStore("FILE_DATA").get(path);
+    # evaluate attend la valeur résolue. wait_for_function testerait la promesse elle-même.
+    deadline = monotonic() + 12
+    observation = {}
+    while monotonic() < deadline:
+        observation = page.evaluate(
+            """async ({path}) => {
+                const state = window.__rbRecoverySync;
+                const status = state?.path === path ? state.status : "absent";
+                const db = await new Promise(resolve => {
+                    const request = indexedDB.open("/userfs");
+                    request.onupgradeneeded = () => request.transaction.abort();
+                    request.onerror = () => resolve(null);
                     request.onsuccess = () => resolve(request.result);
-                    request.onerror = () => reject(request.error);
                 });
-                if (!entry?.contents) return false;
-                const digest = await crypto.subtle.digest("SHA-256", entry.contents);
-                return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0"))
-                    .join("") === sha256;
-            } finally {
-                db.close();
-            }
-        }""",
-        arg=storage, polling=250, timeout=10000,
-    )
+                if (!db) return {status};
+                try {
+                    const entry = await new Promise((resolve, reject) => {
+                        const tx = db.transaction("FILE_DATA");
+                        const request = tx.objectStore("FILE_DATA").get(path);
+                        tx.oncomplete = () => resolve(request.result);
+                        tx.onabort = () => reject(tx.error);
+                    });
+                    if (!entry?.contents) return {status};
+                    const digest = await crypto.subtle.digest("SHA-256", entry.contents);
+                    const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0"))
+                        .join("");
+                    return {status, sha256};
+                } finally {
+                    db.close();
+                }
+            }""",
+            storage,
+        )
+        if observation.get("status") == "confirmed" and observation.get("sha256") == storage["sha256"]:
+            return observation
+        if observation.get("status") == "failed":
+            break
+        page.wait_for_timeout(100)
+    return observation
 
 
 def web_case(browser_type, url, output, stem, seed, hero, detour, checkpoint=False):
@@ -124,12 +137,14 @@ def web_case(browser_type, url, output, stem, seed, hero, detour, checkpoint=Fal
             ):
                 result.update(ok=False, issue="point de reprise incomplet")
             else:
-                from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-
-                try:
-                    wait_for_persistent_checkpoint(page, result["storage"])
-                except PlaywrightTimeoutError:
+                start = monotonic()
+                storage = result["storage"]
+                observed = wait_for_persistent_checkpoint(page, storage)
+                result["storage_confirmation"] = {**observed, "seconds": monotonic() - start}
+                if observed.get("sha256") != storage["sha256"]:
                     result.update(ok=False, issue="seuil du Cachot relu dans Godot mais absent d’IndexedDB")
+                elif observed.get("status") != "confirmed":
+                    result.update(ok=False, issue="seuil du Cachot présent dans IndexedDB sans confirmation du jeu")
                 else:
                     params["phase"] = "resume"
                     page.evaluate("(query) => history.replaceState(null, '', query)", "?" + urlencode(params))

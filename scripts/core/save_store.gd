@@ -16,6 +16,60 @@ const FORMAT: int = 1
 const WORLD_FILE: String = "monde.sav"
 const RECOVERY_FILE: String = "reprise.sav"
 
+# IDBFS de Godot 4.7. La demande force_fs_sync() ne fournit aucun accusé de réception.
+# Vérifier le principal dans une transaction de lecture après le remplacement atomique.
+const WEB_RECOVERY_CHECK: String = """
+((path, expected) => {
+	const previous = window.__rbRecoverySync;
+	if (previous) previous.cancel();
+	const warnBeforeLeaving = event => {
+		event.preventDefault();
+		event.returnValue = "";
+	};
+	const finish = status => {
+		if (write.status !== "pending") return;
+		write.status = status;
+		clearTimeout(timeout);
+		window.removeEventListener("beforeunload", warnBeforeLeaving);
+	};
+	const write = {path, status: "pending", cancel: () => finish("superseded")};
+	window.__rbRecoverySync = write;
+	window.addEventListener("beforeunload", warnBeforeLeaving);
+	const timeout = setTimeout(() => finish("failed"), 10000);
+	(async () => {
+		let db;
+		try {
+			db = await new Promise((resolve, reject) => {
+				const request = indexedDB.open("/userfs");
+				request.onupgradeneeded = () => request.transaction.abort();
+				request.onerror = () => reject(request.error);
+				request.onsuccess = () => resolve(request.result);
+			});
+			const bytes = new TextEncoder().encode(expected);
+			while (write.status === "pending") {
+				const entry = await new Promise((resolve, reject) => {
+					const tx = db.transaction("FILE_DATA");
+					const read = tx.objectStore("FILE_DATA").get(path);
+					tx.oncomplete = () => resolve(read.result);
+					tx.onabort = () => reject(tx.error);
+				});
+				const contents = entry?.contents;
+				if (contents?.length === bytes.length && bytes.every((byte, i) => byte === contents[i])) {
+					finish("confirmed");
+					break;
+				}
+				await new Promise(resolve => setTimeout(resolve, 50));
+			}
+		} catch {
+			finish("failed");
+		} finally {
+			db?.close();
+		}
+	})();
+})(%s, %s)
+"""
+
+
 ## Dernière erreur de lecture (diagnostic, message au joueur).
 static var last_error: String = ""
 ## Avertissement non bloquant de la dernière écriture (ex. copie de secours impossible) : "" = aucun.
@@ -31,6 +85,7 @@ static func recovery_path(dir: String) -> String:
 
 
 ## Écrit `payload` de façon atomique. Retourne vrai si le fichier final est en place et relisible.
+## Sur le Web, la persistance du point de reprise se vérifie séparément.
 ## Une issue terminale peut remplacer aussi le secours une fois le principal vérifié.
 static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false) -> bool:
 	last_warning = ""
@@ -83,8 +138,23 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 	if OS.has_feature("web") and path.begins_with("user://"):
 		# Demander la persistance du fichier final après le remplacement et le secours.
 		JavaScriptBridge.force_fs_sync()
+		if kind == "reprise":
+			JavaScriptBridge.eval(WEB_RECOVERY_CHECK % [
+				JSON.stringify(ProjectSettings.globalize_path(path)),
+				JSON.stringify(FileAccess.get_file_as_string(path)),
+			], true)
 	last_error = ""
 	return true
+
+
+## État de la dernière écriture du point de reprise dans IndexedDB.
+static func web_recovery_status(path: String) -> String:
+	if not OS.has_feature("web") or not path.begins_with("user://"):
+		return ""
+	var status: Variant = JavaScriptBridge.eval(
+		"window.__rbRecoverySync?.path === %s ? window.__rbRecoverySync.status : ''" %
+		JSON.stringify(ProjectSettings.globalize_path(path)), true)
+	return String(status) if status is String else "failed"
 
 
 ## Copie `path` en `.bak` via un temporaire vérifié (le secours existant reste intact en cas d'échec).
@@ -159,6 +229,9 @@ static func clear(path: String) -> void:
 	for p: String in [path, path + ".tmp", path + ".bak", path + ".bak.tmp", path + ".rest.tmp"]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(p)
+	if OS.has_feature("web") and path.begins_with("user://"):
+		JavaScriptBridge.eval("if (window.__rbRecoverySync?.path === %s) window.__rbRecoverySync.cancel()" %
+			JSON.stringify(ProjectSettings.globalize_path(path)), true)
 
 
 ## « Nouveau monde » (J7) : ARCHIVE le monde actuel (monde, reprise, copies de secours) dans
