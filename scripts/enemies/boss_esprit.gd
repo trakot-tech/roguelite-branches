@@ -243,7 +243,43 @@ func telegraph_rects() -> Array[Rect2]:
 	return _zones if current != null and (phase == Phase.WINDUP or phase == Phase.ACTIVE) else []
 
 
+func art_id() -> StringName:
+	return &"boss_esprit"
+
+
+func art_anim() -> StringName:
+	if phase == Phase.DEAD:
+		return &"dead"
+	if _clock < _phase_pose_until:
+		return &"phase_change"
+	match phase:
+		Phase.WINDUP:
+			if current != null:
+				return &"sweep_windup" if current == sweep else &"shoots_windup"
+		Phase.ACTIVE:
+			if current != null:
+				return &"sweep_active" if current == sweep else &"shoots_active"
+		Phase.RECOVERY:
+			if boss_phase == 2:
+				return &"heart"
+			return &"sweep_recovery" if current == sweep else &"idle"
+	return &"idle"
+
+
 func _draw() -> void:
+	var crown_y: float = -body_size.y
+	if not draw_body_art():
+		crown_y = _draw_simple_body()
+	if phase == Phase.DEAD:
+		return
+	_draw_telegraphs()
+	if phase == Phase.WINDUP:
+		_draw_exclamation(Vector2(0, crown_y - 18.0))
+	_draw_health_bar()
+	_draw_statuses()
+
+
+func _draw_simple_body() -> float:
 	var crown_y: float = -body_size.y
 	var spread: float = 25.0
 	var heart_open: bool = boss_phase == 2 and phase == Phase.RECOVERY
@@ -269,15 +305,11 @@ func _draw() -> void:
 	for side: float in [-1.0, 1.0]:
 		draw_line(Vector2(side * 7.0, crown_y + 13.0), Vector2(side * spread, crown_y - 4.0), bark, 7.0)
 	if phase == Phase.DEAD:
-		return
+		return crown_y
 	if heart_open:
 		draw_circle(Vector2(0, -22), 9.0, Color("#382820"))
 		draw_circle(Vector2(0, -22), 6.0, Color("#ffd079"))
-	_draw_telegraphs()
-	if phase == Phase.WINDUP:
-		_draw_exclamation(Vector2(0, crown_y - 18.0))
-	_draw_health_bar()
-	_draw_statuses()
+	return crown_y
 
 
 func step(delta: float) -> void:

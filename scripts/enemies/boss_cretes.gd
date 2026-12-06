@@ -7,6 +7,8 @@ extends TierBoss
 ## (estoc horizontal long ; s'arrête au premier obstacle, brise un bloc fragile par sa force
 ## d'impact). Immunisé au feu (propriété générique `element_immunities`). Valeurs [T].
 
+enum EscapeJump { NONE, COURSE, EMBERS }
+
 const SIZE := Vector2(22, 34)
 const LEAP_TIME: float = 0.6
 const LEAP_APEX: float = 70.0
@@ -34,6 +36,10 @@ const IMPACT_FORCE: int = 3
 const PHASE_POSE_TIME: float = 0.8
 const FINAL_OPENING: float = 1.4
 const ESCAPE_STEP: float = 4.0
+const LAND_POSE_TIME: float = 0.14
+const KNEEL_TIME: float = 0.45
+const RISE_END: float = 0.8
+const RETREAT_ART_SPEED: float = 24.0
 
 var leap := AttackSpec.make(&"cretes_leap", &"slam", 0.75, LEAP_TIME, 0.6, 16)
 var trail := AttackSpec.make(&"cretes_trail", &"charge", 0.75, TRAIL_MAX / TRAIL_SPEED, 1.0, 12)
@@ -49,6 +55,7 @@ var _extra_leaps: int = 0
 var _leap_clock: float = 0.0
 var _souverain: bool = false
 var _phase_pose_until: float = 0.0
+var _land_pose_cutoff: float = 0.0
 var _first_landing_at: float = 0.0
 var _lance_zone := Rect2()
 var _ember_warning := Rect2()
@@ -87,8 +94,57 @@ func net_type() -> StringName:
 	return &"boss_cretes"
 
 
+func _souverain_pose() -> StringName:
+	if not _souverain or not SpriteArt.has_sheet(&"souverain"):
+		return &""
+	if phase == Phase.DEAD:
+		var elapsed: float = RETREAT_TIME - phase_time
+		if elapsed < KNEEL_TIME:
+			return &"dead"
+		if elapsed < RISE_END:
+			return &"rise"
+		return &"retreat"
+	if phase == Phase.IDLE and _clock < _phase_pose_until:
+		return &"phase_change"
+	if current == null:
+		return &""
+	if current == leap and phase == Phase.RECOVERY and _land_pose_cutoff > 0.0 and phase_time > _land_pose_cutoff:
+		return &"leap_land"
+	var move: String
+	if current == leap:
+		move = "leap"
+	elif current == trail:
+		move = "trail"
+	elif current == lance:
+		move = "lance"
+	else:
+		return &""
+	match phase:
+		Phase.WINDUP:
+			return StringName(move + "_windup")
+		Phase.ACTIVE:
+			return StringName(move + "_active")
+		Phase.RECOVERY:
+			return StringName(move + "_recovery")
+	return &""
+
+
 func art_id() -> StringName:
-	return &"boss_cretes"
+	return &"souverain" if _souverain_pose() != &"" else &"boss_cretes"
+
+
+func art_anim() -> StringName:
+	var pose: StringName = _souverain_pose()
+	return pose if pose != &"" else super()
+
+
+func art_time(anim: StringName) -> float:
+	# La course et le retrait suivent les compteurs d'attaque et de défaite répliqués.
+	if anim == &"trail_active":
+		return maxf(trail.active - phase_time, 0.0)
+	if anim == &"retreat":
+		return maxf(RETREAT_TIME - phase_time - RISE_END, 0.0)
+	return super(anim)
 
 
 func attack_by_id(id: StringName) -> AttackSpec:
@@ -213,14 +269,16 @@ func safe_span_around(land: Vector2, extra_fire: Rect2 = Rect2()) -> float:
 
 ## Une issue doit être accessible dans le temps de l'annonce, pour chaque héros.
 ## Les dangers déjà posés comptent aussi, même s'ils couvent encore.
-func _heroes_can_escape(zone: Rect2, warning: float) -> bool:
+func _heroes_can_escape(zone: Rect2, warning: float, jump: EscapeJump = EscapeJump.NONE) -> bool:
 	var terrain: Array[Rect2] = []
 	for n: Node in get_tree().get_nodes_in_group(&"hazards"):
 		var hazard := n as Hazard
 		if hazard != null and hazard.active and not hazard.is_queued_for_deletion():
 			terrain.append(hazard.rect)
 	for hero: Hero in alive_heroes():
-		if not _hero_can_escape(hero, zone, warning, terrain):
+		if _hero_can_escape(hero, zone, warning, terrain):
+			continue
+		if jump == EscapeJump.NONE or not _can_jump_out(hero, zone, warning, terrain, jump):
 			return false
 	return true
 
@@ -265,6 +323,73 @@ func _hero_can_escape(hero: Hero, zone: Rect2, warning: float, terrain: Array[Re
 	return false
 
 
+func _can_jump_out(hero: Hero, zone: Rect2, warning: float, terrain: Array[Rect2], jump: EscapeJump) -> bool:
+	if not hero.is_on_floor():
+		return false
+	var body: Rect2 = hero._body_rect()
+	var gravity: float = hero.data.gravity
+	var apex_time: float = hero.data.jump_velocity / gravity
+	var apex: float = hero.data.jump_velocity * apex_time / 2.0
+	var fall_gravity: float = gravity * hero.data.fall_gravity_mult
+	if jump == EscapeJump.EMBERS:
+		return _can_jump_past_embers(hero, body, zone, warning, terrain, apex_time, apex, fall_gravity)
+	# Le héros saute sur place au passage du boss. La bande entière n'est jamais active d'un coup.
+	var half_pass: float = (SIZE.x + 6.0 + body.size.x) / (2.0 * TRAIL_SPEED)
+	var rise: float = apex - maxf(gravity, fall_gravity) * half_pass * half_pass / 2.0
+	var high := Rect2(body.position - Vector2(0, rise), body.size)
+	var ascent := body.merge(Rect2(body.position - Vector2(0, apex), body.size))
+	return apex_time <= warning and _safe_body(high, zone, terrain) \
+		and _safe_body(ascent, Rect2(), terrain) \
+		and not hero.test_move(hero.global_transform, Vector2(0, -apex))
+
+
+func _can_jump_past_embers(hero: Hero, body: Rect2, zone: Rect2, warning: float,
+		terrain: Array[Rect2], apex_time: float, apex: float, fall_gravity: float) -> bool:
+	# La bande reste active après le saut : il faut un appui sûr à la réception.
+	var flight: float = apex_time + sqrt(2.0 * apex / fall_gravity)
+	var speed: float = hero.data.run_speed * 0.75
+	var acceleration: float = minf(hero.data.ground_accel, hero.data.air_accel)
+	var ramp_time: float = speed / acceleration
+	for side: float in [-1.0, 1.0]:
+		var landing_x: float = side * speed * (flight - ramp_time / 2.0)
+		var landing := Rect2(body.position + Vector2(landing_x, 0), body.size)
+		var feet := Vector2(landing.get_center().x, landing.end.y)
+		var ray := PhysicsRayQueryParameters2D.create(feet - Vector2(0, 2), feet + Vector2(0, 2),
+			Combat.WORLD_MASK | Combat.PLATFORM_MASK)
+		var hit: Dictionary = get_world_2d().direct_space_state.intersect_ray(ray)
+		if hit.is_empty():
+			continue
+		var floor_point: Vector2 = hit.get("position", feet)
+		landing.position.y += floor_point.y - feet.y
+		if not _safe_body(landing, zone, terrain):
+			continue
+		var previous := Vector2.ZERO
+		var elapsed: float = 0.0
+		while elapsed < flight:
+			var next: float = minf(elapsed + 1.0 / 60.0, flight)
+			if elapsed < warning:
+				next = minf(next, warning)
+			var from_apex: float = next - apex_time
+			var gravity: float = hero.data.gravity if from_apex < 0.0 else fall_gravity
+			var rise: float = apex - gravity * from_apex * from_apex / 2.0
+			var accelerating: float = minf(next, ramp_time)
+			var distance: float = acceleration * accelerating * accelerating / 2.0 + speed * (next - accelerating)
+			# À la réception, le rayon vérifie l'appui et le balayage s'arrête juste au-dessus.
+			var motion := Vector2(side * distance, -maxf(2.0, rise))
+			var origin: Transform2D = hero.global_transform
+			origin.origin += previous
+			var swept: Rect2 = Rect2(body.position + previous, body.size).merge(
+				Rect2(body.position + motion, body.size))
+			var danger: Rect2 = zone if elapsed >= warning else Rect2()
+			if hero.test_move(origin, motion - previous) or not _safe_body(swept, danger, terrain):
+				break
+			if next >= flight:
+				return true
+			elapsed = next
+			previous = motion
+	return false
+
+
 func _clear_drop(hero: Hero, motion: Vector2, drop: float) -> bool:
 	var origin: Transform2D = hero.global_transform
 	origin.origin += motion
@@ -294,7 +419,8 @@ func start_attack(spec: AttackSpec) -> void:
 			_leap_to = Vector2(hero.global_position.x, surface_below(hero.global_position))
 		elif spec == trail:
 			var end_x: float = _trail_end(direction)
-			if absf(end_x - global_position.x) < 1.0 or not _heroes_can_escape(_trail_zone(global_position.x, end_x), spec.windup):
+			var zone: Rect2 = _trail_zone(global_position.x, end_x)
+			if absf(end_x - global_position.x) < 1.0 or not _heroes_can_escape(zone, spec.windup, EscapeJump.COURSE):
 				return
 		elif spec == lance:
 			var reach: float = _lance_reach(direction, 0.0)
@@ -325,7 +451,7 @@ func _on_windup_start(spec: AttackSpec) -> void:
 		_trail_to = _trail_end(facing)
 		if _souverain:
 			_ember_warning = _ember_rect(_trail_to)
-			if not _heroes_can_escape(_ember_warning, spec.windup + spec.active + TRAIL_ARM):
+			if not _heroes_can_escape(_ember_warning, spec.windup + spec.active + TRAIL_ARM, EscapeJump.EMBERS):
 				_ember_warning = Rect2()
 	elif spec == lance and not _souverain:
 		_lance_len = _lance_reach(facing)
@@ -375,6 +501,8 @@ func _on_active_start(spec: AttackSpec) -> void:
 func step(delta: float) -> void:
 	var was_charge: bool = phase == Phase.ACTIVE and current == trail
 	super(delta)
+	if _souverain and phase == Phase.DEAD:
+		queue_redraw()
 	if was_charge and phase == Phase.RECOVERY:
 		# La traînée dépend du déplacement réellement effectué, après les collisions.
 		velocity.x = 0.0
@@ -454,6 +582,7 @@ func _think(delta: float) -> void:
 				# Le repos a déjà commencé à la première réception.
 				phase = Phase.RECOVERY
 				phase_time = maxf(_first_landing_at + FINAL_OPENING - _clock, 0.0)
+				_land_pose_cutoff = 0.0
 				return
 		elif _leap_target() != null:
 			start_attack(leap)
@@ -487,7 +616,7 @@ func _lay_trail() -> void:
 	var r := _ember_rect(global_position.x)
 	if _souverain:
 		r = r.intersection(_ember_warning)
-		if r.size.x < 16.0 or not _heroes_can_escape(r, TRAIL_ARM):
+		if r.size.x < 16.0 or not _heroes_can_escape(r, TRAIL_ARM, EscapeJump.EMBERS):
 			return
 	elif not r.has_area():
 		return
@@ -578,8 +707,15 @@ func _draw_telegraphs() -> void:
 
 
 func _draw() -> void:
+	var pose: StringName = _souverain_pose()
+	if pose == &"retreat":
+		var distance: float = art_time(pose) * RETREAT_ART_SPEED
+		draw_set_transform(Vector2(-facing * distance, 0.0), 0.0, Vector2(-1.0, 1.0))
+		draw_body_art()
+		draw_set_transform(Vector2.ZERO)
+		return
 	super()
-	if phase == Phase.DEAD:
+	if phase == Phase.DEAD or pose != &"":
 		return
 	# Lance (placeholder) : ramenée en arrière pendant la préparation de l'estoc.
 	var back: float = -8.0 if (current == lance and phase == Phase.WINDUP) else 0.0
@@ -601,6 +737,8 @@ func net_state() -> Dictionary:
 		s["sp"] = maxf(_phase_pose_until - _clock, 0.0)
 		if current == lance:
 			s["lz"] = _lance_zone
+		elif current == leap and phase == Phase.RECOVERY:
+			s["sl"] = _land_pose_cutoff
 		elif current == trail:
 			s["ew"] = _ember_warning
 	if current == leap:
@@ -617,6 +755,7 @@ func net_state() -> Dictionary:
 func apply_net_state(s: Dictionary) -> void:
 	_souverain = s.get("sv", false)
 	_phase_pose_until = _clock + float(s.get("sp", 0.0))
+	_land_pose_cutoff = float(s.get("sl", 0.0))
 	_lance_zone = s.get("lz", Rect2())
 	_ember_warning = s.get("ew", Rect2())
 	_leap_from = s.get("lf", _leap_from)
@@ -651,6 +790,8 @@ func _enter_recovery() -> void:
 		if _extra_leaps < 0 or _leap_target() == null:
 			_extra_leaps = -1
 			phase_time = FINAL_OPENING
+	if _souverain and current == leap:
+		_land_pose_cutoff = maxf(phase_time - LAND_POSE_TIME, 0.0)
 	if current == trail:
 		# Le pas de déplacement de cette image vient après le changement de phase.
 		velocity.x = final_speed

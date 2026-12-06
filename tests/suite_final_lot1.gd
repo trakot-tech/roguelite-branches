@@ -203,17 +203,23 @@ func _check_coop(t: Node) -> void:
 		"Retenue coop : placement commun puis attente de la confirmation d’arrivée")
 	if arena.encounter == BiomeLayout.FINAL_ROOM and is_instance_valid(arena.tier_boss):
 		arena.tier_boss._die()
+		arena._step_final_victory(0.02)
+		arena._step_final_victory(2.0)
 		var gate := arena.gate_by_id(BiomeLayout.FINAL_EXIT)
+		t.check(is_instance_valid(gate) and gate.is_open and arena._final_confirmed(arena.run),
+			"Retenue coop : reçu confirmé et sortie ouverte après la victoire")
+		if is_instance_valid(arena.hud.final_carton):
+			arena.hud.final_carton.close()
 		host.position = RunGraph.gate_foot(gate.data)
 		guest.position = host.position
-		arena._process_gates(SectorGate.HOLD_TIME)
+		arena._step_final_victory(SectorGate.HOLD_TIME)
 		t.check(arena.encounter == BiomeLayout.FINAL_ROOM, "Retenue coop : sortie bloquée avant confirmation d’arrivée")
 		arena.net._guest_ready_visit = arena.sector_version
 		guest.position = host.position - Vector2(200, 0)
-		arena._process_gates(SectorGate.HOLD_TIME)
+		arena._step_final_victory(SectorGate.HOLD_TIME)
 		t.check(arena.encounter == BiomeLayout.FINAL_ROOM, "Retenue coop : le Refuge attend les deux héros")
 		guest.position = host.position
-		arena._process_gates(SectorGate.HOLD_TIME)
+		arena._step_final_victory(SectorGate.HOLD_TIME)
 		t.check(arena.encounter == SectorDefs.START, "Retenue coop : retour commun après la victoire")
 	arena.net._guest_peer = 0
 	arena.net.mode = NetSync.Mode.SOLO

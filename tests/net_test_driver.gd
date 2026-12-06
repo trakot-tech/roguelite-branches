@@ -191,6 +191,8 @@ func _ready() -> void:
 		"lot7_legacy_resume":
 			_timeout = 290.0
 			_host_route.call_deferred("B", false, true)
+		"final_lot5":
+			_host_final_lot5.call_deferred()
 		"coop_biomes_ancien":
 			net.join_refused.connect(func(reason: String) -> void:
 				print("NET refus coop V4 : ", reason)
@@ -371,7 +373,18 @@ func client_view() -> Dictionary:
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
 		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
 		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp()}
+	if arena.encounter == BiomeLayout.CRETES_BOSS:
+		for node: Node in arena.actors.get_children():
+			if is_instance_valid(node) and node is BossCretes:
+				view["souverain_art"] = _souverain_art_view(node as BossCretes)
+	if arena.encounter == BiomeLayout.FINAL_ROOM:
+		for node: Node in arena.actors.get_children():
+			if is_instance_valid(node) and node is BossVeilleur:
+				var veilleur := node as BossVeilleur
+				view["veilleur"] = veilleur.net_state()
+				view["veilleur_simule"] = veilleur.process_mode != Node.PROCESS_MODE_DISABLED
 	if arena.coop_biomes_active:
+		view["retenue_note"] = arena.profile.retenue_note
 		view["room_offers"] = _coop_room_offers()
 		view["coop_gold"] = arena.coop_gold_view(NetSync.GUEST_SLOT)
 		view["coop_gold_text"] = arena.hud.corruption_text
@@ -3160,6 +3173,48 @@ func _coop_match_travel_maps() -> bool:
 	return not view.is_empty()
 
 
+func _souverain_art_view(boss: BossCretes) -> Dictionary:
+	var id: StringName = boss.art_id()
+	var anim: StringName = boss.art_anim()
+	return {"pose": anim, "cell": SpriteArt.frame_source(id, anim, boss.art_time(anim)),
+		"facing": boss.facing, "zones": boss.telegraph_rects(),
+		"ember": boss._ember_warning if boss.current == boss.trail else Rect2(),
+		"landing": boss.splash_rect() if boss.current == boss.leap else Rect2()}
+
+
+## Fige chaque instant du coup assez longtemps pour l'observer après le relais réseau.
+func _coop_souverain_art(boss: BossCretes) -> void:
+	boss.set_physics_process(false)
+	var feet: Vector2 = boss.global_position
+	for slot: int in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
+		var hero: Hero = arena.hero_for_slot(slot)
+		var offset: float = -72.0 if slot == NetSync.HOST_SLOT else 62.0
+		hero.global_position = Vector2(feet.x + offset, boss.surface_below(feet + Vector2(offset, -24)))
+		hero.velocity = Vector2.ZERO
+	boss._phase_pose_until = 0.0
+	boss._leap_to = guest_hero().global_position
+	boss._trail_from = feet.x
+	boss._trail_to = boss._trail_end(-1)
+	boss._ember_warning = boss._ember_rect(boss._trail_to)
+	boss._lance_zone = boss._lance_rect_at(1, boss._lance_reach(1, 0.0))
+	for spec: AttackSpec in [boss.leap, boss.lance, boss.trail]:
+		boss.current = spec
+		boss.facing = -1 if spec == boss.trail else 1
+		for pose_phase: Enemy.Phase in [Enemy.Phase.WINDUP, Enemy.Phase.ACTIVE, Enemy.Phase.RECOVERY]:
+			boss.phase = pose_phase
+			boss.phase_time = spec.active * 0.6
+			boss._land_pose_cutoff = boss.phase_time - BossCretes.LAND_POSE_TIME
+			var expected: Dictionary = _souverain_art_view(boss)
+			var received := await report_until(func(view: Dictionary) -> bool:
+				var art: Dictionary = view.get("souverain_art", {})
+				return art.get("pose", &"") == expected["pose"])
+			check(received.get("souverain_art", {}) == expected,
+				"Souverain en duo : image, sens et zones reçus (%s)" % expected["pose"])
+	boss.current = null
+	boss.phase = Enemy.Phase.IDLE
+	boss.set_physics_process(true)
+
+
 func _coop_world_travel_case(critical: bool) -> void:
 	var world_state := arena.world_map_context()
 	check(not WorldGraph.has_secret_victory(world_state, WorldGraph.CRETES_SECRET_BOSS),
@@ -3193,6 +3248,8 @@ func _coop_world_travel_case(critical: bool) -> void:
 	check(is_instance_valid(arena.tier_boss), "Carte du monde V4 : le Souverain est présent")
 	if not is_instance_valid(arena.tier_boss):
 		return
+	if critical and arena.tier_boss is BossCretes:
+		await _coop_souverain_art(arena.tier_boss as BossCretes)
 	arena.tier_boss.receive_hit(DamageInfo.make(10000, &"test_voyage"), null)
 	check(not arena.can_travel_world_map(BiomeLayout.PUITS), "Carte du monde V4 : victoire acquise, départ à la sortie")
 	if not await _coop_travel_fixture_door(BiomeLayout.CRETES_EXIT):
@@ -4029,3 +4086,129 @@ func _lot7_finish() -> void:
 		c_quit.rpc_id(net._guest_peer, code)
 		await wait_s(0.5)
 	_finish(code)
+
+
+func _host_final_lot5() -> void:
+	await _final_lot5_fight()
+	var code: int = 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)
+
+
+func _final_lot5_fight() -> void:
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(arena.coop_biomes_active and ready and net.guest_supports_final(),
+		"Final 5 : duo V4 compatible au Refuge")
+	if not ready or not await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
+		return
+	# Le parcours des trois biomes est couvert par le lot 1. Préparer son résultat au seuil.
+	arena.run[WorldGraph.FINAL_ACCESS] = true
+	arena.run["completed_biomes"] = [String(BiomeLayout.PUITS), String(BiomeLayout.CRETES), String(BiomeLayout.FORET)]
+	arena.run["biome"] = String(WorldGraph.FINAL_ID)
+	arena.run["boss_id"] = String(WorldGraph.FINAL_ID)
+	var entered: bool = arena._travel_to_sector(BiomeLayout.FINAL_ROOM, "arrival")
+	var boss := arena.tier_boss as BossVeilleur
+	var gate := arena.gate_by_id(BiomeLayout.FINAL_EXIT)
+	var valid: bool = entered and is_instance_valid(boss) and is_instance_valid(gate)
+	check(valid, "Final 5 : seuil de la Retenue et sortie présents")
+	if not valid:
+		return
+	boss.set_physics_process(false)
+	var confirmed := await wait_until(_coop_confirmed, 12.0)
+	check(confirmed and boss.health.max_hp == 1680 and not gate.is_open,
+		"Final 5 : carte confirmée, 1 680 PV et sortie fermée")
+	if not confirmed:
+		return
+	var host := host_hero()
+	var guest := guest_hero()
+	host.global_position = Vector2(260, 280)
+	guest.global_position = Vector2(390, 280)
+	host.velocity = Vector2.ZERO
+	guest.velocity = Vector2.ZERO
+	await wait_s(0.3)
+	boss.target = boss._find_target()
+	boss.start_attack(boss.valve)
+	var expected: Dictionary = boss.net_state()
+	check(boss.phase == Enemy.Phase.WINDUP and not boss.telegraph_rects().is_empty(),
+		"Final 5 : annonce réelle de la Vanne")
+	if boss.phase != Enemy.Phase.WINDUP:
+		return
+	await _final_lot5_check_announcement(expected, "avant coupure")
+	check(arena._coop_travel_refusal(false, BiomeLayout.ENTRY, arena.sector_version).contains("combat"),
+		"Final 5 : voyage rapide refusé pendant le combat")
+
+	# Immobiliser le compte à rebours pendant le redémarrage du processus de test.
+	var token: String = net._guest_token
+	c_quit.rpc_id(net._guest_peer, 0)
+	var absent := await wait_until(func() -> bool: return not net.guest_connected(), 15.0)
+	check(absent and guest.absent and boss._find_target() == host and boss.net_state() == expected,
+		"Final 5 : départ pendant l'annonce, place et coup conservés")
+	if not absent:
+		return
+	boss.step(0.25)
+	expected = boss.net_state()
+	check(boss.phase == Enemy.Phase.WINDUP and boss.health.max_hp == 1680,
+		"Final 5 : l'hôte avance l'annonce pendant l'absence")
+	_write_marker("final_lot5_reconnexion")
+	var returned := await wait_until(_coop_confirmed, 20.0)
+	check(returned and guest == guest_hero() and not guest.absent and net._guest_token == token,
+		"Final 5 : retour par le même jeton pendant le coup")
+	if not returned:
+		return
+	await _final_lot5_check_announcement(expected, "après reconnexion")
+
+	# Un héros dans la colonne et l'autre à l'abri. Seul l'hôte avance jusqu'à l'impact.
+	host.health.hp = boss.valve.damage
+	host.health.invulnerable_time = 0.0
+	var guest_hp: int = guest.health.hp
+	boss.step(boss.phase_time + 0.01)
+	var hit := await report_until(func(view: Dictionary) -> bool:
+		var team: Dictionary = view.get("heroes", {})
+		var first: Dictionary = team.get(NetSync.HOST_SLOT, {})
+		var second: Dictionary = team.get(NetSync.GUEST_SLOT, {})
+		return first.get("s", -1) == Hero.State.DEAD and second.get("hp", -1) == guest_hp)
+	check(host.is_dead() and guest.health.hp == guest_hp and not hit.is_empty(),
+		"Final 5 : seule la cible dans la colonne tombe, même résultat chez l'invité")
+
+	boss.receive_hit(DamageInfo.make(boss.health.hp, &"test_final"), null)
+	var won := await wait_until(func() -> bool: return arena._final_confirmed(arena.run), 5.0)
+	check(won and gate.is_open and boss.telegraph_rects().is_empty(),
+		"Final 5 : victoire confirmée et zones effacées")
+	if not won:
+		return
+	await wait_until(func() -> bool: return arena._final_delay < 0.0, 4.0)
+	if is_instance_valid(arena.hud.final_carton):
+		arena.hud.final_carton.close()
+
+	var foot := RunGraph.gate_foot(gate.data)
+	_coop_travel_place(foot)
+	await wait_s(SectorGate.HOLD_TIME + 0.2)
+	check(arena.encounter == BiomeLayout.FINAL_ROOM and host.is_dead() and gate.hold == 0.0,
+		"Final 5 : seuil commun refusé avec un héros à terre")
+	if arena.encounter != BiomeLayout.FINAL_ROOM:
+		return
+	var visit: int = arena.sector_version
+	client_intent({"interact_held": true})
+	var revived := await wait_until(func() -> bool: return not host.is_dead(), 5.0)
+	client_intent({"interact_held": false})
+	check(revived, "Final 5 : commande de l'invité, relève décidée par l'hôte")
+	if not revived or not await _coop_wait_crossing(SectorDefs.START, "", visit):
+		return
+	var credited := await report_until(func(view: Dictionary) -> bool:
+		return view.get("enc", &"") == SectorDefs.START and view.get("retenue_note", false))
+	check(not credited.is_empty() and arena.profile.retenue_note and arena.world.expeditions_completed == 1,
+		"Final 5 : sortie à deux et relevé crédité aux deux profils")
+
+
+func _final_lot5_check_announcement(expected: Dictionary, moment: String) -> void:
+	var matching := await report_until(func(view: Dictionary) -> bool:
+		var state: Dictionary = view.get("veilleur", {})
+		if view.get("veilleur_simule", true):
+			return false
+		for field: String in ["a", "bp", "ph", "f", "pt", "vz", "vt", "hp", "mhp"]:
+			if state.get(field, null) != expected.get(field, null):
+				return false
+		return true)
+	check(not matching.is_empty(), "Final 5 : phase, coup, sens, zones, temps et PV identiques " + moment)

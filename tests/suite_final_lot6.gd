@@ -109,7 +109,8 @@ func _crash(t: Node, dir: String) -> void:
 	var boss := _enter(t, arena)
 	var path := SaveStore.recovery_path(dir)
 	var entry := SaveStore.read(path, "reprise")
-	t.check(not entry.is_empty() and not arena._final_confirmed(entry.get("run", {})), "Final 6 : seuil initial écrit")
+	t.check(not entry.is_empty() and arena.recovery_problem(entry).is_empty()
+		and not arena._final_confirmed(entry.get("run", {})), "Final 6 : seuil initial écrit et reprenable")
 	if not is_instance_valid(boss) or entry.is_empty():
 		await t._cleanup(arena)
 		return
@@ -117,7 +118,8 @@ func _crash(t: Node, dir: String) -> void:
 	boss._die()
 	arena._step_final_victory(0.02)
 	var before := SaveStore.read(path, "reprise")
-	t.check(not arena._final_confirmed(before.get("run", {})) and not arena.profile.retenue_note,
+	t.check(before == entry and arena._final_pending and not arena.profile.retenue_note
+		and arena.hud.banner.contains("n’a pas pu être écrit"),
 		"Final 6 : écriture du reçu refusée, point de reprise et profil d’entrée intacts")
 	DirAccess.remove_absolute(path + ".tmp")
 	await t._cleanup(arena)

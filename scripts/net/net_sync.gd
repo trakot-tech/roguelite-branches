@@ -1070,7 +1070,9 @@ func _send_meta_if_changed(peer: int) -> void:
 	var mh: int = hash(m)
 	if mh != _sent_meta_hash:
 		_sent_meta_hash = mh
-		_emit(func() -> void: _rpc_meta.rpc_id(peer, m), false)
+		_emit(func() -> void:
+			if peer == _guest_peer:
+				_rpc_meta.rpc_id(peer, m), false)
 
 
 ## Appelé après la simulation de la frame (NetSnapshotPump, priorité haute).
@@ -1082,7 +1084,10 @@ func send_snapshot() -> void:
 	if Time.get_ticks_msec() < _test_hold_snapshots_until:
 		return  # TESTS : instantanés retenus (la méta, fiable, part quand même)
 	var snap := build_snapshot()
-	_emit(func() -> void: _rpc_snapshot.rpc_id(peer, snap), true)
+	# Un paquet retardé ne doit plus partir vers le pair qui vient de libérer la place.
+	_emit(func() -> void:
+		if peer == _guest_peer:
+			_rpc_snapshot.rpc_id(peer, snap), true)
 	_flush()
 	if snapshots_sent == 0:
 		_first_snapshot_ms = Time.get_ticks_msec()

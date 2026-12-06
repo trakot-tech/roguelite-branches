@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-06 | Souverain. Le saut sur place couvre le passage du boss. La fuite par-dessus les braises exige une réception sûre et un trajet dégagé au moment de leur armement. | [D] délégué | docs/SOUVERAIN_LOT1_RAPPORT.md |
 | 2026-12-06 | Après validation de la grille coop reçue, conserver le type des tableaux de collision encodé par l’hôte pour préserver l’empreinte de la salle. Couvrir toutes les salles des Crêtes et de la Forêt. | [D] délégué | docs/COOP_BIOMES_LOT1_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. La panne simulée relit une vraie reprise des Puits sans le champ d’ouverture des Crêtes. Chaque arrivée est contrôlée avec la zone de déclenchement de tous les seuils, sur les deux profils de la corniche et le repli. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. Seul le seuil visé par le robot peut déclencher une transition. Le robot attend la victoire dans la cave avant de reprendre une porte et les retours restent praticables pour les joueurs. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
@@ -350,3 +351,13 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [D] délégué — Final 3.** Le Veilleur marque les seuils par une pause de 0,80 s et alterne les racines seules avec les racines après une vanne. La vidange conserve son ouverture si le balai manque d’issue ou si son annonce est interrompue. Voir [le rapport](FINAL_LOT3_RAPPORT.md).
 
 - **06/12 [D] délégué — Final 6.** La vanne reste visible deux secondes. Une chute simultanée l’emporte avant l’écriture du reçu. Le carton du premier succès ouvre le retour au Refuge, et Vernelle y fait lire le Relevé de la Retenue. Voir [le rapport](FINAL_LOT6_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 5.** L’arrondi des PV lors d’un changement d’équipe conserve le côté du seuil de phase. Après la victoire en coop, un héros à terre doit être relevé par son partenaire avant la sortie commune. Voir [le rapport](FINAL_LOT5_RAPPORT.md).
+
+- **06/12 [D] délégué — Souverain 2.** Le Bastion utilise les poses dédiées pendant les coups, la pause de phase et le retrait. La réception dure 0,14 s dans la reprise existante et son seuil est facultatif dans l’instantané. Le chef historique conserve sa planche, qui sert de repli au Souverain. Voir [le rapport](SOUVERAIN_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Esprit 2.** Le relâchement du balayage s’affiche en phase 1 et l’ouverture de phase 2 montre le cœur pendant toute sa durée. Les deux pairs choisissent les poses à partir des états de combat déjà transmis. Voir [le rapport](ESPRIT_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 4.** Toutes les reprises de coup exposent le crible. La vanne centrale s’ouvre à l’immobilisation du Veilleur et le filet reste visible derrière les personnages. Les poses des deux pairs suivent les états de combat déjà transmis. Voir [le rapport](FINAL_LOT4_RAPPORT.md).
+
+- **06/12 [D] délégué — Régressions Esprit et Retenue.** Le contrôle du gradin applique la tolérance flottante aux rectangles issus des rayons. Le montage solo passe par la carte du monde et les contrôles de victoire suivent la confirmation du reçu et le retour arbitré par l’hôte. Voir [Esprit 1](ESPRIT_LOT1_RAPPORT.md) et [Final 6](FINAL_LOT6_RAPPORT.md).

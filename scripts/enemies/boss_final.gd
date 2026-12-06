@@ -65,6 +65,31 @@ func _think(delta: float) -> void:
 		_focus_slot = 0
 
 
+# Enemy redemande une cible à chaque pas, même pendant une annonce.
+func _find_target() -> Hero:
+	if phase == Phase.WINDUP or phase == Phase.ACTIVE:
+		return target if is_instance_valid(target) else null
+	return _least_attacked(alive_heroes())
+
+
+func _update_team() -> void:
+	if phase != Phase.IDLE or health.is_dead():
+		return
+	var previous_max: int = health.max_hp
+	var previous_phase: int = _phase_for_hp()
+	super()
+	if health.max_hp == previous_max:
+		return
+	# Arrondir les PV au plus proche sans franchir un seuil par un changement d'équipe.
+	var limit_two: int = floori(health.max_hp * PHASE_TWO_RATIO)
+	var limit_three: int = floori(health.max_hp * PHASE_THREE_RATIO)
+	match previous_phase:
+		1: health.hp = maxi(health.hp, limit_two + 1)
+		2: health.hp = clampi(health.hp, limit_three + 1, limit_two)
+		3: health.hp = mini(health.hp, limit_three)
+	_apply_coop_poise()
+
+
 func choose_attack() -> AttackSpec:
 	if boss_phase == 3:
 		return valve
@@ -100,7 +125,7 @@ func _start_phase_pause() -> bool:
 
 
 func start_attack(spec: AttackSpec) -> void:
-	if phase != Phase.IDLE or not is_instance_valid(target):
+	if phase != Phase.IDLE or not is_instance_valid(target) or target.is_dead() or target.absent:
 		return
 	var zones: Array[Rect2] = _zones_for(spec)
 	if zones.is_empty():
@@ -112,6 +137,7 @@ func start_attack(spec: AttackSpec) -> void:
 		if not _heroes_can_escape(zones, spec):
 			return
 	_zones = zones
+	_focus_slot = target.player_slot
 	attacks_on[target.player_slot] = int(attacks_on.get(target.player_slot, 0)) + 1
 	super(spec)
 
@@ -246,9 +272,9 @@ func _enter_recovery() -> void:
 	_zones.clear()
 	# La suite a sa propre cible et sa propre vérification, une fois la colonne effacée.
 	if current == valve and (boss_phase == 3 or (boss_phase == 2 and _phase_for_hp() == 2)):
-		_focus_slot = 0
-		target = _find_target()
 		phase = Phase.IDLE
+		_update_team()
+		target = _find_target()
 		start_attack(drain_sweep if boss_phase == 3 else roots)
 		if phase == Phase.WINDUP:
 			return
@@ -297,7 +323,27 @@ func _step_inner(delta: float, frozen: bool, real_delta: float) -> void:
 		super(delta, frozen, real_delta)
 
 
-func _draw() -> void:
+func art_id() -> StringName:
+	return &"boss_veilleur"
+
+
+func art_anim() -> StringName:
+	match phase:
+		Phase.DEAD:
+			return &"dead"
+		Phase.RECOVERY:
+			return &"phase_change" if current == null else &"open_crible"
+		Phase.WINDUP, Phase.ACTIVE:
+			if current == valve:
+				return &"valve_windup" if phase == Phase.WINDUP else &"valve_active"
+			if _is_sweep(current):
+				return &"sweep_windup" if phase == Phase.WINDUP else &"sweep_active"
+			if current == roots:
+				return &"roots_windup" if phase == Phase.WINDUP else &"roots_active"
+	return &"idle"
+
+
+func _draw_simple_body() -> void:
 	var plate: Color = body_color
 	if _flash > 0.0 and GameSettings.effects_scale() > 0.0:
 		plate = GameSettings.flash_color(plate)
@@ -324,15 +370,22 @@ func _draw() -> void:
 	draw_rect(Rect2(-17.0, top + 8.0, 34.0, 10.0), grille)
 	draw_line(Vector2(16 * facing, top + 17), end, plate.lightened(0.25), 9.0)
 	draw_rect(Rect2(end - Vector2(7, 7), Vector2(14, 14)), plate.lightened(0.4))
+
+
+func _draw() -> void:
+	var painted: bool = draw_body_art()
+	if not painted:
+		_draw_simple_body()
 	if phase == Phase.DEAD:
-		var water := SectorDecor.prop("water_reserve")
-		if water != null:
-			draw_texture_rect_region(water, Rect2(37, -20, 3, 21), Rect2(75, 12, 3, 18))
-			draw_texture_rect_region(water, Rect2(39, -2, 60, 3), Rect2(71, 22, 18, 3))
+		if not SpriteArt.enabled or not ResourceLoader.exists("res://art/enemies/boss_final/retenue.png"):
+			var water := SectorDecor.prop("water_reserve")
+			if water != null:
+				draw_texture_rect_region(water, Rect2(37, -20, 3, 21), Rect2(75, 12, 3, 18))
+				draw_texture_rect_region(water, Rect2(39, -2, 60, 3), Rect2(71, 22, 18, 3))
 		return
 	_draw_telegraphs()
 	if phase == Phase.WINDUP:
-		_draw_exclamation(Vector2(0, top - 15.0))
+		_draw_exclamation(Vector2(0, -89.0 if painted and current == valve else -body_size.y - 15.0))
 		for zone: Rect2 in _zones:
 			var local := Rect2(to_local(zone.position), zone.size)
 			if not GameSettings.colorblind_on():
@@ -365,10 +418,15 @@ func net_type() -> StringName:
 func net_state() -> Dictionary:
 	var state := super()
 	state["vz"] = telegraph_rects().duplicate()
+	if phase == Phase.WINDUP or phase == Phase.ACTIVE:
+		state["vt"] = _focus_slot
 	return state
 
 
 func apply_net_state(state: Dictionary) -> void:
+	var first_snapshot: bool = not _net_applied
+	var previous_phase: Phase = phase
+	var previous_attack: AttackSpec = current
 	var snapshot: Dictionary = state.duplicate()
 	var raw_boss_phase: Variant = state.get("bp", 1)
 	snapshot["bp"] = clampi(raw_boss_phase, 1, 3) if raw_boss_phase is int else 1
@@ -377,8 +435,15 @@ func apply_net_state(state: Dictionary) -> void:
 	snapshot["ph"] = clampi(raw_phase, Phase.IDLE, Phase.DEAD) if raw_phase is int else Phase.IDLE
 	var raw_attack: Variant = state.get("a", &"")
 	snapshot["a"] = raw_attack if raw_attack is StringName or raw_attack is String else &""
+	var raw_slot: Variant = state.get("vt", 0)
+	_focus_slot = raw_slot if raw_slot is int and raw_slot in [1, 2] else 0
 	var raw_facing: Variant = state.get("f", 1)
 	snapshot["f"] = -1 if raw_facing is int and raw_facing < 0 else 1
+	var raw_max_hp: Variant = state.get("mhp", SOLO_HP)
+	var hp_limit: int = roundi(SOLO_HP * COOP_HP_MULT)
+	snapshot["mhp"] = clampi(raw_max_hp, 1, hp_limit) if raw_max_hp is int else SOLO_HP
+	var raw_hp: Variant = state.get("hp", snapshot["mhp"])
+	snapshot["hp"] = clampi(raw_hp, 0, snapshot["mhp"]) if raw_hp is int else snapshot["mhp"]
 	var raw_time: Variant = state.get("pt", 0.0)
 	var duration: float = float(raw_time) if raw_time is int or raw_time is float else 0.0
 	snapshot["pt"] = clampf(duration, 0.0, DRAIN_OPENING) if is_finite(duration) else 0.0
@@ -399,3 +464,7 @@ func apply_net_state(state: Dictionary) -> void:
 		if zone is Rect2 and zone.is_finite() and zone.has_area() and ROOM.encloses(zone) \
 				and zone.size.x <= width and zone.size.y <= height:
 			_zones.append(zone)
+	# Enemy joue déjà le son pour une nouvelle entrée en WINDUP après le premier instantané.
+	if phase == Phase.WINDUP and not _zones.is_empty():
+		if first_snapshot or (previous_phase == Phase.WINDUP and previous_attack != current):
+			Sfx.play(&"warn")

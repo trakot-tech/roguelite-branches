@@ -208,6 +208,7 @@ var experimental_biomes: bool = false
 const ROOM_CHEST_GOLD: int = 15
 const ROOM_POST: StringName = &"biome_spawn_post"
 var _room_won: bool = false
+var _retenue_art: Sprite2D
 var _final_pending: bool = false
 var _final_web_write: bool = false
 var _final_delay: float = -1.0
@@ -1075,6 +1076,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	gates.clear()
 	boss = null
 	tier_boss = null
+	_retenue_art = null
 	imprint = null
 	amber_marker = null
 	branch_altar = null
@@ -1184,6 +1186,8 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 				gate.is_open = room_state.get("cleared", false)
 		level.add_child(gate)
 		gates.append(gate)
+	if id == BiomeLayout.FINAL_ROOM:
+		_add_retenue_art()
 	if SectorDecor.SECTOR_PLACE.has(id):
 		level.add_child(DecorDresser.build(id, def, map_identity()))
 	if id == &"a1":
@@ -2298,7 +2302,9 @@ func _take_gate(gate: SectorGate) -> void:
 	var biome: StringName = gate.data.get("biome", &"")
 	if encounter == SectorDefs.START and biome != &"" and not gate.is_open:
 		return
-	if encounter == BiomeLayout.FINAL_ROOM and destination == SectorDefs.START:
+	var final_exit: bool = encounter == BiomeLayout.FINAL_ROOM and destination == SectorDefs.START
+	if final_exit and (not coop_biomes_active or _final_delay >= 0.0 \
+			or is_instance_valid(hud.final_carton) or not _final_confirmed(run)):
 		return
 	var starts_rooms := encounter == SectorDefs.START and WorldGraph.room_start(biome) == destination and biome != &""
 	if starts_rooms or _room_entry != "":
@@ -2314,6 +2320,10 @@ func _take_gate(gate: SectorGate) -> void:
 		_coop_gate_in_progress = true
 		for previous_gate: SectorGate in gates:
 			previous_gate.hold = 0.0
+	if final_exit:
+		_return_from_final()
+		_coop_gate_in_progress = false
+		return
 	var previous_reason: String = _arrival_reason
 	if destination == SectorDefs.START:
 		# Retour par le dispositif provisoire après le chef : fin du contenu disponible.
@@ -2965,6 +2975,7 @@ func _process_gates(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	_update_retenue_art()
 	if not _coop_travel_pending.is_empty():
 		if not net.guest_connected():
 			_cancel_coop_travel("Le partenaire s’est déconnecté.")
@@ -3291,9 +3302,10 @@ func _confirm_final_victory() -> bool:
 	_final_pending = false
 	_room_won = true
 	BiomeRoomState.edit(run, encounter)["cleared"] = true
-	for h: Hero in present_heroes():
-		if h.is_dead():
-			h.revive_in_place()
+	if not coop_biomes_active:
+		for h: Hero in present_heroes():
+			if h.is_dead():
+				h.revive_in_place()
 	_record_outcome("victory")
 	for gate: SectorGate in gates:
 		gate.is_open = true
@@ -3315,6 +3327,11 @@ func _step_final_victory(delta: float) -> void:
 			_final_delay = 0.5
 		return
 	if _final_delay < 0.0:
+		if coop_biomes_active and not is_instance_valid(hud.final_carton):
+			if net.guest_connected():
+				_process_gates(delta)
+			else:
+				_return_from_final()
 		return
 	_final_delay -= delta
 	if _final_delay > 0.0:
@@ -3322,13 +3339,16 @@ func _step_final_victory(delta: float) -> void:
 	_final_delay = -1.0
 	if not profile.retenue_note:
 		var carton := hud.show_final_carton()
-		carton.closed.connect(func() -> void: _return_from_final.call_deferred(), CONNECT_ONE_SHOT)
-	else:
+		if not coop_biomes_active:
+			carton.closed.connect(func() -> void: _return_from_final.call_deferred(), CONNECT_ONE_SHOT)
+	elif not coop_biomes_active:
 		_return_from_final()
 
 
 func _return_from_final() -> void:
 	if encounter != BiomeLayout.FINAL_ROOM or not _final_confirmed(run):
+		return
+	if coop_biomes_active and net.guest_connected() and not _coop_gate_in_progress:
 		return
 	_arrival_reason = WorldState.HAUTCREUX_TRAVERSE
 	load_sector(SectorDefs.START, "home")
@@ -5031,6 +5051,39 @@ func _add_block(rect: Rect2, one_way: bool, visual_rect: bool = true) -> void:
 	body.set_meta(&"rect", rect)
 	body.add_to_group(&"terrain_blocks")
 	level.add_child(body)
+
+
+func _add_retenue_art() -> void:
+	var path: String = "res://art/enemies/boss_final/retenue.png"
+	if not SpriteArt.enabled or not ResourceLoader.exists(path):
+		return
+	var texture: Texture2D = load(path) as Texture2D
+	if texture == null:
+		return
+	_retenue_art = Sprite2D.new()
+	_retenue_art.name = "ConduitesRetenue"
+	_retenue_art.texture = texture
+	_retenue_art.vframes = 2
+	_retenue_art.position = Vector2(320, 155)
+	_retenue_art.z_index = -9
+	_retenue_art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	level.add_child(_retenue_art)
+
+
+func _update_retenue_art() -> void:
+	if not is_instance_valid(_retenue_art) or _retenue_art.frame == 1:
+		return
+	# La réplique du Veilleur arrive dans Actors avec la même phase DEAD.
+	if _is_remote_view():
+		for actor: Node in actors.get_children():
+			if is_instance_valid(actor) and actor is BossVeilleur and actor.phase == Enemy.Phase.DEAD:
+				_retenue_art.frame = 1
+				return
+	elif is_instance_valid(tier_boss) and tier_boss.phase == Enemy.Phase.DEAD:
+		_retenue_art.frame = 1
+		return
+	if _final_confirmed(run):
+		_retenue_art.frame = 1
 
 
 ## Fond teinté par secteur : chaque lieu reste reconnaissable (géographie cohérente).

@@ -93,13 +93,21 @@ func _zones(t: Node) -> void:
 	boss._active_process(0.0)
 	boss._active_process(0.0)
 	t.check(hp - boss.target.health.hp == 16, "Souverain : une seule touche dans la zone de l'estoc")
+	salle.queue_free()
+	await t._frames(2)
+
+	# L'estoc projette sa cible : la course se vérifie avec un héros intact, sur son appui.
+	salle = await _fixture(t)
+	boss = salle.get_node("Boss") as BossCretes
 	boss.target.position = Vector2(515, 320)
 	boss.global_position = Vector2(365, 320)
 	await t._frames(2)
 	boss.start_attack(boss.trail)
 	var course: Array[Rect2] = boss.telegraph_rects()
 	t.check(boss.phase == Enemy.Phase.WINDUP and boss.current == boss.trail and course.size() == 1
-		and boss._ember_warning.has_area() and course[0].encloses(boss._ember_warning),
+		and boss._ember_warning.has_area() and course[0].encloses(boss._ember_warning)
+		and is_equal_approx(boss._ember_warning.size.y, BossCretes.TRAIL_HEIGHT)
+		and course[0].size.y > boss._ember_warning.size.y,
 		"Souverain : la course et la bande basse des braises sont annoncées séparément")
 	salle.queue_free()
 	await t._frames(2)

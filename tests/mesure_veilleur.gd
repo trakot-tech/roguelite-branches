@@ -28,11 +28,13 @@ static func make_arena(hero_id: StringName, seed_value: int) -> TestArena:
 
 static func open_retenue(arena: TestArena) -> void:
 	arena._take_gate(arena.gate_by_id(&"exit_a"))
-	arena.run["biome"] = String(WorldGraph.FINAL_ID)
-	arena.run["boss_id"] = String(WorldGraph.FINAL_ID)
-	arena.run[WorldGraph.FINAL_ACCESS] = true
-	arena.run["completed_biomes"] = [String(BiomeLayout.PUITS), String(BiomeLayout.CRETES), String(BiomeLayout.FORET)]
-	arena.load_sector(BiomeLayout.FINAL_ROOM, "arrival")
+	arena.run["biome"] = String(BiomeLayout.FORET)
+	arena.run["boss_id"] = String(WorldGraph.biome(BiomeLayout.FORET)["boss_id"])
+	arena.run["biome_boss_defeated"] = arena.run["boss_id"]
+	arena.run["completed_biomes"] = [String(BiomeLayout.PUITS), String(BiomeLayout.CRETES)]
+	BiomeRoomState.edit(arena.run, BiomeLayout.FORET_BOSS)["cleared"] = true
+	arena.load_sector(BiomeLayout.FORET_EXIT)
+	arena.travel_world_map(WorldGraph.FINAL_ID)
 
 
 func _ready() -> void:

@@ -155,7 +155,8 @@ func _steps(t: Node) -> void:
 	world.add_child(step)
 	await t._frames(2)
 	var zones: Array[Rect2] = spirit._zones_for(spirit.shoots)
-	t.check(Rect2(480, 232, 16, 88) in zones and Rect2(496, 216, 16, 88) in zones,
+	t.check(zones.size() == 3 and zones[0].is_equal_approx(Rect2(480, 232, 16, 88))
+		and zones[1].is_equal_approx(Rect2(496, 216, 16, 88)),
 		"Esprit : les marques épousent le gradin")
 	await t._cleanup(world)
 

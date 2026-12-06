@@ -9,9 +9,14 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | --- | --- | --- |
 | `art/LICENSE.md` | Documentation du dépôt | Documentation |
 | `art/enemies/_sources/atlas.png` | Génération ChatGPT / ImageGen · 5c14699 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_sources/esprit.png` | Génération ChatGPT / ImageGen · docs/ESPRIT_LOT2_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/geolier.png` | Génération ChatGPT / ImageGen · docs/GEOLIER_POSES_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/geolier_animations.png` | Génération ChatGPT / ImageGen · docs/GEOLIER_ANIMATIONS_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/geolier_transition.png` | Génération ChatGPT / ImageGen · docs/GEOLIER_ANIMATIONS_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_sources/retenue.png` | Génération ChatGPT / ImageGen · docs/FINAL_LOT4_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_sources/souverain_combat.png` | Génération ChatGPT / ImageGen · docs/SOUVERAIN_LOT2_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_sources/souverain_retrait.png` | Génération ChatGPT / ImageGen · docs/SOUVERAIN_LOT2_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_sources/veilleur.png` | Génération ChatGPT / ImageGen · docs/FINAL_LOT4_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_v1/boss_cretes/boss_cretes_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_v1/boss_cretes/boss_cretes_sheet_mask.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_v1/boss_puits/boss_puits_sheet.png` | Archive du dessin procédural · tools/gen_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -24,6 +29,13 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/enemies/boss_cretes/boss_cretes_sheet.png.import` | Fiche d’import Godot de `enemies/boss_cretes/boss_cretes_sheet.png` | Métadonnées |
 | `art/enemies/boss_cretes/boss_cretes_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/boss_cretes/boss_cretes_sheet_mask.png.import` | Fiche d’import Godot de `enemies/boss_cretes/boss_cretes_sheet_mask.png` | Métadonnées |
+| `art/enemies/boss_cretes/souverain_poses.png` | Génération ChatGPT / ImageGen → tools/gen_souverain_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_cretes/souverain_poses_mask.png` | Génération ChatGPT / ImageGen → tools/gen_souverain_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_esprit/esprit_poses.png` | Génération ChatGPT / ImageGen → tools/gen_esprit_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_esprit/esprit_poses_mask.png` | Génération ChatGPT / ImageGen → tools/gen_esprit_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_final/retenue.png` | Génération ChatGPT / ImageGen → tools/gen_final_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_final/veilleur_poses.png` | Génération ChatGPT / ImageGen → tools/gen_final_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/boss_final/veilleur_poses_mask.png` | Génération ChatGPT / ImageGen → tools/gen_final_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/boss_puits/boss_puits_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/boss_puits/boss_puits_sheet.png.import` | Fiche d’import Godot de `enemies/boss_puits/boss_puits_sheet.png` | Métadonnées |
 | `art/enemies/boss_puits/boss_puits_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |

@@ -132,7 +132,11 @@ func _check_fight(t: Node, arena: TestArena, boss: BossVeilleur, gate: SectorGat
 	t.check(boss.phase == Enemy.Phase.RECOVERY and is_equal_approx(boss.phase_time, 1.20),
 		"Veilleur : même fenêtre de riposte après le balayage")
 	boss.receive_hit(DamageInfo.make(2000, &"test"), null)
-	t.check(boss.phase == Enemy.Phase.DEAD and boss.get_threats().is_empty() and gate.is_open,
+	t.check(boss.phase == Enemy.Phase.DEAD and boss.get_threats().is_empty() and not gate.is_open,
+		"Veilleur : le coup fatal efface les menaces avant la confirmation")
+	arena._step_final_victory(0.02)
+	t.check(boss.phase == Enemy.Phase.DEAD and boss.get_threats().is_empty() and gate.is_open
+		and arena._final_confirmed(arena.run),
 		"Veilleur : la victoire efface les menaces et ouvre la sortie")
 
 
