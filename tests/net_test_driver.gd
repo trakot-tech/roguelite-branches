@@ -342,6 +342,16 @@ func report() -> Dictionary:
 	return _reports.get(id, {})
 
 
+func report_until(ready: Callable, timeout: float = 5.0) -> Dictionary:
+	var end: int = Time.get_ticks_msec() + int(timeout * 1000.0)
+	while Time.get_ticks_msec() < end:
+		var view := await report()
+		if ready.call(view):
+			return view
+		await get_tree().physics_frame
+	return {}
+
+
 func client_intent(fields: Dictionary) -> void:
 	c_intent.rpc_id(net._guest_peer, fields)
 
@@ -1081,6 +1091,7 @@ func _host_conflict() -> void:
 ## instance) combattent jusqu'à la victoire. Vérifie : même chef et mêmes PV chez l'invité,
 ## piliers/caisses et sol brûlant répliqués, victoire créditée aux deux, volume réseau.
 func _host_chiefs() -> void:
+	net.test_prediction_probe = true
 	host_hero().use_device_input = false
 	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (chefs, latence simulee %d ms, perte %.0f %%)" % [net.sim_latency_ms, net.sim_loss * 100.0])
 	await wait_s(0.5)
@@ -1088,7 +1099,11 @@ func _host_chiefs() -> void:
 		arena.load_sector(chief)
 		await wait_s(1.0)
 		var b := arena.tier_boss
-		var v := await report()
+		var v := await report_until(func(view: Dictionary) -> bool:
+			var local: Dictionary = (view.get("heroes", {}) as Dictionary).get(NetSync.GUEST_SLOT, {})
+			return view.get("enc", &"") == chief and bool(local.get("pred", false)))
+		var prediction_start: Dictionary = v.get("stats", {})
+		var hits_start: int = guest_hero().hits_taken
 		var ct: Dictionary = v.get("types", {})
 		var want: StringName = &"boss_puits" if chief == &"chef_puits" else &"boss_cretes"
 		if _has_arg("--recette-trames"):
@@ -1148,12 +1163,19 @@ func _host_chiefs() -> void:
 		print("NET mesure %s : instantane moy %.0f o / max %d o ; debit %.0f kbit/s ; ecart PV du chef hote/invite max %d" % [chief, float(hs["snap_avg_bytes"]), int(hs["snap_max_bytes"]), float(hs["kbps_avg"]), hp_gap[0]])
 		check(int(hs["snap_max_bytes"]) < 6000, "%s : plus gros instantane %d octets" % [chief, int(hs["snap_max_bytes"])])
 		var gs: Dictionary = v.get("stats", {})
-		# Les reculs infligés par le chef sont décidés par l'hôte seul : au plus 2 corrections par coup
-		# reçu (le coup, la fin du recul) + 5 (paquets perdus comblés). Mesuré en connexion propre : 1 par coup.
-		# Sans les piliers solides chez l'invité, chaque contact avec un pilier en ajouterait.
-		var hits_taken: int = int(guest_hero().hits_taken)
-		check(int(gs.get("corrections", 999)) <= 2 * hits_taken + 5 and int(gs.get("snaps", 99)) <= hits_taken + 1,
-			"%s : prediction de l'invite stable au repaire (%d corrections, %d recalages francs pour %d coups recus)" % [chief, int(gs.get("corrections", -1)), int(gs.get("snaps", -1)), hits_taken])
+		var hits_taken: int = guest_hero().hits_taken - hits_start
+		var corrections: int = int(gs.get("corrections", -1)) - int(prediction_start.get("corrections", 0))
+		var snaps: int = int(gs.get("snaps", -1)) - int(prediction_start.get("snaps", 0))
+		var disrupted: int = int(gs.get("disrupted_corrections", 0)) - int(prediction_start.get("disrupted_corrections", 0))
+		var samples: int = int(gs.get("regular_samples", 0)) - int(prediction_start.get("regular_samples", 0))
+		# En connexion dégradée, une correction douce peut suivre un trou ou une fusion d'entrées.
+		# Seul le premier instantané réconcilié qui porte ce nouvel incident peut en bénéficier.
+		var unexplained: int = corrections - (disrupted if net.sim_loss > 0.0 else 0)
+		check(not prediction_start.is_empty() and v.get("enc", &"") == chief and samples >= 30
+			and disrupted >= 0 and disrupted <= corrections
+			and unexplained <= 2 * hits_taken + 5 and snaps >= 0 and snaps <= hits_taken + 1,
+			"%s : prediction de l'invite stable au repaire (%d corrections, dont %d avec trou/fusion, %d recalages francs, %d coups recus, %d echantillons reguliers)" %
+			[chief, corrections, disrupted, snaps, hits_taken, samples])
 	if not _has_arg("--recette-trames"):
 		await _check_live_geolier()
 	c_quit.rpc_id(net._guest_peer, 0)
@@ -2500,6 +2522,9 @@ func _talk_view() -> Dictionary:
 		return {}
 	return {"open": tk.is_open(), "speaker": tk.box.speaker, "line": tk.line_id, "lines": tk.box.current_lines().size(),
 		"device": net.use_device_input, "intent": Array(net.local_intent.pack()),
+		"page": tk.box.page, "seq": net._seq, "talking": net.local_intent.talking,
+		"cancel_held": tk.pressed(&"ui_cancel"), "dodge_held": tk.pressed(&"dodge"),
+		"jump_held": tk.pressed(&"jump") or bool(tk._prev.get(&"jump", false)),
 		"prompt": (tk.target.prompt_text() if tk.target != null and is_instance_valid(tk.target) else "")}
 
 
@@ -2507,24 +2532,16 @@ func _talk_view() -> Dictionary:
 @rpc("authority", "call_remote", "reliable")
 func c_talk(action: String) -> void:
 	var tk: NpcTalk = arena.npc_talk
-	tk.read_device = false
-	net.use_device_input = true  # comme un vrai joueur : la conversation doit couper elle-même les commandes
-	if action == "pad_b":
-		# Rond de la manette, vrai événement : ui_cancel (ferme) ET esquive (ne doit rien déclencher).
+	if action == "pad_b_down" or action == "pad_b_up":
+		# Rond réel : ui_cancel ferme la boîte, le même événement est aussi mappé sur dodge.
 		tk.read_device = true
 		var ev := InputEventJoypadButton.new()
 		ev.device = 0
 		ev.button_index = JOY_BUTTON_B
-		ev.pressed = true
+		ev.pressed = action == "pad_b_down"
 		Input.parse_input_event(ev)
-		for i: int in 6:
-			await get_tree().physics_frame
-		var up := InputEventJoypadButton.new()
-		up.device = 0
-		up.button_index = JOY_BUTTON_B
-		up.pressed = false
-		Input.parse_input_event(up)
 		return
+	tk.read_device = false
 	tk.press(StringName(action))
 	for i: int in 3:
 		await get_tree().physics_frame
@@ -2559,8 +2576,7 @@ func _host_pnj() -> void:
 	v = await report()
 	check(String((v.get("talk", {}) as Dictionary).get("prompt", "")).ends_with(": parler"), "%s : invite « %s » chez l'invite" % [label, (v.get("talk", {}) as Dictionary).get("prompt", "")])
 	c_talk.rpc_id(net._guest_peer, "interact")
-	await wait_s(0.6)
-	v = await report()
+	v = await report_until(func(view: Dictionary) -> bool: return bool(view.get("talk", {}).get("open", false)))
 	var tv: Dictionary = v.get("talk", {})
 	check(tv.get("open", false) and tv.get("speaker", "") == "Vernelle" and String(tv.get("line", "")) == "vernelle.premiere.accueil" and int(tv.get("lines", 0)) == 2,
 		"%s : l'invite ouvre SA boite (Vernelle, %s)" % [label, tv.get("line", "")])
@@ -2579,27 +2595,50 @@ func _host_pnj() -> void:
 	check(talking_seen and absf(gh.global_position.x - gx) < 1.0 and host_hero().global_position.x > hx + 5.0,
 		"%s : l'hote recoit le drapeau de conversation et immobilise le heros de l'invite (meme pousse) pendant qu'il se deplace" % label)
 	c_talk.rpc_id(net._guest_peer, "jump")
-	await wait_s(0.5)
+	v = await report_until(func(view: Dictionary) -> bool:
+		var talk: Dictionary = view.get("talk", {})
+		return int(talk.get("page", -1)) == 1 and not bool(talk.get("jump_held", true)))
+	check(not v.is_empty(), "%s : seconde page atteinte et premier saut relache" % label)
 	c_talk.rpc_id(net._guest_peer, "jump")
-	await wait_s(0.6)
-	v = await report()
-	tv = v.get("talk", {})
-	check(not tv.get("open", true) and tv.get("device", false), "%s : boite fermee chez l'invite, commandes rendues" % label)
-	# Fermeture par Rond (ui_cancel = esquive sur manette) : aucune esquive chez l'hôte.
+	v = await report_until(func(view: Dictionary) -> bool:
+		var talk: Dictionary = view.get("talk", {})
+		return not bool(talk.get("open", true)) and bool(talk.get("device", false)))
+	var unlocked := await wait_until(func() -> bool: return not gh.intent.talking, 5.0)
+	check(not v.is_empty() and unlocked, "%s : boite fermee chez l'invite, commandes rendues" % label)
+	# Le bouton reste enfoncé tant que l'invité n'a pas confirmé la fermeture verrouillée.
 	c_talk.rpc_id(net._guest_peer, "interact")
-	await wait_s(0.6)
-	v = await report()
-	var reopened: bool = (v.get("talk", {}) as Dictionary).get("open", false)
+	v = await report_until(func(view: Dictionary) -> bool:
+		var talk: Dictionary = view.get("talk", {})
+		return bool(talk.get("open", false)) and bool(talk.get("talking", false)))
+	var host_talking := await wait_until(func() -> bool: return gh.intent.talking, 5.0)
+	var reopened: bool = not v.is_empty() and host_talking
 	gx = gh.global_position.x
-	c_talk.rpc_id(net._guest_peer, "pad_b")
-	var dodged: bool = false
-	for i: int in 70:
-		dodged = dodged or gh.is_dodging()
-		await get_tree().physics_frame
-	v = await report()
+	var dodge_ready: bool = gh.dodge_cd.is_ready() and gh.is_on_floor() and gh.state == Hero.State.NORMAL
+	var dodges: Array[int] = [0]
+	var count_dodge := func(kind: StringName) -> void:
+		if kind == &"dash":
+			dodges[0] += 1
+	gh.gesture.connect(count_dodge)
+	c_talk.rpc_id(net._guest_peer, "pad_b_down")
+	v = await report_until(func(view: Dictionary) -> bool:
+		var talk: Dictionary = view.get("talk", {})
+		return not bool(talk.get("open", true)) and bool(talk.get("cancel_held", false)))
 	tv = v.get("talk", {})
-	check(reopened and not tv.get("open", true) and not dodged and absf(gh.global_position.x - gx) < 1.0 and tv.get("device", false),
-		"%s : Rond ferme la boite de l'invite sans esquive chez l'hote (commandes rendues au relachement)" % label)
+	var held_seq: int = int(tv.get("seq", -1)) + 1
+	var applied_held := await wait_until(func() -> bool: return net._last_applied_seq >= held_seq, 5.0)
+	var held_locked: bool = applied_held and bool(tv.get("dodge_held", false)) and not bool(tv.get("device", true)) and gh.intent.talking
+	c_talk.rpc_id(net._guest_peer, "pad_b_up")
+	v = await report_until(func(view: Dictionary) -> bool:
+		var talk: Dictionary = view.get("talk", {})
+		return not bool(talk.get("open", true)) and not bool(talk.get("cancel_held", true)) and bool(talk.get("device", false)))
+	tv = v.get("talk", {})
+	var released_seq: int = int(tv.get("seq", -1)) + 1
+	var applied_release := await wait_until(func() -> bool: return net._last_applied_seq >= released_seq, 5.0)
+	gh.gesture.disconnect(count_dodge)
+	check(reopened and dodge_ready and held_locked and applied_release and not gh.intent.talking
+		and not tv.is_empty() and dodges[0] == 0 and absf(gh.global_position.x - gx) < 1.0,
+		"%s : Rond ferme la boite de l'invite sans esquive chez l'hote (rouverte=%s, esquive disponible=%s, verrou tenu=%s, relachement applique=%s, esquives=%d, deplacement=%.2f)" %
+		[label, reopened, dodge_ready, held_locked, applied_release, dodges[0], gh.global_position.x - gx])
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)

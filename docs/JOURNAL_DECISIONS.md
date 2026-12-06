@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-05 | Puits publics, lot 2. Les exports Linux et Web croisent les graines 51803 et 2 avec les deux héros, en direct et par la Réserve. Chromium recharge au retour de la Réserve et reprend par le menu. Le délai de mesure est de 150 s par salle. | [D] délégué | docs/GEN_VISIBLE_LOT2_RAPPORT.md |
 | 2026-12-05 | Sabreur lot 15a, chaque nouveau coup affiche son impact puis sa reprise au pivot existant. La silhouette de sortie d’esquive prime sur la direction tenue et les rectangles suivent le réglage des effets. | [D] délégué | docs/POSES_SABREUR_RAPPORT.md |
 | 2026-12-05 | Geôlier animé : annonce répartie sur le compte à rebours réel du coup, frappe synchronisée à la phase active, retrait vivant décalé à l’écran dans la durée de défaite existante. | [D] délégué | docs/GEOLIER_ANIMATIONS_RAPPORT.md |
 | 2026-12-05 | Geôlier lot 4 : armure ardoise et treuil de bronze, poses des coups lues dans une planche dédiée à la salle de test, geste du contrepoids affiché dans la pause déjà prévue. | [D] délégué | docs/GEOLIER_POSES_RAPPORT.md |
@@ -293,3 +294,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Correctifs des Puits publics.** Le changement de déroulé propose de reprendre ou de clore explicitement les Puits. Les gains validés au seuil suivent la reprise et la clé d’expédition permet de réparer une clôture partielle sans les doubler. La recette robot bloque la publication PC si le binaire Linux échoue à revenir au Refuge. Voir `docs/GEN_VISIBLE_LOT1_RAPPORT.md`.
 - **06/12 [V] utilisateur — Réglages du combat.** Ferrailleur : aucun changement (il reste dans la salle secrète, présente dans un monde sur deux). Mage : le tir vers le bas part aussi au sol (inchangé). Mage, esquive parfaite : le prochain tir devient un tir renforcé gratuit. Jauge d'ultime plus rapide : environ 6 ennemis ordinaires pour la remplir (au lieu de 10).
 - **06/12 [D] délégué — Tir offert du Mage.** Le prochain tir ordinaire dans la fenêtre de 0,45 s émet le projectile du lourd non chargé avec la cadence du tir ordinaire. Voir `docs/COMBAT_MAGE_ESQUIVE_RAPPORT.md`.
+
+- **05/12 [D] délégué — Tests réseau fiables.** Un trou ou une fusion d’entrées constatés par l’hôte peuvent expliquer une correction douce à leur première réconciliation en connexion dégradée. Le contrôle de Rond attend le verrou, le relâchement et leur application chez l’hôte, où tout départ d’esquive est compté. Voir `docs/TESTS_RESEAU_FIABLES_RAPPORT.md`.

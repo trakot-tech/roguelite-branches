@@ -6,27 +6,8 @@ const TIMED_ARENA := preload("res://tests/gen_mesures_arena.gd")
 const SEEDS: Array[int] = [1, 2, 3]
 const ROOM_LIMIT := 120.0
 
-## Dans une salle dont la sortie exige le nettoyage, rejoindre l'ennemi par le terrain
-## quand HeroBot ne l'engage pas encore. Le combat et le ramassage restent ceux de HeroBot.
-class PuitsBot extends HeroBot:
-	func _navigate(delta: float) -> void:
-		if nav_arena == null:
-			return
-		var gate := nav_arena.gate_by_id(nav_gate)
-		if gate != null and not gate.is_open:
-			var target := _nearest_enemy()
-			if target != null:
-				_go_to(target.global_position, delta)
-				return
-		super._navigate(delta)
-
-
 static func itinerary(detour: bool) -> Array[StringName]:
-	var rooms: Array[StringName] = [SectorDefs.START, BiomeLayout.ENTRY, BiomeLayout.CACHOT]
-	if detour:
-		rooms.append_array([BiomeLayout.RESERVE, BiomeLayout.CACHOT])
-	rooms.append_array([BiomeLayout.DESCENTE, BiomeLayout.BOSS, BiomeLayout.EXIT, SectorDefs.START])
-	return rooms
+	return FumeeExport.itinerary(detour)
 
 
 static func outside_boss(visits: Array[Dictionary]) -> float:
@@ -142,7 +123,8 @@ func _visit(arena: TestArena, h: Hero, destination: StringName, seed_value: int)
 	if gate == null:
 		row["issue"] = "porte introuvable vers %s" % destination
 		return row
-	var bot := PuitsBot.new()
+	var bot := HeroBot.new()
+	bot.approach_locked_gate_enemies = true
 	bot.hero = h
 	bot.nav_arena = arena
 	bot.noise_seed = seed_value

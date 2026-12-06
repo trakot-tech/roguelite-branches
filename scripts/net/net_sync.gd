@@ -137,6 +137,13 @@ var prediction_enabled: bool = true
 var _history: Array = []
 var prediction_corrections: int = 0
 var prediction_snaps: int = 0
+## Recette des chefs : marqueurs cumulatifs, transmis uniquement dans ce scénario.
+var test_prediction_probe: bool = false
+var test_input_gaps: int = 0
+var _probe_last_disruptions: int = 0
+var _probe_last_ack: int = -1
+var test_regular_samples: int = 0
+var test_disrupted_corrections: int = 0
 var correction_total: float = 0.0
 var correction_max: float = 0.0
 ## Diagnostic : champs de l'état de mouvement qui différaient entre la prédiction et l'hôte
@@ -723,6 +730,7 @@ func stats() -> Dictionary:
 		"wire_bytes": wire_bytes_sent,
 		"snapshots_sent": snapshots_sent, "dropped": sim_dropped,
 		"prediction": prediction_enabled, "corrections": prediction_corrections, "snaps": prediction_snaps,
+		"regular_samples": test_regular_samples, "disrupted_corrections": test_disrupted_corrections,
 		"correction_avg": correction_total / maxf(prediction_corrections, 1), "correction_max": correction_max,
 		"replayed": replayed_steps, "merged": inputs_merged, "gap_filled": steps_gap_filled, "starved": starved_frames, "diverge": divergent_fields.duplicate()}
 
@@ -773,7 +781,10 @@ func _physics_process(delta: float) -> void:
 					inputs_merged += 1
 				while not _input_queue.is_empty() and _step_tokens > 0:
 					var data: PackedFloat32Array = _input_queue.pop_front()
-					var gap: int = 1 if _last_applied_seq <= 0 else clampi(int(data[INPUT_SEQ]) - _last_applied_seq, 1, mini(MAX_GAP_FILL, _step_tokens))
+					var seq_delta: int = 1 if _last_applied_seq <= 0 else int(data[INPUT_SEQ]) - _last_applied_seq
+					if test_prediction_probe and seq_delta > 1:
+						test_input_gaps += 1
+					var gap: int = clampi(seq_delta, 1, mini(MAX_GAP_FILL, _step_tokens))
 					for i: int in range(1, gap):
 						# Les fronts éventuellement fusionnés restent en attente du pas accusé.
 						guest.intent.copy_from(_remote_intent)
@@ -859,7 +870,7 @@ func _predict(sim: HeroIntent, delta: float) -> void:
 
 ## Réconciliation : repartir de l'état autoritaire (accusé = dernière intention appliquée par
 ## l'hôte), rejouer les intentions suivantes, et absorber l'écart dans un décalage visuel.
-func reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool) -> void:
+func reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool, disruptions: int = -1) -> void:
 	var sim_before: Vector2 = h.global_position
 	var before: Vector2 = sim_before + h.visual_offset
 	for e: Array in _history:
@@ -882,6 +893,12 @@ func reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool) -> void:
 	# absorbe en plus ce qui reste d'un lissage précédent (sinon il serait recompté à chaque instantané).
 	var correction: float = (sim_before - h.global_position).length()
 	var error: Vector2 = before - h.global_position
+	var disrupted: bool = disruptions > _probe_last_disruptions
+	if disruptions >= 0:
+		if not hard_reset and not disrupted and ack > _probe_last_ack:
+			test_regular_samples += 1
+		_probe_last_disruptions = disruptions
+		_probe_last_ack = ack
 	if hard_reset or correction > SNAP_DISTANCE:
 		# Changement de secteur, réapparition, recul important : on recale franchement.
 		h.visual_offset = Vector2.ZERO
@@ -891,6 +908,8 @@ func reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool) -> void:
 		h.visual_offset = error
 		if correction > 0.5:
 			prediction_corrections += 1
+			if disrupted:
+				test_disrupted_corrections += 1
 			correction_total += correction
 			correction_max = maxf(correction_max, correction)
 
@@ -964,6 +983,8 @@ func build_snapshot() -> Dictionary:
 	# J8 : identité de génération du secteur (dans l instantané même : l invité l a au chargement).
 	if not arena.current_gen.is_empty():
 		snap_out["gen"] = arena.current_gen
+	if test_prediction_probe:
+		snap_out["test_input_disruptions"] = test_input_gaps + inputs_merged
 	return snap_out
 
 
@@ -1094,9 +1115,9 @@ func client_reset_prediction() -> void:
 	_history.clear()
 
 
-func queue_reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool) -> void:
+func queue_reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool, disruptions: int = -1) -> void:
 	var hard: bool = hard_reset or (not _pending_reconcile.is_empty() and bool(_pending_reconcile[3]))
-	_pending_reconcile = [h, auth, ack, hard]
+	_pending_reconcile = [h, auth, ack, hard, disruptions]
 
 
 func _apply_pending_reconcile() -> void:
@@ -1105,7 +1126,7 @@ func _apply_pending_reconcile() -> void:
 	var p: Array = _pending_reconcile
 	_pending_reconcile = []
 	if is_instance_valid(p[0]) and (p[0] as Hero).predicted:
-		reconcile(p[0], p[1], p[2], p[3])
+		reconcile(p[0], p[1], p[2], p[3], p[4])
 
 
 ## Adresses IPv4 LOCALES (réseau domestique) de cette machine, pour l'hôte (J7). Ce ne sont PAS des

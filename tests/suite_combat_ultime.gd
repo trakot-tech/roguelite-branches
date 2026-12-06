@@ -43,10 +43,11 @@ func _check_activation(t: Node) -> void:
 	hero.progress_stat.connect(func(id: StringName) -> void: events.append(id))
 	await t._frames(5)
 
-	for i: int in 9:
+	# Décision [V] du 06/12 : environ 6 fantassins (60 PV) remplissent la jauge ; 6 donnent 96/100.
+	for i: int in 6:
 		hero.credit_ultimate_charge(60, true)
-	t.check(hero.ultimate_charge == 90.0 and not hero.try_ultimate() and hero.ultimate_cd.is_ready(),
-		"Ultime : neuf fantassins ne suffisent pas, même avec la recharge prête")
+	t.check(is_equal_approx(hero.ultimate_charge, 96.0) and not hero.try_ultimate() and hero.ultimate_cd.is_ready(),
+		"Ultime : six fantassins ne suffisent pas, même avec la recharge prête (%.1f)" % hero.ultimate_charge)
 	hero.credit_ultimate_charge(60, true)
 	hero.ultimate_cd.start(1.0)
 	t.check(not hero.try_ultimate() and hero.ultimate_charge == Hero.ULTIMATE_CHARGE_MAX,

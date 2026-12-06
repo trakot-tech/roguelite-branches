@@ -94,7 +94,7 @@ func _excluded_hits(t: Node) -> void:
 
 	var direct_target: Enemy = _spawn_target(world, 10)
 	var reap := DamageInfo.from_player(2, 5, &"faucheuse_moisson")
-	t.check(direct_target.receive_hit(reap, third) and third.ultimate_charge == 0.625,
+	t.check(direct_target.receive_hit(reap, third) and third.ultimate_charge == 5.0 * Hero.ULTIMATE_CHARGE_PER_HP,
 		"Jauge : la frappe directe de la Faucheuse est admissible")
 	await t._cleanup(world)
 

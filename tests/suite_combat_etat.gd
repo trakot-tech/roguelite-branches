@@ -27,7 +27,8 @@ func run(t: Node) -> void:
 		if choices.size() != 2:
 			continue
 		auth.ultimate_id = choices[1]
-		auth.credit_ultimate_charge(300, false)
+		# Charge fixée (indépendante du barème) : vérifie la copie et l'arrondi à l'affichage.
+		auth.ultimate_charge = 37.5
 		auth.ultimate_cd.start(4.0)
 		var snap := auth.net_state()
 		copy.apply_net_state(snap, lookup)
