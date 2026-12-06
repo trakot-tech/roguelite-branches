@@ -48,7 +48,7 @@ func _ready() -> void:
 		return
 	if puits.get("phase", "") == "resume":
 		if arena.recovered_from.is_empty() or arena.encounter != BiomeLayout.CACHOT or arena._room_entry != "from_reserve":
-			_finish("reprise attendue au retour de la Réserve")
+			_finish("reprise attendue au retour de la Réserve (restaurée : %s)" % str(arena.recovered_from))
 		else:
 			_finish("", _checkpoint())
 		return
@@ -135,7 +135,14 @@ func _on_travel(destination: StringName, entry: String, ok: bool, milliseconds: 
 			_finish("retour sans bilan de victoire du Geôlier")
 		return
 	if puits.get("phase", "") == "checkpoint" and destination == BiomeLayout.CACHOT and entry == "from_reserve":
-		_finish("", _checkpoint())
+		var checkpoint := _checkpoint()
+		var saved := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+		var read_error := SaveStore.last_error
+		if not read_error.is_empty() or not matches_reserve_checkpoint(saved, checkpoint):
+			_finish("seuil du Cachot absent du fichier principal (%s / %s / %s)" %
+				[saved.get("sector", ""), saved.get("entry", ""), read_error], checkpoint)
+		else:
+			_finish("", checkpoint)
 		return
 	_room_frames = 0
 	_recorded_visit = false
@@ -149,6 +156,24 @@ func _checkpoint() -> Dictionary:
 		"chest_taken": BiomeRoomState.read(arena.run, BiomeLayout.RESERVE).get("chest_taken", false),
 		"terrain": arena.run.get("puits_descent", {}), "visits": arena.run.get("rooms_visited", {}),
 		"position": [hero.position.x, hero.position.y]}
+
+
+static func matches_reserve_checkpoint(saved: Dictionary, checkpoint: Dictionary) -> bool:
+	var run: Dictionary = saved.get("run", {})
+	var world: Dictionary = saved.get("world", {})
+	var pin: Dictionary = saved.get("biome_layout", {})
+	var heroes: Dictionary = saved.get("heroes", {})
+	var host: Dictionary = heroes.get(NetSync.HOST_SLOT, {})
+	var arrival: Vector2 = pin.get("arrival", Vector2.INF)
+	return saved.get("sector", &"") == BiomeLayout.CACHOT and saved.get("entry", "") == "from_reserve" \
+		and pin.get("room", "") == String(BiomeLayout.CACHOT) and pin.get("entry", "") == "from_reserve" \
+		and world.get("world_seed", -1) == checkpoint.get("seed", -2) \
+		and host.get("hero", "") == checkpoint.get("hero", "?") and host.get("hp", -1) == checkpoint.get("hp", -2) \
+		and run.get("biome_gold", -1) == checkpoint.get("gold", -2) \
+		and BiomeRoomState.read(run, BiomeLayout.RESERVE).get("chest_taken", false) \
+		and run.get("puits_descent", {}) == checkpoint.get("terrain", {}) \
+		and run.get("rooms_visited", {}) == checkpoint.get("visits", {}) \
+		and [arrival.x, arrival.y] == checkpoint.get("position", [])
 
 
 func _record_visit(room: StringName, destination: StringName, entry: String, milliseconds: Variant) -> void:
@@ -185,6 +210,10 @@ func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
 		"checkpoint": checkpoint}
 	if issue != "" and arena.encounter == BiomeLayout.DESCENTE:
 		result["terrain"] = arena.sector_def().get("room_terrain", {})
+		result["physics_ticks_per_second"] = Engine.physics_ticks_per_second
+		if is_instance_valid(_bot):
+			result["bot_actions"] = _bot.action_frames
+			result["nav_goal"] = str(_bot._steps_goal)
 		var enemies: Array[Dictionary] = []
 		for node: Node in get_tree().get_nodes_in_group(&"enemies"):
 			if not is_instance_valid(node) or not node is Enemy:
@@ -194,6 +223,9 @@ func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
 				enemies.append({"name": String(enemy.name), "position": str(enemy.global_position),
 					"post": str(enemy.get_meta(TestArena.ROOM_POST, Vector2.INF))})
 		result["enemies"] = enemies
+	if OS.has_feature("web") and issue == "" and puits.get("phase", "") == "checkpoint":
+		var path := SaveStore.recovery_path(arena.save_dir)
+		result["storage"] = {"path": ProjectSettings.globalize_path(path), "sha256": FileAccess.get_sha256(path)}
 	print("FUMEE PUITS JSON " + JSON.stringify(result))
 	if OS.has_feature("web"):
 		arena.set_deferred("process_mode", Node.PROCESS_MODE_DISABLED)

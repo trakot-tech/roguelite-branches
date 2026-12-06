@@ -68,6 +68,35 @@ def web_wait(page, session, timeout):
     return {"ok": False, "issue": "délai Chromium sans résultat Godot", "rss_peak_kib": peak}
 
 
+def wait_for_persistent_checkpoint(page, storage):
+    # IDBFS de Godot 4.7. Comparer les octets du principal avant le rechargement.
+    page.wait_for_function(
+        """async ({path, sha256}) => {
+            const db = await new Promise(resolve => {
+                const request = indexedDB.open("/userfs");
+                request.onupgradeneeded = () => request.transaction.abort();
+                request.onerror = () => resolve(null);
+                request.onsuccess = () => resolve(request.result);
+            });
+            if (!db) return false;
+            try {
+                const entry = await new Promise((resolve, reject) => {
+                    const request = db.transaction("FILE_DATA").objectStore("FILE_DATA").get(path);
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+                if (!entry?.contents) return false;
+                const digest = await crypto.subtle.digest("SHA-256", entry.contents);
+                return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0"))
+                    .join("") === sha256;
+            } finally {
+                db.close();
+            }
+        }""",
+        arg=storage, polling=250, timeout=10000,
+    )
+
+
 def web_case(browser_type, url, output, stem, seed, hero, detour, checkpoint=False):
     console = []
     errors = []
@@ -95,17 +124,22 @@ def web_case(browser_type, url, output, stem, seed, hero, detour, checkpoint=Fal
             ):
                 result.update(ok=False, issue="point de reprise incomplet")
             else:
-                # Godot synchronise user:// vers IndexedDB de manière différée.
-                page.wait_for_timeout(3000)
-                params["phase"] = "resume"
-                page.evaluate("(query) => history.replaceState(null, '', query)", "?" + urlencode(params))
-                start = monotonic()
-                page.reload()
-                after = web_wait(page, session, 120)
-                result["resume"] = after
-                result["reload_seconds"] = monotonic() - start
-                if not after.get("ok") or after.get("checkpoint") != saved:
-                    result.update(ok=False, issue=after.get("issue") or "état différent après rechargement")
+                from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+                try:
+                    wait_for_persistent_checkpoint(page, result["storage"])
+                except PlaywrightTimeoutError:
+                    result.update(ok=False, issue="seuil du Cachot relu dans Godot mais absent d’IndexedDB")
+                else:
+                    params["phase"] = "resume"
+                    page.evaluate("(query) => history.replaceState(null, '', query)", "?" + urlencode(params))
+                    start = monotonic()
+                    page.reload()
+                    after = web_wait(page, session, 120)
+                    result["resume"] = after
+                    result["reload_seconds"] = monotonic() - start
+                    if not after.get("ok") or after.get("checkpoint") != saved:
+                        result.update(ok=False, issue=after.get("issue") or "état différent après rechargement")
         if errors or any("SCRIPT ERROR" in line for line in console):
             result.update(ok=False, issue=f"{result.get('issue') or 'parcours terminé'} · erreur de script (journal)")
         return result

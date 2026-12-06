@@ -148,8 +148,9 @@ func _enemy_engaged() -> bool:
 	var e := _nearest_enemy()
 	if e == null:
 		return false
-	if nav_arena != null and nav_arena.encounter == BiomeLayout.DESCENTE and e is Beast and (e as Beast).flying:
-		return false
+	if nav_arena != null and nav_arena.encounter == BiomeLayout.DESCENTE:
+		if hero.data.kind == HeroData.Kind.MAGE or (e is Beast and (e as Beast).flying):
+			return false
 	# Ce boss garde sa position derrière les piliers. La porte verrouillée
 	# ne fournit aucun point d’approche et le graphe omet les blocs destructibles.
 	if e is Geolier and nav_arena != null and nav_arena.encounter in [SectorDefs.LAIR, BiomeLayout.BOSS]:
@@ -304,7 +305,8 @@ func _approach_descent_enemy(target: Enemy, delta: float) -> void:
 		_go_to_terrain(sim, target.global_position, delta)
 		return
 	var mage: bool = hero.data.kind == HeroData.Kind.MAGE
-	var goal := _descent_combat_spot(sim, current, MageKit._aim_point(target), mage)
+	var goal := _descent_combat_spot(sim, current, MageKit._aim_point(target), mage,
+		hero.global_position, hero.facing)
 	if not sim.spots.has(goal):
 		var post: Vector2 = target.get_meta(TestArena.ROOM_POST, target.global_position)
 		goal = _spot_under(sim, post)
@@ -312,7 +314,8 @@ func _approach_descent_enemy(target: Enemy, delta: float) -> void:
 		_go_to_terrain(sim, sim.spots[goal], delta)
 
 
-func _descent_combat_spot(sim: ReachSim, current: Vector2i, aim_point: Vector2, mage: bool) -> Vector2i:
+func _descent_combat_spot(sim: ReachSim, current: Vector2i, aim_point: Vector2, mage: bool,
+		actual_feet: Vector2 = Vector2.INF, facing: int = 1) -> Vector2i:
 	var reachable := sim.human_runs(current)
 	var best := Vector2i(-1, -1)
 	var best_score: float = INF
@@ -325,13 +328,59 @@ func _descent_combat_spot(sim: ReachSim, current: Vector2i, aim_point: Vector2, 
 		if mage:
 			if dx > MAGE_MAX or absf(dy) > 140.0:
 				continue
+			# Un appui à moins de 3 px sur la même bande ne déclenche aucun déplacement.
+			if sim.runs[spot] == sim.runs[current] and absf(feet.x - actual_feet.x) <= 3.0:
+				continue
 		elif dx > (20.0 if dy < -24.0 else SABREUR_RANGE) or dy > 4.0 or dy < -90.0:
 			continue
 		var score: float = feet.distance_to(sim.spots[current]) + (dx if not mage else absf(dx - MAGE_MIN))
-		if score < best_score and _line_of_sight(sim.grid, feet + Vector2(0, -14), aim_point):
-			best = spot
-			best_score = score
+		if score >= best_score:
+			continue
+		if mage:
+			if _descent_mage_aim(sim.grid, feet, facing, aim_point) == 0:
+				continue
+		elif not _line_of_sight(sim.grid, feet + Vector2(0, -14), aim_point):
+			continue
+		best = spot
+		best_score = score
 	return best
+
+
+## La commande de tir peut retourner le Mage AVANT l'émission. Valider le tir
+## depuis la bouche correspondante avec la direction encodée et la largeur du projectile.
+func _descent_mage_aim(grid: TerrainGrid, feet: Vector2, facing: int, aim_point: Vector2) -> int:
+	for side: int in [facing, -facing]:
+		var muzzle := feet + Vector2(side * MageKit.MUZZLE.x, MageKit.MUZZLE.y)
+		var shot := aim_point - muzzle
+		var encoded := HeroIntent.encode_aim(shot)
+		if encoded == 0 or shot.length_squared() > MAGE_MAX * MAGE_MAX:
+			continue
+		var direction := Vector2.from_angle(TAU * float(encoded - 1) / HeroIntent.AIM_STEPS)
+		var fired_side: int = int(signf(direction.x)) if absf(direction.x) > 0.1 else facing
+		if fired_side != side:
+			continue
+		var end := muzzle + direction * shot.length()
+		if _descent_bolt_clear(grid, muzzle, end):
+			return encoded
+	return 0
+
+
+func _descent_bolt_clear(grid: TerrainGrid, muzzle: Vector2, end: Vector2) -> bool:
+	var steps := maxi(1, ceili(muzzle.distance_to(end) / 2.0))
+	for step: int in range(steps + 1):
+		var center := muzzle.lerp(end, float(step) / steps)
+		# Tester le cercle contre les cellules rocheuses voisines, y compris au départ.
+		var radius := Projectile.RADIUS
+		var first := grid.to_cell(center - Vector2.ONE * radius)
+		var last := grid.to_cell(center + Vector2.ONE * radius)
+		for y: int in range(first.y, last.y + 1):
+			for x: int in range(first.x, last.x + 1):
+				if not grid.is_solid(x, y):
+					continue
+				var cell := grid.cell_rect(x, y)
+				if center.distance_squared_to(center.clamp(cell.position, cell.end)) <= radius * radius:
+					return false
+	return true
 
 
 func _attack_descent_target() -> bool:
@@ -343,14 +392,20 @@ func _attack_descent_target() -> bool:
 	var offset := MageKit._aim_point(target) - hero.global_position
 	var flying: bool = target is Beast and (target as Beast).flying
 	if hero.data.kind == HeroData.Kind.MAGE:
-		var shot := MageKit._aim_point(target) - MageKit._muzzle(hero)
-		if not flying and absf(shot.y) <= 16.0:
+		var terrain := nav_arena.nav_sim()
+		if terrain == null:
 			return false
-		if shot.length() > MAGE_MAX or not MageKit._clear_shot(hero, target):
+		var shot := _descent_mage_aim(terrain.grid, hero.global_position, hero.facing, MageKit._aim_point(target))
+		if shot == 0:
 			return false
-		_out.shoot = HeroIntent.encode_aim(shot)
+		_track_engagement(target)
+		if _ignored_until(target) > _clock:
+			return false
+		_out.shoot = shot
 		_out.attack_pressed = true
 		_out.attack_held = true
+		var distance := absf(offset.x) - target.body_size.x / 2.0
+		_use_techniques(distance < MageKit.STAR_REACH + 40.0 and absf(offset.y) < 30.0, true)
 		last_action = "tir (visé)"
 		return true
 	if not flying or hero.data.kind != HeroData.Kind.SABREUR:

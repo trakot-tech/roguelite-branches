@@ -73,13 +73,16 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 		last_error = "remplacement impossible (%s) — fichier précédent conservé" % error_string(err)
 		return false
 	# 4. Le NOUVEAU fichier doit être relisible (pas la copie de secours) ; sinon on restaure.
-	if _read_one(path, kind).is_empty():
+	if _read_one(path, kind, body).is_empty():
 		var why2: String = last_error
 		var restored: bool = had_valid and _restore_from_backup(path, kind)
 		last_error = "fichier écrit illisible (%s)%s" % [why2, "" if restored or not had_valid else " ET restauration du secours impossible"]
 		return false
 	if terminal:
 		last_warning = "" if _refresh_backup(path, kind) else "issue non recopiée dans le secours"
+	if OS.has_feature("web") and path.begins_with("user://"):
+		# Demander la persistance du fichier final après le remplacement et le secours.
+		JavaScriptBridge.force_fs_sync()
 	last_error = ""
 	return true
 
@@ -118,7 +121,7 @@ static func read(path: String, kind: String) -> Dictionary:
 	return d
 
 
-static func _read_one(path: String, kind: String) -> Dictionary:
+static func _read_one(path: String, kind: String, expected_body: String = "") -> Dictionary:
 	last_error = ""
 	if not FileAccess.file_exists(path):
 		last_error = "absent"
@@ -140,6 +143,9 @@ static func _read_one(path: String, kind: String) -> Dictionary:
 	var body: String = String(e["body"])
 	if body.hash() != int(e.get("check", 0)):
 		last_error = "somme de contrôle invalide (fichier altéré)"
+		return {}
+	if expected_body != "" and body != expected_body:
+		last_error = "le fichier relu ne contient pas la nouvelle écriture"
 		return {}
 	var payload: Variant = str_to_var(body)
 	if not (payload is Dictionary):
