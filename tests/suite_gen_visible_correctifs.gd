@@ -83,8 +83,15 @@ func _check_switch_and_gains(mode: String) -> void:
 		_clean_dir(dir)
 		return
 	var log_entries := arena.world.expedition_log
-	t.check(arena.encounter == SectorDefs.START and not arena.biome_run and arena.save_dir == dir
-		and (mode != "host" or arena.net.is_host()) and log_entries.size() == 1
+	var hosting := mode == "host"
+	var expected_flow: bool = arena.biome_run == hosting and arena.coop_biomes_active == hosting
+	if hosting:
+		for i: int in TestArena.BIOME_EXITS.size():
+			var gate := arena.gate_by_id(TestArena.BIOME_EXITS[i])
+			expected_flow = expected_flow and is_instance_valid(gate) and gate.is_open \
+				and gate.data.get("to", &"") == WorldGraph.room_start(WorldGraph.starts()[i])
+	t.check(arena.encounter == SectorDefs.START and expected_flow and arena.save_dir == dir
+		and arena.net.is_host() == hosting and log_entries.size() == 1
 		and log_entries[0].get("outcome", "") == "abandon" and not FileAccess.file_exists(SaveStore.recovery_path(dir))
 		and _xp(arena.profile) == xp and int(arena.profile.progress.get("essence", 0)) == essence,
 		"Correctifs Puits : clôture sauvegardée et mode %s ouvert" % mode)

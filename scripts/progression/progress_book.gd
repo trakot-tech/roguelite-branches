@@ -158,6 +158,21 @@ static func add_rewards(book: Dictionary, h: StringName, xp: int, gold: int, ess
 	return _refresh_paths(book, h)
 
 
+## Les gains de l'essai suivent les mêmes plafonds et compteurs que les gains ordinaires.
+static func apply_coop_reward(book: Dictionary, hero_id: StringName, reward: Dictionary) -> void:
+	var stats: Dictionary = {}
+	var raw: Variant = reward.get("stats", {})
+	if raw is Dictionary:
+		for stat: StringName in STATS:
+			var count: Variant = raw.get(stat, 0)
+			if count is int and count > 0:
+				stats[stat] = mini(count, MAX_XP)
+	var xp: Variant = reward.get("xp", 0)
+	var essence: Variant = reward.get("essence", 0)
+	add_rewards(book, hero_id, clampi(xp, 0, MAX_XP) if xp is int else 0, 0,
+		clampi(essence, 0, MAX_ESSENCE) if essence is int else 0, stats)
+
+
 static func _refresh_paths(book: Dictionary, h: StringName) -> Array[StringName]:
 	var hr := hero(book, h)
 	var fresh_paths: Array[StringName] = []

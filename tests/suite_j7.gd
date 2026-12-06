@@ -641,8 +641,11 @@ func test_host_address_is_local_only() -> void:
 	var ips := NetSync.local_ipv4()
 	var all_private: bool = ips.all(func(a: String) -> bool: return a.begins_with("10.") or a.begins_with("192.168.") or a.begins_with("172."))
 	t.check(all_private, "Hebergement : seules des adresses IPv4 LOCALES sont affichees (%s), jamais presentees comme publiques" % ", ".join(ips))
-	t.check(MainMenu.ABOUT_TEXT.contains("premier palier") and MainMenu.ABOUT_TEXT.contains("PROVISOIRES") and MainMenu.ABOUT_TEXT.contains("boss final") and MainMenu.ABOUT_TEXT.contains("Internet"),
-		"Presentation de la demo : premier palier seulement, visuels provisoires, pas de boss final, Internet non verifie")
+	var about := MainMenu.ABOUT_TEXT
+	t.check(about.contains("En solo ou à deux") and about.contains("Puits oubliés") and about.contains("Crêtes brisées")
+		and about.contains("Forêt engloutie") and about.contains("PROVISOIRES") and about.contains("Le boss final est à venir.")
+		and about.contains("le jeu par Internet n'a pas encore été vérifié"),
+		"Présentation de la démo : trois biomes en solo ou à deux, visuels provisoires, boss final à venir, Internet non vérifié")
 
 
 func test_session_log_written() -> void:

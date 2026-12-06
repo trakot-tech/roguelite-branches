@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-06 | Après validation de la grille coop reçue, conserver le type des tableaux de collision encodé par l’hôte pour préserver l’empreinte de la salle. Couvrir toutes les salles des Crêtes et de la Forêt. | [D] délégué | docs/COOP_BIOMES_LOT1_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. La panne simulée relit une vraie reprise des Puits sans le champ d’ouverture des Crêtes. Chaque arrivée est contrôlée avec la zone de déclenchement de tous les seuils, sur les deux profils de la corniche et le repli. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. Seul le seuil visé par le robot peut déclencher une transition. Le robot attend la victoire dans la cave avant de reprendre une porte et les retours restent praticables pour les joueurs. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
 | 2026-12-06 | Dans la Descente, le robot poursuit les ennemis depuis un appui atteignable et emploie la visée ou les frappes aériennes contre les volants. La fumée indique la source de la mesure mémoire. | [D] délégué | docs/PUITS_DESCENTE_BLOCAGE_RAPPORT.md |
@@ -306,3 +307,34 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [V] utilisateur — Suite des biomes.** Rendre les Crêtes puis la Forêt jouables sans attendre l'avis sur les Puits. Geôlier, combat et durée des Puits : pas encore testés, réglages gardés.
 - **06/12 [D] délégué — Génération visible, lot 3.** Les Crêtes ouvrent au Refuge et sur la carte des nouvelles expéditions solo. Les reprises publiques des Puits antérieures au lot gardent leurs destinations jusqu’au retour. La cave et le Souverain inscrivent leur victoire au seuil suivant. Les robots Linux et Web jouent le trajet direct et le détour par la cave. Voir `docs/GEN_VISIBLE_LOT3_RAPPORT.md`.
 - **06/12 [D] délégué — Génération visible, lot 4.** Le champ facultatif `public_foret` fixe l’ouverture de la Forêt pour chaque expédition solo. Les racines de la lisière et de la clairière deviennent accessibles sur la carte locale une fois les deux salles visitées. Le détour des robots traverse la galerie dans les deux sens avant la sortie de l’Esprit. Voir `docs/GEN_VISIBLE_LOT4_RAPPORT.md`.
+
+- **06/12 [D] délégué — Plan des biomes en coop.** Le chantier réutilise la vérification des cartes et les scénarios ENet existants, en sept lots avant ouverture. Le parcours historique sert de contrôle sous latence et les choix de jeu restent ouverts. Voir [le plan](v4/COOP_BIOMES_PLAN.md).
+- **06/12 [V] utilisateur — Jeu à 2 dans les biomes.** (1) Ancien parcours à 2 remplacé pour les nouvelles parties ; les parties commencées le finissent. (2) Porte et voyage : les 2 héros debout au même endroit ; un héros à terre doit être relevé avant. (3) Partenaire déconnecté : l'autre combat dans le biome actuel, sans changer de biome ni voyager vite ; le partenaire garde sa part d'or et ses offres.
+
+- **06/12 [D] délégué — Biomes coop, lot 1.** L’argument `--coop-biomes-trial` ouvre uniquement les premières salles depuis le Refuge, dans une session sans sauvegarde. L’hôte exige la capacité V4 pour cette session et l’invité confirme la visite après accord sur le plan, les seuils et la géométrie. Un écart limité au terrain réutilise le transfert J8. Voir [le rapport](COOP_BIOMES_LOT1_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 2.** L’hôte reprend le maintien de 0,6 s et valide le seuil de la salle suivante avant le chargement. Les deux places arrivent au même point vérifié. Chaque offre non prise conserve sa place lors des revisites. Voir [le rapport](COOP_BIOMES_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 3.** Dans l’essai, le départ regroupe les deux héros debout à 24 px au plus du repère indiqué. La première demande admissible réserve une préparation de cinq secondes. L’invité vérifie l’arrivée et l’hôte revalide le départ avant de déplacer le groupe. Voir [le rapport](COOP_BIOMES_LOT3_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 4.** Cabre garde un stock de soins et de reliques par place aux prix existants. L’or ordinaire d’une salle crédite les participants et le coffre garde sa prise unique. La réservation du partenaire reste active jusqu’au Refuge. Le Cachot et la corniche des Crêtes utilisent un poste de rencontre sur leur terrain existant dans l’essai. Voir [le rapport](COOP_BIOMES_LOT4_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 5.** L’essai utilise des profils isolés. L’hôte valide les gains ordinaires au seuil franchi et transmet immédiatement l’âme permanente du mini-boss au dernier héros à avoir touché. Les gains prêts à verser restent associés au jeton de l’invité jusqu’à confirmation de son profil. Voir [le rapport](COOP_BIOMES_LOT5_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 6.** La réservation protège la même place jusqu’au Refuge dans l’essai. À chaque seuil, les deux copies contiennent l’identité de la visite et les gains validés. La reprise relit le secours si nécessaire, rejoue le combat depuis son seuil et maintient l’alternance de l’or déjà crédité. Voir [le rapport](COOP_BIOMES_LOT6_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 7.** L’ouverture publique réutilise le dossier de jeu et le protocole 11. Un invité au même protocole sans capacité V4 peut terminer une reprise historique. Au Refuge, il reçoit une demande de mise à jour et sa place reste réservée à son jeton. L’essai garde ses dossiers séparés. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
+
+- **06/12 [D] délégué — Relecture des biomes en coop.** La halte des Puits inscrit chaque prise au seuil et garde la première offre de l’hôte dans les anciennes reprises. La place réservée conserve son déblocage de la Faucheuse si le pair omet le champ. La reprise de clôture garde les gains tant que la file n’est pas écrite. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
+
+- **06/12 [D] délégué — Recette réseau des biomes.** Les scénarios d’or, de gains et de reprise, ainsi que les trajets publics V4, activent le bestiaire explicitement. Dans la recette de renvoi des gains, la relance attend la déconnexion observée par l’hôte. Voir `docs/COOP_BIOMES_LOT7_RAPPORT.md`.
+
+- **06/12 [D] délégué — Vérifications hors ligne après l’ouverture des biomes en coop.** Le départ rapide hôte est mesuré depuis le Refuge avec l’invité simulé déjà prêt à la porte B. La clôture contrôlée conserve ses assertions sur les gains et vérifie les trois sorties hôte. La reprise V4 relit les améliorations d’arme de chaque place dans le champ facultatif existant. Voir `docs/COOP_BIOMES_LOT7_RAPPORT.md`.
+
+- **06/12 [D] délégué — Recette réseau des biomes après ouverture.** Les profils de test débloquent individuellement la Faucheuse, la recette vérifie la carte V4 de la visite et le robot invité de la Descente utilise ses appuis autoritaires via le relais existant. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
+- **06/12 [D] délégué — Quatrième CI des biomes en coop.** Le pilote des gains fixe deux postes distincts pour les cibles et le robot de sortie de la Descente tient compte du délai du relais pour aligner ses appuis et juger ses sauts. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
+
+- **06/12 [D] délégué — Cinquième CI des biomes en coop.** Le scénario 60 donne douze secondes aux robots dans la Descente, puis les place au pied de la porte ouverte si la visite se poursuit avec le duo connecté et confirmé. Le maintien de la porte reste arbitré par l’hôte et le pilote exige le seuil `arrival` de l’Antre confirmé par l’invité. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
+- **06/12 [V] utilisateur — Tests à la fin.** L'utilisateur testera à la fin de tout puis guidera les retouches ; continuer sans attendre son avis : jeu à 2, puis boss final, puis Organica.
+
+- **06/12 [D] délégué — Plan du boss final.** Après la publication du jeu à deux, remettre le Souverain et l’Esprit au niveau du Geôlier, puis ouvrir la Retenue après les trois victoires de la même expédition. La victoire clôt la démo du Hautcreux, avant le chantier Organica. Voir [le plan](v4/BOSS_FINAL_PLAN.md).

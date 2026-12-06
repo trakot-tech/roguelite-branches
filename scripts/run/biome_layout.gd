@@ -754,3 +754,120 @@ static func regional_room_def(id: StringName, plan: Dictionary) -> Dictionary:
 		def["gates"].append(_passage(&"retour_refuge", _cretes_foot(grid, 528), SectorDefs.START, "home"))
 		def["room_terrain"]["c"] = SiteDug.identity_checksum(grid, def)
 	return def
+
+
+## Reconstruit le plan annoncé avant toute installation de la salle.
+static func coop_plan(params: Dictionary) -> Dictionary:
+	var biome := StringName(String(params.get("biome", "")))
+	var seed: Variant = params.get("seed", null)
+	if not seed is int:
+		return {}
+	if biome == PUITS:
+		var descent: Variant = params.get("descent", null)
+		if not descent is Dictionary or descent.is_empty() or params.get("version", -1) != MERCHANT_VERSION:
+			return {}
+		return build_puits(descent, true, has_secret(seed), MERCHANT_VERSION)
+	var plan := regional_plan(biome, seed)
+	if plan.is_empty() or params.get("version", -1) != plan["version"] \
+			or params.get("passage", -1) != plan["passage"]:
+		return {}
+	return plan
+
+
+static func coop_room_def(id: StringName, plan: Dictionary) -> Dictionary:
+	var room := room_def(id, plan["descent"], true, plan["rooms"].has(SECRET), true, true) \
+		if plan["biome_id"] == PUITS else regional_room_def(id, plan)
+	if id in [CACHOT, CRETES_PASSAGE] and not room.is_empty():
+		# Un poste sur le terrain existant permet un nettoyage avant la Descente et après un changement de biome.
+		var foot := Vector2(320, 320)
+		if id == CRETES_PASSAGE:
+			foot = _cretes_foot(room["terrain"], 320)
+		room["kind"] = "route"
+		room["grunts"] = [foot]
+	return room
+
+
+static func coop_station_entry(id: StringName, room: Dictionary) -> String:
+	if id in [ENTRY, RESERVE]:
+		return "arrival"
+	var station: Dictionary = room.get("travel_station", {})
+	return station.get("entry", "")
+
+
+static func coop_travel_foot_valid(room: Dictionary, foot: Vector2) -> bool:
+	if not foot.is_finite():
+		return false
+	var grid: TerrainGrid = room.get("terrain", null)
+	if not is_instance_valid(grid):
+		return false
+	var floor_cell := grid.to_cell(foot + Vector2(0, 1))
+	var air_cell := grid.to_cell(foot - Vector2(0, 2))
+	if not grid.is_solid(floor_cell.x, floor_cell.y) or grid.is_solid(air_cell.x, air_cell.y):
+		return false
+	for gate: Dictionary in room.get("gates", []):
+		var rect: Rect2 = gate.get("rect", Rect2())
+		if rect.grow_individual(2.0, 0.0, 2.0, 2.0).has_point(foot - Vector2(0, 2)):
+			return false
+	return true
+
+
+## Les seuils et les portes doivent correspondre avant qu'une grille puisse être utilisée.
+static func coop_thresholds(def: Dictionary) -> String:
+	return var_to_str([def["entries"], def["gates"]]).sha256_text()
+
+
+static func coop_geometry(def: Dictionary) -> Dictionary:
+	var grid: TerrainGrid = def["terrain"]
+	return {"w": grid.width, "h": grid.height, "origin": grid.origin, "style": grid.style,
+		"cells": grid.cells, "back": grid.back, "mat": grid.mat, "supports": grid.supports,
+		"solid": def["solid"], "platforms": def["platforms"], "hazards": def["hazards"],
+		"bounds": [def["width"], def["height"], def.get("top", 360.0 - float(def["height"])), def.get("bottom", 360.0)]}
+
+
+## Repli limité à la géométrie. Le plan et les seuils restent ceux déjà validés.
+static func coop_apply_geometry(def: Dictionary, raw: Variant, expected: String) -> bool:
+	if not raw is Dictionary or expected.is_empty() or MapPool.fingerprint(raw) != expected:
+		return false
+	var geometry: Dictionary = raw
+	var w: Variant = geometry.get("w", 0)
+	var h: Variant = geometry.get("h", 0)
+	if not w is int or not h is int or w < 1 or h < 1 \
+			or w > MapPool.NET_MAX_W or h > MapPool.NET_MAX_H or w * h > MapPool.NET_MAX_CELLS:
+		return false
+	var origin: Variant = geometry.get("origin", null)
+	var style: Variant = geometry.get("style", null)
+	if not origin is Vector2 or not origin.is_finite() or not style is StringName:
+		return false
+	for key: String in ["cells", "back", "mat", "supports"]:
+		var pixels: Variant = geometry.get(key, null)
+		if not pixels is PackedByteArray or pixels.size() != w * h:
+			return false
+	var bounds: Variant = geometry.get("bounds", null)
+	if not bounds is Array or bounds.size() != 4:
+		return false
+	for value: Variant in bounds:
+		if not (value is float or value is int) or not is_finite(float(value)):
+			return false
+	for key: String in ["solid", "platforms", "hazards"]:
+		var rects: Variant = geometry.get(key, null)
+		if not rects is Array:
+			return false
+		for rect: Variant in rects:
+			if not rect is Rect2 or not rect.is_finite():
+				return false
+	var grid := TerrainGrid.new(w, h)
+	grid.origin = origin
+	grid.style = style
+	grid.cells = geometry["cells"]
+	grid.back = geometry["back"]
+	grid.mat = geometry["mat"]
+	grid.supports = geometry["supports"]
+	def["terrain"] = grid
+	# Le type des tableaux fait partie de l'empreinte binaire, même quand ils sont vides.
+	for key: String in ["solid", "platforms", "hazards"]:
+		def[key] = geometry[key]
+	def["width"] = bounds[0]
+	def["height"] = bounds[1]
+	def["top"] = bounds[2]
+	def["bottom"] = bounds[3]
+	return true

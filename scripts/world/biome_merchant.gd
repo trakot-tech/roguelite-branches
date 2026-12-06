@@ -1,23 +1,21 @@
 class_name BiomeMerchant
 extends Node2D
-## Marchand des salles solo. Stock, or, PV et reliques suivent le dernier seuil validé.
+## Marchand des salles de biome. Stock, or, PV et reliques suivent le dernier seuil validé.
 
 const PRICE: int = 15
 const RELIC_PRICE: int = PRICE   # Un coffre de la Réserve finance un soin ou une relique.
 const RELIC_OFFSET := Vector2(145, 0)
 const REACH := Vector2(26, 20)
 
-var _hold: float = 0.0
+var _holds: Dictionary = {}
 var _caption: Label
 var _relic_caption: Label
-var _relic_hold: float = 0.0
-var _relic: StringName
-var _relic_def: Dictionary
+var _relic_holds: Dictionary = {}
 
 
 ## Fige le tirage dès l’entrée, avant l’écriture du point de reprise.
-func stock_relic(run: Dictionary, seed: int) -> void:
-	var state := BiomeRoomState.edit(run, BiomeLayout.MERCHANT)
+func stock_relic(run: Dictionary, seed: int, slot: int = NetSync.HOST_SLOT, individual: bool = false) -> void:
+	var state := BiomeRoomState.shop(run, slot, individual, true)
 	if not state.has(BiomeRoomState.RELIC_OFFER):
 		var pool: Array[String] = []
 		for def: Dictionary in RelicStats.ALL:
@@ -29,8 +27,6 @@ func stock_relic(run: Dictionary, seed: int) -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = seed
 		state[BiomeRoomState.RELIC_OFFER] = pool[rng.randi_range(0, pool.size() - 1)]
-	_relic = StringName(state[BiomeRoomState.RELIC_OFFER])
-	_relic_def = RelicStats.definition(_relic)
 
 
 func _ready() -> void:
@@ -43,9 +39,9 @@ func _ready() -> void:
 	if sprite.sprite_frames != null:
 		sprite.play(&"idle")
 	_caption = _make_caption(Vector2.ZERO, "Cabre · Soins")
-	if not _relic_def.is_empty():
-		_relic_caption = _make_caption(RELIC_OFFSET, "Reliques")
-		_relic_caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_relic_caption = _make_caption(RELIC_OFFSET, "Reliques")
+	_relic_caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_relic_caption.hide()
 
 
 func _make_caption(offset: Vector2, value: String) -> Label:
@@ -60,17 +56,30 @@ func _make_caption(offset: Vector2, value: String) -> Label:
 	return label
 
 
-func update_offer(hero: Hero, run: Dictionary, delta: float) -> void:
-	_update_heal(hero, run, delta)
-	if _relic_caption != null:
-		_update_relic(hero, run, delta)
+func update_offer(hero: Hero, run: Dictionary, delta: float, individual: bool = false,
+		display: bool = true, authoritative: bool = true, confirmed_gold: int = 0) -> void:
+	if not is_instance_valid(hero):
+		return
+	var slot: int = hero.player_slot
+	var stock := BiomeRoomState.shop(run, slot, individual)
+	var gold: int = int(run.get("biome_gold", 0))
+	if individual:
+		gold = BiomeRoomState.coop_gold(run, slot) if authoritative else confirmed_gold
+	_update_heal(hero, run, stock, gold, delta, individual, display, authoritative)
+	var relic := StringName(stock.get(BiomeRoomState.RELIC_OFFER, ""))
+	if display:
+		_relic_caption.visible = relic != &""
+	if relic != &"":
+		_update_relic(hero, run, stock, relic, gold, delta, individual, display, authoritative)
 
 
-func _update_heal(hero: Hero, run: Dictionary, delta: float) -> void:
-	var sold: bool = BiomeRoomState.read(run, BiomeLayout.MERCHANT).get(BiomeRoomState.HEAL_SOLD, false)
+func _update_heal(hero: Hero, run: Dictionary, stock: Dictionary, gold: int, delta: float,
+		individual: bool, display: bool, authoritative: bool) -> void:
+	var slot: int = hero.player_slot
+	var sold: bool = stock.get(BiomeRoomState.HEAL_SOLD, false)
 	var caption := "Cabre · Soin épuisé" if sold else "Cabre · Soins"
+	var held: float = 0.0
 	if not sold and _in_reach(hero, global_position):
-		var gold: int = run.get("biome_gold", 0)
 		var hp: int = hero.health.hp
 		var amount := mini(HealSource.heal_amount(hero.health.max_hp), hero.health.max_hp - hp)
 		caption = "%d or · Solde %d" % [PRICE, gold]
@@ -80,51 +89,62 @@ func _update_heal(hero: Hero, run: Dictionary, delta: float) -> void:
 			caption = "Or insuffisant · " + caption
 		else:
 			caption = "Maintenir %s · +%d PV\n%s" % [InputHints.key(&"interact"), amount, caption]
-			if hero.intent.interact_held:
-				_hold += delta
-				if _hold >= HealSource.USE_TIME:
-					# Transactions synchrones, sans signal avant la mise à jour des trois valeurs.
-					run["biome_gold"] = gold - PRICE
+			if authoritative and hero.intent.interact_held:
+				held = float(_holds.get(slot, 0.0)) + delta
+				if held >= HealSource.USE_TIME:
+					_debit(run, slot, PRICE, individual)
 					hero.health.hp = hp + amount
-					BiomeRoomState.edit(run, BiomeLayout.MERCHANT)[BiomeRoomState.HEAL_SOLD] = true
+					BiomeRoomState.shop(run, slot, individual, true)[BiomeRoomState.HEAL_SOLD] = true
 					caption = "+%d PV · Soin épuisé\nSolde %d or" % [amount, gold - PRICE]
-					Sfx.play(&"heal")
-				_set_caption(_caption, caption)
-				return
-	_hold = 0.0
-	_set_caption(_caption, caption)
+					held = 0.0
+					if display:
+						Sfx.play(&"heal")
+	_holds[slot] = held
+	if display:
+		_set_caption(_caption, caption)
 
 
-func _update_relic(hero: Hero, run: Dictionary, delta: float) -> void:
-	var state := BiomeRoomState.read(run, BiomeLayout.MERCHANT)
-	var sold: bool = state.get(BiomeRoomState.RELIC_SOLD, false)
+func _update_relic(hero: Hero, run: Dictionary, stock: Dictionary, relic: StringName, gold: int,
+		delta: float, individual: bool, display: bool, authoritative: bool) -> void:
+	var slot: int = hero.player_slot
+	var sold: bool = stock.get(BiomeRoomState.RELIC_SOLD, false)
 	var caption := "Relique vendue" if sold else "Reliques"
+	var held: float = 0.0
 	if not sold and _in_reach(hero, global_position + RELIC_OFFSET):
-		var gold: int = run.get("biome_gold", 0)
 		var status := "Maintenir %s" % InputHints.key(&"interact")
-		if hero.stat_relics.has(_relic):
+		if hero.stat_relics.has(relic):
 			status = "Déjà équipée"
 		elif hero.stat_relics.size() >= RelicDefs.SLOTS:
 			status = "Inventaire plein"
 		elif gold < RELIC_PRICE:
 			status = "Or insuffisant"
-		elif hero.intent.interact_held:
-			_relic_hold += delta
-			if _relic_hold >= RewardPedestal.TAKE_TIME and hero.add_stat_relic(_relic):
-				run["biome_gold"] = gold - RELIC_PRICE
-				state[BiomeRoomState.RELIC_SOLD] = true
+		elif authoritative and hero.intent.interact_held:
+			held = float(_relic_holds.get(slot, 0.0)) + delta
+			if held >= RewardPedestal.TAKE_TIME and hero.add_stat_relic(relic):
+				_debit(run, slot, RELIC_PRICE, individual)
+				stock[BiomeRoomState.RELIC_SOLD] = true
 				gold -= RELIC_PRICE
 				status = "Achetée"
-			_set_caption(_relic_caption, _relic_details(status, gold))
-			return
-		caption = _relic_details(status, gold)
-	_relic_hold = 0.0
-	_set_caption(_relic_caption, caption)
+				held = 0.0
+		if display:
+			var def := RelicStats.definition(relic)
+			caption = "%s\n%s\n%d or · Solde %d\n%s" % [
+				def["name"], def["desc"], RELIC_PRICE, gold, status]
+	_relic_holds[slot] = held
+	if display:
+		_set_caption(_relic_caption, caption)
 
 
-func _relic_details(status: String, gold: int) -> String:
-	return "%s\n%s\n%d or · Solde %d\n%s" % [
-		_relic_def["name"], _relic_def["desc"], RELIC_PRICE, gold, status]
+func reset_hold(slot: int) -> void:
+	_holds.erase(slot)
+	_relic_holds.erase(slot)
+
+
+func _debit(run: Dictionary, slot: int, price: int, individual: bool) -> void:
+	if individual:
+		BiomeRoomState.add_coop_gold(run, slot, -price)
+	else:
+		run["biome_gold"] = int(run.get("biome_gold", 0)) - price
 
 
 func _in_reach(hero: Hero, point: Vector2) -> bool:

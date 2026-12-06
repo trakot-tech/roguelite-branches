@@ -199,11 +199,30 @@ func apply_data(new_data: HeroData) -> void:
 	primary_cd.reset()
 	zone_cd.reset()
 	dodge_cd.reset()
-	state = State.NORMAL
 	guard_cd.reset()
 	tech_cd.reset()
 	ultimate_cd.reset()
 	ultimate_charge = 0.0
+	_reset_entrance_motion()
+	hero_changed.emit(data)
+	queue_redraw()
+
+
+## Arrivée à un seuil avec le kit, les PV et les recharges de l'expédition.
+func enter_biome_room(at: Vector2) -> void:
+	global_position = at
+	_cancel_revive()
+	_reset_entrance_motion()
+	_jump_buffer = 0.0
+	_air_jumps_used = 0
+	_air_dodge_used = false
+	_dodge_can_earn_mastery = false
+	_dodge_can_count_perfect = false
+	intent.copy_from(HeroIntent.new())
+
+
+func _reset_entrance_motion() -> void:
+	state = State.NORMAL
 	act = Act.NONE
 	riposte_time = 0.0
 	_heavy_buffer = 0.0
@@ -213,8 +232,6 @@ func apply_data(new_data: HeroData) -> void:
 	_attack_buffer = 0.0
 	_hurt_time = 0.0
 	velocity = Vector2.ZERO
-	hero_changed.emit(data)
-	queue_redraw()
 
 
 ## Change de personnage EN JEU sans aucun avantage : même proportion de PV, recharges en
@@ -721,6 +738,8 @@ func net_state() -> Dictionary:
 		s["af"] = affliction_bits()
 	if not run_upgrades.is_empty():
 		s["up"] = run_upgrades.duplicate()
+	if not stat_relics.is_empty():
+		s["stat_relics"] = stat_relics.duplicate()
 	if weapon_stage() > 0:
 		s["ws"] = weapon_stage()
 	if act != Act.NONE:
@@ -765,12 +784,15 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 	_apply_net_ultimate(s)
 	_affliction_view = int(s.get("af", 0))
 	_weapon_view = clampi(int(s.get("ws", 0)), 0, ProgressDefs.weapon_stages(data.hero_id if data != null else &"").size() - 1)
+	var stats_changed := _apply_net_stat_relics(s.get("stat_relics", []))
 	var ups: Variant = s.get("up", [])
 	if ups is Array and str(ups) != str(run_upgrades):
 		run_upgrades.clear()
 		for u: Variant in ups:
 			if ProgressDefs.UPGRADES.has(StringName(str(u))) and run_upgrades.size() < ProgressDefs.UPGRADES_PER_RUN:
 				run_upgrades.append(StringName(str(u)))
+		stats_changed = true
+	if stats_changed:
 		refresh_stats()
 	var seen: Variant = s.get("par")
 	if seen is Array and seen.size() == 2:
@@ -1406,6 +1428,22 @@ func affliction_bits() -> int:
 func refresh_stats() -> void:
 	stats = HeroStats.compute(data.hero_id if data != null else &"", progress_summary, run_upgrades,
 		RelicStats.totals(stat_relics) if not stat_relics.is_empty() else {})
+
+
+func _apply_net_stat_relics(raw: Variant) -> bool:
+	var confirmed: Array[StringName] = []
+	if raw is Array:
+		for value: Variant in raw:
+			if confirmed.size() == RelicDefs.SLOTS:
+				break
+			if value is String or value is StringName:
+				var id := StringName(value)
+				if not RelicStats.definition(id).is_empty() and not confirmed.has(id):
+					confirmed.append(id)
+	if stat_relics == confirmed:
+		return false
+	stat_relics = confirmed
+	return true
 
 
 ## Refonte : relique à bonus simple ; une seule fois chacune, RelicDefs.SLOTS au plus. Vrai si ajoutée.

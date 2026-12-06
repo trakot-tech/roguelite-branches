@@ -95,7 +95,7 @@ func _physics_process(delta: float) -> void:
 
 func _grant(h: Hero, replace_slot: int) -> void:
 	# La prise d'une amélioration d'arme est arbitrée par l'autel.
-	if offer_kind == &"arme" and (not active or is_taken or not can_grant.is_valid()):
+	if offer_kind == &"arme" and (not active or is_taken or h.player_slot != owner_slot or not can_grant.is_valid()):
 		return
 	if can_grant.is_valid() and not can_grant.call(h, offer_id, replace_slot):
 		_refuse()

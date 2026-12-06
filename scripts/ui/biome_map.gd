@@ -23,6 +23,15 @@ const ROOM_BOX := Vector2(156, 36)
 const CURRENT_COLOR := Color("#ffe4a3")
 const KNOWN_COLOR := Color("#bac7d4")
 
+const CRETES_ROOMS: Dictionary = {
+	BiomeLayout.CRETES_ENTRY: [Vector2(80, 36), "Porte des Crêtes"],
+	BiomeLayout.CRETES_RAMPARTS: [Vector2(250, 36), "Remparts"],
+	BiomeLayout.CRETES_CAVE: [Vector2(420, 36), "Cave"],
+	BiomeLayout.CRETES_PASSAGE: [Vector2(250, 108), "Corniche"],
+	BiomeLayout.CRETES_BOSS: [Vector2(250, 180), "Bastion"],
+	BiomeLayout.CRETES_EXIT: [Vector2(420, 180), "Sortie"],
+}
+
 var chart: Dictionary = {}
 var _stations: Array[StringName] = []
 
@@ -61,11 +70,13 @@ func show_chart(data: Dictionary, stations: Array[StringName] = []) -> void:
 
 
 func _draw() -> void:
+	var current: StringName = chart.get("current", &"")
+	var layout: Dictionary = CRETES_ROOMS if CRETES_ROOMS.has(current) else ROOMS
 	var offset := Vector2((size.x - custom_minimum_size.x) / 2.0, 0)
 	for pair: Array in chart.get("connections", []):
-		if ROOMS.has(pair[0]) and ROOMS.has(pair[1]):
-			var start: Vector2 = offset + ROOMS[pair[0]][0]
-			var finish: Vector2 = offset + ROOMS[pair[1]][0]
+		if layout.has(pair[0]) and layout.has(pair[1]):
+			var start: Vector2 = offset + layout[pair[0]][0]
+			var finish: Vector2 = offset + layout[pair[1]][0]
 			if BiomeLayout.RESERVE in pair and BiomeLayout.BOSS in pair:
 				# Le tracé contourne la Descente sans croiser l'axe principal.
 				var antre: Vector2 = offset + ROOMS[BiomeLayout.BOSS][0]
@@ -82,10 +93,10 @@ func _draw() -> void:
 	var font := get_theme_default_font()
 	var font_size := GameSettings.font(12)
 	for id: StringName in chart.get("rooms", []):
-		if not ROOMS.has(id):
+		if not layout.has(id):
 			continue
-		var center: Vector2 = offset + ROOMS[id][0]
-		var label: String = ROOMS[id][1]
+		var center: Vector2 = offset + layout[id][0]
+		var label: String = layout[id][1]
 		if id in _stations:
 			label += " · Racines" if id in [BiomeLayout.FORET_ENTRY, BiomeLayout.FORET_GLADE] else " · Borne"
 		var color := CURRENT_COLOR if id == chart["current"] else KNOWN_COLOR

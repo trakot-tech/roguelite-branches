@@ -268,6 +268,19 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_cretes_robots.gd")
 	await _suite("res://tests/suite_cretes_arrivees.gd")
 	await _suite("res://tests/suite_gen_visible_lot4.gd")
+	await _suite("res://tests/suite_coop_biomes_lot1.gd")
+	await _suite("res://tests/suite_coop_biomes_lot2.gd")
+	await _suite("res://tests/suite_coop_biomes_lot3.gd")
+	await _suite("res://tests/suite_coop_biomes_lot4.gd")
+	await _suite("res://tests/suite_coop_biomes_lot5.gd")
+	await _suite("res://tests/suite_coop_biomes_geometrie.gd")
+	await _suite("res://tests/suite_coop_biomes_lot6.gd")
+	await _suite("res://tests/suite_coop_biomes_lot7.gd")
+	await _suite("res://tests/suite_coop_biomes_relecture.gd")
+	await _suite("res://tests/suite_coop_biomes_ci.gd")
+	await _suite("res://tests/suite_coop_biomes_reprise_arme.gd")
+	await _suite("res://tests/suite_coop_biomes_ci_reseau.gd")
+	await _suite("res://tests/suite_coop_biomes_ci4.gd")
 
 
 # --- Aides ----------------------------------------------------------------

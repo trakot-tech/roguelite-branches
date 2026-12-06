@@ -50,8 +50,9 @@ func _check_modes() -> void:
 	for mode: String in ["host", "client"]:
 		var coop := {"mode": mode, "save_dir": MainMenu.SAVE_DIR}
 		MainMenu._configure_flow(coop, true)
-		t.check(not coop["biomes"] and not coop["biome_rooms"] and not coop["experimental_biomes"]
-			and coop["save_dir"] == MainMenu.SAVE_DIR, "Lot 1 : la coop %s conserve son déroulé" % mode)
+		t.check(coop["biomes"] == (mode == "host") and coop["coop_biomes"] == (mode == "host")
+			and not coop["biome_rooms"] and not coop["experimental_biomes"]
+			and coop["save_dir"] == MainMenu.SAVE_DIR, "Lot 1 : la coop %s conserve le dossier public, même avec l’essai solo" % mode)
 
 
 func _launch(dir: String, extra: Dictionary = {}, card_key: String = "") -> TestArena:

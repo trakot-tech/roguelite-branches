@@ -21,7 +21,7 @@ const NET_TEST_DRIVER: String = "res://tests/net_test_driver.gd"
 const SAVE_DIR: String = "user://save"
 const ABOUT_TEXT: String = """Cette version est une DÉMONSTRATION de test, pas le jeu complet.
 
-• En solo, explorez les Puits oubliés depuis le Refuge et affrontez le Geôlier. Dans les Crêtes brisées, franchissez la corniche et affrontez le Souverain. Dans la Forêt engloutie, traversez la galerie des racines et affrontez l’Esprit. Le boss final est à venir. En coop, les deux routes du Refuge mènent au conflit des communautés et au chef du premier palier.
+• En solo ou à deux, explorez les Puits oubliés depuis le Refuge et affrontez le Geôlier. Dans les Crêtes brisées, franchissez la corniche et affrontez le Souverain. Dans la Forêt engloutie, traversez la galerie des racines et affrontez l’Esprit. Le boss final est à venir. En coop, restez tous les deux debout à la même porte ou au même repère pour partir.
 • Graphismes, sons et textes sont PROVISOIRES (premier pixel art, sons synthétiques).
 • Coop à deux : testée en réseau local simulé ; le jeu par Internet n'a pas encore été vérifié.
 • Une pause (Échap, Start ou Options) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
@@ -64,7 +64,10 @@ func _ready() -> void:
 	get_tree().auto_accept_quit = true
 	GameSettings.ensure_loaded()
 	var cfg := _parse_args()
-	if cfg.has("mode"):
+	var trial_return: bool = cfg.get("coop_biomes_trial", false) and cfg.get("mode", "") == "client" and last_message != ""
+	if cfg.has("mode") and not trial_return and not (cfg.get("coop_biomes_trial", false) and cfg["mode"] == "host"
+			and not cfg.has("recovery") and not cfg.has("net_test")
+			and SaveStore.recovery_exists(_coop_trial_dir(cfg, "host"))):
 		GameSettings.apply()  # lancement direct (raccourcis .bat) : volume et plein écran respectés
 		_launch.call_deferred(cfg)
 		return
@@ -191,7 +194,12 @@ func _build_main() -> void:
 	_hero_button = _button("Héros : Sabreur   (changer)", _toggle_hero)
 	box.add_child(_hero_button)
 	_first_focus[&"main"] = _hero_button
-	var snap := SaveStore.read(SaveStore.recovery_path(_menu_save_dir()), "reprise")
+	var args := _parse_args()
+	var trial: bool = args.get("coop_biomes_trial", false) and coop_available()
+	var recovery_dir := _coop_trial_dir(args, "host") if trial else _menu_save_dir()
+	var snap := SaveStore.read(SaveStore.recovery_path(recovery_dir), "reprise")
+	if trial and snap.is_empty() and SaveStore.recovery_exists(recovery_dir):
+		box.add_child(_label("Point de reprise de l’essai illisible : " + SaveStore.last_error, 11))
 	if not snap.is_empty():
 		var sector := StringName(String(snap.get("sector", "")))
 		var title: String = SectorDefs.SECTORS[sector]["title"] if SectorDefs.SECTORS.has(sector) else "?"
@@ -200,7 +208,10 @@ func _build_main() -> void:
 		var was_host: bool = String(snap.get("mode", "solo")) == "host" and coop_available()
 		box.add_child(_label("Expédition interrompue par une panne — " + threshold, 11))
 		var resume := _button("Reprendre l'expédition", func() -> void:
-			_launch({"mode": "host" if was_host else "solo", "recovery": "resume", "resume_menu_rooms": snap.has("biome_layout")}))
+			var cfg: Dictionary = args.duplicate() if trial else {}
+			cfg.merge({"mode": "host" if trial or was_host else "solo", "recovery": "resume",
+				"resume_menu_rooms": snap.has("biome_layout") and not trial}, true)
+			_launch(cfg))
 		box.add_child(resume)
 		_first_focus[&"main"] = resume
 		box.add_child(_label("(Commencer sans reprendre compte comme un abandon)", 11))
@@ -344,13 +355,16 @@ func _build_new_world() -> void:
 
 func _build_room_switch() -> void:
 	var box := _screen(&"room_switch")
-	box.add_child(_title("Expédition solo interrompue"))
+	box.add_child(_title("Expédition interrompue"))
 	var message := _label("Reprenez l’expédition ou confirmez l’abandon avant de changer de mode.", 12)
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(message)
 	var resume := _button("Reprendre l’expédition", func() -> void:
 		var cfg := _pending_room_switch.duplicate()
-		cfg.merge({"mode": "solo", "recovery": "resume", "biomes": true, "biome_rooms": true, "resolved_room_dir": true}, true)
+		var dir: String = cfg.get("save_dir", _menu_save_dir())
+		var snap := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
+		var mode := "host" if TestArena._is_coop_recovery(snap) and coop_available() else "solo"
+		cfg.merge({"mode": mode, "recovery": "resume", "biomes": true, "biome_rooms": true, "resolved_room_dir": true}, true)
 		_launch(cfg))
 	box.add_child(resume)
 	_first_focus[&"room_switch"] = resume
@@ -565,6 +579,10 @@ func _parse_args() -> Dictionary:
 			cfg["lag"] = int(arg.get_slice("=", 1))
 		elif arg.begins_with("--loss="):
 			cfg["loss"] = float(arg.get_slice("=", 1))
+		elif arg == "--net-test-legacy-coop":
+			cfg["net_test_legacy_coop"] = true
+		elif arg == "--coop-biomes-trial":
+			cfg["coop_biomes_trial"] = true
 		elif arg == "--no-predict":
 			cfg["predict"] = false
 		elif arg == "--stay":
@@ -592,13 +610,33 @@ func _parse_args() -> Dictionary:
 	return cfg
 
 
+static func _coop_trial_dir(cfg: Dictionary, mode: String) -> String:
+	var dir: String = cfg.get("save_dir", "")
+	if dir.is_empty() and not cfg.has("net_test"):
+		return "user://coop_biomes_trial".path_join(mode)
+	return dir
+
+
 func _launch(cfg: Dictionary) -> void:
+	if OS.get_cmdline_user_args().has("--coop-biomes-trial") and cfg.get("mode", "solo") != "solo":
+		cfg.merge(_parse_args(), false)
 	if not _puits_smoke.is_empty():
 		cfg.merge({"fumee_puits": _puits_smoke, "guide": false, "no_journal": true})
 	if ParcoursWeb.terrain_override() == "creuse":
 		terrain_dug = true  # parcours automatique de la CI : terrain creusé demandé par l'URL
 	if cfg.get("mode", "solo") != "solo" and not coop_available():
 		cfg["mode"] = "solo"
+	if cfg.get("mode", "solo") == "solo":
+		cfg.erase("coop_biomes_trial")
+	elif cfg.get("coop_biomes_trial", false):
+		var mode: String = cfg["mode"]
+		var trial_dir := _coop_trial_dir(cfg, mode)
+		if not trial_dir.is_empty():
+			cfg["coop_profile_path"] = trial_dir.path_join("profil_coop_v4.sav")
+		cfg.merge({"save_dir": trial_dir if mode == "host" else "", "guide": false, "no_journal": true}, true)
+		if mode == "client" and not cfg.has("token"):
+			cfg["token"] = _load_or_create_token(trial_dir.path_join("jeton.txt")) if not trial_dir.is_empty() \
+				else "essai-v4-%08x%08x" % [randi(), randi()]
 	if not cfg.has("hero") and ParcoursWeb.hero_override() != &"":
 		cfg["hero"] = ParcoursWeb.hero_override()  # parcours automatique de la CI : héros demandé par l'URL (?heros=mage)
 	if not cfg.has("hero"):
@@ -618,9 +656,10 @@ func _launch(cfg: Dictionary) -> void:
 	var configured := cfg.duplicate()
 	_configure_flow(configured, experimental_rooms and not bool(cfg.get("resolved_room_dir", false)))
 	var dir: String = configured.get("save_dir", "")
-	if dir != "" and configured.get("mode", "solo") != "client" and not bool(configured.get("biome_rooms", false)):
+	if dir != "" and configured.get("mode", "solo") != "client" and not configured.get("coop_biomes_trial", false):
 		var snap := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
-		if snap.has("biome_layout"):
+		if snap.has("biome_layout") and (TestArena._is_coop_recovery(snap) != bool(configured.get("coop_biomes", false))
+				or not (configured.get("biome_rooms", false) or configured.get("coop_biomes", false))):
 			if cfg.get("recovery", "") == "abandon":
 				configured["close_room_recovery"] = true
 			else:
@@ -695,9 +734,12 @@ static func _configure_flow(cfg: Dictionary, experimental: bool) -> void:
 	var normal_solo: bool = not cfg.has("encounter") and not cfg.has("net_test") \
 		and ParcoursWeb.url_param("historique") != "1"
 	var solo: bool = cfg.get("mode", "solo") == "solo"
+	var coop: bool = cfg.get("mode", "solo") == "host" and (cfg.get("coop_biomes_trial", false)
+		or not (cfg.has("net_test") and cfg.get("net_test_legacy_coop", false)))
+	cfg["coop_biomes"] = coop
 	var use_biomes: bool = solo and bool(cfg.get("biomes", normal_solo))
 	var use_rooms: bool = use_biomes and (experimental or bool(cfg.get("biome_rooms", true)))
-	cfg["biomes"] = use_biomes
+	cfg["biomes"] = use_biomes or coop
 	cfg["biome_rooms"] = use_rooms
 	cfg["experimental_biomes"] = use_rooms and experimental
 	if cfg["experimental_biomes"]:
@@ -737,14 +779,14 @@ func _start_arena(cfg: Dictionary) -> void:
 
 
 ## Jeton de reconnexion persistant : un invité qui relance le jeu retrouve sa place.
-func _load_or_create_token() -> String:
-	if FileAccess.file_exists(TOKEN_PATH):
-		var f := FileAccess.open(TOKEN_PATH, FileAccess.READ)
-		var t := f.get_as_text().strip_edges()
-		if t.length() >= 8:
-			return t
+func _load_or_create_token(path: String = TOKEN_PATH) -> String:
+	var t := FileAccess.get_file_as_string(path).strip_edges() if FileAccess.file_exists(path) else ""
+	if (t.length() >= 8 if path == TOKEN_PATH else NetSync.is_valid_token(t)):
+		return t
+	if not DirAccess.dir_exists_absolute(path.get_base_dir()):
+		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var token := "%08x%08x" % [randi(), randi()]
-	var w := FileAccess.open(TOKEN_PATH, FileAccess.WRITE)
+	var w := FileAccess.open(path, FileAccess.WRITE)
 	if w != null:
 		w.store_string(token)
 	return token

@@ -131,6 +131,14 @@ static func room_start(id: StringName) -> StringName:
 	return &""
 
 
+static func exit_biome(room: StringName) -> StringName:
+	match room:
+		BiomeLayout.EXIT: return BiomeLayout.PUITS
+		BiomeLayout.CRETES_EXIT: return BiomeLayout.CRETES
+		BiomeLayout.FORET_EXIT: return BiomeLayout.FORET
+	return &""
+
+
 static func validate() -> Array[String]:
 	return _validate_routes(_EXITS)
 

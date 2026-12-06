@@ -84,10 +84,18 @@ static func recovery_path(dir: String) -> String:
 	return dir.path_join(RECOVERY_FILE)
 
 
+static func recovery_exists(dir: String) -> bool:
+	if dir.is_empty():
+		return false
+	var path := recovery_path(dir)
+	return FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")
+
+
 ## Écrit `payload` de façon atomique. Retourne vrai si le fichier final est en place et relisible.
 ## Sur le Web, la persistance du point de reprise se vérifie séparément.
 ## Une issue terminale peut remplacer aussi le secours une fois le principal vérifié.
-static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false) -> bool:
+## Une réparation depuis le secours protège cette copie pendant le remplacement.
+static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false, keep_previous: bool = true) -> bool:
 	last_warning = ""
 	var dir: String = path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(dir):
@@ -115,7 +123,7 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 	var had_valid: bool = false
 	if FileAccess.file_exists(path):
 		had_valid = not _read_one(path, kind).is_empty()
-		if had_valid and not _refresh_backup(path, kind):
+		if had_valid and keep_previous and not _refresh_backup(path, kind):
 			last_warning = "copie de secours non mise à jour (%s)" % path.get_file()
 	# 3. Remplacement par renommage. Le principal n'est JAMAIS supprimé tant que le remplacement
 	# n'est pas confirmé ; s'il est déjà invalide (rien à protéger), on peut le retirer et réessayer.
