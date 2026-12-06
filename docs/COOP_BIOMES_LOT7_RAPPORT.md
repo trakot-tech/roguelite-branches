@@ -64,3 +64,7 @@ Le robot invalide les étapes dont le graphe a changé et lit les bandes avec un
 - **60 — robot.** La porte de l’Antre était ouverte après la victoire, mais le robot de l’invité pouvait déclarer un saut raté après quatre pas alors que l’entrée relayée mettait environ 160 ms à revenir chez l’hôte.
 
 Le fantassin reste à un poste distinct pendant les quatre frappes. Le robot attend l’application des commandes relayées avant d’évaluer l’atterrissage et ralentit à l’approche d’un appui précis. La recette vérifie toujours les auteurs des coups, les âmes et l’XP, le maintien normal de la porte et la confirmation de la visite par l’invité. Les journaux ne donnaient ni les PV lors du coup raté ni les positions au seuil, désormais journalisés si l’échec revient. La suite hors ligne couvre le saut en transit et l’échec après le délai. Exécution Godot et ENet à confirmer en CI.
+
+## Cinquième CI réseau
+
+- **60 — Descente.** Les deux robots n’ont pas atteint la porte ouverte de l’Antre avant le délai, l’invité relayé restant bien en contrebas.

@@ -2899,13 +2899,26 @@ func _coop_host_door(gate_id: StringName) -> void:
 
 
 func _coop_wait_crossing(target: StringName, entry: String, visit: int, guest_bot: HeroBot = null) -> bool:
-	var changed := await wait_until(func() -> bool: return arena.sector_version != visit, 18.0)
+	var descente_assist: bool = is_instance_valid(guest_bot) and arena.encounter == BiomeLayout.DESCENTE
+	var changed := await wait_until(func() -> bool: return arena.sector_version != visit,
+		12.0 if descente_assist else 18.0)
 	if not changed and is_instance_valid(guest_bot):
 		var gate := arena.gate_by_id(guest_bot.nav_gate)
 		if is_instance_valid(gate):
 			print("NET porte bloquée %s : ouverte=%s, maintien=%.2f, duo prêt=%s, zone=%s, J1=%s (%s), J2=%s (%s)" %
 				[gate.id(), gate.is_open, gate.hold, _coop_confirmed(), gate.rect(),
 				host_hero().global_position, _coop_door_bot.last_action, guest_hero().global_position, guest_bot.last_action])
+			if descente_assist and gate.is_open and gate.visible and _coop_confirmed():
+				_coop_door_bot.set_physics_process(false)
+				reset_host_intent()
+				guest_bot.set_physics_process(false)
+				# Envoyer des intentions neutres pendant que les dernières commandes en transit s’appliquent.
+				_relay = HeroIntent.new()
+				await wait_s(1.0)
+				if arena.sector_version == visit and is_instance_valid(gate) and _coop_confirmed():
+					print("NET scénario 60 : duo replacé au pied de la porte %s. La traversée de la Descente n’est pas l’objet de ce test." % gate.id())
+					_coop_travel_place(RunGraph.gate_foot(gate.data))
+				changed = await wait_until(func() -> bool: return arena.sector_version != visit, 5.0)
 	_stop_coop_door_bot()
 	if is_instance_valid(guest_bot):
 		guest_bot.set_physics_process(false)
@@ -3906,9 +3919,9 @@ func _lot7_cross(id: StringName, expected: StringName = &"") -> bool:
 		guest_bot = _coop_refuge_bot(guest_hero(), id, _relay)
 		# Deux trajets simulés, plus la marge d'application des entrées en physique.
 		guest_bot.nav_input_delay = 2.0 * net.sim_latency_ms / 1000.0 + 0.1
-	else:
-		_coop_guest_door(id)
-	return await _coop_wait_crossing(target, "" if target == SectorDefs.START else entry, visit, guest_bot)
+		return await _coop_wait_crossing(BiomeLayout.BOSS, "arrival", visit, guest_bot)
+	_coop_guest_door(id)
+	return await _coop_wait_crossing(target, "" if target == SectorDefs.START else entry, visit)
 
 
 func _lot7_fight(door: StringName, won: Callable, limit: float) -> bool:

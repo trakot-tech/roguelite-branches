@@ -333,3 +333,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 - **06/12 [D] délégué — Recette réseau des biomes après ouverture.** Les profils de test débloquent individuellement la Faucheuse, la recette vérifie la carte V4 de la visite et le robot invité de la Descente utilise ses appuis autoritaires via le relais existant. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
 - **06/12 [D] délégué — Quatrième CI des biomes en coop.** Le pilote des gains fixe deux postes distincts pour les cibles et le robot de sortie de la Descente tient compte du délai du relais pour aligner ses appuis et juger ses sauts. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
+
+- **06/12 [D] délégué — Cinquième CI des biomes en coop.** Le scénario 60 donne douze secondes aux robots dans la Descente, puis les place au pied de la porte ouverte si la visite se poursuit avec le duo connecté et confirmé. Le maintien de la porte reste arbitré par l’hôte et le pilote exige le seuil `arrival` de l’Antre confirmé par l’invité. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
