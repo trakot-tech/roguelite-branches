@@ -1,4 +1,4 @@
-name: Mesures des Puits et des Crêtes
+name: Mesures des Puits, des Crêtes et de la Forêt
 
 on:
   workflow_call:

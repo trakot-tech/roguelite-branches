@@ -80,15 +80,19 @@ func _check_corniche_and_exit(arena: TestArena, dir: String, expedition: int) ->
 	await t._cleanup(arena)
 	arena = _open(dir)
 	t.check(arena.encounter == BiomeLayout.CRETES_EXIT and not arena.recovered_from.is_empty()
-		and arena.can_travel_world_map(BiomeLayout.PUITS) and not arena.can_travel_world_map(BiomeLayout.FORET),
-		"Lot 3 : reprise après le Souverain, les Puits sont ouverts et la Forêt attend")
+		and arena.can_travel_world_map(BiomeLayout.PUITS) and arena.can_travel_world_map(BiomeLayout.FORET),
+		"Lot 3 : reprise après le Souverain, les Puits et la Forêt sont ouverts")
 	var menu := arena.pause_menu
 	menu.open(false)
 	menu._show_world_map()
 	var choices := menu._world_map._choices.get_children()
-	var secret_button := choices[0] as Button if choices.size() == 1 else null
-	t.check(is_instance_valid(secret_button) and secret_button.text.contains("route secrète"),
-		"Lot 3 : carte publique, seul le bouton des Puits est proposé")
+	var secret_button: Button
+	for choice: Button in choices:
+		if choice.text.contains("route secrète"):
+			secret_button = choice
+			break
+	t.check(choices.size() == 2 and is_instance_valid(secret_button),
+		"Lot 3 : carte publique, liaison secrète des Puits et départ pour la Forêt")
 	if not is_instance_valid(secret_button):
 		menu.close()
 		return arena

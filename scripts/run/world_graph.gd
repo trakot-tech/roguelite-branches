@@ -20,7 +20,7 @@ const _BIOMES: Dictionary = {
 	},
 	&"biome_foret": {
 		"title": "La Forêt engloutie", "boss_id": &"boss_esprit",
-		"status": &"a_venir", "mini_boss_id": &"mini_boss_foret",
+		"status": &"jouable", "mini_boss_id": &"mini_boss_foret",
 	},
 	FINAL_ID: {"title": "Boss final", "boss_id": FINAL_ID, "status": &"a_venir"},
 }
@@ -98,9 +98,9 @@ static func valid_completed_biomes(completed: Variant, current: StringName) -> b
 
 
 static func can_travel(from: StringName, to: StringName, run_state: Dictionary,
-		experimental: bool = false, public_cretes: bool = true) -> bool:
-	if not destination_available(from, experimental, public_cretes) \
-			or not destination_available(to, experimental, public_cretes):
+		experimental: bool = false, public_cretes: bool = true, public_foret: bool = true) -> bool:
+	if not destination_available(from, experimental, public_cretes, public_foret) \
+			or not destination_available(to, experimental, public_cretes, public_foret):
 		return false
 	for edge: Dictionary in exits_after(from, run_state):
 		if edge["to"] == to:
@@ -108,10 +108,12 @@ static func can_travel(from: StringName, to: StringName, run_state: Dictionary,
 	return false
 
 
-static func destination_available(id: StringName, experimental: bool, public_cretes: bool = true) -> bool:
+static func destination_available(id: StringName, experimental: bool,
+		public_cretes: bool = true, public_foret: bool = true) -> bool:
 	if experimental:
 		return room_start(id) != &""
-	return is_available(id) and (id != BiomeLayout.CRETES or public_cretes)
+	return is_available(id) and (id != BiomeLayout.CRETES or public_cretes) \
+		and (id != BiomeLayout.FORET or public_foret)
 
 
 static func is_available(id: StringName) -> bool:

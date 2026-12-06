@@ -13,12 +13,11 @@ func run(t: Node) -> void:
 	_check_plan(t, plan)
 	_check_rooms(t, plan)
 	_check_passages(t, plan)
-	var status: Variant = WorldGraph.biome(BiomeLayout.FORET).get("status")
-	t.check(status is StringName and status == &"a_venir"
-		and not WorldGraph.is_available(BiomeLayout.FORET)
-		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET,
-			{"biome_id": BiomeLayout.PUITS, "defeated_boss_id": &"boss_geolier"}),
-		"Forêt : destination fermée même après une victoire dans les Puits")
+	var victory := {"biome_id": BiomeLayout.PUITS, "defeated_boss_id": &"boss_geolier"}
+	t.check(WorldGraph.is_available(BiomeLayout.FORET)
+		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET, victory)
+		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET, victory, false, true, false),
+		"Forêt : ouverte après les Puits dans les nouvelles expéditions, fermée dans les anciennes")
 
 
 func _check_plan(t: Node, plan: Dictionary) -> void:

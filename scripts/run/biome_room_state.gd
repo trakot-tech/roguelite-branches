@@ -14,10 +14,12 @@ const SHORTCUT_FIELD: String = "puits_shortcut_open"
 ## La première arrivée par les portes suffit à découvrir chaque borne.
 static func discovered_stations(run: Dictionary) -> Array[StringName]:
 	var stations: Array[StringName] = []
-	if run.get("biome") != String(BiomeLayout.PUITS):
-		return stations
+	var candidates: Array[StringName] = []
+	match StringName(run.get("biome", "")):
+		BiomeLayout.PUITS: candidates.assign([BiomeLayout.ENTRY, BiomeLayout.RESERVE])
+		BiomeLayout.FORET: candidates.assign([BiomeLayout.FORET_ENTRY, BiomeLayout.FORET_GLADE])
 	var visited: Dictionary = run.get("rooms_visited", {})
-	for room: StringName in [BiomeLayout.ENTRY, BiomeLayout.RESERVE]:
+	for room: StringName in candidates:
 		if visited.get(String(room), false) == true:
 			stations.append(room)
 	return stations
