@@ -105,7 +105,10 @@ var generated_routes: bool = false
 ## communautés. Choisi au menu ; faux par défaut et dans tous les tests historiques.
 var biome_mode: bool = false
 var coop_biomes_active: bool = false
+var _new_coop_biomes: bool = false
 var _coop_sector_profile_rewards: Dictionary = {}
+var _coop_threshold_rewards: Dictionary = {}
+var _coop_reward_closure_saved: bool = false
 var _coop_profile_reward_serial: int = 0
 var _coop_gate_in_progress: bool = false
 var _coop_map_travel: bool = false
@@ -357,17 +360,38 @@ func _ready() -> void:
 				_start_host()
 		"client":
 			_start_client()
-	coop_biomes_active = net.is_host() and net_config.get("coop_biomes_trial", false) == true
-	if coop_biomes_active:
-		biome_mode = true
-		net.load_coop_reward_outbox(profile_path)
+	_new_coop_biomes = mode == "host" and (net_config.get("coop_biomes", false)
+		or net_config.get("coop_biomes_trial", false))
+	coop_biomes_active = net.is_host() and _new_coop_biomes
+	if _new_coop_biomes:
+		biome_mode = coop_biomes_active
 	net.prediction_enabled = bool(net_config.get("predict", true))
 	if net_config.has("lag") or net_config.has("loss"):
 		net.set_simulated_conditions(int(net_config.get("lag", 0)), float(net_config.get("loss", 0.0)))
 	# Le monde et sa reprise restent ceux de l'hôte (locaux à la simulation).
 	if save_dir != "" and mode != "client":
 		_load_world_only()
-		var snap := SaveStore.read(SaveStore.recovery_path(save_dir), "reprise")
+		var path := SaveStore.recovery_path(save_dir)
+		var snap := SaveStore.read(path, "reprise")
+		if _new_coop_biomes and (_is_coop_recovery(snap) or (snap.is_empty() and SaveStore.recovery_exists(save_dir))):
+			var read_problem := SaveStore.last_error
+			if not snap.is_empty():
+				read_problem = recovery_problem(snap)
+				if read_problem not in ["", "perime"]:
+					var backup := SaveStore.read(path + ".bak", "reprise")
+					if not backup.is_empty() and _is_coop_recovery(backup) and recovery_problem(backup) == "":
+						snap = backup
+						read_problem = ""
+						_resume_warning = "Copie de secours de la reprise relue."
+				elif read_problem == "" and SaveStore.last_error != "":
+					_resume_warning = "Copie de secours de la reprise relue."
+			if read_problem not in ["", "perime"]:
+				# Conserver les fichiers pour diagnostic, même si on retourne au Refuge.
+				save_dir = ""
+				_assign_member(hero)
+				_note_save_problem("Point de reprise coop inutilisable (%s)." % read_problem)
+				load_sector(start_encounter)
+				return
 		var problem: String = "" if snap.is_empty() else _recovery_header_problem(snap)
 		if snap.has("biome_layout") and problem not in ["", "perime"]:
 			if close_rooms:
@@ -382,23 +406,22 @@ func _ready() -> void:
 			load_sector(start_encounter)
 			return
 		_load_profile()
+		if _new_coop_biomes or _is_coop_recovery(snap):
+			net.load_coop_reward_outbox(profile_path)
 		if not snap.is_empty() and not snap.has("biome_layout"):
 			problem = recovery_problem(snap)  # ancien format : même calcul qu'avant, profil déjà relu
 		if not snap.is_empty():
 			if problem == "perime":
-				# Expédition déjà conclue et sauvegardée (panne entre deux écritures) : rien à reprendre.
-				if _profile_synced:
+				# Une expédition close peut encore avoir des gains à transférer dans la file.
+				var rewards_saved := _recover_coop_threshold_rewards(snap)
+				_coop_reward_closure_saved = _profile_synced and not rewards_saved
+				if _profile_synced and rewards_saved:
 					SaveStore.clear(SaveStore.recovery_path(save_dir))
 					save_log.append("reprise périmée ignorée")
 				else:
-					save_log.append("reprise périmée CONSERVÉE : profil non réparé")
+					save_log.append("reprise périmée CONSERVÉE : profil ou gains en attente")
 			elif problem != "":
 				_discard_invalid_recovery(problem)
-				return
-			elif snap.has("biome_layout") and bool(net_config.get("close_room_recovery", false)):
-				var failed: bool = snap.get("failed", false)
-				_voluntary_quit = not failed
-				abandon_recovery(snap, "echec" if failed else "abandon")
 				return
 			elif snap.has("biome_layout"):
 				_open_room_recovery(snap, String(net_config.get("recovery", "abandon")) == "resume")
@@ -415,6 +438,8 @@ func _ready() -> void:
 				return
 	if close_rooms and mode == "host":
 		_start_host()
+	if save_dir.is_empty() and coop_biomes_active:
+		net.load_coop_reward_outbox(profile_path)
 	load_sector(start_encounter)
 
 
@@ -460,6 +485,8 @@ func _start_client() -> void:
 		profile = PlayerProfile.load_or_migrate(profile_path, local_world if local_world is Dictionary else {})
 		if profile.ensure_members() or profile.origin != "relu":
 			_save_guest_profile()
+	elif not profile_path.is_empty() and (profile.ensure_members() or profile.origin != "relu"):
+		_save_guest_profile()
 	var token: String = net_config.get("token", "")
 	var err := net.join(String(net_config.get("address", "127.0.0.1")), int(net_config.get("port", NetSync.DEFAULT_PORT)), token, net_config.get("hero", &"mage"))
 	profile.ensure_members()
@@ -948,9 +975,18 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_clear_coop_travel()
 	if coop_biomes_active and net.is_host():
 		if id != SectorDefs.START or _arrival_reason not in ["echec", "abandon"]:
-			net.queue_coop_profile_rewards(_coop_sector_profile_rewards)
+			_merge_coop_threshold_rewards(_coop_sector_profile_rewards)
+		if save_dir.is_empty() and net.queue_coop_profile_rewards(_coop_threshold_rewards):
+			_coop_threshold_rewards.clear()
 		_coop_sector_profile_rewards.clear()
 		_coop_profile_reward_serial = 0
+	if id != SectorDefs.START:
+		_coop_reward_closure_saved = false
+	if id == SectorDefs.START and _new_coop_biomes and not _is_remote_view() and not coop_biomes_active:
+		if net.is_host():
+			net.require_coop_biomes_guest()
+		coop_biomes_active = net.is_host() or bool(net_config.get("close_room_recovery", false))
+		biome_mode = coop_biomes_active
 	encounter = id
 	_route_corruption_target = false
 	_corruption_arrival = ""
@@ -1282,7 +1318,9 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if id == BiomeLayout.ALTAR:
 		var point: Vector2 = def["altar"]
 		_show_branch_altar(point)
-		if not _weapon_altar_taken and not room_state.has("offers"):
+		if coop_biomes_active:
+			_stock_coop_altar_weapons(point, room_state)
+		elif not _weapon_altar_taken and not room_state.has("offers"):
 			_offer_altar_weapons(point, [])
 	if id == BiomeLayout.MERCHANT and not coop_biomes_active:
 		_spawn_biome_merchant(def["merchant"])
@@ -1300,7 +1338,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_spawn_amber(id, def)
 		_spawn_mist_marker(id, def)
 	_sync_mist_veil()
-	_place_team(def["entries"][entry], coop_biomes_active and _coop_gate_in_progress and id != SectorDefs.START)
+	_place_team(def["entries"][entry], coop_biomes_active and (_coop_gate_in_progress or _restoring) and id != SectorDefs.START)
 	camera.reset_smoothing()
 	hud.banner = GuideTexts.text("brume.arrivee") if misty else _corruption_arrival
 	if id == SectorDefs.START and _arrival_banner != "":
@@ -1440,15 +1478,40 @@ func _spawn_branch_altar() -> void:
 			_offer_altar_weapons(point, reserved)
 
 
-func _offer_altar_weapons(point: Vector2, reserved: Array) -> void:
-	var h: Hero = hero_for_slot(NetSync.HOST_SLOT)
+func _stock_coop_altar_weapons(point: Vector2, state: Dictionary) -> void:
+	if not net.is_host():
+		return
+	if state.get(BiomeRoomState.ALTAR_TAKEN, false):
+		BiomeRoomState.record_altar_take(state, NetSync.HOST_SLOT)
+	var reserved: Array = []
+	for child: Node in actors.get_children():
+		if is_instance_valid(child) and child is RewardPedestal:
+			reserved.append(child.position)
+	for slot: int in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
+		if not BiomeRoomState.altar_taken(state, slot) and not _has_altar_weapon_offer(slot):
+			_offer_altar_weapons(point, reserved, slot, 1)
+
+
+func _has_altar_weapon_offer(slot: int) -> bool:
+	for child: Node in actors.get_children():
+		if is_instance_valid(child) and child is RewardPedestal and child.offer_kind == &"arme" \
+				and child.owner_slot == slot and child.active and not child.is_taken:
+			return true
+	return false
+
+
+func _offer_altar_weapons(point: Vector2, reserved: Array, slot: int = NetSync.HOST_SLOT, count: int = 3) -> void:
+	var h: Hero = hero_for_slot(slot)
 	if h == null or h.data == null:
 		return
 	var biome := StringName(String(run.get("biome", "")))
 	var seed: int = hash([world.world_seed, int(run.get("expedition", 0)), String(encounter), String(biome), "autel"])
-	var offers: Array[StringName] = WeaponUpgrades.offer(h.data.hero_id, biome, h.loadout.weapon_upgrades, seed)
+	if slot == NetSync.GUEST_SLOT:
+		seed = hash([seed, slot])
+	var offers: Array[StringName] = WeaponUpgrades.offer(h.data.hero_id, biome, h.loadout.weapon_upgrades, seed, count)
 	var def: Dictionary = sector_def()
-	reserved.append(point)
+	if not reserved.has(point):
+		reserved.append(point)
 	# Espacer les socles et l'autel sur du sol plein, en cherchant d'abord vers l'intérieur.
 	var inward: float = -1.0 if point.x > float(def["width"]) / 2.0 else 1.0
 	for i: int in offers.size():
@@ -1458,9 +1521,9 @@ func _offer_altar_weapons(point: Vector2, reserved: Array) -> void:
 		if not NpcPlacer.valid(spot):
 			# Si la halte est étroite, son propre appui peut porter un socle unique.
 			if i == 0:
-				_add_reward(h.player_slot, {"kind": &"arme", "id": offers[i]}, point)
+				_add_reward(slot, {"kind": &"arme", "id": offers[i]}, point)
 			break
-		_add_reward(h.player_slot, {"kind": &"arme", "id": offers[i]}, spot)
+		_add_reward(slot, {"kind": &"arme", "id": offers[i]}, spot)
 		reserved.append(spot)
 
 
@@ -1491,7 +1554,10 @@ func request_branch_altar(h: Hero) -> bool:
 		return true
 	if encounter == BiomeLayout.ALTAR or h.data == null or h.data.hero_id != BranchAltar.HERO:
 		if biome_run:
-			hud.banner = "Amélioration d'arme déjà prise." if _weapon_altar_taken else "Les améliorations d'arme se prennent sur les socles."
+			var already_taken: bool = _weapon_altar_taken
+			if coop_biomes_active:
+				already_taken = BiomeRoomState.altar_taken(BiomeRoomState.read(run, encounter), h.player_slot)
+			hud.banner = "Amélioration d'arme déjà prise." if already_taken else "Les améliorations d'arme se prennent sur les socles."
 		else:
 			hud.banner = "L'autel répond seulement à la Faucheuse."
 		return true
@@ -1855,15 +1921,26 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 		_end_expedition()
 		# Sauvegarde NORMALE : le monde entre deux expéditions (avant la préparation de la suivante,
 		# qui est déterministe : relancer le jeu au refuge redonne exactement la même expédition).
-		var both_saved: bool = _save_world()
-		if save_dir != "" and both_saved:
+		var rewards_saved: bool = _coop_threshold_rewards.is_empty() \
+			or net.queue_coop_profile_rewards(_coop_threshold_rewards)
+		if rewards_saved:
+			_coop_threshold_rewards.clear()
+		var rewards_recoverable := rewards_saved or _patch_coop_threshold_rewards()
+		var both_saved: bool = rewards_recoverable and _save_world()
+		if save_dir != "" and both_saved and rewards_saved:
 			SaveStore.clear(SaveStore.recovery_path(save_dir))
+		_coop_reward_closure_saved = save_dir != "" and both_saved and not rewards_saved
+		if not rewards_saved and save_dir != "":
+			_note_save_problem("GAINS COOP EN ATTENTE — point de reprise conservé.")
 		if bool(net_config.get("close_room_recovery", false)):
 			net_config.erase("close_room_recovery")
-			if not both_saved:
+			if not both_saved or (not rewards_saved and net_config.get("mode", "solo") != "host"):
 				_room_switch_failed.call_deferred(_save_alert if not _save_alert.is_empty() else SaveStore.last_error)
 			elif net_config.get("mode", "solo") == "host" and not net.is_host():
 				_start_host()
+				coop_biomes_active = net.is_host() and _new_coop_biomes
+				if _new_coop_biomes:
+					biome_mode = coop_biomes_active
 		var start: Dictionary = world.begin_expedition()
 		# Progression TEMPORAIRE : reliques, technique et maîtrise sont perdues au retour au refuge.
 		for slot: int in heroes:
@@ -2585,6 +2662,10 @@ func _remember_room_offers() -> void:
 func _restore_room_rewards(def: Dictionary, state: Dictionary) -> void:
 	for offer: Dictionary in state.get("offers", []):
 		var slot: int = offer.get("slot", NetSync.HOST_SLOT) if coop_biomes_active else NetSync.HOST_SLOT
+		if coop_biomes_active and encounter == BiomeLayout.ALTAR and offer["kind"] == &"arme":
+			# Les anciennes reprises peuvent contenir plusieurs choix pour l’hôte.
+			if BiomeRoomState.altar_taken(state, slot) or _has_altar_weapon_offer(slot):
+				continue
 		_add_reward(slot, offer, offer["pos"])
 	if state.has("altar"):
 		_show_branch_altar(state["altar"])
@@ -2663,7 +2744,9 @@ func swap_hero() -> bool:
 ## l'état de run ; le changement libre est un outil de test, journal J1-b/J2). Autorisé seulement
 ## au refuge (choix avant le départ) et dans les rencontres de test.
 ## V3 : la Faucheuse n'est jouable que dans les secteurs d'essai tant que la quête n'est pas gagnée (décision du créateur).
-func faucheuse_allowed() -> bool:
+func faucheuse_allowed(slot: int = NetSync.HOST_SLOT) -> bool:
+	if slot == NetSync.GUEST_SLOT and net != null and net.is_host():
+		return net.guest_faucheuse_unlocked
 	# Mode essai : seulement si la partie a été lancée pour essayer la Faucheuse (les autres essais gardent Sabreur ↔ Mage).
 	if faucheuse_trial and ENCOUNTERS.has(encounter) and String(ENCOUNTERS[encounter]["kind"]) == "test":
 		return true
@@ -2671,20 +2754,18 @@ func faucheuse_allowed() -> bool:
 
 
 ## Héros suivant au changement : Sabreur → Mage → Faucheuse (si permise) → Sabreur.
-func next_hero(current: HeroData) -> HeroData:
+func next_hero(current: HeroData, slot: int = NetSync.HOST_SLOT) -> HeroData:
 	if current == SABREUR:
 		return MAGE
-	if current == MAGE and faucheuse_allowed():
+	if current == MAGE and faucheuse_allowed(slot):
 		return FAUCHEUSE
 	return SABREUR
 
 
 ## En quittant un secteur d'essai : une Faucheuse non débloquée redevient Sabreur.
 func _enforce_hero_locks() -> void:
-	if faucheuse_allowed():
-		return
 	for h: Hero in heroes.values():
-		if h != null and h.data == FAUCHEUSE:
+		if is_instance_valid(h) and h.data == FAUCHEUSE and not faucheuse_allowed(h.player_slot):
 			h.swap_data(SABREUR)
 			_assign_member(h)
 
@@ -2710,7 +2791,7 @@ func swap_hero_for_slot(slot: int) -> bool:
 	if now - int(_last_swap_ms.get(slot, -100000)) < SWAP_COOLDOWN_MS:
 		return false
 	_last_swap_ms[slot] = now
-	h.swap_data(next_hero(h.data))
+	h.swap_data(next_hero(h.data, slot))
 	_assign_member(h)
 	return true
 
@@ -2933,7 +3014,10 @@ func _on_biome_miniboss_defeated(enemy: Enemy, biome: StringName, kind: StringNa
 		var recipient := net.coop_reward_recipient(enemy.last_hero_hit_slot)
 		if not recipient.is_empty():
 			var id := "%s:%s:ame:%s" % [_coop_reward_expedition(), enemy.last_hero_hit_slot, biome]
-			net.queue_coop_profile_rewards({recipient: {id: {"soul_biome": biome, "soul_boss": kind}}})
+			var batch := {recipient: {id: {"soul_biome": biome, "soul_boss": kind}}}
+			if not net.queue_coop_profile_rewards(batch):
+				_merge_coop_threshold_rewards(batch)
+				_patch_coop_threshold_rewards()
 		return
 	var fresh: bool = profile != null and profile.record_soul(biome, kind)
 	var saved := true
@@ -3166,7 +3250,13 @@ func _add_reward(slot: int, offer: Dictionary, pos: Vector2) -> void:
 
 
 func _can_grant_altar_weapon(h: Hero, _id: StringName, _replace_slot: int) -> bool:
-	return biome_run and net.mode == NetSync.Mode.SOLO and h.player_slot == NetSync.HOST_SLOT and not _weapon_altar_taken
+	if not is_instance_valid(h) or not biome_run:
+		return false
+	if coop_biomes_active:
+		return net.is_host() and encounter == BiomeLayout.ALTAR and not h.absent \
+			and (h.player_slot == NetSync.HOST_SLOT or (net.guest_connected() and not net._guest_gated())) \
+			and not BiomeRoomState.altar_taken(BiomeRoomState.read(run, encounter), h.player_slot)
+	return net.mode == NetSync.Mode.SOLO and h.player_slot == NetSync.HOST_SLOT and not _weapon_altar_taken
 
 
 func _legacy_loot_guest(h: Hero) -> bool:
@@ -3252,16 +3342,22 @@ func _on_reward_taken(slot: int, kind: StringName, id: StringName, destroyed: St
 	if guide != null:
 		guide.note_reward_taken(slot)
 	if kind == &"arme":
-		_weapon_altar_taken = true
-		if encounter == BiomeLayout.ALTAR:
-			var state := BiomeRoomState.edit(run, encounter)
-			state[BiomeRoomState.ALTAR_TAKEN] = true
-			state["offers"] = []
+		if coop_biomes_active:
+			BiomeRoomState.record_altar_take(BiomeRoomState.edit(run, encounter), slot)
+		else:
+			_weapon_altar_taken = true
+			if encounter == BiomeLayout.ALTAR:
+				var state := BiomeRoomState.edit(run, encounter)
+				state[BiomeRoomState.ALTAR_TAKEN] = true
+				state["offers"] = []
 		for node: Node in actors.get_children():
 			var p := node as RewardPedestal
-			if p != null and p.offer_kind == &"arme" and not p.is_taken:
+			if p != null and p.offer_kind == &"arme" and not p.is_taken \
+					and (not coop_biomes_active or p.owner_slot == slot):
 				p.active = false
 				p.queue_free()
+		if coop_biomes_active:
+			write_recovery(_room_entry)
 		var upgrade: Dictionary = WeaponUpgrades.ALL[id]
 		hud.banner = "%s — %s" % [upgrade["name"], upgrade["desc"]]
 		session_note("amélioration d'arme J%d : %s" % [slot, id])
@@ -3304,7 +3400,7 @@ func _record_outcome(result: String) -> Dictionary:
 ## sans perte). Ses techniques sont ajoutées au monde chargé (catalogue personnel conservé d'un monde
 ## à l'autre). Jamais chez l'invité (son monde est celui de l'hôte).
 func _load_profile() -> void:
-	profile_path = PlayerProfile.path_for(save_dir)
+	profile_path = net_config.get("coop_profile_path", PlayerProfile.path_for(save_dir))
 	profile = PlayerProfile.load_or_migrate(profile_path, world.to_dict() if _world_from_file else {})
 	# Réparation après une panne entre les deux écritures : le monde relu est fusionné dans le profil.
 	var repaired: bool = profile.ensure_members()
@@ -3483,23 +3579,33 @@ func write_recovery(entry: String) -> void:
 		"flow": "biomes" if biome_run else "communautes",
 		"guest_token": net._guest_token, "guest_earned": net._guest_earned.duplicate(), "mode": String(net_config.get("mode", "solo")),
 		"saved_at": Time.get_datetime_string_from_system(), "gen": current_gen.duplicate()}
+	if net.is_host() and hs.has(NetSync.GUEST_SLOT):
+		snap["guest_faucheuse_unlocked"] = net.guest_faucheuse_unlocked
 	if _room_entry != "":
 		snap["entry"] = _room_entry
 		var plan := BiomeLayout.regional_plan(StringName(run["biome"]), world.world_seed)
-		if plan.is_empty():
+		if coop_biomes_active:
+			snap["biome_layout"] = current_gen.duplicate(true)
+			if not _coop_threshold_rewards.is_empty():
+				snap["coop_threshold_rewards"] = _coop_threshold_rewards.duplicate(true)
+		elif plan.is_empty():
 			snap["biome_layout"] = BiomeLayout.checkpoint(world.world_seed, encounter, _room_entry,
 				sector_def(), run["puits_descent"], _room_returns(), _layout_has_secret(),
 				int(run.get("puits_layout_version", 0)))
 		else:
 			snap["biome_layout"] = BiomeLayout.room_checkpoint(world.world_seed, encounter, _room_entry, sector_def(), plan)
-	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap)
+	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap, coop_biomes_active)
 	if not ok:
 		save_log.append("échec écriture reprise : " + SaveStore.last_error)
 		_note_save_problem("POINT DE REPRISE NON ENREGISTRÉ (%s)" % SaveStore.last_error)
+	elif coop_biomes_active and SaveStore.last_warning != "":
+		_note_save_problem("SECOURS DE REPRISE NON ENREGISTRÉ (%s)" % SaveStore.last_warning)
 	elif OS.has_feature("web") and save_dir.begins_with("user://"):
 		_web_recovery_sector = encounter
 	else:
 		save_log.append("reprise écrite : %s" % encounter)
+	if ok and coop_biomes_active and net.queue_coop_profile_rewards(_coop_threshold_rewards):
+		_coop_threshold_rewards.clear()
 
 
 func _check_web_recovery() -> void:
@@ -3542,6 +3648,9 @@ func _restore_sector_recovery(snap: Dictionary, sector: StringName) -> void:
 	world = _world_from_recovery(snap)
 	_merge_profile_into_world()
 	biome_run = recovery_flow(snap) == "biomes"  # anciennes reprises : ancien déroulé
+	if net.is_host():
+		coop_biomes_active = _is_coop_recovery(snap)
+		biome_mode = coop_biomes_active
 	if biome_run:
 		biome_mode = true  # l'expédition suivante reste dans le nouveau déroulé
 	conflict = null if biome_run or (snap.get("conflict", {}) as Dictionary).is_empty() else ConflictState.from_dict(snap["conflict"])
@@ -3549,8 +3658,9 @@ func _restore_sector_recovery(snap: Dictionary, sector: StringName) -> void:
 	_restore_profile_rewards()
 	if biome_run:
 		run["corruption"] = run_corruption()
-	if snap.has("biome_layout") and run.get("biome") == String(BiomeLayout.PUITS) \
-			and snap["biome_layout"]["version"] == BiomeLayout.LEGACY_VERSION:
+	var pin: Dictionary = snap.get("biome_layout", {})
+	if run.get("biome", "") == String(BiomeLayout.PUITS) \
+			and pin.get("version", -1) == BiomeLayout.LEGACY_VERSION:
 		run["puits_descent"] = MapPool.identity(BiomeLayout.descent_def({}))
 	if not run.has("map_mode"):
 		# Ancienne reprise : une expédition qui n'a enregistré aucune carte générée reste J7 jusqu'à sa fin.
@@ -3561,7 +3671,10 @@ func _restore_sector_recovery(snap: Dictionary, sector: StringName) -> void:
 		apply_hero_snapshot(hero, hs[NetSync.HOST_SLOT])
 	# Invité de la session interrompue : héros recréé, absent, place réservée à SON jeton.
 	if hs.has(NetSync.GUEST_SLOT) and net.is_host() and NetSync.is_valid_token(String(snap.get("guest_token", ""))):
-		var g := spawn_guest(StringName(String(hs[NetSync.GUEST_SLOT].get("hero", "mage"))))
+		var guest_id := StringName(String(hs[NetSync.GUEST_SLOT].get("hero", "mage")))
+		# Une ancienne reprise peut déjà contenir une Faucheuse sans ce champ.
+		net.guest_faucheuse_unlocked = snap.get("guest_faucheuse_unlocked", guest_id == &"faucheuse") == true
+		var g := spawn_guest(guest_id)
 		apply_hero_snapshot(g, hs[NetSync.GUEST_SLOT])
 		net.reserve_for(String(snap["guest_token"]), snap.get("guest_earned", []))
 		g.set_absent(true)
@@ -3570,7 +3683,7 @@ func _restore_sector_recovery(snap: Dictionary, sector: StringName) -> void:
 		# Tests hors réseau : deuxième héros local (aucune connexion à réserver).
 		apply_hero_snapshot(spawn_guest(StringName(String(hs[NetSync.GUEST_SLOT].get("hero", "mage")))), hs[NetSync.GUEST_SLOT])
 	# J8 : même géométrie qu'avant la panne (tentative enregistrée, reconstruite sans revalider).
-	_forced_gen = (snap.get("gen", {}) as Dictionary).duplicate()
+	_forced_gen = {} if _is_coop_recovery(snap) else (snap.get("gen", {}) as Dictionary).duplicate()
 	_restoring = true
 	load_sector(sector, String(snap.get("entry", "")))
 	_restoring = false
@@ -3661,12 +3774,15 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 	if flow == "":
 		return "déroulé inconnu"
 	var close_rooms := room_format and bool(net_config.get("close_room_recovery", false))
-	if room_format and not _solo_biome_rooms() and not close_rooms:
+	var coop := _is_coop_recovery(snap)
+	if coop and ((not coop_biomes_active and not close_rooms) or flow != "biomes" or snap.get("mode", "") != "host"):
+		return "reprise réservée à l’hôte coop"
+	if room_format and not coop and not _solo_biome_rooms() and not close_rooms:
 		return "salles des biomes indisponibles"
-	if room_format and (flow != "biomes" or not snap.get("mode", "solo") is String
+	if room_format and not coop and (flow != "biomes" or not snap.get("mode", "solo") is String
 			or snap.get("mode", "solo") != "solo"):
 		return "reprise de salle réservée au solo sans communautés"
-	if flow == "biomes" and String(net_config.get("mode", "solo")) != "solo" and not close_rooms:
+	if flow == "biomes" and not coop and String(net_config.get("mode", "solo")) != "solo" and not close_rooms:
 		return "reprise sans communautés : solo seulement"
 	if flow == "biomes":
 		# Nouveau déroulé : jamais d'épisode de conflit, jamais le carrefour des communautés.
@@ -3679,6 +3795,17 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 	for slot: Variant in snap["heroes"]:
 		if not (slot is int) or not (snap["heroes"][slot] is Dictionary):
 			return "état de héros invalide"
+	if coop:
+		var pending: Variant = snap.get("coop_threshold_rewards", {})
+		if not pending is Dictionary:
+			return "gains en attente invalides"
+		for recipient: Variant in pending:
+			if not recipient is String or not pending[recipient] is Dictionary:
+				return "gains en attente invalides"
+	if coop and (not snap["heroes"].has(NetSync.HOST_SLOT) or not snap["heroes"].has(NetSync.GUEST_SLOT)
+			or not snap.get("guest_token", "") is String or not NetSync.is_valid_token(snap.get("guest_token", ""))
+			or not snap.get("sector_version", 0) is int or int(snap.get("sector_version", 0)) < 1):
+		return "places ou visite coop invalides"
 	var exp_id: int = int(snap["run"].get("expedition", 0)) if (snap["run"].get("expedition", 0) is int) else 0
 	for e: Dictionary in world.expedition_log:
 		if int(e.get("expedition", -1)) == exp_id and exp_id > 0:
@@ -3693,6 +3820,12 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 
 ## Une défaite déjà acquise prévaut même si le plan ou le terrain a changé.
 func _open_room_recovery(snap: Dictionary, resume: bool) -> void:
+	_recover_coop_threshold_rewards(snap)
+	if bool(net_config.get("close_room_recovery", false)):
+		var failed: bool = snap.get("failed", false)
+		_voluntary_quit = not failed
+		abandon_recovery(snap, "echec" if failed else "abandon")
+		return
 	if snap.get("failed", false) == true:
 		abandon_recovery(snap, "echec")
 		return
@@ -3703,6 +3836,10 @@ func _open_room_recovery(snap: Dictionary, resume: bool) -> void:
 			hud.banner += "\nPoint de reprise inutilisable (%s) : expédition comptée comme abandonnée" % problem
 			save_log.append("reprise de salle inutilisable : " + problem)
 		return
+	if _is_coop_recovery(snap) and _resume_warning != "":
+		var path := SaveStore.recovery_path(save_dir)
+		if not SaveStore.write(path, "reprise", snap, true, false):
+			_resume_warning += "\nImpossible de réparer le fichier principal."
 	_restore_sector_recovery(snap, StringName(snap["sector"]))
 
 
@@ -3710,8 +3847,10 @@ func _room_recovery_problem(snap: Dictionary) -> String:
 	var pin: Variant = snap["biome_layout"]
 	var seed: int = snap["world"]["world_seed"]
 	var id := StringName(snap["sector"])
-	var entry: Variant = snap.get("entry")
+	var entry: Variant = snap.get("entry", null)
 	var saved_run: Dictionary = snap["run"]
+	if _is_coop_recovery(snap):
+		return _coop_recovery_layout_problem(id, entry, pin, saved_run, seed)
 	# Types vérifiés d'abord : comparer un texte à un nombre est une erreur en GDScript (CI 47497874004).
 	if not pin is Dictionary or not pin.get("seed") is int or not pin.get("version") is int \
 			or pin.get("seed") != seed or not saved_run.get("biome") is String:
@@ -3753,6 +3892,34 @@ func _room_recovery_problem(snap: Dictionary) -> String:
 			return "identité de salle invalide"
 	if pin != BiomeLayout.checkpoint(seed, id, entry, def, descent, returns, secret, version):
 		return "identité de la salle, de son arrivée ou de son terrain incompatible"
+	return _room_progress_problem(saved_run)
+
+
+static func _is_coop_recovery(snap: Dictionary) -> bool:
+	var pin: Variant = snap.get("biome_layout", {})
+	return pin is Dictionary and pin.get("p", "") == "coop_v4"
+
+
+func _coop_recovery_layout_problem(id: StringName, entry: Variant, pin: Dictionary,
+		saved_run: Dictionary, seed: int) -> String:
+	var biome: Variant = saved_run.get("biome", "")
+	if not biome is String or not entry is String:
+		return "biome ou seuil invalide"
+	var params := _coop_saved_plan_params(StringName(biome), seed, saved_run)
+	if StringName(biome) == BiomeLayout.PUITS:
+		var descent: Variant = params.get("descent", {})
+		if not descent is Dictionary or descent.is_empty() or BiomeLayout.descent_def(descent).is_empty() \
+				or not params.get("version", -1) is int:
+			return "sélection du plan des Puits incompatible"
+	var plan := BiomeLayout.coop_plan(params)
+	if plan.is_empty() or not BiomeRoomState.valid(saved_run, plan["rooms"]):
+		return "plan ou état des salles incompatible"
+	if id == BiomeLayout.SECRET and not BiomeRoomState.secret_open(saved_run):
+		return "accès au cachot secret fermé"
+	var room := BiomeLayout.coop_room_def(id, plan)
+	var entries: Dictionary = room.get("entries", {})
+	if not entries.has(entry) or pin != _coop_room_identity(id, entry, room, params):
+		return "empreinte du plan, du seuil ou du terrain incompatible"
 	return _room_progress_problem(saved_run)
 
 
@@ -3832,9 +3999,9 @@ func _patch_recovery(patch: Callable, terminal_room: bool = false, durable_gold:
 		if not SaveStore.write(path, "reprise", snap, true) or SaveStore.last_warning != "":
 			_note_save_problem("Échec de l’enregistrement de la défaite (%s)" %
 				(SaveStore.last_error if SaveStore.last_error != "" else SaveStore.last_warning))
-	elif durable_gold:
+	elif durable_gold or coop_biomes_active:
 		if not SaveStore.write(path, "reprise", snap, true) or SaveStore.last_warning != "":
-			_note_save_problem("Échec de l’enregistrement de l’or d’expédition (%s)" %
+			_note_save_problem("Échec de la mise à jour de la reprise coop (%s)" %
 				(SaveStore.last_error if SaveStore.last_error != "" else SaveStore.last_warning))
 	else:
 		SaveStore.write(path, "reprise", snap)
@@ -3862,7 +4029,11 @@ func accept_guest_roster(roster: Dictionary) -> void:
 	if h == null or _guest_roster_received:
 		return
 	_guest_roster_received = true
+	var restored_member: bool = coop_biomes_active and _room_entry != "" and not recovered_from.is_empty() \
+		and not h.member.is_empty()
 	for clan: StringName in ClanMember.CLANS:
+		if restored_member and clan == h.data.hero_id:
+			continue
 		var supplied := ClanMember.read(clan, roster.get(clan))
 		if supplied.is_empty():
 			continue
@@ -3986,6 +4157,11 @@ func set_guest_absent(value: bool) -> void:
 	if h == null:
 		return
 	h.set_absent(value)
+	if value and coop_biomes_active:
+		for gate: SectorGate in gates:
+			gate.hold = 0.0
+		if not _coop_travel_pending.is_empty():
+			_cancel_coop_travel("Le partenaire s’est déconnecté.")
 	if value and is_instance_valid(biome_merchant):
 		biome_merchant.reset_hold(NetSync.GUEST_SLOT)
 	if not value:
@@ -4017,13 +4193,20 @@ func remove_guest() -> void:
 
 func _coop_plan_params(next_biome: StringName = &"") -> Dictionary:
 	var biome := StringName(String(run.get("biome", ""))) if next_biome == &"" else next_biome
-	var params := {"biome": String(biome), "seed": world.world_seed}
+	var params := _coop_saved_plan_params(biome, world.world_seed, run)
+	if biome == BiomeLayout.PUITS and next_biome != &"":
+		params["version"] = BiomeLayout.MERCHANT_VERSION
+		params["descent"] = SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
+	return params
+
+
+static func _coop_saved_plan_params(biome: StringName, seed: int, state: Dictionary) -> Dictionary:
+	var params := {"biome": String(biome), "seed": seed}
 	if biome == BiomeLayout.PUITS:
-		params["version"] = run.get("puits_layout_version", -1) if next_biome == &"" else BiomeLayout.MERCHANT_VERSION
-		params["descent"] = run.get("puits_descent", {}) if next_biome == &"" \
-			else SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
+		params["version"] = state.get("puits_layout_version", -1)
+		params["descent"] = state.get("puits_descent", {})
 	else:
-		var plan := BiomeLayout.regional_plan(biome, world.world_seed)
+		var plan := BiomeLayout.regional_plan(biome, seed)
 		params["version"] = plan.get("version", -1)
 		params["passage"] = plan.get("passage", -1)
 	return params
@@ -4807,6 +4990,43 @@ func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st:
 			hud.banner = "Voie débloquée : %s (à choisir au refuge)" % ProgressDefs.PATHS[p]["label"]
 	elif slot == NetSync.GUEST_SLOT and net.is_host():
 		net.queue_guest_rewards(hero_id, xp, gold, essence, st)
+
+
+func _merge_coop_threshold_rewards(staged: Dictionary) -> void:
+	for recipient: String in staged:
+		var pending: Dictionary = _coop_threshold_rewards.get_or_add(recipient, {})
+		pending.merge(staged[recipient])
+
+
+func _recover_coop_threshold_rewards(snap: Dictionary) -> bool:
+	if not _is_coop_recovery(snap):
+		return true
+	var pending: Dictionary = snap.get("coop_threshold_rewards", {})
+	if net.queue_coop_profile_rewards(pending):
+		return true
+	_merge_coop_threshold_rewards(pending)
+	return false
+
+
+func _patch_coop_threshold_rewards() -> bool:
+	if save_dir.is_empty():
+		return false
+	var path := SaveStore.recovery_path(save_dir)
+	var snap := SaveStore.read(path, "reprise")
+	if not _is_coop_recovery(snap):
+		return false
+	var pending: Dictionary = snap.get_or_add("coop_threshold_rewards", {})
+	for recipient: String in _coop_threshold_rewards:
+		var batch: Dictionary = pending.get_or_add(recipient, {})
+		batch.merge(_coop_threshold_rewards[recipient])
+	return SaveStore.write(path, "reprise", snap, true)
+
+
+func finish_coop_reward_closure() -> void:
+	if _coop_reward_closure_saved and encounter == SectorDefs.START and not save_dir.is_empty():
+		SaveStore.clear(SaveStore.recovery_path(save_dir))
+		_coop_threshold_rewards.clear()
+		_coop_reward_closure_saved = false
 
 
 ## L'identité survit aux revisites dans le déroulé et au renvoi dans la file de l'hôte.

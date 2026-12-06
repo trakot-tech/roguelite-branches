@@ -8,6 +8,7 @@ const HEAL_SOLD: String = "heal_sold"
 const RELIC_OFFER: String = "relic_offer"
 const RELIC_SOLD: String = "relic_sold"
 const ALTAR_TAKEN: String = "altar_taken"
+const COOP_ALTAR_TAKEN: String = "coop_altar_taken"
 const SHORTCUT_FIELD: String = "puits_shortcut_open"
 
 
@@ -170,7 +171,25 @@ static func is_shop_relic(def: Dictionary) -> bool:
 	return not def.is_empty() and not def.has("boss_id") and def["hero"] == &""
 
 
+static func altar_taken(state: Dictionary, slot: int) -> bool:
+	var taken: Dictionary = state.get(COOP_ALTAR_TAKEN, {})
+	return taken.get(slot, slot == NetSync.HOST_SLOT and state.get(ALTAR_TAKEN, false))
+
+
+static func record_altar_take(state: Dictionary, slot: int) -> void:
+	var taken: Dictionary = state.get_or_add(COOP_ALTAR_TAKEN, {})
+	taken[slot] = true
+	state.erase(ALTAR_TAKEN)
+
+
 static func _invalid_altar_state(state: Dictionary, room: StringName) -> bool:
+	if state.has(COOP_ALTAR_TAKEN):
+		var per_slot: Variant = state.get(COOP_ALTAR_TAKEN, {})
+		if room != BiomeLayout.ALTAR or not per_slot is Dictionary:
+			return true
+		for slot: Variant in per_slot:
+			if slot not in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT] or not per_slot[slot] is bool:
+				return true
 	if not state.has(ALTAR_TAKEN):
 		return false
 	var taken: Variant = state[ALTAR_TAKEN]

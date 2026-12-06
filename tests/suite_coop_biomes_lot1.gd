@@ -42,7 +42,7 @@ func run(t: Node) -> void:
 			"Coop V4 : %s grille autoritaire restaurée et seuils préservés" % biome)
 		params["version"] = -1
 		t.check(BiomeLayout.coop_plan(params).is_empty(), "Coop V4 : version inconnue du plan %s refusée" % biome)
-	var legacy := {"mode": "host"}
+	var legacy := {"mode": "host", "net_test": true, "net_test_legacy_coop": true}
 	MainMenu._configure_flow(legacy, false)
-	t.check(NetSync.PROTOCOL == 11 and not legacy.get("biomes", true) and not legacy.get("biome_rooms", true),
-		"Coop V4 : protocole 11 et parcours historique en hébergement public")
+	t.check(NetSync.PROTOCOL == 11 and not legacy.get("biomes", true) and not legacy.get("biome_rooms", true) and not legacy.get("coop_biomes", true),
+		"Coop V4 : protocole 11 et parcours historique disponible pour les scénarios de compatibilité")

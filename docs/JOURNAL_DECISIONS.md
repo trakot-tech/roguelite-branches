@@ -320,3 +320,11 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [D] délégué — Biomes coop, lot 4.** Cabre garde un stock de soins et de reliques par place aux prix existants. L’or ordinaire d’une salle crédite les participants et le coffre garde sa prise unique. La réservation du partenaire reste active jusqu’au Refuge. Le Cachot et la corniche des Crêtes utilisent un poste de rencontre sur leur terrain existant dans l’essai. Voir [le rapport](COOP_BIOMES_LOT4_RAPPORT.md).
 
 - **06/12 [D] délégué — Biomes coop, lot 5.** L’essai utilise des profils isolés. L’hôte valide les gains ordinaires au seuil franchi et transmet immédiatement l’âme permanente du mini-boss au dernier héros à avoir touché. Les gains prêts à verser restent associés au jeton de l’invité jusqu’à confirmation de son profil. Voir [le rapport](COOP_BIOMES_LOT5_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 6.** La réservation protège la même place jusqu’au Refuge dans l’essai. À chaque seuil, les deux copies contiennent l’identité de la visite et les gains validés. La reprise relit le secours si nécessaire, rejoue le combat depuis son seuil et maintient l’alternance de l’or déjà crédité. Voir [le rapport](COOP_BIOMES_LOT6_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 7.** L’ouverture publique réutilise le dossier de jeu et le protocole 11. Un invité au même protocole sans capacité V4 peut terminer une reprise historique. Au Refuge, il reçoit une demande de mise à jour et sa place reste réservée à son jeton. L’essai garde ses dossiers séparés. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
+
+- **06/12 [D] délégué — Relecture des biomes en coop.** La halte des Puits inscrit chaque prise au seuil et garde la première offre de l’hôte dans les anciennes reprises. La place réservée conserve son déblocage de la Faucheuse si le pair omet le champ. La reprise de clôture garde les gains tant que la file n’est pas écrite. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
+
+- **06/12 [D] délégué — Recette réseau des biomes.** Les scénarios d’or, de gains et de reprise, ainsi que les trajets publics V4, activent le bestiaire explicitement. Dans la recette de renvoi des gains, la relance attend la déconnexion observée par l’hôte. Voir `docs/COOP_BIOMES_LOT7_RAPPORT.md`.

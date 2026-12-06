@@ -179,6 +179,17 @@ func _ready() -> void:
 			net.test_hold_coop_reward_ack = _has_arg("--couper-recu")
 			if arena.profile.origin == "neuf":
 				check(arena.profile.save(arena.profile_path), "Gains V4 : profil invité isolé créé")
+		"coop_biomes_lot6_coupure", "coop_biomes_lot6_panne", "coop_biomes_lot6_reprise":
+			_timeout = 120.0
+			_host_coop_biomes_lot6.call_deferred()
+		"coop_biomes_lot7":
+			_timeout = 290.0
+			_host_coop_biomes_lot7.call_deferred()
+		"lot7_legacy_record":
+			_lot7_legacy_record.call_deferred()
+		"lot7_legacy_resume":
+			_timeout = 290.0
+			_host_route.call_deferred("B", false, true)
 		"coop_biomes_ancien":
 			net.join_refused.connect(func(reason: String) -> void:
 				print("NET refus coop V4 : ", reason)
@@ -370,14 +381,15 @@ func client_view() -> Dictionary:
 		if is_instance_valid(arena.biome_merchant):
 			var stock := BiomeRoomState.shop(arena.run, NetSync.GUEST_SLOT, true)
 			view["shop_sold"] = stock.get(BiomeRoomState.HEAL_SOLD, false)
+		var destinations: Array[StringName] = []
 		var maps := {
-			"world": arena.world_map_context(), "world_destinations": [],
+			"world": arena.world_map_context(), "world_destinations": destinations,
 			"local": arena.biome_map_chart(), "stations": arena.biome_teleport_stations(),
 			"local_destination": arena.biome_teleport_destination(),
 		}
 		for destination: StringName in WorldGraph.starts():
 			if arena.can_travel_world_map(destination):
-				maps["world_destinations"].append(destination)
+				destinations.append(destination)
 		view["travel_maps"] = maps
 		view["travel_reply"] = arena._coop_travel_reply.duplicate()
 		view["travel_pause"] = arena.pause_menu.visible
@@ -789,11 +801,21 @@ func _client_types() -> Dictionary:
 
 ## cut = true : l'invité est coupé en pleine expédition (au 2e secteur), la session continue chez l'hôte, puis il revient
 ## avec son jeton (relancé par tools/run_net_tests.sh dès que le marqueur « coupure » existe) et l'expédition s'achève.
-func _host_route(route: String, cut: bool = false) -> void:
+func _host_route(route: String, cut: bool = false, legacy_resume: bool = false) -> void:
 	host_hero().use_device_input = false
-	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (route %s, latence simulee %d ms, perte %.0f %%)" % [route, net.sim_latency_ms, net.sim_loss * 100.0])
+	var connected := await wait_until(net.guest_connected, 20.0)
+	check(connected, "Connexion : invite connecte (route %s, latence simulee %d ms, perte %.0f %%)" % [route, net.sim_latency_ms, net.sim_loss * 100.0])
+	if not connected:
+		_finish(1)
+		return
 	await wait_s(0.5)
-	check(arena.encounter == SectorDefs.START, "Depart : les deux joueurs au refuge")
+	if legacy_resume:
+		var resume_view := await report()
+		check(arena.encounter == &"b1" and arena.recovered_from.get("sector", &"") == &"b1"
+			and not arena.coop_biomes_active and arena.conflict != null and guest_hero().data.hero_id == &"mage"
+			and resume_view.get("enc", &"") == &"b1", "Ancienne reprise B : secteur, conflit et place retrouvés")
+	else:
+		check(arena.encounter == SectorDefs.START, "Depart : les deux joueurs au refuge")
 	var host_bot := HeroBot.new()
 	host_bot.hero = host_hero()
 	host_bot.noise_seed = 1
@@ -909,6 +931,14 @@ func _host_route(route: String, cut: bool = false) -> void:
 	check(all_together, "Transitions : %d changements de secteur, les deux heros arrivent toujours ensemble" % transitions.size())
 	check(sync_ok, "Synchronisation : a chaque secteur, l'invite affiche le meme secteur, les memes sorties et les memes entites")
 	var v := await report()
+	if legacy_resume and runner.done:
+		check(String(SectorDefs.CONVERGENCE) in runner.visited and String(SectorDefs.LAIR) in runner.visited
+			and arena.coop_biomes_active and arena.conflict == null and await wait_until(_coop_confirmed, 5.0),
+			"Ancienne reprise B : carrefour et chef historiques, puis nouvelle session des biomes au Refuge")
+		var refuge := await report()
+		var map: Dictionary = refuge.get("map", {})
+		check(refuge.get("enc", &"") == SectorDefs.START and map.get("gate_states", {}).has("exit_c")
+			and not SaveStore.recovery_exists(arena.save_dir), "Ancienne reprise B : seuil clos et troisième départ répliqué")
 	if bestiary_on:
 		check(not beasts_seen.is_empty() and beasts_ok, "Bestiaire en coop : especes rencontrees %s, toutes affichees chez l'invite" % str(beasts_seen.keys()))
 		check(int(v.get("xp", 0)) > xp_start, "Progression en coop : l'invite recoit son XP de l'hote (%d -> %d)" % [xp_start, int(v.get("xp", 0))])
@@ -3197,8 +3227,9 @@ func _coop_expect_travel_refusal(world_travel: bool, destination: StringName, vi
 func _coop_station_round_trip(forest: bool, test_combat: bool = false) -> void:
 	var start_room: StringName = BiomeLayout.FORET_ENTRY if forest else BiomeLayout.ENTRY
 	var other_room: StringName = BiomeLayout.FORET_GLADE if forest else BiomeLayout.RESERVE
-	var doors: Array[StringName] = [BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_GLADE] if forest \
-		else [&"puits_passage", &"puits_detour"]
+	var doors: Array[StringName] = []
+	doors.assign([BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_GLADE] if forest
+		else [&"puits_passage", &"puits_detour"])
 	for door: StringName in doors:
 		if not await _coop_travel_fixture_door(door):
 			return
@@ -3358,7 +3389,7 @@ func _pin_gold_encounter(sector: StringName, post: Vector2) -> void:
 	}
 
 
-func _clear_gold_encounter(marked: bool) -> bool:
+func _clear_gold_encounter(marked: bool, verify_remote: bool = true) -> bool:
 	var target: Beast
 	var enemies: Array[Enemy] = []
 	for node: Node in arena.actors.get_children():
@@ -3370,12 +3401,13 @@ func _clear_gold_encounter(marked: bool) -> bool:
 	check(spawned, "Or V4 : rencontre réelle, cible attendue %s" % marked)
 	if not spawned:
 		return false
-	if marked:
+	if marked and verify_remote:
 		var view := await report_until(func(v: Dictionary) -> bool:
 			var beasts: Dictionary = v.get("corruption_beasts", {})
 			return v.get("enc", &"") == arena.encounter and beasts.values().any(
 				func(state: Array) -> bool: return state[2] == true))
 		check(not view.is_empty(), "Or V4 : l’invité identifie la cible de corruption")
+	if marked:
 		var before := arena.coop_gold_view(NetSync.HOST_SLOT)
 		target.receive_hit(DamageInfo.make(10000, &"test_or"), null)
 		check(arena._remaining > 0 and arena.coop_gold_view(NetSync.HOST_SLOT) == before,
@@ -3608,3 +3640,337 @@ func _lot5_strike(target: Enemy, slot: int, lethal: bool) -> bool:
 	check(hit and target.is_alive() != lethal, "Gains V4 : frappe J%d, létale %s" % [slot, lethal])
 	await wait_s(0.35)
 	return hit and is_instance_valid(target) and target.is_alive() != lethal
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_lot6_cut() -> void:
+	if scenario == "relay_client" and _has_arg("--couper-au-seuil"):
+		print("NET lot 6 : invité coupé au seuil")
+		OS.kill(OS.get_process_id())
+
+
+func _host_coop_biomes_lot6() -> void:
+	if scenario == "coop_biomes_lot6_reprise":
+		await _lot6_resume()
+	else:
+		await _lot6_enter()
+	var code: int = 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)
+
+
+func _lot6_enter() -> void:
+	arena.world.world_seed = 12345
+	# Le monde normal reste celui du Refuge et doit porter la même graine que le seuil de test.
+	var world_path := SaveStore.world_path(arena.save_dir)
+	var saved_world := SaveStore.read(world_path, "monde")
+	if not saved_world.is_empty():
+		saved_world["world"]["world_seed"] = arena.world.world_seed
+	var seeded := not saved_world.is_empty() and SaveStore.write(world_path, "monde", saved_world)
+	check(seeded, "Reprise V4 : graine fixe dans le monde du Refuge")
+	if not seeded or not await wait_until(_coop_confirmed, 20.0):
+		check(false, "Reprise V4 : invité chargé au Refuge")
+		return
+	if not await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
+		return
+	_pin_gold_encounter(BiomeLayout.CACHOT, Vector2(320, 320))
+	host_hero().health.hp = 55
+	guest_hero().health.hp = 37
+	for fighter: Hero in arena.present_heroes():
+		fighter.health.grant_invulnerability(60.0)
+	if scenario == "coop_biomes_lot6_coupure":
+		await _lot6_cut_during_crossing()
+		return
+	if not await _coop_cross(&"puits_passage", BiomeLayout.CACHOT, "arrival"):
+		return
+	if not await _clear_gold_encounter(true) or not await _match_coop_gold(Vector2i(3, 3), Vector2i(2, 2)):
+		return
+	var path := SaveStore.recovery_path(arena.save_dir)
+	var snap := SaveStore.read(path, "reprise")
+	var backup := SaveStore.read(path + ".bak", "reprise")
+	var wallet: Dictionary = snap.get("run", {})
+	var receipt := BiomeRoomState.coop_receipt(wallet, arena._biome_route_key(arena.encounter))
+	check(not snap.is_empty() and snap == backup and receipt == Vector2i(3, 2)
+		and arena.recovery_problem(snap) == "", "Reprise V4 : seuil, deux places et reçu valides dans les deux copies")
+	if _failed == 0:
+		print("NET lot 6 : crédit 3/2 écrit, panne de l’hôte")
+		OS.kill(OS.get_process_id())
+
+
+func _lot6_cut_during_crossing() -> void:
+	var visit: int = arena.sector_version + 1
+	var token: String = net._guest_token
+	var partner := guest_hero()
+	var peer: int = net._guest_peer
+	arena.sector_entered.connect(func(sector: StringName, _entry: String) -> void:
+		check(sector == BiomeLayout.CACHOT and net._guest_gated(),
+			"Reconnexion V4 : coupure au nouveau seuil avant confirmation de la carte")
+		c_lot6_cut.rpc_id(peer), CONNECT_ONE_SHOT)
+	_coop_host_door(&"puits_passage")
+	_coop_guest_door(&"puits_passage")
+	var crossed := await wait_until(func() -> bool: return arena.sector_version == visit, 18.0)
+	_stop_coop_door_bot()
+	var absent := await wait_until(func() -> bool: return not net.guest_connected(), 12.0)
+	check(crossed and absent and is_instance_valid(partner) and partner.absent and net._guest_token == token,
+		"Reconnexion V4 : la même place est réservée dans la nouvelle visite")
+	if not crossed or not absent or not await _clear_gold_encounter(true, false):
+		return
+	var offers := _coop_room_offers()
+	var guest_offer := arena.actors.get_children().any(func(node: Node) -> bool:
+		return is_instance_valid(node) and node is RewardPedestal and node.owner_slot == NetSync.GUEST_SLOT)
+	check(guest_offer, "Reconnexion V4 : une offre est créée pour la place absente")
+	var gate := arena.gate_by_id(&"puits_passage")
+	check(is_instance_valid(gate) and gate.is_open, "Reconnexion V4 : le combat continue et ouvre la porte")
+	if not is_instance_valid(gate):
+		return
+	host_hero().global_position = RunGraph.gate_foot(gate.data)
+	arena._process_gates(SectorGate.HOLD_TIME)
+	var rapid := arena._coop_travel_refusal(false, BiomeLayout.RESERVE, visit)
+	var world := arena._coop_travel_refusal(true, BiomeLayout.CRETES, visit)
+	check(arena.sector_version == visit and gate.hold == 0.0 and rapid.contains("connectés") and world.contains("connectés"),
+		"Reconnexion V4 : porte et voyages bloqués pendant l’absence")
+	var marker := FileAccess.open(_arg("--marker", ""), FileAccess.WRITE)
+	if marker == null:
+		check(false, "Reconnexion V4 : synchronisation de la relance")
+		return
+	marker.store_string("prêt")
+	marker.close()
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready and guest_hero() == partner and not partner.absent, "Reconnexion V4 : le jeton retrouve son héros")
+	if ready:
+		var view := await report_until(func(v: Dictionary) -> bool:
+			var map: Dictionary = v.get("map", {})
+			return map.get("sv", -1) == visit and map.get("ident", {}) == arena.current_gen \
+				and not map.get("loading", true) and v.get("room_offers", {}) == offers)
+		check(not offers.is_empty() and not view.is_empty(), "Reconnexion V4 : nouvelle carte et offres individuelles confirmées")
+		await _match_coop_gold(Vector2i(3, 3), Vector2i(2, 2))
+
+
+func _lot6_resume() -> void:
+	var path := SaveStore.recovery_path(arena.save_dir)
+	var snap := SaveStore.read(path, "reprise")
+	var hs: Dictionary = snap.get("heroes", {})
+	var resumed: bool = arena.encounter == BiomeLayout.CACHOT and arena._room_entry == "arrival" \
+		and arena.recovered_from.get("sector", &"") == BiomeLayout.CACHOT \
+		and arena.sector_version == snap.get("sector_version", -1) \
+		and arena.current_gen == snap.get("biome_layout", {}) and arena._remaining > 0
+	check(resumed, "Reprise V4 : même visite, même plan et combat à rejouer")
+	if not resumed:
+		return
+	if _has_arg("--secours"):
+		check(arena.hud.banner.contains("Copie de secours"), "Reprise V4 : le secours est annoncé")
+	var partner := guest_hero()
+	for slot: int in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
+		var fighter := arena.hero_for_slot(slot)
+		if is_instance_valid(fighter):
+			fighter.health.grant_invulnerability(60.0)
+	check(is_instance_valid(partner) and partner.absent and net._guest_token == snap.get("guest_token", ""),
+		"Reprise V4 : la place est réservée avant la reconnexion")
+	if not await wait_until(_coop_confirmed, 20.0):
+		check(false, "Reprise V4 : invité reconnecté avec son jeton")
+		return
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var map: Dictionary = v.get("map", {})
+		return map.get("ident", {}) == arena.current_gen and not map.get("loading", true) \
+			and v.get("heroes", {}).size() == 2)
+	var remote_heroes: Dictionary = view.get("heroes", {})
+	for slot: int in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
+		var expected: Dictionary = hs.get(slot, {})
+		var remote: Dictionary = remote_heroes.get(slot, {})
+		check(not expected.is_empty() and remote.get("hp", -1) == expected.get("hp", -2)
+			and remote.get("d", &"") == expected.get("hero", &""),
+			"Reprise V4 : héros J%d et PV au seuil confirmés par l’invité" % slot)
+	if not await _match_coop_gold(Vector2i(3, 3), Vector2i(2, 2)):
+		return
+	var wallet: Dictionary = arena.run.get(BiomeRoomState.COOP_WALLET, {}).duplicate(true)
+	if not await _clear_gold_encounter(true):
+		return
+	check(arena.run.get(BiomeRoomState.COOP_WALLET, {}) == wallet, "Reprise V4 : rejouer le secteur ne repaie pas")
+	var plan := BiomeLayout.coop_plan(arena._coop_plan_params())
+	var descent := BiomeLayout.coop_room_def(BiomeLayout.DESCENTE, plan)
+	var posts: Array = descent.get("grunts", [])
+	check(not posts.is_empty(), "Reprise V4 : poste du deuxième nettoyage")
+	if posts.is_empty():
+		return
+	_pin_gold_encounter(BiomeLayout.DESCENTE, posts[0])
+	if await _coop_travel_fixture_door(&"puits_passage") and await _clear_gold_encounter(true):
+		await _match_coop_gold(Vector2i(5, 2), Vector2i(5, 3))
+
+
+## Recette publique : les bots franchissent les seuils et gagnent les combats avec les intentions de jeu.
+func _host_coop_biomes_lot7() -> void:
+	arena.world.world_seed = 12345
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(arena.coop_biomes_active and ready and arena.encounter == SectorDefs.START
+		and not arena.net_config.get("coop_biomes_trial", false), "Recette V4 : ouverture publique au Refuge")
+	if _failed == 0:
+		match _arg("--biome-exit", "exit_a"):
+			"exit_a":
+				await _lot7_round_trip(&"exit_a", BiomeLayout.ENTRY,
+					[&"puits_passage", &"puits_passage", &"puits_passage", &"puits_passage", &"puits_passage"],
+					BiomeLayout.BOSS)
+			"exit_b":
+				await _lot7_round_trip(&"exit_b", BiomeLayout.CRETES_ENTRY,
+					[BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_PASSAGE, BiomeLayout.CRETES_BOSS,
+						BiomeLayout.CRETES_EXIT, &"retour_refuge"], BiomeLayout.CRETES_BOSS)
+			"exit_c":
+				if _has_arg("--lot7-detour"):
+					await _lot7_forest_detour()
+				else:
+					await _lot7_round_trip(&"exit_c", BiomeLayout.FORET_ENTRY,
+						[BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_BOSS,
+							BiomeLayout.FORET_EXIT, &"retour_refuge"], BiomeLayout.FORET_BOSS)
+			_:
+				check(false, "Recette V4 : départ de test inconnu")
+	await _lot7_finish()
+
+
+func _lot7_round_trip(exit_id: StringName, first_room: StringName, doors: Array[StringName],
+		boss_room: StringName) -> void:
+	if not await _lot7_cross(exit_id, first_room):
+		return
+	var initial_expedition: int = arena.run.get("expedition", 0)
+	var biome: StringName = StringName(arena.run.get("biome", ""))
+	for door: StringName in doors:
+		if not await _lot7_cross(door):
+			return
+	var defeated := arena.outcomes.any(func(outcome: Dictionary) -> bool:
+		return outcome.get("enc", &"") == boss_room and outcome.get("result", "") == "victory"
+			and outcome.get("slots", []) == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT])
+	var last: Dictionary = arena.world.expedition_log.back() if not arena.world.expedition_log.is_empty() else {}
+	check(defeated and last.get("outcome", "") == "fin_contenu"
+		and int(arena.run.get("expedition", 0)) == initial_expedition + 1 and arena.encounter == SectorDefs.START,
+		"Recette V4 : victoire à deux et retour au Refuge depuis %s" % biome)
+	if not arena.save_dir.is_empty():
+		check(not SaveStore.recovery_exists(arena.save_dir), "Recette V4 : seuil clos au Refuge")
+
+
+func _lot7_cross(id: StringName, expected: StringName = &"") -> bool:
+	var gate := arena.gate_by_id(id)
+	if not is_instance_valid(gate):
+		check(false, "Recette V4 : porte %s présente en %s" % [id, arena.encounter])
+		return false
+	var target: StringName = gate.data.get("to", &"")
+	var entry: String = gate.data.get("entry", "")
+	if expected != &"" and target != expected:
+		check(false, "Recette V4 : destination publique %s attendue pour %s" % [expected, id])
+		return false
+	if not gate.is_open:
+		arena.smoke_gate_filter = func(_gate: StringName) -> bool: return false
+		var cleared := await _lot7_fight(id, func() -> bool:
+			return is_instance_valid(gate) and gate.is_open, 95.0)
+		if not cleared:
+			return false
+	arena.smoke_gate_filter = func(candidate: StringName) -> bool: return candidate == id
+	var visit: int = arena.sector_version
+	_coop_host_door(id)
+	_coop_guest_door(id)
+	return await _coop_wait_crossing(target, "" if target == SectorDefs.START else entry, visit)
+
+
+func _lot7_fight(door: StringName, won: Callable, limit: float) -> bool:
+	host_hero().use_device_input = false
+	var host_bot := _coop_refuge_bot(host_hero(), door)
+	host_bot.offense_enabled = true
+	host_bot.defense_enabled = true
+	host_bot.approach_locked_gate_enemies = true
+	var guest_bot: HeroBot
+	if net.guest_connected():
+		# Le bot de combat lit les acteurs autoritaires. L’invité renvoie ses intentions par ENet.
+		_relay = HeroIntent.new()
+		guest_bot = _coop_refuge_bot(guest_hero(), door, _relay)
+		guest_bot.offense_enabled = true
+		guest_bot.defense_enabled = true
+		guest_bot.approach_locked_gate_enemies = true
+	var visit: int = arena.sector_version
+	await wait_until(func() -> bool:
+		return arena.sector_version != visit or won.call() or arena._resolved and arena._respawn_timer >= 0.0, limit)
+	var victory: bool = arena.sector_version == visit and won.call()
+	check(victory, "Recette V4 : combat gagné par les commandes ordinaires en %s" % arena.encounter)
+	host_bot.set_physics_process(false)
+	host_bot.queue_free()
+	if is_instance_valid(guest_bot):
+		guest_bot.set_physics_process(false)
+		guest_bot.queue_free()
+	_relay = null
+	reset_host_intent()
+	if net.guest_connected():
+		await wait_s(0.55)
+		_coop_guest_door(&"")
+	return victory
+
+
+func _lot7_forest_detour() -> void:
+	if not await _lot7_cross(&"exit_c", BiomeLayout.FORET_ENTRY) 			or not await _lot7_cross(BiomeLayout.FORET_ROOTS) or not await _lot7_cross(BiomeLayout.FORET_GLADE):
+		return
+	arena.smoke_gate_filter = func(_id: StringName) -> bool: return false
+	var visit: int = arena.sector_version
+	var partner := guest_hero()
+	var token: String = net._guest_token
+	c_quit.rpc_id(net._guest_peer, 0)
+	var absent := await wait_until(func() -> bool: return not net.guest_connected(), 12.0)
+	check(absent and partner.absent and arena.sector_version == visit, "Recette V4 : invité absent, détour conservé")
+	if not absent:
+		return
+	check(not arena.teleport_in_biome(BiomeLayout.FORET_ENTRY)
+		and arena.hud.banner.contains("connectés") and arena.sector_version == visit,
+		"Recette V4 : voyage rapide refusé pendant la coupure")
+	var guardian := arena.biome_miniboss
+	check(is_instance_valid(guardian), "Recette V4 : Souche présente dans le détour")
+	if not is_instance_valid(guardian) or not await _lot7_fight(&"", func() -> bool:
+		return not is_instance_valid(guardian) or not guardian.is_alive(), 55.0):
+		return
+	_write_marker("détour dégagé")
+	var back := await wait_until(_coop_confirmed, 25.0)
+	check(back and guest_hero() == partner and net._guest_token == token and arena.sector_version == visit,
+		"Recette V4 : même héros, même jeton et même clairière après reconnexion")
+	if not back or not await _coop_match_travel_maps():
+		return
+	var foot := arena._coop_travel_marker(arena.sector_def(), false)
+	_coop_host_door(&"")
+	_coop_door_bot.set_plan([foot], &"")
+	c_coop_travel_walk.rpc_id(net._guest_peer, foot, visit)
+	var together := await wait_until(func() -> bool:
+		return host_hero().global_position.distance_to(foot) < 18.0 			and guest_hero().global_position.distance_to(foot) < 18.0, 15.0)
+	_stop_coop_door_bot()
+	_coop_guest_door(&"")
+	check(together, "Recette V4 : regroupement à la racine en arche")
+	if together:
+		c_coop_travel.rpc_id(net._guest_peer, false, BiomeLayout.FORET_ENTRY, visit, true)
+		await _coop_verify_travel(BiomeLayout.FORET_ENTRY, "root_station", visit)
+
+
+func _lot7_legacy_record() -> void:
+	arena.world.world_seed = 12345
+	var ready := await wait_until(net.guest_connected, 20.0)
+	if ready:
+		var refuge := await report_until(func(view: Dictionary) -> bool:
+			return view.get("enc", &"") == SectorDefs.START and view.get("heroes", {}).size() == 2)
+		ready = not refuge.is_empty()
+	check(ready and not arena.coop_biomes_active, "Ancienne reprise B : session historique créée")
+	if ready and _failed == 0:
+		var visit: int = arena.sector_version
+		_coop_host_door(&"exit_b")
+		_coop_guest_door(&"exit_b")
+		var crossed := await wait_until(func() -> bool: return arena.sector_version != visit, 18.0)
+		_stop_coop_door_bot()
+		var path := SaveStore.recovery_path(arena.save_dir)
+		var snap := SaveStore.read(path, "reprise")
+		check(crossed and snap.get("sector", &"") == &"b1" and snap.get("heroes", {}).size() == 2,
+			"Ancienne reprise B : seuil historique produit par le jeu")
+		if _failed == 0:
+			snap.erase("flow")
+			snap.erase("gen")
+			snap["run"].erase("map_mode")
+			check(SaveStore.write(path, "reprise", snap), "Ancienne reprise B : fichier sans champs facultatifs récents")
+	await _lot7_finish()
+
+
+func _lot7_finish() -> void:
+	var code: int = 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)

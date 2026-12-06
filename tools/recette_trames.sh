@@ -5,7 +5,7 @@ out=${1:-out/trames}
 mkdir -p "$out"
 export LIBGL_ALWAYS_SOFTWARE=1
 common=(--display-driver x11 --audio-driver Dummy --resolution 640x360 --path . res://scenes/ui/main_menu.tscn -- --port=24650 --generated --recette-trames)
-XDG_DATA_HOME="$out/data-hote" timeout -k 5 390 godot "${common[@]}" --host --bind=127.0.0.1 --hero=sabreur --net-test=chiefs > "$out/hote.log" 2>&1 &
+XDG_DATA_HOME="$out/data-hote" timeout -k 5 390 godot "${common[@]}" --host --bind=127.0.0.1 --hero=sabreur --net-test=chiefs --net-test-legacy-coop > "$out/hote.log" 2>&1 &
 host=$!
 guest=
 cleanup() {

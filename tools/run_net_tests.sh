@@ -19,7 +19,10 @@ trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 
-run() { timeout -k 5 ${RUN_TIMEOUT:-120} $NICE_OOM "$GODOT" --headless --path . res://scenes/ui/main_menu.tscn -- "$@"; }
+# Les scénarios historiques gardent leurs propres cartes et conditions de départ.
+# L’argument est limité au pilote réseau. Les scénarios avec --coop-biomes-trial gardent la priorité.
+COOP_FLOW_ARGS=(--net-test-legacy-coop)
+run() { timeout -k 5 ${RUN_TIMEOUT:-120} $NICE_OOM "$GODOT" --headless --path . res://scenes/ui/main_menu.tscn -- "${COOP_FLOW_ARGS[@]}" "$@"; }
 verdict() { # nom, code attendu 0
 	if [ "$2" -ne 0 ]; then echo "  ECHEC $1 (code $2)"; FAIL=1; else echo "  ok    $1"; fi
 }
@@ -71,9 +74,9 @@ run_pair() { # nom, port, scénario hôte, options supplémentaires (communes au
 	local name=$1 port=$2 scen=$3; shift 3
 	local client_scen=relay_client
 	if [ "$scen" = coop_biomes ]; then client_scen=coop_biomes_client; fi
-	run --host --bind=127.0.0.1 --port=$port --hero=sabreur --net-test=$scen "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
+	run --host --bind=127.0.0.1 --port=$port --hero="${PAIR_HOST_HERO:-sabreur}" --net-test=$scen "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
 	sleep 1.5
-	run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test="$client_scen" "$@" > "$OUT/${name}_invite.log" 2>&1 & local c=$!
+	run --join=127.0.0.1 --port=$port --hero="${PAIR_GUEST_HERO:-mage}" --token=jeton-$name --net-test="$client_scen" "$@" > "$OUT/${name}_invite.log" 2>&1 & local c=$!
 	wait $h; local hc=$?; wait $c; local cc=$?
 	grep -E "^NET (ok|ECHEC|mesure)|NETRESULT" "$OUT/${name}_hote.log"
 	verdict "processus hôte" $hc; verdict "processus invité" $cc
@@ -282,7 +285,7 @@ grep -hE "^NET (ok|ECHEC)|NETRESULT" "$OUT"/38_*.log
 run_pair_cut() { # nom, port, scénario hôte, options communes
 	local name=$1 port=$2 scen=$3; shift 3
 	local mark="$OUT/${name}_marqueur"; rm -f "$mark"
-	RUN_TIMEOUT=400 run --host --bind=127.0.0.1 --port=$port --hero=sabreur --net-test=$scen --marker="$mark" "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
+	RUN_TIMEOUT=400 run --host --bind=127.0.0.1 --port=$port --hero="${PAIR_HOST_HERO:-sabreur}" --net-test=$scen --marker="$mark" "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
 	sleep 1.5
 	RUN_TIMEOUT=400 run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test=relay_client "$@" > "$OUT/${name}_invite1.log" 2>&1
 	local c1=$?
@@ -355,15 +358,15 @@ run_pair 52_voyages 24760 coop_biomes_lot3 --coop-biomes-trial --travel-case=cri
 run_pair 52_combat 24761 coop_biomes_lot3 --coop-biomes-trial --travel-case=foret_combat --lag=150 --loss=0.05
 
 echo "== Scénario 53 : or et achats par place, 150 ms par sens et 5 % de pertes"
-run_pair 53_or 24762 coop_biomes_lot4 --coop-biomes-trial --lag=150 --loss=0.05
-run_pair 53_sans_cible 24763 coop_biomes_lot4 --coop-biomes-trial --lag=150 --loss=0.05 --sans-cible
+run_pair 53_or 24762 coop_biomes_lot4 --coop-biomes-trial --bestiaire --lag=150 --loss=0.05
+run_pair 53_sans_cible 24763 coop_biomes_lot4 --coop-biomes-trial --bestiaire --lag=150 --loss=0.05 --sans-cible
 
 run_lot5() {
 	local name=$1 port=$2 lag=$3 loss=$4 cut=$5
 	local profiles
 	profiles=$(mktemp -d "$OUT/lot5.XXXXXX") || { verdict "$name dossiers de profil" 1; return; }
 	profiles=$(cd "$profiles" && pwd)
-	local shared=(--coop-biomes-trial "--port=$port" --hero=faucheuse "--lag=$lag" "--loss=$loss")
+	local shared=(--coop-biomes-trial --bestiaire "--port=$port" --hero=faucheuse "--lag=$lag" "--loss=$loss")
 	local guest=(--join=127.0.0.1 "--token=jeton-$name" --net-test=coop_biomes_lot5_client "--save-dir=$profiles/invite")
 	local cut_host=()
 	if [ "$cut" = yes ]; then cut_host=(--coupure-recu); fi
@@ -374,10 +377,19 @@ run_lot5() {
 	if [ "$cut" = yes ]; then
 		run "${guest[@]}" "${shared[@]}" --couper-recu > "$OUT/${name}_invite_coupe.log" 2>&1
 		cc=$?
-		if [ "$cc" -eq 137 ] && grep -q '^NET lot 5 : profil écrit' "$OUT/${name}_invite_coupe.log"; then
-			sleep 6
+		if [ "$cc" -ne 137 ] || ! grep -q '^NET lot 5 : profil écrit' "$OUT/${name}_invite_coupe.log"; then
+			if [ "$cc" -eq 0 ]; then cc=1; fi
+			verdict "premier invité coupé avant confirmation" "$cc"
+		elif ! wait_net_signal "$h" "$OUT/${name}_hote.log" "NET ok    Gains V4 : coupure avant confirmation observée"; then
+			verdict "coupure de l’invité détectée par l’hôte" 1
+			cc=1
 		else
-			verdict "premier invité coupé avant confirmation" 1
+			cc=0
+		fi
+		if [ "$cc" -ne 0 ]; then
+			wait "$h"
+			grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${name}_hote.log"
+			return
 		fi
 	fi
 	run "${guest[@]}" "${shared[@]}" > "$OUT/${name}_invite.log" 2>&1 & local c=$!
@@ -391,8 +403,140 @@ echo "== Scénario 54 : âmes et participation, 80 ms par sens et 2 % de pertes"
 run_lot5 54_ames_xp 24764 80 0.02 no
 echo "== Scénario 55 : renvoi après coupure avant confirmation, 150 ms par sens et 5 % de pertes"
 run_lot5 55_recus 24765 150 0.05 yes
-echo "== Scénario 56 : route A publique, 80 ms par sens et 2 % de pertes"
+echo "== Scénario 56 : route A historique, 80 ms par sens et 2 % de pertes"
 RUN_TIMEOUT=150 run_pair 56_route_a_historique 24766 route_a --route-limit=120 --lag=80 --loss=0.02
+
+run_lot6() {
+	local name=$1 port=$2 lag=$3 loss=$4 phase=$5
+	local dir
+	dir=$(mktemp -d "$OUT/lot6.XXXXXX") || { verdict "$name dossiers de reprise" 1; return; }
+	dir=$(cd "$dir" && pwd)
+	local shared=(--coop-biomes-trial --bestiaire "--port=$port" "--lag=$lag" "--loss=$loss")
+	local host=(--host --bind=127.0.0.1 --hero=sabreur "--save-dir=$dir/hote")
+	local guest=(--join=127.0.0.1 --hero=mage --stay "--save-dir=$dir/invite")
+	local h c hc cc
+	if [ "$phase" = coupure ]; then
+		run "${shared[@]}" "${host[@]}" --net-test=coop_biomes_lot6_coupure "--marker=$dir/pret" \
+			> "$OUT/${name}_hote.log" 2>&1 & h=$!
+		sleep 1.5
+		run "${shared[@]}" "${guest[@]}" --net-test=relay_client --couper-au-seuil \
+			> "$OUT/${name}_invite1.log" 2>&1
+		cc=$?
+		if [ "$cc" -ne 137 ] || ! grep -q '^NET lot 6 : invité coupé au seuil' "$OUT/${name}_invite1.log"; then
+			verdict "$name coupure au seuil" 1
+		fi
+		for _ in $(seq 1 100); do
+			[ -s "$dir/pret" ] && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if [ ! -s "$dir/pret" ]; then
+			verdict "$name combat en l’absence de l’invité" 1
+			wait "$h"
+			grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${name}_hote.log"
+			return
+		fi
+	else
+		run "${shared[@]}" "${host[@]}" --net-test=coop_biomes_lot6_panne \
+			> "$OUT/${name}_hote1.log" 2>&1 & h=$!
+		sleep 1.5
+		run "${shared[@]}" "${guest[@]}" --net-test=expect_host_loss \
+			> "$OUT/${name}_invite1.log" 2>&1 & c=$!
+		wait "$h"; hc=$?
+		wait "$c"; cc=$?
+		grep -E "^NET (ok|ECHEC|lot 6)|NETRESULT" "$OUT/${name}_hote1.log"
+		verdict "$name perte de l’hôte détectée" "$cc"
+		if [ "$hc" -ne 137 ] || ! grep -q '^NET lot 6 : crédit 3/2 écrit' "$OUT/${name}_hote1.log"; then
+			verdict "$name panne après écriture du crédit" 1
+			return
+		fi
+		local resume_args=()
+		if [ "$phase" = secours ]; then
+			printf '%s\n' '{}' > "$dir/hote/reprise.sav"
+			resume_args=(--secours)
+		fi
+		run "${shared[@]}" "${host[@]}" --net-test=coop_biomes_lot6_reprise --resume "${resume_args[@]}" \
+			> "$OUT/${name}_hote.log" 2>&1 & h=$!
+		sleep 1.5
+	fi
+	run "${shared[@]}" "${guest[@]}" --net-test=relay_client > "$OUT/${name}_invite.log" 2>&1 & c=$!
+	wait "$h"; hc=$?
+	wait "$c"; cc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${name}_hote.log"
+	verdict "$name hôte" "$hc"
+	verdict "$name invité relancé avec son jeton" "$cc"
+}
+
+echo "== Scénario 57 : invité coupé au seuil, 80 ms par sens et 2 % de pertes"
+run_lot6 57_reconnexion 24767 80 0.02 coupure
+echo "== Scénarios 58–59 : panne après le crédit 3/2, avec et sans corruption du principal"
+run_lot6 58_reprise 24768 150 0.05 panne
+run_lot6 59_secours 24769 150 0.05 secours
+
+# Exercices du lot 7 sur le lancement public, sans argument d’essai.
+COOP_FLOW_ARGS=()
+echo "== Scénario 60 : les trois départs publics à deux, combat et retour au Refuge"
+RUN_TIMEOUT=310 run_pair 60_puits 24770 coop_biomes_lot7 --bestiaire --biome-exit=exit_a --lag=80 --loss=0.02
+PAIR_HOST_HERO=mage PAIR_GUEST_HERO=sabreur RUN_TIMEOUT=310 run_pair 60_cretes 24771 coop_biomes_lot7 --bestiaire --biome-exit=exit_b --lag=80 --loss=0.02
+RUN_TIMEOUT=310 run_pair 60_foret 24772 coop_biomes_lot7 --bestiaire --biome-exit=exit_c --lag=80 --loss=0.02
+
+run_lot7_reconnect() {
+	local dir h hc cc
+	dir=$(mktemp -d "$OUT/lot7_detour.XXXXXX") || { verdict "lot 7 dossier détour" 1; return; }
+	local shared=(--port=24773 --bestiaire --biome-exit=exit_c --lot7-detour --lag=150 --loss=0.05)
+	local guest=(--join=127.0.0.1 --hero=mage --token=jeton-lot7-detour --net-test=relay_client)
+	RUN_TIMEOUT=310 run "${shared[@]}" --host --bind=127.0.0.1 --hero=sabreur --net-test=coop_biomes_lot7 "--marker=$dir/pret" \
+		> "$OUT/61_hote.log" 2>&1 & h=$!
+	sleep 1.5
+	run "${shared[@]}" "${guest[@]}" > "$OUT/61_invite1.log" 2>&1
+	cc=$?
+	verdict "détour : première connexion" "$cc"
+	for _ in $(seq 1 300); do
+		[ -s "$dir/pret" ] && break
+		kill -0 "$h" 2>/dev/null || break
+		sleep 0.2
+	done
+	if [ -s "$dir/pret" ]; then
+		run "${shared[@]}" "${guest[@]}" > "$OUT/61_invite2.log" 2>&1
+		cc=$?
+		verdict "détour : invité reconnecté" "$cc"
+	else
+		verdict "détour : combat pendant la coupure" 1
+	fi
+	wait "$h"; hc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/61_hote.log"
+	verdict "détour et voyage rapide : hôte" "$hc"
+}
+
+run_lot7_legacy() {
+	local dir h c hc cc
+	dir=$(mktemp -d "$OUT/lot7_legacy.XXXXXX") || { verdict "lot 7 dossier historique" 1; return; }
+	local shared=(--port=24774 --lag=80 --loss=0.02)
+	local host=(--host --bind=127.0.0.1 --hero=sabreur "--save-dir=$dir")
+	local guest=(--join=127.0.0.1 --hero=mage --token=jeton-lot7-historique --net-test=relay_client)
+	run "${shared[@]}" "${host[@]}" --net-test=lot7_legacy_record --net-test-legacy-coop > "$OUT/62_hote1.log" 2>&1 & h=$!
+	sleep 1.5
+	run "${shared[@]}" "${guest[@]}" > "$OUT/62_invite1.log" 2>&1 & c=$!
+	wait "$h"; hc=$?
+	wait "$c"; cc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/62_hote1.log"
+	verdict "seuil historique : hôte" "$hc"
+	verdict "seuil historique : invité" "$cc"
+	if [ "$hc" -ne 0 ] || [ "$cc" -ne 0 ]; then return; fi
+	RUN_TIMEOUT=235 run "${shared[@]}" "${host[@]}" --net-test=lot7_legacy_resume --resume --route-limit=200 > "$OUT/62_hote2.log" 2>&1 & h=$!
+	sleep 1.5
+	RUN_TIMEOUT=235 run "${shared[@]}" "${guest[@]}" > "$OUT/62_invite2.log" 2>&1 & c=$!
+	wait "$h"; hc=$?
+	wait "$c"; cc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/62_hote2.log"
+	verdict "ancienne reprise : hôte public" "$hc"
+	verdict "ancienne reprise : place et retour de l’invité" "$cc"
+}
+
+echo "== Scénario 61 : détour et voyage rapide après reconnexion, 150 ms par sens et 5 % de pertes"
+run_lot7_reconnect
+echo "== Scénario 62 : reprise de B au format historique depuis le lancement public"
+run_lot7_legacy
 
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
