@@ -11,6 +11,79 @@ const ALTAR_TAKEN: String = "altar_taken"
 const SHORTCUT_FIELD: String = "puits_shortcut_open"
 
 
+const COOP_WALLET: String = "coop_biome_wallet"
+const COOP_SHOPS: String = "coop_biome_shops"
+
+
+static func coop_gold(run: Dictionary, slot: int) -> int:
+	var wallet: Dictionary = run.get(COOP_WALLET, {})
+	var balances: Dictionary = wallet.get("balances", {})
+	return balances.get(slot, 0)
+
+
+static func add_coop_gold(run: Dictionary, slot: int, amount: int) -> void:
+	var wallet: Dictionary = run.get_or_add(COOP_WALLET, {})
+	var balances: Dictionary = wallet.get_or_add("balances", {})
+	balances[slot] = coop_gold(run, slot) + amount
+
+
+static func coop_receipt(run: Dictionary, sector: String) -> Vector2i:
+	var wallet: Dictionary = run.get(COOP_WALLET, {})
+	var receipts: Dictionary = wallet.get("receipts", {})
+	return receipts.get(_receipt_key(run, sector), Vector2i.ZERO)
+
+
+static func credit_coop_clear(run: Dictionary, sector: String, total: int) -> void:
+	if coop_receipt(run, sector) != Vector2i.ZERO:
+		return
+	var wallet: Dictionary = run.get_or_add(COOP_WALLET, {})
+	var receipts: Dictionary = wallet.get_or_add("receipts", {})
+	var host_extra: bool = wallet.get("host_extra", true)
+	var base: int = total >> 1
+	var parts := Vector2i(base + int(host_extra), base + int(not host_extra))
+	add_coop_gold(run, NetSync.HOST_SLOT, parts.x)
+	add_coop_gold(run, NetSync.GUEST_SLOT, parts.y)
+	receipts[_receipt_key(run, sector)] = parts
+	wallet["host_extra"] = not host_extra
+
+
+static func _receipt_key(run: Dictionary, sector: String) -> String:
+	return "%d/%s" % [int(run.get("expedition", 0)), sector]
+
+
+static func shop(run: Dictionary, slot: int, individual: bool, write: bool = false) -> Dictionary:
+	if not individual:
+		return edit(run, BiomeLayout.MERCHANT) if write else read(run, BiomeLayout.MERCHANT)
+	if write:
+		var shops: Dictionary = run.get_or_add(COOP_SHOPS, {})
+		return shops.get_or_add(slot, {})
+	var shops: Dictionary = run.get(COOP_SHOPS, {})
+	return shops.get(slot, {})
+
+
+static func valid_coop_economy(run: Dictionary) -> bool:
+	var wallet: Variant = run.get(COOP_WALLET, {})
+	var shops: Variant = run.get(COOP_SHOPS, {})
+	if not wallet is Dictionary or not shops is Dictionary:
+		return false
+	var balances: Variant = wallet.get("balances", {})
+	var receipts: Variant = wallet.get("receipts", {})
+	if not balances is Dictionary or not receipts is Dictionary or not wallet.get("host_extra", true) is bool:
+		return false
+	for slot: Variant in balances:
+		if slot not in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT] or not balances[slot] is int or balances[slot] < 0:
+			return false
+	for key: Variant in receipts:
+		if not key is String or receipts[key] not in [Vector2i(3, 2), Vector2i(2, 3)]:
+			return false
+	for slot: Variant in shops:
+		var stock: Variant = shops[slot]
+		if slot not in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT] or not stock is Dictionary \
+				or not stock.get(HEAL_SOLD, false) is bool or not _valid_shop_state(stock, BiomeLayout.MERCHANT):
+			return false
+	return true
+
+
 ## La première arrivée par les portes suffit à découvrir chaque borne.
 static func discovered_stations(run: Dictionary) -> Array[StringName]:
 	var stations: Array[StringName] = []
@@ -106,12 +179,15 @@ static func _invalid_altar_state(state: Dictionary, room: StringName) -> bool:
 
 
 static func _valid_offer(offer: Variant) -> bool:
-	if not offer is Dictionary or not offer.get("pos") is Vector2 or not offer["pos"].is_finite():
+	if not offer is Dictionary or not offer.get("pos", null) is Vector2 or not offer["pos"].is_finite():
 		return false
-	var id: Variant = offer.get("id")
+	var slot: Variant = offer.get("slot", NetSync.HOST_SLOT)
+	if not slot is int or slot not in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
+		return false
+	var id: Variant = offer.get("id", &"")
 	if not (id is String or id is StringName):
 		return false
-	var kind: Variant = offer.get("kind")
+	var kind: Variant = offer.get("kind", &"")
 	if not (kind is String or kind is StringName):
 		return false
 	match StringName(kind):

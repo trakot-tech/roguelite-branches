@@ -29,6 +29,8 @@ var _shots_dir: String = ""
 var _timeout: float = SAFETY_TIMEOUT
 ## Relais : intention calculée par le bot de l'invité CÔTÉ HÔTE, envoyée à l'instance invitée qui la
 ## renvoie par le vrai canal d'entrée (latence totale = un aller-retour, comme un vrai joueur).
+var _coop_door_bot: HeroBot
+var _coop_door_visit: int = -1
 var _relay: HeroIntent
 var _relay_counts: Array[int] = NetSync.zero_counts()
 var _relay_last: Array[int] = NetSync.zero_counts()
@@ -165,6 +167,18 @@ func _ready() -> void:
 			_host_coop_biomes.call_deferred()
 		"coop_biomes_client":
 			_client_coop_biomes.call_deferred()
+		"coop_biomes_lot2":
+			_host_coop_biomes_lot2.call_deferred()
+		"coop_biomes_lot3":
+			_host_coop_biomes_lot3.call_deferred()
+		"coop_biomes_lot4":
+			_host_coop_biomes_lot4.call_deferred()
+		"coop_biomes_lot5":
+			_host_coop_biomes_lot5.call_deferred()
+		"coop_biomes_lot5_client":
+			net.test_hold_coop_reward_ack = _has_arg("--couper-recu")
+			if arena.profile.origin == "neuf":
+				check(arena.profile.save(arena.profile_path), "Gains V4 : profil invité isolé créé")
 		"coop_biomes_ancien":
 			net.join_refused.connect(func(reason: String) -> void:
 				print("NET refus coop V4 : ", reason)
@@ -211,6 +225,8 @@ func _process(_delta: float) -> void:
 
 func _physics_process(_delta: float) -> void:
 	_send_relay()
+	if is_instance_valid(_coop_door_bot) and net.is_client() and arena._client_sector_version != _coop_door_visit:
+		_stop_coop_door_bot()
 	if (Time.get_ticks_msec() - _start_ms) / 1000.0 > _timeout:
 		print("NET ECHEC delai de securite depasse (%s)" % scenario)
 		_finish(2)
@@ -336,13 +352,36 @@ func client_view() -> Dictionary:
 		if n.process_mode != Node.PROCESS_MODE_DISABLED:
 			simulated += 1
 	var lh := arena.local_hero()
-	return {"slot": net.local_slot, "pred_on": net.prediction_enabled, "heroes": hs, "dummy_total": dummy_total, "grunts": grunts,
+	var view := {"slot": net.local_slot, "pred_on": net.prediction_enabled, "heroes": hs, "dummy_total": dummy_total, "grunts": grunts,
 		"simulated_entities": simulated, "banner": arena.hud.banner, "enc": arena.encounter,
 		"outcomes": arena.outcomes.duplicate(true), "snaps": net.snapshots_received,
 		"cam": arena.camera.global_position, "local_pos": lh.global_position if lh != null else Vector2.INF,
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
 		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
 		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp()}
+	if arena.coop_biomes_active:
+		view["room_offers"] = _coop_room_offers()
+		view["coop_gold"] = arena.coop_gold_view(NetSync.GUEST_SLOT)
+		view["coop_gold_text"] = arena.hud.corruption_text
+		view["profile_gold"] = _coop_profile_gold()
+		if scenario == "coop_biomes_lot5_client":
+			view["profil_disque"] = _lot5_disk_profile()
+			view["gains_recus"] = net.test_coop_reward_deliveries
+		if is_instance_valid(arena.biome_merchant):
+			var stock := BiomeRoomState.shop(arena.run, NetSync.GUEST_SLOT, true)
+			view["shop_sold"] = stock.get(BiomeRoomState.HEAL_SOLD, false)
+		var maps := {
+			"world": arena.world_map_context(), "world_destinations": [],
+			"local": arena.biome_map_chart(), "stations": arena.biome_teleport_stations(),
+			"local_destination": arena.biome_teleport_destination(),
+		}
+		for destination: StringName in WorldGraph.starts():
+			if arena.can_travel_world_map(destination):
+				maps["world_destinations"].append(destination)
+		view["travel_maps"] = maps
+		view["travel_reply"] = arena._coop_travel_reply.duplicate()
+		view["travel_pause"] = arena.pause_menu.visible
+	return view
 
 
 func report() -> Dictionary:
@@ -2779,3 +2818,793 @@ func _host_coop_biomes() -> void:
 	else:
 		await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_coop_door(gate_id: StringName, visit: int) -> void:
+	if arena._client_loading or arena._client_sector_version != visit or not is_instance_valid(arena.local_hero()):
+		return
+	net.use_device_input = false
+	_stop_coop_door_bot()
+	if gate_id != &"":
+		_coop_door_visit = visit
+		_coop_door_bot = _coop_refuge_bot(arena.local_hero(), gate_id, net.local_intent)
+
+
+func _stop_coop_door_bot() -> void:
+	if is_instance_valid(_coop_door_bot):
+		_coop_door_bot.set_physics_process(false)
+		_coop_door_bot.queue_free()
+		_coop_door_bot = null
+	if net.is_client():
+		net.local_intent.copy_from(HeroIntent.new())
+	else:
+		host_hero().intent.copy_from(HeroIntent.new())
+
+
+func _coop_room_offers() -> Dictionary:
+	var offers: Dictionary = {}
+	for node: Node in arena.actors.get_children():
+		if is_instance_valid(node) and node is RewardPedestal:
+			var pedestal := node as RewardPedestal
+			if not pedestal.is_taken and not pedestal.is_queued_for_deletion():
+				var key := str([pedestal.owner_slot, pedestal.offer_kind, pedestal.offer_id, pedestal.position])
+				offers[key] = true
+	return offers
+
+
+func _coop_confirmed() -> bool:
+	return net.guest_connected() and not net._guest_gated()
+
+
+func _coop_guest_door(gate_id: StringName) -> void:
+	c_coop_door.rpc_id(net._guest_peer, gate_id, arena.sector_version)
+
+
+func _coop_host_door(gate_id: StringName) -> void:
+	_stop_coop_door_bot()
+	_coop_door_bot = _coop_refuge_bot(host_hero(), gate_id)
+
+
+func _coop_wait_crossing(target: StringName, entry: String, visit: int) -> bool:
+	var changed := await wait_until(func() -> bool: return arena.sector_version != visit, 18.0)
+	_stop_coop_door_bot()
+	var arrived: bool = changed and arena.encounter == target and arena.sector_version == visit + 1 and arena._room_entry == entry
+	check(arrived, "Portes V4 : un passage vers %s au seuil %s" % [target, entry])
+	if not arrived:
+		return false
+	var confirmed := await wait_until(_coop_confirmed, 5.0)
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var map: Dictionary = v.get("map", {})
+		return v.get("enc", &"") == target and map.get("sv", -1) == visit + 1 \
+			and map.get("coop_entry", "") == entry and not map.get("loading", true) \
+			and map.get("gate_states", {}) == arena.coop_gates_state())
+	check(confirmed and not view.is_empty(), "Portes V4 : seuil, visite et états des portes confirmés chez l'invité")
+	return confirmed and not view.is_empty()
+
+
+func _coop_cross(gate_id: StringName, target: StringName, entry: String) -> bool:
+	var visit: int = arena.sector_version
+	_coop_host_door(gate_id)
+	_coop_guest_door(gate_id)
+	return await _coop_wait_crossing(target, entry, visit)
+
+
+func _host_coop_biomes_lot2() -> void:
+	arena.world.world_seed = 12345
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready, "Portes V4 : les deux places sont actives au Refuge")
+	var forest_entered := false
+	if ready:
+		forest_entered = await _coop_cross(&"exit_c", BiomeLayout.FORET_ENTRY, "arrival")
+	if forest_entered:
+		var delayed: bool = _has_arg("--portes-critiques")
+		var crossed: bool
+		if delayed:
+			crossed = await _coop_delayed_entry()
+		else:
+			crossed = await _coop_cross(BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_ROOTS, String(BiomeLayout.FORET_ENTRY))
+		if crossed:
+			if delayed:
+				await _coop_split_and_revive()
+			else:
+				await _coop_gallery_round_trip()
+	var code: int = 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)
+
+
+func _coop_delayed_entry() -> bool:
+	var visit: int = arena.sector_version
+	var door := arena.gate_by_id(BiomeLayout.FORET_ROOTS)
+	_coop_host_door(BiomeLayout.FORET_ROOTS)
+	var waiting := await wait_until(func() -> bool: return door.contains(host_hero()), 12.0)
+	await wait_s(SectorGate.HOLD_TIME + 0.4)
+	var held: bool = waiting and arena.sector_version == visit and door.contains(host_hero()) \
+		and not door.contains(guest_hero()) and door.hold == 0.0
+	check(held, "Portes V4 : un héros arrivé seul attend au-delà de la durée du maintien")
+	if not held:
+		_stop_coop_door_bot()
+		return false
+	_coop_guest_door(BiomeLayout.FORET_ROOTS)
+	return await _coop_wait_crossing(BiomeLayout.FORET_ROOTS, String(BiomeLayout.FORET_ENTRY), visit)
+
+
+func _coop_split_and_revive() -> void:
+	var visit: int = arena.sector_version
+	var west := arena.gate_by_id(BiomeLayout.FORET_ENTRY)
+	var east := arena.gate_by_id(BiomeLayout.FORET_PASSAGE)
+	_coop_host_door(BiomeLayout.FORET_ENTRY)
+	_coop_guest_door(BiomeLayout.FORET_PASSAGE)
+	var split := await wait_until(func() -> bool:
+		return arena.sector_version == visit and west.contains(host_hero()) and east.contains(guest_hero()), 15.0)
+	await wait_s(SectorGate.HOLD_TIME + 0.4)
+	var held: bool = split and arena.sector_version == visit and west.contains(host_hero()) and east.contains(guest_hero()) \
+		and west.hold == 0.0 and east.hold == 0.0
+	check(held, "Portes V4 : deux portes visées simultanément, aucun départ")
+	if not held:
+		_stop_coop_door_bot()
+		return
+	_coop_host_door(BiomeLayout.FORET_PASSAGE)
+	var together := await wait_until(func() -> bool:
+		return arena.sector_version == visit and east.contains(host_hero()) and east.contains(guest_hero()) \
+			and host_hero().global_position.distance_to(guest_hero().global_position) <= Hero.REVIVE_RANGE \
+			and host_hero().is_on_floor() and guest_hero().is_on_floor(), 15.0)
+	check(together and arena.sector_version == visit, "Portes V4 : les héros ont rejoint la même porte avant le départ")
+	if not together or arena.sector_version != visit:
+		return
+	_stop_coop_door_bot()
+	_coop_guest_door(&"")
+	host_hero().receive_hit(DamageInfo.make(500, &"test_portes"), null)
+	await wait_s(SectorGate.HOLD_TIME + 0.4)
+	var down := await report_until(func(v: Dictionary) -> bool:
+		var slots: Dictionary = v.get("heroes", {})
+		var host: Dictionary = slots.get(NetSync.HOST_SLOT, {})
+		return host.get("s", -1) == Hero.State.DEAD, 2.0)
+	check(arena.sector_version == visit and east.hold == 0.0 and host_hero().is_dead() and not down.is_empty(),
+		"Portes V4 : le héros à terre interdit le passage, même dans l'ouverture")
+	client_intent({"interact_held": true})
+	var revived := await wait_until(func() -> bool: return not host_hero().is_dead(), Hero.REVIVE_TIME + 2.0)
+	client_intent({"interact_held": false})
+	check(revived and host_hero().health.hp == ceili(host_hero().health.max_hp * Hero.REVIVE_HP_RATIO),
+		"Portes V4 : l'invité relève l'hôte par la commande réseau ordinaire")
+	if revived:
+		await _coop_wait_crossing(BiomeLayout.FORET_PASSAGE, String(BiomeLayout.FORET_ROOTS), visit)
+
+
+func _coop_gallery_round_trip() -> void:
+	# La salle de bifurcation est paisible. Deux offres déterministes isolent leur retour de leur tirage.
+	host_hero().health.hp = 63
+	guest_hero().health.hp = 47
+	host_hero().ultimate_charge = 31.0
+	guest_hero().ultimate_charge = 42.0
+	arena.run["corruption"] = 15
+	var anchor: Vector2 = host_hero().global_position
+	for slot: int in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
+		arena._add_reward(slot, {"kind": &"bonus", "id": RelicStats.ALL[0]["id"]}, anchor + Vector2(16.0 * slot, 0.0))
+	var offers := _coop_room_offers()
+	check(offers.size() == 2, "Portes V4 : deux offres distinctes créées pour le test")
+	var outward := await _coop_cross(BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_PASSAGE, String(BiomeLayout.FORET_ROOTS))
+	if not outward:
+		return
+	check(_coop_room_offers().is_empty() and host_hero().health.hp == 63 and guest_hero().health.hp == 47,
+		"Portes V4 : la galerie conserve les PV et les offres restent dans leur salle")
+	var returned := await _coop_cross(BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_ROOTS, String(BiomeLayout.FORET_PASSAGE))
+	if not returned:
+		return
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var snapshot_run: Dictionary = v.get("run", {})
+		return v.get("room_offers", {}) == offers and snapshot_run.get("corruption", -1) == 15)
+	var slots: Dictionary = view.get("heroes", {})
+	var host: Dictionary = slots.get(NetSync.HOST_SLOT, {})
+	var guest: Dictionary = slots.get(NetSync.GUEST_SLOT, {})
+	var host_ultimate: Dictionary = host.get("ult", {})
+	var guest_ultimate: Dictionary = guest.get("ult", {})
+	check(_coop_room_offers() == offers and not view.is_empty(),
+		"Portes V4 : mêmes offres, places et positions au retour sur les deux pairs")
+	check(host.get("hp", -1) == 63 and guest.get("hp", -1) == 47 \
+		and host_ultimate.get("charge", -1.0) == 31.0 and guest_ultimate.get("charge", -1.0) == 42.0 \
+		and host_hero().health.hp == 63 and guest_hero().health.hp == 47 \
+		and arena.run.get("corruption", -1) == 15,
+		"Portes V4 : PV, charges d'ultime et corruption conservés au retour")
+
+
+## Le scénario injecte les commandes obsolètes et interdites sur le flux du jeu.
+## Les demandes autorisées passent par les boutons de la pause de l'invité.
+@rpc("authority", "call_remote", "reliable")
+func c_coop_travel(world_travel: bool, destination: StringName, visit: int, from_map: bool,
+		replay: bool = false) -> void:
+	if replay:
+		var request := {"travel": {"world": world_travel, "destination": String(destination),
+			"visit": visit, "id": net._travel_request_id}}
+		net._emit(func() -> void: net._rpc_guest_progress.rpc_id(1, request), false)
+	elif not from_map:
+		net.request_coop_travel(world_travel, destination, visit)
+	elif visit == arena.coop_travel_visit() and not arena._client_loading:
+		if not arena.pause_menu.visible:
+			arena.toggle_pause()
+		if world_travel:
+			arena.pause_menu._show_world_map()
+			arena.pause_menu._on_world_destination(destination)
+		else:
+			arena.pause_menu._show_biome_map()
+			arena.pause_menu._on_teleport()
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_coop_travel_plan_fault(enabled: bool) -> void:
+	arena.test_coop_plan_difference = enabled
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_coop_travel_walk(foot: Vector2, visit: int) -> void:
+	if arena._client_loading or arena.coop_travel_visit() != visit or not is_instance_valid(arena.local_hero()):
+		return
+	net.use_device_input = false
+	_stop_coop_door_bot()
+	_coop_door_visit = visit
+	_coop_door_bot = _coop_refuge_bot(arena.local_hero(), &"", net.local_intent)
+	_coop_door_bot.set_plan([foot], &"")
+
+
+func _host_coop_biomes_lot3() -> void:
+	var mode: String = _arg("--travel-case", "secret")
+	arena.world.world_seed = 12345
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready, "Voyages V4 : les deux places ont vérifié le Refuge")
+	if ready:
+		match mode:
+			"secret", "critical":
+				if await _coop_cross(&"exit_b", BiomeLayout.CRETES_ENTRY, "arrival"):
+					await _coop_world_travel_case(mode == "critical")
+			"puits":
+				if await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
+					await _coop_station_round_trip(false)
+			"foret", "foret_combat":
+				if await _coop_cross(&"exit_c", BiomeLayout.FORET_ENTRY, "arrival"):
+					await _coop_station_round_trip(true, mode == "foret_combat")
+	var code: int = 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)
+
+
+## Isole la validation des voyages du temps passé à parcourir les salles intermédiaires.
+## Les portes suivent le maintien normal et les victoires passent par les dégâts et signaux du jeu.
+func _coop_travel_fixture_door(gate_id: StringName) -> bool:
+	var gate := arena.gate_by_id(gate_id)
+	if not is_instance_valid(gate) or not gate.is_open or not gate.visible:
+		check(false, "Voyages V4 : porte ouverte %s" % gate_id)
+		return false
+	var visit: int = arena.sector_version
+	var destination: StringName = gate.data["to"]
+	var entry: String = gate.data["entry"]
+	_coop_travel_place(RunGraph.gate_foot(gate.data))
+	arena._process_gates(SectorGate.HOLD_TIME)
+	return await _coop_wait_crossing(destination, entry, visit)
+
+
+func _coop_travel_place(foot: Vector2) -> void:
+	for hero: Hero in [host_hero(), guest_hero()]:
+		hero.global_position = foot
+		hero.velocity = Vector2.ZERO
+
+
+func _coop_match_travel_maps() -> bool:
+	var maps := arena.coop_maps()
+	var visit: int = arena.sector_version
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var map_view_data: Dictionary = v.get("map", {})
+		return map_view_data.get("sv", -1) == visit and v.get("travel_maps", {}) == maps)
+	check(not view.is_empty(), "Voyages V4 : cartes, repères et destinations identiques dans la visite %d" % visit)
+	return not view.is_empty()
+
+
+func _coop_world_travel_case(critical: bool) -> void:
+	var world_state := arena.world_map_context()
+	check(not WorldGraph.has_secret_victory(world_state, WorldGraph.CRETES_SECRET_BOSS),
+		"Carte du monde V4 : liaison secrète masquée au départ")
+	if not await _coop_match_travel_maps():
+		return
+	if not await _coop_travel_fixture_door(BiomeLayout.CRETES_RAMPARTS):
+		return
+	if not await _coop_travel_fixture_door(BiomeLayout.CRETES_CAVE):
+		return
+	var guardian: Enemy
+	for node: Node in arena.actors.get_children():
+		if is_instance_valid(node) and node is Enemy:
+			guardian = node as Enemy
+			break
+	check(is_instance_valid(guardian), "Carte du monde V4 : le gardien secret est présent dans la cave")
+	if not is_instance_valid(guardian):
+		return
+	guardian.receive_hit(DamageInfo.make(10000, &"test_voyage"), null)
+	world_state = arena.world_map_context()
+	check(WorldGraph.has_secret_victory(world_state, WorldGraph.CRETES_SECRET_BOSS)
+		and not arena.can_travel_world_map(BiomeLayout.PUITS), "Carte du monde V4 : liaison révélée, départ encore fermé")
+	if not await _coop_match_travel_maps():
+		return
+	for door: StringName in [BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_PASSAGE, BiomeLayout.CRETES_BOSS]:
+		if not await _coop_travel_fixture_door(door):
+			return
+	var visit: int = arena.sector_version
+	if critical:
+		await _coop_expect_travel_refusal(true, BiomeLayout.PUITS, visit, "combat")
+	check(is_instance_valid(arena.tier_boss), "Carte du monde V4 : le Souverain est présent")
+	if not is_instance_valid(arena.tier_boss):
+		return
+	arena.tier_boss.receive_hit(DamageInfo.make(10000, &"test_voyage"), null)
+	check(not arena.can_travel_world_map(BiomeLayout.PUITS), "Carte du monde V4 : victoire acquise, départ à la sortie")
+	if not await _coop_travel_fixture_door(BiomeLayout.CRETES_EXIT):
+		return
+	visit = arena.sector_version
+	_coop_travel_place(arena._coop_travel_marker(arena.sector_def(), true))
+	check(arena.can_travel_world_map(BiomeLayout.PUITS) and arena.can_travel_world_map(BiomeLayout.FORET),
+		"Carte du monde V4 : la route secrète et la route normale sont ouvertes après le Souverain")
+	if not await _coop_match_travel_maps():
+		return
+	if critical:
+		await _coop_expect_travel_refusal(true, WorldGraph.FINAL_ID, visit, "verrouillée")
+		await _coop_expect_travel_refusal(true, BiomeLayout.PUITS, visit - 1, "expiré")
+		c_coop_travel_plan_fault.rpc_id(net._guest_peer, true)
+		c_coop_travel.rpc_id(net._guest_peer, true, BiomeLayout.PUITS, visit, true)
+		var failed_load := await report_until(func(v: Dictionary) -> bool:
+			return v.get("enc", &"") == BiomeLayout.CRETES_EXIT and v.get("travel_pause", false) \
+				and String(v.get("banner", "")).contains("Chargement impossible"))
+		check(not failed_load.is_empty() and arena.sector_version == visit and arena._coop_travel_pending.is_empty(),
+			"Carte du monde V4 : un plan divergent annule le chargement chez les deux pairs")
+		c_coop_travel_plan_fault.rpc_id(net._guest_peer, false)
+
+		# L'invité envoie l'autre route pendant la préparation de celle de l'hôte.
+		var request_before: int = net._last_travel_request
+		arena.toggle_pause()
+		arena.pause_menu._show_world_map()
+		arena.pause_menu._on_world_destination(BiomeLayout.PUITS)
+		check(not arena._coop_travel_pending.is_empty() and not get_tree().paused,
+			"Carte du monde V4 : l'hôte peut proposer sa liaison depuis la pause en ligne")
+		c_coop_travel.rpc_id(net._guest_peer, true, BiomeLayout.FORET, visit, true)
+		check(await wait_until(func() -> bool: return net._last_travel_request > request_before, 3.0),
+			"Carte du monde V4 : la demande concurrente a bien atteint l'hôte")
+	else:
+		c_coop_travel.rpc_id(net._guest_peer, true, BiomeLayout.PUITS, visit, true)
+	if not await _coop_verify_travel(BiomeLayout.ENTRY, "arrival", visit):
+		return
+	check(arena.run.get("completed_biomes", []) == [String(BiomeLayout.CRETES)],
+		"Carte du monde V4 : les Crêtes sont inscrites une seule fois dans le trajet")
+	if critical:
+		var reply_before := arena._coop_travel_reply.duplicate()
+		c_coop_travel.rpc_id(net._guest_peer, true, BiomeLayout.FORET, visit, false, true)
+		await wait_s(0.6)
+		check(arena.sector_version == visit + 1 and arena._coop_travel_reply == reply_before,
+			"Carte du monde V4 : l'opposition et la répétition ne déclenchent qu'un voyage")
+		await _coop_travel_disconnected()
+
+
+func _coop_expect_travel_refusal(world_travel: bool, destination: StringName, visit: int, reason: String) -> void:
+	var current: int = arena.sector_version
+	var previous_id: int = net._last_travel_request
+	c_coop_travel.rpc_id(net._guest_peer, world_travel, destination, visit, false)
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var reply: Dictionary = v.get("travel_reply", {})
+		return int(reply.get("id", 0)) > previous_id and String(reply.get("reason", "")).contains(reason))
+	check(not view.is_empty() and arena.sector_version == current,
+		"Voyages V4 : refus communiqué à l'invité (%s) dans la même visite" % reason)
+
+
+func _coop_station_round_trip(forest: bool, test_combat: bool = false) -> void:
+	var start_room: StringName = BiomeLayout.FORET_ENTRY if forest else BiomeLayout.ENTRY
+	var other_room: StringName = BiomeLayout.FORET_GLADE if forest else BiomeLayout.RESERVE
+	var doors: Array[StringName] = [BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_GLADE] if forest \
+		else [&"puits_passage", &"puits_detour"]
+	for door: StringName in doors:
+		if not await _coop_travel_fixture_door(door):
+			return
+	if forest:
+		# Le bot rallie les racines depuis le seuil d’arrivée, sur les deux pairs.
+		var foot := arena._coop_travel_marker(arena.sector_def(), false)
+		_coop_door_bot = _coop_refuge_bot(host_hero(), &"")
+		_coop_door_bot.set_plan([foot], &"")
+		c_coop_travel_walk.rpc_id(net._guest_peer, foot, arena.sector_version)
+		var together := await wait_until(func() -> bool:
+			return host_hero().position.distance_to(foot) < 18.0 \
+				and guest_hero().position.distance_to(foot) < 18.0, 10.0)
+		_stop_coop_door_bot()
+		_coop_guest_door(&"")
+		check(together, "Voyage rapide V4 : les deux robots rejoignent la racine en arche")
+		if not together:
+			return
+		check(is_instance_valid(arena.biome_miniboss), "Voyage rapide V4 : la Souche garde le repère")
+		if not is_instance_valid(arena.biome_miniboss):
+			return
+		if test_combat:
+			await _coop_expect_travel_refusal(false, start_room, arena.sector_version, "combat")
+		if is_instance_valid(arena.biome_miniboss):
+			arena.biome_miniboss.receive_hit(DamageInfo.make(10000, &"test_voyage"), null)
+	var entry: String = "root_station" if forest else "arrival"
+	for destination: StringName in [start_room, other_room]:
+		var visit: int = arena.sector_version
+		_coop_travel_place(arena._coop_travel_marker(arena.sector_def(), false))
+		if not await _coop_match_travel_maps():
+			return
+		c_coop_travel.rpc_id(net._guest_peer, false, destination, visit, true)
+		if not await _coop_verify_travel(destination, entry, visit):
+			return
+
+
+func _coop_verify_travel(destination: StringName, entry: String, visit: int) -> bool:
+	if not await _coop_wait_crossing(destination, entry, visit):
+		return false
+	var view := await report_until(func(v: Dictionary) -> bool: return not v.get("travel_pause", true))
+	var entries: Dictionary = arena.sector_def().get("entries", {})
+	var foot: Vector2 = entries.get(entry, Vector2.INF)
+	var safe: bool = not view.is_empty() and not arena.pause_menu.visible \
+		and host_hero().position.distance_to(foot) < 4.0 and guest_hero().position.distance_to(foot) < 4.0
+	for gate: SectorGate in arena.gates:
+		safe = safe and not gate.contains(host_hero()) and not gate.contains(guest_hero()) and gate.hold == 0.0
+	check(safe and arena.sector_version == visit + 1, "Voyages V4 : arrivée au repère prévu, hors portes, pause refermée")
+	if not safe:
+		return false
+	return await _coop_match_travel_maps()
+
+
+func _coop_travel_disconnected() -> void:
+	# Active un trajet rapide plausible avant la coupure de la vraie connexion.
+	var seen_rooms: Dictionary = arena.run.get("rooms_visited", {})
+	seen_rooms[String(BiomeLayout.RESERVE)] = true
+	var visit: int = arena.sector_version
+	check(arena.biome_teleport_destination() == BiomeLayout.RESERVE,
+		"Voyages V4 : le voyage rapide serait possible avec le partenaire")
+	var peer: int = net._guest_peer
+	c_quit.rpc_id(peer, 0)
+	arena.teleport_in_biome(BiomeLayout.RESERVE)
+	check(not arena._coop_travel_pending.is_empty(), "Voyages V4 : une préparation est active à la coupure")
+	if not await wait_until(func() -> bool: return not net.guest_connected() \
+			and arena._coop_travel_pending.is_empty(), 8.0):
+		check(false, "Voyages V4 : l'hôte détecte la déconnexion et annule le chargement")
+		return
+	check(not arena.teleport_in_biome(BiomeLayout.RESERVE) and arena.sector_version == visit
+		and arena.hud.banner.contains("connectés"), "Voyages V4 : voyage rapide refusé après déconnexion")
+	# Place ensuite l'hôte dans la situation d'une sortie gagnée pendant l'absence.
+	arena.run["biome_boss_defeated"] = String(WorldGraph.biome(BiomeLayout.PUITS)["boss_id"])
+	arena.load_sector(BiomeLayout.EXIT)
+	host_hero().position = arena._coop_travel_marker(arena.sector_def(), true)
+	visit = arena.sector_version
+	check(arena.can_travel_world_map(BiomeLayout.FORET) and not arena.travel_world_map(BiomeLayout.FORET)
+		and arena.sector_version == visit and arena.hud.banner.contains("connectés"),
+		"Voyages V4 : changement de biome refusé après déconnexion malgré une route ouverte")
+
+
+func _coop_profile_gold() -> int:
+	return int(arena.profile.progress.get("gold", 0)) if arena.profile != null else 0
+
+
+func _host_coop_biomes_lot4() -> void:
+	arena.world.world_seed = 12345
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready, "Or V4 : les deux places sont actives au Refuge")
+	if ready:
+		if await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
+			await _coop_gold_route()
+	var code: int = 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)
+
+
+func _coop_gold_route() -> void:
+	var unmarked := _has_arg("--sans-cible")
+	var initial_gold := _coop_profile_gold()
+	var initial_view := await report()
+	if not unmarked:
+		_pin_gold_encounter(BiomeLayout.CACHOT, Vector2(320, 320))
+	if not await _coop_cross(&"puits_passage", BiomeLayout.CACHOT, "arrival"):
+		return
+	if not await _clear_gold_encounter(not unmarked):
+		return
+	var host_view := Vector2i.ZERO if unmarked else Vector2i(3, 3)
+	var guest_view := Vector2i.ZERO if unmarked else Vector2i(2, 2)
+	if not await _match_coop_gold(host_view, guest_view):
+		return
+	if unmarked:
+		check(not arena.run.has(BiomeRoomState.COOP_WALLET),
+			"Or V4 : aucun reçu et aucune alternance sur une route sans cible")
+		return
+
+	var plan := BiomeLayout.coop_plan(arena._coop_plan_params())
+	if plan.is_empty():
+		check(false, "Or V4 : plan des Puits disponible")
+		return
+	var descent := BiomeLayout.coop_room_def(BiomeLayout.DESCENTE, plan)
+	var posts: Array = descent.get("grunts", [])
+	check(not posts.is_empty(), "Or V4 : la Descente possède un poste de rencontre")
+	if posts.is_empty():
+		return
+	_pin_gold_encounter(BiomeLayout.DESCENTE, posts[0])
+	if not await _coop_travel_fixture_door(&"puits_passage"):
+		return
+	if not await _clear_gold_encounter(true):
+		return
+	if not await _match_coop_gold(Vector2i(5, 2), Vector2i(5, 3)):
+		return
+	var second_view := await report()
+	check(_coop_profile_gold() == initial_gold and not second_view.is_empty()
+		and second_view.get("profile_gold", -1) == initial_view.get("profile_gold", -2),
+		"Or V4 : les parts n’entrent dans aucun portefeuille permanent")
+
+	var paid: Dictionary = arena.run.get(BiomeRoomState.COOP_WALLET, {}).duplicate(true)
+	check(arena._credit_route_corruption() == Vector2i.ZERO and arena.run.get(BiomeRoomState.COOP_WALLET, {}) == paid,
+		"Or V4 : un doublon ne modifie ni les soldes ni l’alternance")
+	if not await _coop_travel_fixture_door(&"puits_retour"):
+		return
+	check(arena.encounter == BiomeLayout.CACHOT and arena._remaining == 0,
+		"Or V4 : le Cachot reste nettoyé à la revisite")
+	if not await _match_coop_gold(Vector2i(5, 3), Vector2i(5, 2)):
+		return
+	await _coop_take_guest_offer()
+	if await _coop_travel_fixture_door(BiomeLayout.MERCHANT_GATE):
+		await _coop_gold_shop()
+
+
+func _pin_gold_encounter(sector: StringName, post: Vector2) -> void:
+	var records: Dictionary = arena.run.get_or_add(TestArena.ROUTE_ENCOUNTERS, {})
+	records[arena._biome_route_key(sector)] = {
+		"grunts": [post + Vector2(16.0, 0.0)], "beasts": [{
+			"kind": &"chauve_souris", "pos": post, "variant": Beast.Variant.GIVRE, "corruption_target": true,
+		}], "horde": false,
+	}
+
+
+func _clear_gold_encounter(marked: bool) -> bool:
+	var target: Beast
+	var enemies: Array[Enemy] = []
+	for node: Node in arena.actors.get_children():
+		if is_instance_valid(node) and node is Enemy:
+			enemies.append(node)
+			if node is Beast and node.corruption_target:
+				target = node
+	var spawned := not enemies.is_empty() and is_instance_valid(target) == marked
+	check(spawned, "Or V4 : rencontre réelle, cible attendue %s" % marked)
+	if not spawned:
+		return false
+	if marked:
+		var view := await report_until(func(v: Dictionary) -> bool:
+			var beasts: Dictionary = v.get("corruption_beasts", {})
+			return v.get("enc", &"") == arena.encounter and beasts.values().any(
+				func(state: Array) -> bool: return state[2] == true))
+		check(not view.is_empty(), "Or V4 : l’invité identifie la cible de corruption")
+		var before := arena.coop_gold_view(NetSync.HOST_SLOT)
+		target.receive_hit(DamageInfo.make(10000, &"test_or"), null)
+		check(arena._remaining > 0 and arena.coop_gold_view(NetSync.HOST_SLOT) == before,
+			"Or V4 : vaincre la cible seule ne verse rien")
+	# Dégâts sans participant pour isoler les cinq pièces du bonus des gains ordinaires.
+	for enemy: Enemy in enemies:
+		if enemy.is_alive():
+			enemy.receive_hit(DamageInfo.make(10000, &"test_or"), null)
+	check(arena._remaining == 0 and arena._resolved, "Or V4 : le dernier ennemi déclenche le nettoyage complet")
+	return arena._remaining == 0 and arena._resolved
+
+
+func _match_coop_gold(host_view: Vector2i, guest_view: Vector2i) -> bool:
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var label: String = v.get("coop_gold_text", "")
+		return v.get("enc", &"") == arena.encounter and v.get("coop_gold", Vector2i(-1, -1)) == guest_view \
+			and ("Or d’expédition %d" % guest_view.x) in label \
+			and (guest_view.y == 0 or ("Votre part du nettoyage +%d" % guest_view.y) in label))
+	var matched: bool = not view.is_empty() and arena.coop_gold_view(NetSync.HOST_SLOT) == host_view
+	check(matched, "Or V4 : hôte %d (+%d), invité %d (+%d) dans %s" % [
+		host_view.x, host_view.y, guest_view.x, guest_view.y, arena.encounter])
+	return matched
+
+
+func _coop_take_guest_offer() -> void:
+	var offer: RewardPedestal
+	for node: Node in arena.actors.get_children():
+		if is_instance_valid(node) and node is RewardPedestal and node.owner_slot == NetSync.GUEST_SLOT:
+			offer = node
+			break
+	check(is_instance_valid(offer), "Offres V4 : l’offre de l’invité existe après la revisite")
+	if not is_instance_valid(offer):
+		return
+	var before := _coop_room_offers()
+	var host := host_hero()
+	var guest := guest_hero()
+	host.use_device_input = false
+	host.global_position = offer.global_position
+	host.velocity = Vector2.ZERO
+	host.intent.interact_held = true
+	await wait_s(RewardPedestal.TAKE_TIME + 0.2)
+	host.intent.interact_held = false
+	check(is_instance_valid(offer) and _coop_room_offers() == before,
+		"Offres V4 : l’hôte ne peut pas prendre l’offre de l’invité")
+	if not is_instance_valid(offer):
+		return
+	guest.global_position = offer.global_position
+	guest.velocity = Vector2.ZERO
+	client_intent({"interact_held": true})
+	var taken := await wait_until(func() -> bool: return not is_instance_valid(offer), 5.0)
+	client_intent({"interact_held": false})
+	var after := _coop_room_offers()
+	var view := await report_until(func(v: Dictionary) -> bool: return v.get("room_offers", {}) == after)
+	check(taken and before.size() == after.size() + 1 and not view.is_empty(),
+		"Offres V4 : l’invité prend son offre et les deux pairs voient la même disparition")
+
+
+func _coop_gold_shop() -> void:
+	var merchant := arena.biome_merchant
+	check(is_instance_valid(merchant), "Or V4 : Cabre présent")
+	if not is_instance_valid(merchant):
+		return
+	var host := host_hero()
+	var guest := guest_hero()
+	host.use_device_input = false
+	_coop_travel_place(merchant.global_position)
+	host.health.hp -= 20
+	guest.health.hp -= 20
+	var host_hp: int = host.health.hp
+	var guest_hp: int = guest.health.hp
+	# Provisionne seulement l’hôte. L’invité tient la vraie commande réseau devant le même soin.
+	BiomeRoomState.add_coop_gold(arena.run, NetSync.HOST_SLOT, BiomeMerchant.PRICE)
+	client_intent({"interact_held": true})
+	var held := await wait_until(func() -> bool: return guest.intent.interact_held, 5.0)
+	await wait_s(HealSource.USE_TIME + 0.3)
+	check(held and guest.health.hp == guest_hp and arena.coop_gold_view(NetSync.HOST_SLOT).x == BiomeMerchant.PRICE + 5
+		and arena.coop_gold_view(NetSync.GUEST_SLOT).x == 5,
+		"Or V4 : l’invité sans fonds ne peut pas dépenser l’or de l’hôte")
+	client_intent({"interact_held": false})
+	check(await wait_until(func() -> bool: return not guest.intent.interact_held, 5.0),
+		"Or V4 : relâchement de l’invité appliqué")
+	host.intent.interact_held = true
+	var host_bought := await wait_until(func() -> bool: return host.health.hp > host_hp, 5.0)
+	host.intent.interact_held = false
+	check(host_bought and guest.health.hp == guest_hp and arena.coop_gold_view(NetSync.HOST_SLOT).x == 5,
+		"Or V4 : l’hôte dépense uniquement son solde")
+	BiomeRoomState.add_coop_gold(arena.run, NetSync.GUEST_SLOT, BiomeMerchant.PRICE)
+	client_intent({"interact_held": true})
+	var guest_bought := await wait_until(func() -> bool: return guest.health.hp > guest_hp, 5.0)
+	client_intent({"interact_held": false})
+	var view := await report_until(func(v: Dictionary) -> bool: return v.get("shop_sold", false) == true)
+	check(guest_bought and not view.is_empty(), "Or V4 : l’invité achète son propre soin et voit son stock épuisé")
+	await _match_coop_gold(Vector2i(5, 0), Vector2i(5, 0))
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_lot5_crash() -> void:
+	if scenario == "coop_biomes_lot5_client" and net.test_hold_coop_reward_ack:
+		print("NET lot 5 : profil écrit, coupure avant confirmation")
+		OS.kill(OS.get_process_id())
+
+
+func _lot5_disk_profile() -> Dictionary:
+	var saved := SaveStore.read(arena.profile_path, PlayerProfile.KIND)
+	if saved.is_empty():
+		return {}
+	var reread := PlayerProfile.from_dict(saved)
+	var reaper := ProgressBook.hero(reread.progress, &"faucheuse")
+	return {"xp": reaper.get("xp", 0), "receipts": reread.coop_receipts,
+		"kills": reaper.get("stats", {}).get(&"kills", 0)}
+
+
+func _host_coop_biomes_lot5() -> void:
+	arena.world.world_seed = 12345
+	# Prépare le déblocage canonique du kit pour les deux places, dans le profil isolé.
+	var quest := ReaperQuest.new()
+	for biome: StringName in ReaperQuest.MINIBOSS_BY_BIOME:
+		quest.record_miniboss(biome, ReaperQuest.MINIBOSS_BY_BIOME.get(biome, &""))
+	quest.record_secret_boss()
+	arena.profile.reaper_quest = quest.to_dict()
+	host_hero().swap_data(TestArena.FAUCHEUSE)
+	check(arena.profile.save(arena.profile_path), "Gains V4 : profil hôte isolé créé")
+	if await wait_until(_coop_confirmed, 20.0):
+		check(guest_hero().data.hero_id == &"faucheuse", "Gains V4 : deux places jouent la Faucheuse")
+		if await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
+			_pin_gold_encounter(BiomeLayout.CACHOT, Vector2(320, 320))
+			if await _coop_cross(&"puits_passage", BiomeLayout.CACHOT, "arrival"):
+				await _lot5_play_rewards()
+	else:
+		check(false, "Gains V4 : invité connecté et chargé")
+	var code: int = 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)
+
+
+func _lot5_play_rewards() -> void:
+	var marked: Beast
+	var other: Grunt
+	for node: Node in arena.actors.get_children():
+		if not is_instance_valid(node):
+			continue
+		if node is Beast and node.corruption_target:
+			marked = node
+		elif node is Grunt:
+			other = node
+	var spawned: bool = is_instance_valid(marked) and is_instance_valid(other)
+	check(spawned, "Gains V4 : une cible corrompue et un fantassin")
+	if not spawned:
+		return
+	# Immobilise les cibles au poste pour exercer les coups via les commandes normales.
+	marked.set_physics_process(false)
+	other.set_physics_process(false)
+	var post: Vector2 = marked.global_position
+	other.global_position = post + Vector2(95, 0)
+	var host_gauge := host_hero().kit.soul_gauge()
+	var guest_gauge := guest_hero().kit.soul_gauge()
+	for h: Hero in [host_hero(), guest_hero()]:
+		h.health.grant_invulnerability(30.0)
+	var marked_xp: int = roundi(TestArena.kill_threat(marked) * ProgressDefs.XP_PER_THREAT)
+	var other_xp: int = roundi(TestArena.kill_threat(other) * ProgressDefs.XP_PER_THREAT)
+	var marked_soul: float = SoulGauge.kill_gain(marked)
+	var other_soul: float = SoulGauge.kill_gain(other)
+	if not await _lot5_strike(marked, NetSync.GUEST_SLOT, false):
+		return
+	if not await _lot5_strike(marked, NetSync.HOST_SLOT, true):
+		return
+	arena._award_kill(marked)  # même notification rejouée
+	check(is_equal_approx(host_gauge.value, marked_soul) and is_zero_approx(guest_gauge.value),
+		"Gains V4 : âme de la créature corrompue au dernier coup seulement, même en cas de doublon")
+	other.global_position = post
+	if not await _lot5_strike(other, NetSync.HOST_SLOT, false):
+		return
+	# Vieillit le vrai impact à l'horloge de la cible immobilisée.
+	other._clock += 10.1
+	if not await _lot5_strike(other, NetSync.GUEST_SLOT, true):
+		return
+	check(is_equal_approx(host_gauge.value, marked_soul) and is_equal_approx(guest_gauge.value, other_soul),
+		"Gains V4 : l'invité reçoit l'âme de son propre dernier coup")
+	var before := await report()
+	check(_lot5_disk_profile().get("xp", -1) == 0 and before.get("profil_disque", {}).get("xp", -1) == 0,
+		"Gains V4 : les profils attendent le seuil suivant")
+	if not await _coop_travel_fixture_door(BiomeLayout.MERCHANT_GATE):
+		return
+	var ready := await report_until(func(v: Dictionary) -> bool:
+		return v.get("profil_disque", {}).get("xp", -1) == marked_xp + other_xp)
+	var local := _lot5_disk_profile()
+	var guest: Dictionary = ready.get("profil_disque", {})
+	check(local.get("xp", -1) == marked_xp and local.get("kills", -1) == 1
+		and guest.get("kills", -1) == 2,
+		"Gains V4 : aide récente créditée, aide de plus de dix secondes écartée, profils distincts")
+	if guest.is_empty():
+		return
+	var recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
+	if not _has_arg("--coupure-recu"):
+		check(await wait_until(func() -> bool: return net._coop_pending_batch(recipient).is_empty(), 8.0),
+			"Gains V4 : réception confirmée, file de l’hôte vidée")
+		return
+	check(not net._coop_pending_batch(recipient).is_empty(), "Gains V4 : gains conservés sans confirmation")
+	var disconnected := [false]
+	net.guest_left.connect(func(_slot: int) -> void: disconnected[0] = true, CONNECT_ONE_SHOT)
+	c_lot5_crash.rpc_id(net._guest_peer)
+	var cut := await wait_until(func() -> bool: return disconnected[0], 15.0)
+	check(cut, "Gains V4 : coupure avant confirmation observée")
+	if not cut or not await wait_until(_coop_confirmed, 20.0):
+		check(false, "Gains V4 : invité redémarré et reconnecté")
+		return
+	var replay := await report_until(func(v: Dictionary) -> bool: return v.get("gains_recus", 0) > 0)
+	var acked := await wait_until(func() -> bool: return net._coop_pending_batch(recipient).is_empty(), 8.0)
+	check(acked and replay.get("profil_disque", {}) == guest and _lot5_disk_profile() == local,
+		"Gains V4 : renvoi confirmé après redémarrage, deux profils relus à l'identique")
+
+
+func _lot5_strike(target: Enemy, slot: int, lethal: bool) -> bool:
+	var h := arena.hero_for_slot(slot)
+	h.use_device_input = false
+	h.global_position = target.global_position + Vector2(-24, 0)
+	h.velocity = Vector2.ZERO
+	h.facing = 1
+	if lethal:
+		target.health.hp = 1
+	var before: int = target.health.hp
+	if slot == NetSync.HOST_SLOT:
+		h.intent.attack_pressed = true
+	else:
+		client_intent({"attack_pressed": true})
+	var hit := await wait_until(func() -> bool:
+		return is_instance_valid(target) and target.health.hp < before and target.last_hero_hit_slot == slot, 3.0)
+	check(hit and target.is_alive() != lethal, "Gains V4 : frappe J%d, létale %s" % [slot, lethal])
+	await wait_s(0.35)
+	return hit and is_instance_valid(target) and target.is_alive() != lethal

@@ -775,9 +775,40 @@ static func coop_plan(params: Dictionary) -> Dictionary:
 
 
 static func coop_room_def(id: StringName, plan: Dictionary) -> Dictionary:
-	if plan["biome_id"] != PUITS:
-		return regional_room_def(id, plan)
-	return room_def(id, plan["descent"], true, plan["rooms"].has(SECRET), true, true)
+	var room := room_def(id, plan["descent"], true, plan["rooms"].has(SECRET), true, true) \
+		if plan["biome_id"] == PUITS else regional_room_def(id, plan)
+	if id in [CACHOT, CRETES_PASSAGE] and not room.is_empty():
+		# Un poste sur le terrain existant permet un nettoyage avant la Descente et après un changement de biome.
+		var foot := Vector2(320, 320)
+		if id == CRETES_PASSAGE:
+			foot = _cretes_foot(room["terrain"], 320)
+		room["kind"] = "route"
+		room["grunts"] = [foot]
+	return room
+
+
+static func coop_station_entry(id: StringName, room: Dictionary) -> String:
+	if id in [ENTRY, RESERVE]:
+		return "arrival"
+	var station: Dictionary = room.get("travel_station", {})
+	return station.get("entry", "")
+
+
+static func coop_travel_foot_valid(room: Dictionary, foot: Vector2) -> bool:
+	if not foot.is_finite():
+		return false
+	var grid: TerrainGrid = room.get("terrain", null)
+	if not is_instance_valid(grid):
+		return false
+	var floor_cell := grid.to_cell(foot + Vector2(0, 1))
+	var air_cell := grid.to_cell(foot - Vector2(0, 2))
+	if not grid.is_solid(floor_cell.x, floor_cell.y) or grid.is_solid(air_cell.x, air_cell.y):
+		return false
+	for gate: Dictionary in room.get("gates", []):
+		var rect: Rect2 = gate.get("rect", Rect2())
+		if rect.grow_individual(2.0, 0.0, 2.0, 2.0).has_point(foot - Vector2(0, 2)):
+			return false
+	return true
 
 
 ## Les seuils et les portes doivent correspondre avant qu'une grille puisse être utilisée.
@@ -832,10 +863,9 @@ static func coop_apply_geometry(def: Dictionary, raw: Variant, expected: String)
 	grid.mat = geometry["mat"]
 	grid.supports = geometry["supports"]
 	def["terrain"] = grid
+	# Le type des tableaux fait partie de l'empreinte binaire, même quand ils sont vides.
 	for key: String in ["solid", "platforms", "hazards"]:
-		var typed_rects: Array[Rect2] = []
-		typed_rects.assign(geometry[key])
-		def[key] = typed_rects
+		def[key] = geometry[key]
 	def["width"] = bounds[0]
 	def["height"] = bounds[1]
 	def["top"] = bounds[2]

@@ -337,6 +337,63 @@ verdict "coop V4 capacité, hôte" $HC
 verdict "coop V4 capacité, invité compatible" $CC
 verdict "coop V4 capacité, invité sans capacité" $CA
 
+echo "== Scénario 48 : aller-retour par la galerie de la Forêt, 80 ms par sens et 2 % de pertes"
+run_pair 48_galerie 24755 coop_biomes_lot2 --coop-biomes-trial --lag=80 --loss=0.02
+
+echo "== Scénario 49 : portes séparées, attente et réanimation, 150 ms par sens et 5 % de pertes"
+run_pair 49_portes 24756 coop_biomes_lot2 --coop-biomes-trial --lag=150 --loss=0.05 --portes-critiques
+
+echo "== Scénario 50 : cartes, cave secrète et trajet après le Souverain, 80 ms par sens et 2 % de pertes"
+run_pair 50_secret 24757 coop_biomes_lot3 --coop-biomes-trial --travel-case=secret --lag=80 --loss=0.02
+
+echo "== Scénario 51 : voyages rapides aller-retour, 80 ms par sens et 2 % de pertes"
+run_pair 51_puits 24758 coop_biomes_lot3 --coop-biomes-trial --travel-case=puits --lag=80 --loss=0.02
+run_pair 51_foret 24759 coop_biomes_lot3 --coop-biomes-trial --travel-case=foret --lag=80 --loss=0.02
+
+echo "== Scénario 52 : arbitrage, refus et déconnexion, 150 ms par sens et 5 % de pertes"
+run_pair 52_voyages 24760 coop_biomes_lot3 --coop-biomes-trial --travel-case=critical --lag=150 --loss=0.05
+run_pair 52_combat 24761 coop_biomes_lot3 --coop-biomes-trial --travel-case=foret_combat --lag=150 --loss=0.05
+
+echo "== Scénario 53 : or et achats par place, 150 ms par sens et 5 % de pertes"
+run_pair 53_or 24762 coop_biomes_lot4 --coop-biomes-trial --lag=150 --loss=0.05
+run_pair 53_sans_cible 24763 coop_biomes_lot4 --coop-biomes-trial --lag=150 --loss=0.05 --sans-cible
+
+run_lot5() {
+	local name=$1 port=$2 lag=$3 loss=$4 cut=$5
+	local profiles
+	profiles=$(mktemp -d "$OUT/lot5.XXXXXX") || { verdict "$name dossiers de profil" 1; return; }
+	profiles=$(cd "$profiles" && pwd)
+	local shared=(--coop-biomes-trial "--port=$port" --hero=faucheuse "--lag=$lag" "--loss=$loss")
+	local guest=(--join=127.0.0.1 "--token=jeton-$name" --net-test=coop_biomes_lot5_client "--save-dir=$profiles/invite")
+	local cut_host=()
+	if [ "$cut" = yes ]; then cut_host=(--coupure-recu); fi
+	run --host --bind=127.0.0.1 --net-test=coop_biomes_lot5 "--save-dir=$profiles/hote" \
+		"${shared[@]}" "${cut_host[@]}" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
+	sleep 1.5
+	local cc
+	if [ "$cut" = yes ]; then
+		run "${guest[@]}" "${shared[@]}" --couper-recu > "$OUT/${name}_invite_coupe.log" 2>&1
+		cc=$?
+		if [ "$cc" -eq 137 ] && grep -q '^NET lot 5 : profil écrit' "$OUT/${name}_invite_coupe.log"; then
+			sleep 6
+		else
+			verdict "premier invité coupé avant confirmation" 1
+		fi
+	fi
+	run "${guest[@]}" "${shared[@]}" > "$OUT/${name}_invite.log" 2>&1 & local c=$!
+	wait "$h"; local hc=$?; wait "$c"; cc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${name}_hote.log"
+	verdict "processus hôte $name" "$hc"
+	verdict "processus invité $name" "$cc"
+}
+
+echo "== Scénario 54 : âmes et participation, 80 ms par sens et 2 % de pertes"
+run_lot5 54_ames_xp 24764 80 0.02 no
+echo "== Scénario 55 : renvoi après coupure avant confirmation, 150 ms par sens et 5 % de pertes"
+run_lot5 55_recus 24765 150 0.05 yes
+echo "== Scénario 56 : route A publique, 80 ms par sens et 2 % de pertes"
+RUN_TIMEOUT=150 run_pair 56_route_a_historique 24766 route_a --route-limit=120 --lag=80 --loss=0.02
+
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
 	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done

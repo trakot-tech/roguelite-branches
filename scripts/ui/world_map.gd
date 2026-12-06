@@ -44,6 +44,10 @@ func show_routes(context: Dictionary, can_depart: Callable, experimental_biomes:
 	_public_cretes = public_cretes
 	_public_foret = public_foret
 	_diagram.queue_redraw()
+	var previous_choice: StringName = &""
+	for child: Button in _choices.get_children():
+		if child.has_focus():
+			previous_choice = child.get_meta(&"destination", &"")
 	for child: Node in _choices.get_children():
 		_choices.remove_child(child)
 		child.queue_free()
@@ -61,7 +65,10 @@ func show_routes(context: Dictionary, can_depart: Callable, experimental_biomes:
 		button.add_theme_font_size_override("font_size", GameSettings.font(12))
 		button.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
 		button.pressed.connect(_request_destination.bind(destination))
+		button.set_meta(&"destination", destination)
 		_choices.add_child(button)
+		if destination == previous_choice:
+			button.grab_focus()
 
 
 func _request_destination(destination: StringName) -> void:

@@ -45,6 +45,9 @@ var _biome_map: BiomeMap
 var _btn_teleport: Button
 var _btn_world_map: Button
 var _world_map: WorldMap
+var _map_visit: int = -1
+var _coop_maps: Dictionary = {}
+var _travel_error: Label
 
 
 func _init() -> void:
@@ -255,8 +258,44 @@ func _show_pause() -> void:
 
 
 func _process(_delta: float) -> void:
-	if visible and on_main_page():
+	if not visible:
+		return
+	if arena != null and arena.coop_biomes_active and (_map_is_open() or _world_map_is_open()):
+		if not _coop_map_visit_current():
+			close()
+			return
+		var maps := arena.coop_maps()
+		if maps != _coop_maps:
+			if _map_is_open():
+				_show_biome_map(false)
+			else:
+				_show_world_map(false)
+	elif on_main_page():
 		_refresh_ultimate_choices()
+
+
+func _coop_map_visit_current() -> bool:
+	return not arena.coop_biomes_active or (not arena._client_loading \
+		and _map_visit == arena.coop_travel_visit() and arena._client_announced_visit <= _map_visit)
+
+
+func _remember_coop_maps(focus_back: bool) -> void:
+	if arena.coop_biomes_active:
+		_map_visit = arena.coop_travel_visit()
+		_coop_maps = arena.coop_maps()
+	if focus_back:
+		_btn_a.grab_focus()
+
+
+func show_travel_error(reason: String) -> void:
+	if _travel_error == null:
+		_travel_error = Label.new()
+		_travel_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_travel_error.add_theme_font_size_override("font_size", GameSettings.font(11))
+		_box.add_child(_travel_error)
+		_box.move_child(_travel_error, _text.get_index() + 1)
+	_travel_error.text = reason
+	_travel_error.show()
 
 
 func _hide_ultimate_choices() -> void:
@@ -286,7 +325,7 @@ func _choose_ultimate(index: int) -> void:
 	_refresh_ultimate_choices()
 
 
-func _show_biome_map() -> void:
+func _show_biome_map(focus_back: bool = true) -> void:
 	if arena == null:
 		return
 	var chart := arena.biome_map_chart()
@@ -302,7 +341,11 @@ func _show_biome_map() -> void:
 	_hide_ultimate_choices()
 	var forest: bool = arena.run.get("biome", "") == String(BiomeLayout.FORET)
 	_title.text = "Carte de la Forêt" if forest else "Carte des Puits"
+	if arena.run.get("biome", "") == String(BiomeLayout.CRETES):
+		_title.text = "Carte des Crêtes"
 	_text.text = "En doré, votre salle actuelle."
+	if arena.coop_biomes_active and not arena.biome_teleport_stations().is_empty():
+		_text.text += " Pour voyager, rejoignez ensemble le repère d’une salle dégagée."
 	_biome_map.show_chart(chart, arena.biome_teleport_stations())
 	var destination := arena.biome_teleport_destination()
 	if destination != &"":
@@ -317,13 +360,16 @@ func _show_biome_map() -> void:
 		_btn_teleport.text = "%s · %s" % [travel_label, BiomeMap.ROOMS[destination][1]]
 		_btn_teleport.show()
 	elif _btn_teleport != null:
+		if _btn_teleport.has_focus():
+			_btn_a.grab_focus()
 		_btn_teleport.hide()
 	_btn_a.text = "Retour"
-	_btn_a.grab_focus()
+	_remember_coop_maps(focus_back)
 
 
 func _on_teleport() -> void:
-	if arena != null and _map_is_open() and arena.teleport_in_biome(arena.biome_teleport_destination()):
+	if arena != null and _map_is_open() and _coop_map_visit_current() \
+			and arena.teleport_in_biome(arena.biome_teleport_destination()):
 		close()
 
 
@@ -332,6 +378,8 @@ func _map_is_open() -> bool:
 
 
 func _hide_biome_map() -> void:
+	if _travel_error != null:
+		_travel_error.hide()
 	if _btn_teleport != null:
 		_btn_teleport.hide()
 	if _btn_map != null:
@@ -340,11 +388,12 @@ func _hide_biome_map() -> void:
 		_biome_map.hide()
 
 
-func _show_world_map() -> void:
+func _show_world_map(focus_back: bool = true) -> void:
 	if arena == null or not arena.can_view_world_map():
 		return
-	_hide_biome_map()
-	_hide_world_map()
+	if focus_back:
+		_hide_biome_map()
+		_hide_world_map()
 	if _world_map == null:
 		_world_map = WorldMap.new()
 		_box.add_child(_world_map)
@@ -357,15 +406,19 @@ func _show_world_map() -> void:
 	_title.text = "Carte du monde"
 	_text.text = "Choisissez votre départ en franchissant un seuil du Refuge." if context.is_empty() \
 		else "Les départs s’ouvrent à la sortie du biome, après la victoire."
+	if arena.coop_biomes_active and not context.is_empty():
+		_text.text += " Réunissez les deux héros au repère de la sortie."
 	_world_map.show_routes(context, arena.can_travel_world_map,
-		arena.experimental_biomes, arena.public_cretes_enabled(), arena.public_foret_enabled())
+		arena.experimental_biomes or arena.coop_biomes_active, arena.public_cretes_enabled(), arena.public_foret_enabled())
 	_world_map.show()
 	_btn_a.text = "Retour"
-	_btn_a.grab_focus()
+	_remember_coop_maps(focus_back)
+	if focus_back == false and get_viewport().gui_get_focus_owner() == null:
+		_btn_a.grab_focus()
 
 
 func _on_world_destination(destination: StringName) -> void:
-	if _world_map_is_open() and arena != null and arena.travel_world_map(destination):
+	if _world_map_is_open() and arena != null and _coop_map_visit_current() and arena.travel_world_map(destination):
 		close()
 
 

@@ -153,6 +153,8 @@ var replayed_steps: int = 0
 var _last_counts: Array[int] = NetSync.zero_counts()
 var _tick: int = 0
 var _next_net_id: int = 1
+var _travel_request_id: int = 0
+var _last_travel_request: int = 0
 var _sent_meta_hash: int = 0
 ## Hôte : dernière visite dont l'invité a confirmé que SA carte est prête. Sur un secteur généré, ses commandes sont
 ## ignorées tant que la confirmation ne vise pas la visite en cours (aucun déplacement pendant son chargement).
@@ -324,6 +326,11 @@ func _emit_server_lost() -> void:
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 	if is_host() and _guest_peer != 0 and multiplayer.get_remote_sender_id() == _guest_peer:
+		if arena.coop_biomes_active and roster.has("coop_reward_ack"):
+			var ids: Variant = roster.get("coop_reward_ack", [])
+			if ids is Array and ids.size() <= COOP_REWARD_BATCH:
+				_ack_coop_profile_rewards(coop_reward_recipient(GUEST_SLOT), ids)
+			return
 		guest_regional_loot = roster.get("regional_loot", false) == true
 		arena.accept_guest_roster(roster)
 
@@ -396,6 +403,12 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 
 
 func _accept_guest(peer: int) -> void:
+	if arena.coop_biomes_active and is_instance_valid(arena.biome_merchant):
+		arena.biome_merchant.reset_hold(GUEST_SLOT)
+	_last_travel_request = 0
+	arena._coop_travel_reply = {}
+	if not arena._coop_travel_pending.is_empty():
+		arena._cancel_coop_travel("La place de l’invité a changé.")
 	_rpc_join_accepted.rpc_id(peer, GUEST_SLOT)
 	_send_guest_earned()
 	_flush_guest_rewards()
@@ -480,8 +493,10 @@ func host_begin_map_visit() -> void:
 	_remote_intent = HeroIntent.new()
 	_last_applied_seq = -1
 	if arena.coop_biomes_active:
+		_guest_ready_visit = -1
 		_last_counts = zero_counts()
 		_last_input_ms = 0
+		_step_tokens = 1
 
 
 func client_begin_coop_visit() -> void:
@@ -784,12 +799,14 @@ func _physics_process(delta: float) -> void:
 	if is_client():
 		_apply_pending_reconcile()  # dans le pas de physique, avant la prédiction de cette image
 	if is_host():
+		_pump_coop_profile_rewards(now)
 		for id: int in _pending_peers.keys():
 			if now - int(_pending_peers[id]) > HANDSHAKE_TIMEOUT_MS:
 				_pending_peers.erase(id)
 				if _peer != null:
 					_peer.disconnect_peer(id)
-		if _reserve_left >= 0.0:
+		# La place qui possède l'or et les offres reste au même joueur jusqu'au Refuge.
+		if _reserve_left >= 0.0 and not (arena.coop_biomes_active and arena.encounter != SectorDefs.START):
 			_reserve_left -= delta
 			if _reserve_left < 0.0:
 				_guest_token = ""
@@ -1224,9 +1241,54 @@ func request_ultimate(id: StringName, clan: StringName, visit: int) -> void:
 		_emit(func() -> void: _rpc_guest_progress.rpc_id(1, summaries), false)
 
 
+## Intention facultative sur le flux fiable existant, sans nouveau numéro de RPC.
+func request_coop_travel(world_travel: bool, destination: StringName, visit: int) -> void:
+	if not is_client() or local_slot != GUEST_SLOT or not arena.coop_biomes_active:
+		return
+	_travel_request_id += 1
+	var request := {"travel": {"world": world_travel, "destination": String(destination),
+		"visit": visit, "id": _travel_request_id}}
+	_emit(func() -> void: _rpc_guest_progress.rpc_id(1, request), false)
+
+
+func reply_coop_travel(serial: int, visit: int, ready: bool) -> void:
+	if not is_client() or local_slot != GUEST_SLOT or not arena.coop_biomes_active:
+		return
+	var response := {"travel_check": {"id": serial, "visit": visit, "ready": ready}}
+	_emit(func() -> void: _rpc_guest_progress.rpc_id(1, response), false)
+
+
+func _receive_coop_travel(raw: Variant) -> void:
+	if not arena.coop_biomes_active or not raw is Dictionary:
+		return
+	var request_id: Variant = raw.get("id", 0)
+	var visit: Variant = raw.get("visit", -1)
+	var destination: Variant = raw.get("destination", "")
+	var world_travel: Variant = raw.get("world", null)
+	if not request_id is int or request_id <= _last_travel_request or not visit is int \
+			or not destination is String or destination.length() > 64 or not world_travel is bool:
+		return
+	_last_travel_request = request_id
+	var reason := arena.arbitrate_coop_travel(world_travel, StringName(destination), visit)
+	if not reason.is_empty():
+		arena._coop_travel_reply = {"visit": arena.sector_version, "reason": reason, "id": request_id}
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_guest_progress(raw: Variant) -> void:
 	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer:
+		return
+	if raw is Dictionary and raw.has("travel"):
+		_receive_coop_travel(raw.get("travel", {}))
+		return
+	if raw is Dictionary and raw.has("travel_check"):
+		var response: Variant = raw.get("travel_check", {})
+		if arena.coop_biomes_active and response is Dictionary:
+			var serial: Variant = response.get("id", -1)
+			var visit: Variant = response.get("visit", -1)
+			var ready: Variant = response.get("ready", null)
+			if serial is int and visit is int and ready is bool:
+				arena.confirm_coop_travel(serial, visit, ready)
 		return
 	if raw is Dictionary and raw.has("ultimate"):
 		if arena.coop_biomes_active and _guest_gated():
@@ -1286,6 +1348,98 @@ static func sanitize_summaries(raw: Variant) -> Dictionary:
 	return out
 
 
+const COOP_REWARD_BATCH: int = 32
+var _coop_reward_outbox: Dictionary = {}
+var _coop_reward_path: String = ""
+var _coop_reward_dirty: bool = false
+var _coop_reward_retry_ms: int = 0
+var test_hold_coop_reward_ack: bool = false
+var test_coop_reward_deliveries: int = 0
+
+
+func load_coop_reward_outbox(profile_path: String) -> void:
+	if not profile_path.is_empty():
+		_coop_reward_path = profile_path + ".gains"
+		var saved := SaveStore.read(_coop_reward_path, "gains_coop_v4")
+		var pending: Variant = saved.get("pending", {})
+		if pending is Dictionary:
+			_coop_reward_outbox = pending
+
+
+func coop_reward_recipient(slot: int) -> String:
+	if slot == HOST_SLOT:
+		return "host"
+	return _guest_token.sha256_text() if slot == GUEST_SLOT and not _guest_token.is_empty() else ""
+
+
+func queue_coop_profile_rewards(staged: Dictionary) -> void:
+	for recipient: String in staged:
+		var pending: Dictionary = _coop_reward_outbox.get_or_add(recipient, {})
+		var gains: Dictionary = staged.get(recipient, {})
+		pending.merge(gains)
+		_coop_reward_dirty = true
+	_save_coop_reward_outbox()
+	_coop_reward_retry_ms = 0
+
+
+func _save_coop_reward_outbox() -> void:
+	if _coop_reward_dirty and not _coop_reward_path.is_empty():
+		_coop_reward_dirty = not SaveStore.write(_coop_reward_path, "gains_coop_v4", {"pending": _coop_reward_outbox})
+
+
+func _coop_pending_batch(recipient: String) -> Dictionary:
+	var pending: Variant = _coop_reward_outbox.get(recipient, {})
+	var batch: Dictionary = {}
+	if pending is Dictionary:
+		for id: Variant in pending:
+			batch[id] = pending[id]
+			if batch.size() >= COOP_REWARD_BATCH:
+				break
+	return batch
+
+
+func _pump_coop_profile_rewards(now: int) -> void:
+	if not arena.coop_biomes_active or now < _coop_reward_retry_ms \
+			or (_coop_reward_outbox.is_empty() and not _coop_reward_dirty):
+		return
+	_coop_reward_retry_ms = now + 1000
+	_save_coop_reward_outbox()
+	if _coop_reward_dirty:
+		return
+	var local_batch := _coop_pending_batch("host")
+	if not local_batch.is_empty():
+		_ack_coop_profile_rewards("host", arena.commit_coop_profile_rewards(local_batch))
+	if _guest_peer != 0:
+		var batch := _coop_pending_batch(coop_reward_recipient(GUEST_SLOT))
+		if not batch.is_empty():
+			var peer: int = _guest_peer
+			_emit(func() -> void:
+				if peer == _guest_peer:
+					_rpc_guest_rewards.rpc_id(peer, {"coop_receipts_v4": batch}), false)
+
+
+func _ack_coop_profile_rewards(recipient: String, ids: Array) -> void:
+	var pending: Variant = _coop_reward_outbox.get(recipient, {})
+	if not pending is Dictionary:
+		return
+	for id: Variant in ids:
+		if id is String and pending.erase(id):
+			_coop_reward_dirty = true
+	if pending.is_empty():
+		_coop_reward_outbox.erase(recipient)
+	_save_coop_reward_outbox()
+
+
+func _receive_coop_profile_rewards(batch: Variant) -> void:
+	if not arena.coop_biomes_active or not batch is Dictionary or batch.size() > COOP_REWARD_BATCH:
+		return
+	if arena.net_config.has("net_test"):
+		test_coop_reward_deliveries += 1
+	var ids := arena.commit_coop_profile_rewards(batch)
+	if not ids.is_empty() and not test_hold_coop_reward_ack:
+		_emit(func() -> void: _rpc_zz_clan_roster.rpc_id(1, {"coop_reward_ack": ids}), false)
+
+
 ## Hôte : récompenses de l'invité regroupées par héros ; envoyées tout de suite s'il est là, sinon à son retour.
 func queue_guest_rewards(hero_id: StringName, xp: int, gold: int, essence: int, stats: Dictionary) -> void:
 	if not is_host() or _guest_token.is_empty():
@@ -1313,4 +1467,7 @@ func _flush_guest_rewards() -> void:
 @rpc("authority", "call_remote", "reliable")
 func _rpc_guest_rewards(raw: Variant) -> void:
 	if is_client() and local_slot == GUEST_SLOT and multiplayer.get_remote_sender_id() == 1:
-		arena.save_guest_rewards(raw)
+		if raw is Dictionary and raw.has("coop_receipts_v4"):
+			_receive_coop_profile_rewards(raw.get("coop_receipts_v4", {}))
+		else:
+			arena.save_guest_rewards(raw)

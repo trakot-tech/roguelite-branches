@@ -604,6 +604,11 @@ func _launch(cfg: Dictionary) -> void:
 	if cfg.get("mode", "solo") == "solo":
 		cfg.erase("coop_biomes_trial")
 	elif cfg.get("coop_biomes_trial", false):
+		var trial_dir: String = cfg.get("save_dir", "")
+		if trial_dir.is_empty() and not cfg.has("net_test"):
+			trial_dir = "user://coop_biomes_trial".path_join(String(cfg["mode"]))
+		if not trial_dir.is_empty():
+			cfg["coop_profile_path"] = trial_dir.path_join("profil_coop_v4.sav")
 		cfg.merge({"save_dir": "", "guide": false, "no_journal": true}, true)
 		if not cfg.has("token"):
 			cfg["token"] = "essai-v4-%08x%08x" % [randi(), randi()]

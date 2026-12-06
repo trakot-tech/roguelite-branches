@@ -105,6 +105,19 @@ var generated_routes: bool = false
 ## communautés. Choisi au menu ; faux par défaut et dans tous les tests historiques.
 var biome_mode: bool = false
 var coop_biomes_active: bool = false
+var _coop_sector_profile_rewards: Dictionary = {}
+var _coop_profile_reward_serial: int = 0
+var _coop_gate_in_progress: bool = false
+var _coop_map_travel: bool = false
+var _coop_travel_serial: int = 0
+var _coop_travel_pending: Dictionary = {}
+var _coop_travel_room: Dictionary = {}
+var _coop_checked_travel: int = 0
+var _coop_prepared_arrival: Dictionary = {}
+var _coop_client_maps: Dictionary = {}
+var _coop_travel_reply: Dictionary = {}
+const COOP_TRAVEL_RADIUS: float = 24.0
+const COOP_TRAVEL_TIMEOUT_MS: int = 5000
 var _coop_pending_room: Dictionary = {}
 var _coop_plan_blocked: bool = false
 var coop_client_fingerprint: String = ""
@@ -242,6 +255,7 @@ var pause_menu: PauseMenu
 var npc_talk: NpcTalk
 var branch_altar: BranchAltar
 var biome_merchant: BiomeMerchant
+var _client_coop_gold: Vector2i = Vector2i.ZERO
 var _weapon_altar_taken: bool = false
 var _altar_request: int = 0
 var _altar_reply: Dictionary = {}
@@ -330,6 +344,9 @@ func _ready() -> void:
 	elif net_config.has("save_dir"):
 		save_dir = net_config["save_dir"]
 	profile = PlayerProfile.new()
+	profile_path = net_config.get("coop_profile_path", "")
+	if not profile_path.is_empty():
+		profile = PlayerProfile.load_or_migrate(profile_path, {})
 	# Invité : le profil (catalogue personnel + membres de clan) est chargé dans _start_client.
 	if mode != "client":
 		hero.member = profile.member_for(hero.data.hero_id) if save_dir == "" else {}
@@ -343,6 +360,7 @@ func _ready() -> void:
 	coop_biomes_active = net.is_host() and net_config.get("coop_biomes_trial", false) == true
 	if coop_biomes_active:
 		biome_mode = true
+		net.load_coop_reward_outbox(profile_path)
 	net.prediction_enabled = bool(net_config.get("predict", true))
 	if net_config.has("lag") or net_config.has("loss"):
 		net.set_simulated_conditions(int(net_config.get("lag", 0)), float(net_config.get("loss", 0.0)))
@@ -887,7 +905,13 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			return
 		if id == BiomeLayout.SECRET and not BiomeRoomState.secret_open(run):
 			return
-		if coop_biomes_active:
+		if _coop_map_travel:
+			var identity: Dictionary = _coop_travel_pending.get("identity", {})
+			if identity.get("params", {}) != _coop_plan_params() or identity.get("room", "") != String(id) \
+					or identity.get("entry", "") != entry:
+				return
+			room = _coop_travel_room
+		elif coop_biomes_active:
 			var plan := BiomeLayout.coop_plan(_coop_plan_params())
 			if not plan.is_empty():
 				room = BiomeLayout.coop_room_def(id, plan)
@@ -906,10 +930,27 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		if room.is_empty():
 			hud.banner = "Terrain des Puits indisponible." if run.get("biome", "") == String(BiomeLayout.PUITS) else "Salle du biome indisponible."
 			return
+	if coop_biomes_active and _coop_gate_in_progress:
+		if room.is_empty() and id != SectorDefs.START:
+			return
+		var target_def: Dictionary = room if not room.is_empty() else ENCOUNTERS[SectorDefs.START]
+		var entries: Dictionary = target_def.get("entries", {})
+		var arrival: Variant = entries.get(entry, null)
+		if not arrival is Vector2 or not arrival.is_finite():
+			return
+		if _coop_map_travel and not BiomeLayout.coop_travel_foot_valid(target_def, arrival):
+			return
 	# L'équipe quitte le carrefour (sortie, échec) avant la fin de la bataille : elle se termine sans elle.
 	if conflict_director != null:
 		conflict_director.resolve_offscreen()
 		conflict_director = null
+	if not _coop_map_travel and not _coop_travel_pending.is_empty():
+		_clear_coop_travel()
+	if coop_biomes_active and net.is_host():
+		if id != SectorDefs.START or _arrival_reason not in ["echec", "abandon"]:
+			net.queue_coop_profile_rewards(_coop_sector_profile_rewards)
+		_coop_sector_profile_rewards.clear()
+		_coop_profile_reward_serial = 0
 	encounter = id
 	_route_corruption_target = false
 	_corruption_arrival = ""
@@ -1070,13 +1111,14 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	for g: Dictionary in gate_defs:
 		var gate := SectorGate.new()
 		gate.setup(_biome_gate(id, g))
-		if coop_biomes_active and not room.is_empty():
+		if trial_guest_room:
 			gate.is_open = false
-		if gate.id() == BiomeLayout.SECRET_GATE:
+			gate.visible = gate.id() != BiomeLayout.SECRET_GATE
+		elif gate.id() == BiomeLayout.SECRET_GATE:
 			gate.is_open = BiomeRoomState.secret_open(run)
 			gate.visible = gate.is_open
 			_secret_hint_pending = not gate.is_open
-		if returns and not coop_biomes_active:
+		if returns and not trial_guest_room:
 			if g.get("shortcut_locked", false):
 				gate.is_open = run.get(BiomeRoomState.SHORTCUT_FIELD, false)
 			elif g["requires_clear"]:
@@ -1096,7 +1138,12 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	camera.limit_right = int(width)
 	camera.limit_bottom = int(bottom)
 	hud.encounter_name = def["title"]
+	if coop_biomes_active and not room.is_empty():
+		_add_coop_travel_marker(def)
+	if coop_biomes_active and id == BiomeLayout.MERCHANT and def.has("merchant"):
+		_spawn_biome_merchant(def["merchant"])
 	if _is_remote_view():
+		_client_coop_gold = Vector2i.ZERO
 		hud.banner = ""  # la bannière du nouveau secteur arrive par les méta-données
 		_apply_pending_meta()
 		net.client_map_ready(_client_sector_version)  # carte validée et posée : l'hôte peut appliquer mes commandes
@@ -1116,7 +1163,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	# Brume des filets : mêmes postes, même nombre ; les lanceurs se terrent, des rôdeurs myopes sortent.
 	var misty: bool = misty_here()
 	var inhabitants: Dictionary = MistDefs.spawns(def, misty)
-	if id == BiomeLayout.CRETES_CAVE and _solo_biome_rooms() and biome_run \
+	if id == BiomeLayout.CRETES_CAVE and (_solo_biome_rooms() or coop_biomes_active) and biome_run \
 			and not WorldGraph.has_secret_victory(run, WorldGraph.CRETES_SECRET_BOSS):
 		_spawn_cretes_secret_boss()
 	if def["kind"] == "route" and not inhabitants["lanceurs"].is_empty():
@@ -1167,8 +1214,11 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			beast.corruption_target = marked
 			if beast.corruption_target:
 				_corruption_arrival = "Corruption · %s" % beast.corruption_element_label()
-				if not _corruption_paid().has(_biome_route_key(id)):
-					_corruption_arrival += " · +%d or au nettoyage" % CORRUPTION_ROUTE_GOLD
+				if not _route_gold_paid():
+					if coop_biomes_active:
+						_corruption_arrival += " · %d or à partager au nettoyage" % CORRUPTION_ROUTE_GOLD
+					else:
+						_corruption_arrival += " · +%d or au nettoyage" % CORRUPTION_ROUTE_GOLD
 			beast.position = b["pos"]
 			if returns:
 				beast.set_meta(ROOM_POST, beast.position)
@@ -1234,12 +1284,8 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_show_branch_altar(point)
 		if not _weapon_altar_taken and not room_state.has("offers"):
 			_offer_altar_weapons(point, [])
-	if id == BiomeLayout.MERCHANT:
-		biome_merchant = BiomeMerchant.new()
-		biome_merchant.position = def["merchant"]
-		var stock_seed := SectorBuilder.sector_seed(world.world_seed, int(run["expedition"]), id)
-		biome_merchant.stock_relic(run, stock_seed)
-		actors.add_child(biome_merchant)
+	if id == BiomeLayout.MERCHANT and not coop_biomes_active:
+		_spawn_biome_merchant(def["merchant"])
 	if bool(def.get("conflict", false)):
 		_start_conflict_episode()
 		_show_faction_post(conflict.plan.get("post_owner", world.carrefour_owner()))
@@ -1254,7 +1300,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_spawn_amber(id, def)
 		_spawn_mist_marker(id, def)
 	_sync_mist_veil()
-	_place_team(def["entries"][entry])
+	_place_team(def["entries"][entry], coop_biomes_active and _coop_gate_in_progress and id != SectorDefs.START)
 	camera.reset_smoothing()
 	hud.banner = GuideTexts.text("brume.arrivee") if misty else _corruption_arrival
 	if id == SectorDefs.START and _arrival_banner != "":
@@ -1268,6 +1314,33 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if id == SectorDefs.START:
 		prefetch_routes()
 	sector_entered.emit(id, entry)
+
+
+func _spawn_biome_merchant(point: Vector2) -> void:
+	biome_merchant = BiomeMerchant.new()
+	biome_merchant.position = point
+	if not _is_remote_view():
+		var seed := SectorBuilder.sector_seed(world.world_seed, int(run.get("expedition", 0)), encounter)
+		biome_merchant.stock_relic(run, seed, NetSync.HOST_SLOT, coop_biomes_active)
+		if coop_biomes_active:
+			biome_merchant.stock_relic(run, hash([seed, NetSync.GUEST_SLOT]), NetSync.GUEST_SLOT, true)
+	actors.add_child(biome_merchant)
+
+
+func _route_gold_paid() -> bool:
+	var key := _biome_route_key(encounter)
+	if coop_biomes_active:
+		return BiomeRoomState.coop_receipt(run, key) != Vector2i.ZERO
+	return _corruption_paid().has(key)
+
+
+## Solde et part du nettoyage pour la place du joueur, calculés par l’hôte.
+func coop_gold_view(slot: int) -> Vector2i:
+	if _is_remote_view():
+		return _client_coop_gold
+	var parts := BiomeRoomState.coop_receipt(run, _biome_route_key(encounter))
+	var share: int = parts.x if slot == NetSync.HOST_SLOT else parts.y
+	return Vector2i(BiomeRoomState.coop_gold(run, slot), share)
 
 
 func _biome_route_key(id: StringName) -> String:
@@ -1817,6 +1890,8 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 			"supernatural_intro": start["supernatural_intro"], "boss_faction": "",
 			"phenomena": start["phenomena"], "phenomena_seen": [], "techniques_before": world.techniques_unlocked.size(),
 			"map_mode": "j8" if generated_routes else "j7", "brume": mist_plan}
+		if coop_biomes_active and net.is_host():
+			_coop_reward_expedition()
 		if biome_mode:
 			# Nouveau déroulé : pas d'épisode de conflit, pas de brume des filets ni de manifestation.
 			conflict = null
@@ -2068,15 +2143,19 @@ func _on_heal_used(slot: int, healed: int) -> void:
 	session_note("soin J%d : +%d PV en %s" % [slot, healed, encounter])
 
 
-## Replace toute l'équipe à un point d'entrée, PV pleins (début de secteur, réapparition).
+## Replace toute l'équipe à un point d'entrée, avec l'état courant lors d'un passage intérieur en coop V4.
 ## Les héros absents (invité déconnecté) suivent aussi : à leur retour, ils sont dans le bon secteur.
-func _place_team(at: Vector2) -> void:
+func _place_team(at: Vector2, keep_expedition: bool = false) -> void:
 	_respawn_timer = -1.0
 	for slot: int in heroes:
 		var h := hero_for_slot(slot)
 		if h != null:
 			h.show_member_tag = encounter == SectorDefs.START
-			h.revive(at + GUEST_SPAWN_OFFSET * (slot - 1))
+			if keep_expedition:
+				# Les héros ne se bloquent pas entre eux. Le seuil vérifié convient aux deux.
+				h.enter_biome_room(at)
+			else:
+				h.revive(at + GUEST_SPAWN_OFFSET * (slot - 1))
 
 
 ## Passage d'un secteur à l'autre : l'équipe garde ses PV (pas de soin en changeant de branche).
@@ -2089,14 +2168,28 @@ func _take_gate(gate: SectorGate) -> void:
 		return
 	var starts_rooms := encounter == SectorDefs.START and WorldGraph.room_start(biome) == destination and biome != &""
 	if starts_rooms or _room_entry != "":
-		if not gate.is_open or not gates.has(gate) or not (_solo_biome_rooms() or (coop_biomes_active and starts_rooms)):
+		if not gate.is_open or not gates.has(gate) or not (_solo_biome_rooms() or coop_biomes_active):
 			return
-	if gate.data["to"] == SectorDefs.START:
+	if coop_biomes_active:
+		if _coop_gate_in_progress or not gates.has(gate) or not gate.visible or not gate.is_open \
+				or gate.hold < 1.0 or not _coop_team_ready() \
+				or not gate.contains_standing_pair(hero_for_slot(NetSync.HOST_SLOT), hero_for_slot(NetSync.GUEST_SLOT)):
+			return
+		if not (starts_rooms or _room_entry != ""):
+			return
+		_coop_gate_in_progress = true
+		for previous_gate: SectorGate in gates:
+			previous_gate.hold = 0.0
+	var previous_reason: String = _arrival_reason
+	if destination == SectorDefs.START:
 		# Retour par le dispositif provisoire après le chef : fin du contenu disponible.
 		_arrival_reason = "fin_contenu" if String(run.get("chief_defeated", "")) != "" \
 			or String(run.get("biome_boss_defeated", "")) != "" else "retour"
 	var opens_shortcut := _room_returns() and encounter == BiomeLayout.SHORTCUT_FROM and gate.id() == BiomeLayout.SHORTCUT
-	_travel_to_sector(gate.data["to"], gate.data["entry"], starts_rooms, opens_shortcut)
+	var travelled := _travel_to_sector(destination, gate.data["entry"], starts_rooms, opens_shortcut)
+	if coop_biomes_active and not travelled:
+		_arrival_reason = previous_reason
+	_coop_gate_in_progress = false
 
 
 func _travel_to_sector(destination: StringName, entry: String, starts_rooms: bool = false,
@@ -2118,7 +2211,11 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 				break
 		if destination == BiomeLayout.ENTRY:
 			run["puits_layout_version"] = BiomeLayout.MERCHANT_VERSION
-			if coop_biomes_active:
+			if _coop_map_travel:
+				var identity: Dictionary = _coop_travel_pending.get("identity", {})
+				var params: Dictionary = identity.get("params", {})
+				run["puits_descent"] = params.get("descent", {})
+			elif coop_biomes_active:
 				run["puits_descent"] = SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
 	if not starts_rooms and _room_returns():
 		_remember_room_offers()
@@ -2174,12 +2271,15 @@ func public_foret_enabled() -> bool:
 
 
 func can_view_world_map() -> bool:
-	return _solo_biome_rooms() and biome_run and (encounter == SectorDefs.START or _room_entry != "")
+	return (_solo_biome_rooms() and biome_run or coop_biomes_active) \
+		and not _client_loading and (encounter == SectorDefs.START or _room_entry != "")
 
 
 func world_map_context() -> Dictionary:
 	if not can_view_world_map() or encounter == SectorDefs.START:
 		return {}
+	if coop_biomes_active and _is_remote_view():
+		return _coop_client_maps.get("world", {})
 	return {
 		"biome_id": run.get("biome", ""),
 		"defeated_boss_id": run.get("biome_boss_defeated", ""),
@@ -2191,12 +2291,13 @@ func world_map_context() -> Dictionary:
 func can_travel_world_map(destination: StringName) -> bool:
 	if not can_view_world_map() or _room_entry.is_empty():
 		return false
-	var source: StringName
-	match encounter:
-		BiomeLayout.EXIT: source = BiomeLayout.PUITS
-		BiomeLayout.CRETES_EXIT: source = BiomeLayout.CRETES
-		BiomeLayout.FORET_EXIT: source = BiomeLayout.FORET
-		_: return false
+	if coop_biomes_active and _is_remote_view():
+		return destination in _coop_client_maps.get("world_destinations", [])
+	var source := WorldGraph.exit_biome(encounter)
+	if source == &"":
+		return false
+	if coop_biomes_active:
+		return WorldGraph.can_travel(source, destination, world_map_context(), true)
 	var h := local_hero()
 	return is_instance_valid(h) and not h.is_dead() \
 		and WorldGraph.can_travel(source, destination, world_map_context(), experimental_biomes,
@@ -2204,6 +2305,12 @@ func can_travel_world_map(destination: StringName) -> bool:
 
 
 func travel_world_map(destination: StringName) -> bool:
+	if coop_biomes_active:
+		return _request_coop_travel(true, destination)
+	return _travel_world_map(destination)
+
+
+func _travel_world_map(destination: StringName) -> bool:
 	if not can_travel_world_map(destination):
 		return false
 	var previous := run.duplicate(true)
@@ -2220,6 +2327,8 @@ func travel_world_map(destination: StringName) -> bool:
 
 
 func can_view_biome_map() -> bool:
+	if coop_biomes_active:
+		return not _client_loading and _room_entry != ""
 	return _solo_biome_rooms() and biome_run and _room_entry != "" \
 		and run.get("biome", "") in [String(BiomeLayout.PUITS), String(BiomeLayout.FORET)]
 
@@ -2227,6 +2336,11 @@ func can_view_biome_map() -> bool:
 func biome_map_chart() -> Dictionary:
 	if not can_view_biome_map():
 		return {}
+	if coop_biomes_active:
+		if _is_remote_view():
+			return _coop_client_maps.get("local", {})
+		var coop_plan := BiomeLayout.coop_plan(_coop_plan_params())
+		return {} if coop_plan.is_empty() else BiomeMap.revealed(coop_plan, run, encounter)
 	var plan := BiomeLayout.regional_plan(StringName(run.get("biome", "")), world.world_seed)
 	if plan.is_empty():
 		plan = BiomeLayout.build_puits(run.get("puits_descent", {}), _room_returns(),
@@ -2236,22 +2350,32 @@ func biome_map_chart() -> Dictionary:
 
 ## Accès aux bornes limité au plan qui conserve l'état des salles revisitées.
 func biome_teleport_stations() -> Array[StringName]:
+	if coop_biomes_active and _is_remote_view():
+		var known: Array[StringName] = []
+		known.assign(_coop_client_maps.get("stations", []))
+		return known
 	if not can_view_biome_map() or not _room_returns():
 		return []
 	return BiomeRoomState.discovered_stations(run)
 
 
 func biome_teleport_destination() -> StringName:
+	if coop_biomes_active and _is_remote_view():
+		return _coop_client_maps.get("local_destination", &"")
 	var stations := biome_teleport_stations()
-	if stations.size() != 2 or encounter not in stations or _remaining != 0:
+	if stations.size() != 2 or encounter not in stations or _remaining != 0 \
+			or (coop_biomes_active and is_instance_valid(biome_miniboss) and biome_miniboss.is_alive()):
 		return &""
-	var h := local_hero()
-	if not is_instance_valid(h) or h.is_dead():
-		return &""
+	if not coop_biomes_active:
+		var h := local_hero()
+		if not is_instance_valid(h) or h.is_dead():
+			return &""
 	return stations[1] if encounter == stations[0] else stations[0]
 
 
 func teleport_in_biome(destination: StringName) -> bool:
+	if coop_biomes_active:
+		return _request_coop_travel(false, destination)
 	if destination == &"" or destination != biome_teleport_destination():
 		return false
 	if run.get("biome", "") == String(BiomeLayout.FORET):
@@ -2261,6 +2385,159 @@ func teleport_in_biome(destination: StringName) -> bool:
 		var entry: String = station.get("entry", "")
 		return not entry.is_empty() and _travel_to_sector(destination, entry)
 	return _travel_to_sector(destination, "arrival")
+
+
+## Les options du graphe et les découvertes de la visite viennent de l'hôte.
+func coop_maps() -> Dictionary:
+	if _is_remote_view():
+		return _coop_client_maps
+	var destinations: Array[StringName] = []
+	for destination: StringName in WorldGraph.starts():
+		if can_travel_world_map(destination):
+			destinations.append(destination)
+	return {"world": world_map_context(), "world_destinations": destinations,
+		"local": biome_map_chart(), "stations": biome_teleport_stations(),
+		"local_destination": biome_teleport_destination()}
+
+
+func coop_travel_visit() -> int:
+	return _client_sector_version if _is_remote_view() else sector_version
+
+
+func _coop_travel_marker(def: Dictionary, world_travel: bool) -> Vector2:
+	var entries: Dictionary = def.get("entries", {})
+	if world_travel:
+		match encounter:
+			BiomeLayout.EXIT: return entries.get("arrival", Vector2.INF)
+			BiomeLayout.CRETES_EXIT: return entries.get(String(BiomeLayout.CRETES_BOSS), Vector2.INF)
+			BiomeLayout.FORET_EXIT: return entries.get(String(BiomeLayout.FORET_BOSS), Vector2.INF)
+		return Vector2.INF
+	var station := BiomeLayout.coop_station_entry(encounter, def)
+	return entries.get(station, Vector2.INF)
+
+
+func _add_coop_travel_marker(def: Dictionary) -> void:
+	var world_travel: bool = WorldGraph.exit_biome(encounter) != &""
+	var foot := _coop_travel_marker(def, world_travel)
+	if not foot.is_finite():
+		return
+	var label := Label.new()
+	label.text = "Départ vers le monde" if world_travel else "Repère de voyage"
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", GameSettings.font(11))
+	label.size.x = 160.0
+	label.position = foot + Vector2(-80.0, -50.0)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	level.add_child(label)
+
+
+## La pause se referme au changement de visite après la vérification des deux pairs.
+func _request_coop_travel(world_travel: bool, destination: StringName) -> bool:
+	if _is_remote_view():
+		if not _client_loading and _client_announced_visit <= _client_sector_version:
+			net.request_coop_travel(world_travel, destination, _client_sector_version)
+			if pause_menu.visible:
+				pause_menu.show_travel_error("Vérification de la salle d’arrivée…")
+		return false
+	var reason := arbitrate_coop_travel(world_travel, destination, sector_version)
+	if not reason.is_empty():
+		_show_coop_travel_error(reason)
+	elif pause_menu.visible:
+		pause_menu.show_travel_error("Vérification de la salle d’arrivée…")
+	return false
+
+
+func _show_coop_travel_error(reason: String) -> void:
+	hud.banner = reason
+	if pause_menu.visible:
+		pause_menu.show_travel_error(reason)
+
+
+## Vérifie la demande sur l'hôte avant et après la préparation de l'invité.
+func _coop_travel_refusal(world_travel: bool, destination: StringName, visit: int) -> String:
+	if not coop_biomes_active or not net.is_host() or _coop_gate_in_progress or visit != sector_version:
+		return "Cette demande de voyage a expiré."
+	if not _coop_team_ready():
+		return "Le voyage attend que les deux héros soient connectés et prêts."
+	var host := hero_for_slot(NetSync.HOST_SLOT)
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	if not is_instance_valid(host) or not is_instance_valid(guest) or host.is_dead() or guest.is_dead():
+		return "Relevez le héros à terre avant de voyager."
+	if _remaining != 0 or (is_instance_valid(biome_miniboss) and biome_miniboss.is_alive()):
+		return "Terminez le combat avant de voyager."
+	if world_travel:
+		if not can_travel_world_map(destination):
+			return "Cette destination est verrouillée."
+	elif destination == &"" or destination != biome_teleport_destination():
+		return "Ce voyage rapide est indisponible."
+	var foot := _coop_travel_marker(sector_def(), world_travel)
+	if not foot.is_finite() or host.global_position.distance_to(foot) > COOP_TRAVEL_RADIUS \
+			or guest.global_position.distance_to(foot) > COOP_TRAVEL_RADIUS:
+		return "Réunissez les deux héros au repère de départ."
+	return ""
+
+
+## Prépare l'arrivée sans toucher à la visite ni à l'état de départ.
+func arbitrate_coop_travel(world_travel: bool, destination: StringName, visit: int) -> String:
+	var reason := _coop_travel_refusal(world_travel, destination, visit)
+	if not reason.is_empty():
+		return reason
+	if not _coop_travel_pending.is_empty():
+		return "Un voyage est déjà en cours de vérification."
+	var params := _coop_plan_params(destination if world_travel else &"")
+	var plan := BiomeLayout.coop_plan(params)
+	var room_id := WorldGraph.room_start(destination) if world_travel else destination
+	var room := {} if plan.is_empty() else BiomeLayout.coop_room_def(room_id, plan)
+	var entry := "arrival" if world_travel else BiomeLayout.coop_station_entry(room_id, room)
+	var entries: Dictionary = room.get("entries", {})
+	var foot: Variant = entries.get(entry, null)
+	if not foot is Vector2 or not BiomeLayout.coop_travel_foot_valid(room, foot):
+		return "Chargement impossible. Les deux héros restent au départ."
+	var identity := _coop_room_identity(room_id, entry, room, params)
+	var geometry := MapPool.pack(BiomeLayout.coop_geometry(room))
+	_coop_travel_serial += 1
+	_coop_travel_room = room
+	_coop_travel_pending = {"id": _coop_travel_serial, "visit": visit, "world": world_travel,
+		"destination": destination, "identity": identity, "geometry": geometry,
+		"deadline": Time.get_ticks_msec() + COOP_TRAVEL_TIMEOUT_MS}
+	return ""
+
+
+func _clear_coop_travel() -> void:
+	_coop_travel_pending = {}
+	_coop_travel_room = {}
+
+
+func _cancel_coop_travel(reason: String) -> void:
+	_clear_coop_travel()
+	_show_coop_travel_error("Voyage annulé. " + reason)
+
+
+func confirm_coop_travel(serial: int, visit: int, ready: bool) -> void:
+	if not net.is_host() or _coop_travel_pending.get("id", -1) != serial \
+			or _coop_travel_pending.get("visit", -1) != visit or sector_version != visit:
+		return
+	if not ready or Time.get_ticks_msec() >= int(_coop_travel_pending.get("deadline", 0)):
+		_cancel_coop_travel("Chargement impossible. Les deux héros restent au départ.")
+		return
+	var world_travel: bool = _coop_travel_pending.get("world", false)
+	var destination: StringName = _coop_travel_pending.get("destination", &"")
+	var reason := _coop_travel_refusal(world_travel, destination, visit)
+	if not reason.is_empty():
+		_cancel_coop_travel(reason)
+		return
+	var previous := run.duplicate(true)
+	_coop_gate_in_progress = true
+	_coop_map_travel = true
+	var identity: Dictionary = _coop_travel_pending.get("identity", {})
+	var travelled := _travel_world_map(destination) if world_travel \
+		else _travel_to_sector(destination, String(identity.get("entry", "")))
+	_coop_map_travel = false
+	_coop_gate_in_progress = false
+	_clear_coop_travel()
+	if not travelled:
+		run = previous
+		_show_coop_travel_error("Chargement impossible. Les deux héros restent au départ.")
 
 
 func _room_returns() -> bool:
@@ -2296,7 +2573,10 @@ func _remember_room_offers() -> void:
 	for child: Node in actors.get_children():
 		var p := child as RewardPedestal
 		if p != null and p.active and not p.is_taken and p.offer_kind != &"coffre":
-			offers.append({"kind": p.offer_kind, "id": p.offer_id, "pos": p.position})
+			var offer := {"kind": p.offer_kind, "id": p.offer_id, "pos": p.position}
+			if coop_biomes_active:
+				offer["slot"] = p.owner_slot
+			offers.append(offer)
 	state["offers"] = offers
 	if branch_altar != null:
 		state["altar"] = branch_altar.position
@@ -2304,7 +2584,8 @@ func _remember_room_offers() -> void:
 
 func _restore_room_rewards(def: Dictionary, state: Dictionary) -> void:
 	for offer: Dictionary in state.get("offers", []):
-		_add_reward(NetSync.HOST_SLOT, offer, offer["pos"])
+		var slot: int = offer.get("slot", NetSync.HOST_SLOT) if coop_biomes_active else NetSync.HOST_SLOT
+		_add_reward(slot, offer, offer["pos"])
 	if state.has("altar"):
 		_show_branch_altar(state["altar"])
 	if def.has("chest") and not state.get("chest_taken", false):
@@ -2315,12 +2596,15 @@ func _restore_room_rewards(def: Dictionary, state: Dictionary) -> void:
 		chest.taken.connect(_on_room_chest_taken)
 
 
-func _on_room_chest_taken(_slot: int, _kind: StringName, _id: StringName, _destroyed: StringName) -> void:
+func _on_room_chest_taken(slot: int, _kind: StringName, _id: StringName, _destroyed: StringName) -> void:
 	var state := BiomeRoomState.edit(run, encounter)
 	if state.get("chest_taken", false):
 		return
 	state["chest_taken"] = true
-	run["biome_gold"] = int(run.get("biome_gold", 0)) + ROOM_CHEST_GOLD
+	if coop_biomes_active:
+		BiomeRoomState.add_coop_gold(run, slot, ROOM_CHEST_GOLD)
+	else:
+		run["biome_gold"] = int(run.get("biome_gold", 0)) + ROOM_CHEST_GOLD
 	hud.banner = "Coffre de la réserve · +%d or d’expédition" % ROOM_CHEST_GOLD
 
 
@@ -2436,6 +2720,8 @@ func swap_hero_for_slot(slot: int) -> bool:
 func _physics_process(delta: float) -> void:
 	_sync_progress()
 	if _is_remote_view():
+		if is_instance_valid(biome_merchant) and not _client_loading:
+			biome_merchant.update_offer(local_hero(), run, delta, true, true, false, _client_coop_gold.x)
 		if _client_loading and not client_load_failed:
 			_client_wait += delta
 			_client_load_elapsed += delta
@@ -2459,8 +2745,10 @@ func _physics_process(delta: float) -> void:
 		return
 	if _secret_hint_pending:
 		_update_secret_hint()
-	if biome_merchant != null:
-		biome_merchant.update_offer(local_hero(), run, delta)
+	if is_instance_valid(biome_merchant):
+		biome_merchant.update_offer(local_hero(), run, delta, coop_biomes_active)
+		if coop_biomes_active and net.guest_connected() and not net._guest_gated():
+			biome_merchant.update_offer(hero_for_slot(NetSync.GUEST_SLOT), run, delta, true, false)
 	_process_gates(delta)
 
 
@@ -2472,9 +2760,18 @@ func _update_secret_hint() -> void:
 		Sfx.play(&"puits_chains")
 
 
+func _coop_team_ready() -> bool:
+	if not net.is_host() or not net.guest_connected() or net._guest_gated():
+		return false
+	var host := hero_for_slot(NetSync.HOST_SLOT)
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	return host != null and guest != null and not host.absent and not guest.absent
+
+
 ## Passage de groupe : toute l'équipe présente, debout, dans la même sortie ouverte.
 func _process_gates(delta: float) -> void:
-	if coop_biomes_active and (encounter != SectorDefs.START or not net.guest_connected() or net._guest_gated()):
+	if coop_biomes_active and (_coop_gate_in_progress or not _coop_team_ready()):
+		gate_hint = ""
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
 		return
@@ -2486,7 +2783,7 @@ func _process_gates(delta: float) -> void:
 			gate.hold = 0.0
 			continue
 		var inside: Array[Hero] = team.filter(func(h: Hero) -> bool: return gate.contains(h) and not h.is_dead())
-		if not gate.is_open or inside.is_empty():
+		if not gate.is_open or inside.is_empty() or (coop_biomes_active and not gate.visible):
 			gate.hold = 0.0
 			continue
 		if not down.is_empty():
@@ -2510,6 +2807,11 @@ func _process_gates(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	if not _coop_travel_pending.is_empty():
+		if not net.guest_connected():
+			_cancel_coop_travel("Le partenaire s’est déconnecté.")
+		elif Time.get_ticks_msec() >= int(_coop_travel_pending.get("deadline", 0)):
+			_cancel_coop_travel("Chargement impossible. Les deux héros restent au départ.")
 	if _web_recovery_sector != &"":
 		_check_web_recovery()
 	_step_pregen()
@@ -2542,6 +2844,12 @@ func _process(_delta: float) -> void:
 	hud.corruption_text = ""
 	if (biome_run or (_is_remote_view() and run.has("biome"))) and sector_def().get("kind", "") == "route":
 		hud.corruption_text = "Corruption %d/%d" % [run_corruption(), RUN_CORRUPTION_MAX]
+	if coop_biomes_active and encounter != SectorDefs.START and not _client_loading:
+		var wallet := coop_gold_view(local_slot)
+		var gold_text := "Or d’expédition %d" % wallet.x
+		if wallet.y > 0:
+			gold_text += " · Votre part du nettoyage +%d" % wallet.y
+		hud.corruption_text += ("\n" if hud.corruption_text != "" else "") + gold_text
 	hud.ping_ms = net.rtt_ms if net.is_client() else -1.0
 	for g: SectorGate in gates:
 		g.queue_redraw()
@@ -2584,7 +2892,7 @@ func _spawn_cretes_secret_boss() -> void:
 
 
 func _on_cretes_secret_boss_defeated(enemy: Enemy) -> void:
-	if not _solo_biome_rooms() or not biome_run or encounter != BiomeLayout.CRETES_CAVE \
+	if not (_solo_biome_rooms() or (coop_biomes_active and net.is_host())) or not biome_run or encounter != BiomeLayout.CRETES_CAVE \
 			or not is_instance_valid(enemy) or enemy.get_parent() != actors or enemy.is_queued_for_deletion():
 		return
 	var victories: Variant = run.get(WorldGraph.SECRET_VICTORIES, [])
@@ -2594,6 +2902,8 @@ func _on_cretes_secret_boss_defeated(enemy: Enemy) -> void:
 		return
 	victories.append(String(WorldGraph.CRETES_SECRET_BOSS))
 	run[WorldGraph.SECRET_VICTORIES] = victories
+	if coop_biomes_active and net.is_host():
+		_award_kill(enemy)
 	hud.banner = "Une route secrète apparaît sur la carte du monde."
 
 
@@ -2618,6 +2928,13 @@ func _on_biome_miniboss_defeated(enemy: Enemy, biome: StringName, kind: StringNa
 	_record_room_enemy_defeat(enemy)
 	biome_miniboss = null
 	Sfx.play(&"victory")
+	if coop_biomes_active and net.is_host():
+		_award_kill(enemy)
+		var recipient := net.coop_reward_recipient(enemy.last_hero_hit_slot)
+		if not recipient.is_empty():
+			var id := "%s:%s:ame:%s" % [_coop_reward_expedition(), enemy.last_hero_hit_slot, biome]
+			net.queue_coop_profile_rewards({recipient: {id: {"soul_biome": biome, "soul_boss": kind}}})
+		return
 	var fresh: bool = profile != null and profile.record_soul(biome, kind)
 	var saved := true
 	if fresh and profile_path != "":
@@ -2706,20 +3023,21 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 		hud.banner = "Secteur dégagé"
 		if corruption_gain.x > 0:
 			hud.banner += " · Corruption +%d" % corruption_gain.x
-		if corruption_gain.y > 0:
+		if corruption_gain.y > 0 and not coop_biomes_active:
 			hud.banner += " · +%d or d’expédition" % corruption_gain.y
 		if kind == "route" and not gates.is_empty():
 			# Combat important (secteur de route nettoyé) : une récompense par joueur, près de la sortie.
 			var foot := RunGraph.gate_foot(gates[0].data)
 			var anchor := foot + Vector2(-50.0 if foot.x > float(sector_def()["width"]) / 2.0 else 50.0, 0)
-			if encounter == BiomeLayout.DESCENTE:
+			if encounter == BiomeLayout.DESCENTE or coop_biomes_active:
 				var def: Dictionary = sector_def()
 				var spot := NpcPlacer.find_spot(def, anchor.x, foot.y, 0.0, float(def["width"]), [],
 					INF, NpcPlacer.ENTRY_MARGIN, false)
 				anchor = spot if NpcPlacer.valid(spot) else foot
 			_spawn_rewards(anchor, true, _route_reward_elite)
 			_offer_upgrades(foot + Vector2(-110.0 if foot.x > float(sector_def()["width"]) / 2.0 else 110.0, 0))
-			if encounter != BiomeLayout.DESCENTE or not _layout_has_altar():
+			if (encounter != BiomeLayout.DESCENTE or not _layout_has_altar()) \
+					and not (coop_biomes_active and encounter == BiomeLayout.CACHOT):
 				_spawn_branch_altar()
 			if String(run.get("horde_sector", "")) == String(encounter):
 				run["horde_sector"] = ""
@@ -2746,7 +3064,7 @@ func _credit_route_corruption() -> Vector2i:
 	var first_clear := not cleared.has(sector)
 	var paid := _corruption_paid()
 	var reward_key := _biome_route_key(encounter)
-	var gold := CORRUPTION_ROUTE_GOLD if _route_corruption_target and not paid.has(reward_key) else 0
+	var gold := CORRUPTION_ROUTE_GOLD if _route_corruption_target and not _route_gold_paid() else 0
 	if not first_clear and gold == 0:
 		return Vector2i.ZERO
 	var previous := run_corruption()
@@ -2757,9 +3075,12 @@ func _credit_route_corruption() -> Vector2i:
 		total = mini(previous + RUN_CORRUPTION_STEP, RUN_CORRUPTION_MAX)
 		run["corruption"] = total
 	if gold > 0:
-		paid[reward_key] = true
-		run[CORRUPTION_PAID] = paid
-		run["biome_gold"] = int(run.get("biome_gold", 0)) + gold
+		if coop_biomes_active:
+			BiomeRoomState.credit_coop_clear(run, reward_key, gold)
+		else:
+			paid[reward_key] = true
+			run[CORRUPTION_PAID] = paid
+			run["biome_gold"] = int(run.get("biome_gold", 0)) + gold
 	# Le point d'entrée conserve sa géométrie, ses achats et son or ordinaire.
 	# Le reçu et son delta d'or sont enregistrés dans la même écriture.
 	_patch_recovery(func(snap: Dictionary) -> void:
@@ -2776,12 +3097,15 @@ func _credit_route_corruption() -> Vector2i:
 			saved_run["corruption"] = total
 			saved_run["corruption_cleared"] = cleared.duplicate()
 			if gold > 0:
+				if coop_biomes_active:
+					BiomeRoomState.credit_coop_clear(saved_run, reward_key, gold)
+					return
 				var saved_paid: Variant = saved_run.get(CORRUPTION_PAID, {})
 				if saved_paid is Dictionary and saved_paid.has(reward_key):
 					return
 				var saved_gold: Variant = saved_run.get("biome_gold", 0)
 				saved_run["biome_gold"] = (saved_gold if saved_gold is int else 0) + gold
-				saved_run[CORRUPTION_PAID] = paid.duplicate())
+				saved_run[CORRUPTION_PAID] = paid.duplicate(), false, coop_biomes_active and gold > 0)
 	return Vector2i(total - previous, gold)
 
 
@@ -3470,7 +3794,7 @@ func _room_progress_problem(saved_run: Dictionary) -> String:
 		if not room is String or not visited[room] is bool:
 			return "état de salle invalide"
 	var gold: Variant = saved_run.get("biome_gold", 0)
-	if not gold is int or gold < 0:
+	if not gold is int or gold < 0 or not BiomeRoomState.valid_coop_economy(saved_run):
 		return "or temporaire invalide"
 	return ""
 
@@ -3490,7 +3814,7 @@ func _discard_invalid_recovery(problem: String) -> void:
 
 
 ## Réécrit une partie du point de reprise (sans toucher à l'instant d'entrée du secteur).
-func _patch_recovery(patch: Callable, terminal_room: bool = false) -> void:
+func _patch_recovery(patch: Callable, terminal_room: bool = false, durable_gold: bool = false) -> void:
 	if save_dir == "" or _is_remote_view():
 		return
 	var path: String = SaveStore.recovery_path(save_dir)
@@ -3507,6 +3831,10 @@ func _patch_recovery(patch: Callable, terminal_room: bool = false) -> void:
 	if terminal_room:
 		if not SaveStore.write(path, "reprise", snap, true) or SaveStore.last_warning != "":
 			_note_save_problem("Échec de l’enregistrement de la défaite (%s)" %
+				(SaveStore.last_error if SaveStore.last_error != "" else SaveStore.last_warning))
+	elif durable_gold:
+		if not SaveStore.write(path, "reprise", snap, true) or SaveStore.last_warning != "":
+			_note_save_problem("Échec de l’enregistrement de l’or d’expédition (%s)" %
 				(SaveStore.last_error if SaveStore.last_error != "" else SaveStore.last_warning))
 	else:
 		SaveStore.write(path, "reprise", snap)
@@ -3658,6 +3986,8 @@ func set_guest_absent(value: bool) -> void:
 	if h == null:
 		return
 	h.set_absent(value)
+	if value and is_instance_valid(biome_merchant):
+		biome_merchant.reset_hold(NetSync.GUEST_SLOT)
 	if not value:
 		# Retour à l'endroit exact du départ (corps à terre compris) : une déconnexion ne
 		# doit ni téléporter vers l'hôte, ni rapprocher un allié à relever.
@@ -3685,12 +4015,13 @@ func remove_guest() -> void:
 
 # --- Données pour l'invité --------------------------------------------------------
 
-func _coop_plan_params() -> Dictionary:
-	var biome := StringName(String(run.get("biome", "")))
+func _coop_plan_params(next_biome: StringName = &"") -> Dictionary:
+	var biome := StringName(String(run.get("biome", ""))) if next_biome == &"" else next_biome
 	var params := {"biome": String(biome), "seed": world.world_seed}
 	if biome == BiomeLayout.PUITS:
-		params["version"] = run.get("puits_layout_version", -1)
-		params["descent"] = run.get("puits_descent", {})
+		params["version"] = run.get("puits_layout_version", -1) if next_biome == &"" else BiomeLayout.MERCHANT_VERSION
+		params["descent"] = run.get("puits_descent", {}) if next_biome == &"" \
+			else SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
 	else:
 		var plan := BiomeLayout.regional_plan(biome, world.world_seed)
 		params["version"] = plan.get("version", -1)
@@ -3698,43 +4029,81 @@ func _coop_plan_params() -> Dictionary:
 	return params
 
 
-func _coop_room_identity(id: StringName, entry: String, def: Dictionary) -> Dictionary:
-	var params := _coop_plan_params()
+func _coop_room_identity(id: StringName, entry: String, def: Dictionary, params: Dictionary = {}) -> Dictionary:
+	if params.is_empty():
+		params = _coop_plan_params()
 	return {"p": "coop_v4", "params": params, "room": String(id), "entry": entry,
 		"arrival": def["entries"][entry], "plan": BiomeLayout.fingerprint(BiomeLayout.coop_plan(params)),
 		"thresholds": BiomeLayout.coop_thresholds(def), "terrain": def["room_terrain"],
 		"geometry": MapPool.fingerprint(BiomeLayout.coop_geometry(def))}
 
 
-func _client_load_coop_room(id: StringName) -> void:
-	_coop_plan_blocked = true
-	var params: Dictionary = _client_gen.get("params", {})
+## Vérifie le contrat de salle avant d'accepter sa géométrie locale ou autoritaire.
+func _coop_room_from_identity(id: StringName, identity: Dictionary) -> Dictionary:
+	var params: Dictionary = identity.get("params", {})
 	var plan := BiomeLayout.coop_plan(params)
-	if test_coop_plan_difference and not plan.is_empty():
+	if plan.is_empty():
+		return {}
+	if test_coop_plan_difference:
 		(plan["connections"] as Array).pop_back()
-	if _client_gen.get("p", "") == "coop_v4" and _client_gen.get("room", "") == String(id) \
-			and not plan.is_empty() and BiomeLayout.fingerprint(plan) == _client_gen.get("plan", ""):
-		var room := BiomeLayout.coop_room_def(id, plan)
-		var entry: String = _client_gen.get("entry", "")
-		if not room.is_empty() and room["entries"].has(entry) \
-				and room["entries"][entry] == _client_gen.get("arrival", null) \
-				and BiomeLayout.coop_thresholds(room) == _client_gen.get("thresholds", ""):
-			_coop_plan_blocked = false
-			coop_client_fingerprint = BiomeLayout.fingerprint(plan)
-			run["biome"] = params["biome"]
-			room["room_terrain"] = _client_gen.get("terrain", {})
-			if test_reject_local_map:
-				var grid: TerrainGrid = room["terrain"]
-				grid = grid.duplicate_grid()
-				grid.back[0] = 1 if grid.back[0] == 0 else 0
-				room["terrain"] = grid
-			if MapPool.fingerprint(BiomeLayout.coop_geometry(room)) == _client_gen.get("geometry", ""):
-				load_sector(id, entry, room)
-				return
-			_coop_pending_room = room
+	if identity.get("p", "") != "coop_v4" or identity.get("room", "") != String(id) \
+			or BiomeLayout.fingerprint(plan) != identity.get("plan", ""):
+		return {}
+	var room := BiomeLayout.coop_room_def(id, plan)
+	var entries: Dictionary = room.get("entries", {})
+	var entry: String = identity.get("entry", "")
+	if room.is_empty() or not entries.has(entry) or entries[entry] != identity.get("arrival", null) \
+			or BiomeLayout.coop_thresholds(room) != identity.get("thresholds", ""):
+		return {}
+	room["room_terrain"] = identity.get("terrain", {})
+	if test_reject_local_map:
+		var grid: TerrainGrid = room["terrain"]
+		grid = grid.duplicate_grid()
+		grid.back[0] = 1 if grid.back[0] == 0 else 0
+		room["terrain"] = grid
+	return room
+
+
+func _client_load_coop_room(id: StringName) -> void:
+	var room: Dictionary
+	if _coop_prepared_arrival.get("visit", -1) == _client_sector_version \
+			and _coop_prepared_arrival.get("identity", {}) == _client_gen:
+		room = _coop_prepared_arrival.get("room", {})
+	else:
+		room = _coop_room_from_identity(id, _client_gen)
+	_coop_prepared_arrival = {}
+	_coop_plan_blocked = room.is_empty()
+	if not _coop_plan_blocked:
+		coop_client_fingerprint = _client_gen.get("plan", "")
+		var params: Dictionary = _client_gen.get("params", {})
+		run["biome"] = params.get("biome", "")
+		if MapPool.fingerprint(BiomeLayout.coop_geometry(room)) == _client_gen.get("geometry", ""):
+			load_sector(id, String(_client_gen.get("entry", "")), room)
+			return
+		_coop_pending_room = room
 	load_sector(id)
 	if not _coop_plan_blocked:
 		_client_request_grid()
+
+
+func _client_check_coop_travel(preview: Dictionary) -> void:
+	var serial: int = preview.get("id", 0)
+	if serial <= _coop_checked_travel:
+		return
+	_coop_checked_travel = serial
+	var identity: Dictionary = preview.get("identity", {})
+	var id := StringName(String(identity.get("room", "")))
+	var room := _coop_room_from_identity(id, identity)
+	if not room.is_empty() and MapPool.fingerprint(BiomeLayout.coop_geometry(room)) != identity.get("geometry", ""):
+		var bytes: PackedByteArray = preview.get("geometry", PackedByteArray())
+		if bytes.size() > MapPool.NET_MAX_BLOB or not BiomeLayout.coop_apply_geometry(room,
+				MapPool.unpack(bytes, MapPool.NET_MAX_RAW), String(identity.get("geometry", ""))):
+			room = {}
+	var foot: Variant = identity.get("arrival", null)
+	var ready: bool = not room.is_empty() and foot is Vector2 and BiomeLayout.coop_travel_foot_valid(room, foot)
+	if ready:
+		_coop_prepared_arrival = {"visit": _client_sector_version + 1, "identity": identity, "room": room}
+	net.reply_coop_travel(serial, _client_sector_version, ready)
 
 
 func coop_gates_state() -> Dictionary:
@@ -3756,8 +4125,18 @@ func gates_state() -> Array:
 func meta() -> Dictionary:
 	var data := {"sv": sector_version, "b": hud.banner, "o": outcomes.duplicate(true), "hint": gate_hint, "run": run.duplicate(true),
 		"cf": conflict.summary() if conflict != null else {}, "clans": true}
+	if coop_biomes_active:
+		data["coop_maps"] = coop_maps()
+		data["coop_gold"] = coop_gold_view(NetSync.GUEST_SLOT)
+		if not _coop_travel_pending.is_empty():
+			var preview := _coop_travel_pending.duplicate()
+			preview.erase("deadline")
+			data["coop_travel_preview"] = preview
+		if _coop_travel_reply.get("visit", -1) == sector_version:
+			data["coop_travel_reply"] = _coop_travel_reply
 	(data["run"] as Dictionary).erase(ROUTE_ENCOUNTERS)
 	(data["run"] as Dictionary).erase(CORRUPTION_PAID)
+	(data["run"] as Dictionary).erase(BiomeRoomState.COOP_WALLET)
 	if not _guest_successions.is_empty():
 		data["clan_successions"] = _guest_successions.duplicate(true)
 	if not _clan_report.is_empty() and encounter == SectorDefs.START:
@@ -3796,6 +4175,7 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 		if coop_biomes_active:
 			biome_mode = true
 		_coop_pending_room = {}
+		_coop_client_maps = {}
 		_coop_plan_blocked = false
 		coop_client_fingerprint = ""
 		if coop_biomes_active:
@@ -3956,6 +4336,22 @@ func _apply_meta_now(m: Dictionary) -> void:
 	outcomes.assign(m.get("o", []))
 	gate_hint = m.get("hint", "")
 	run = m.get("run", run)
+	if coop_biomes_active:
+		_coop_client_maps = m.get("coop_maps", {})
+		var wallet: Variant = m.get("coop_gold", Vector2i.ZERO)
+		_client_coop_gold = wallet if wallet is Vector2i else Vector2i.ZERO
+		var preview: Dictionary = m.get("coop_travel_preview", {})
+		if preview.is_empty():
+			_coop_prepared_arrival = {}
+		else:
+			_client_check_coop_travel(preview)
+		var reply: Dictionary = m.get("coop_travel_reply", {})
+		if not reply.is_empty() and reply != _coop_travel_reply:
+			_coop_travel_reply = reply
+			_show_coop_travel_error(reply.get("reason", "Voyage indisponible."))
+		elif hud.banner.begins_with("Chargement impossible") or hud.banner.begins_with("Voyage annulé"):
+			if pause_menu.visible:
+				pause_menu.show_travel_error(hud.banner)
 	conflict_view = m.get("cf", {})
 	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading:
 		_sync_mist_veil()
@@ -4342,8 +4738,12 @@ static func kill_threat(enemy: Enemy) -> float:
 ## Récompenses d'une victoire (hôte) : chaque joueur qui a frappé la créature dans les 10 dernières secondes
 ## (participation réelle : aucune récompense pour une mort sans lui, V2.6).
 func _award_kill(enemy: Enemy) -> void:
-	if _is_remote_view():
+	if _is_remote_view() or not is_instance_valid(enemy):
 		return
+	if coop_biomes_active:
+		if enemy.has_meta(&"coop_kill_awarded"):
+			return
+		enemy.set_meta(&"coop_kill_awarded", true)
 	var threat: float = kill_threat(enemy)
 	if threat <= 0.0:
 		return
@@ -4351,7 +4751,8 @@ func _award_kill(enemy: Enemy) -> void:
 	var elite: bool = is_mini or enemy is TierBoss or enemy is BossDraft or (enemy is Beast and (enemy as Beast).variant == Beast.Variant.ELITE)
 	var essence: int = ProgressDefs.ESSENCE_CHIEF if (is_mini or enemy is TierBoss or enemy is BossDraft) else (ProgressDefs.ESSENCE_ELITE if elite else 0)
 	# V3.2 : âmes pour le dernier héros à avoir frappé (une seule attribution par élimination).
-	var kh := hero_for_slot(enemy.killer_slot) if enemy.killer_slot > 0 else null
+	var killer: int = enemy.last_hero_hit_slot if coop_biomes_active else enemy.killer_slot
+	var kh := hero_for_slot(killer) if killer > 0 else null
 	if kh != null and kh.kit != null:
 		kh.kit.on_kill(kh, enemy)
 	for slot: Variant in enemy.last_hit_by:
@@ -4376,6 +4777,17 @@ func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st:
 	# Revue ChatGPT (lot 5) : la salle d'essai du Geôlier ne touche à aucun profil (hôte ni invité).
 	if encounter == SectorDefs.GEOLIER_TEST:
 		return
+	if coop_biomes_active and _room_entry != "" and gold > 0:
+		BiomeRoomState.add_coop_gold(run, slot, gold)
+		gold = 0
+	if coop_biomes_active and net.is_host() and _room_entry != "":
+		var recipient := net.coop_reward_recipient(slot)
+		if not recipient.is_empty() and (xp > 0 or essence > 0 or not st.is_empty()):
+			_coop_profile_reward_serial += 1
+			var id := "%s:%d:%d:%d" % [_coop_reward_expedition(), slot, sector_version, _coop_profile_reward_serial]
+			var batch: Dictionary = _coop_sector_profile_rewards.get_or_add(recipient, {})
+			batch[id] = {"hero": hero_id, "xp": xp, "essence": essence, "stats": st.duplicate()}
+		return
 	if slot == local_slot:
 		if profile == null:
 			return
@@ -4395,6 +4807,22 @@ func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st:
 			hud.banner = "Voie débloquée : %s (à choisir au refuge)" % ProgressDefs.PATHS[p]["label"]
 	elif slot == NetSync.GUEST_SLOT and net.is_host():
 		net.queue_guest_rewards(hero_id, xp, gold, essence, st)
+
+
+## L'identité survit aux revisites dans le déroulé et au renvoi dans la file de l'hôte.
+func _coop_reward_expedition() -> String:
+	if not run.has("coop_reward_expedition"):
+		run["coop_reward_expedition"] = Crypto.new().generate_random_bytes(16).hex_encode()
+	return String(run.get("coop_reward_expedition", ""))
+
+
+func commit_coop_profile_rewards(batch: Dictionary) -> Array[String]:
+	if profile == null:
+		return []
+	var confirmed := profile.commit_coop_rewards(profile_path, batch)
+	if confirmed.is_empty() and not batch.is_empty() and not profile_path.is_empty():
+		_note_save_problem("SAUVEGARDE DU PROFIL ÉCHOUÉE (%s)" % SaveStore.last_error)
+	return confirmed
 
 
 ## Invité : récompenses reçues de l'hôte, ajoutées à SON profil.

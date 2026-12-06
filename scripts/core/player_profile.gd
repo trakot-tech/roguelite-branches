@@ -28,6 +28,8 @@ var origin: String = ""
 ## Refonte : quête de la Faucheuse (ReaperQuest.to_dict). Vide tant qu'aucune âme n'est gagnée :
 ## l'ancien profil reste écrit à l'identique.
 var reaper_quest: Dictionary = {}
+## Reçus V4 facultatifs. Les garder tant qu'un hôte peut renvoyer le gain.
+var coop_receipts: Dictionary = {}
 
 
 ## Chemin du profil : dans le dossier de sauvegarde, à côté du monde. « Nouveau monde » l'épargne
@@ -64,6 +66,8 @@ func to_dict() -> Dictionary:
 	var d: Dictionary = {"version": VERSION, "members": members.duplicate(), "techniques": techniques.duplicate(), "expeditions_played": expeditions_played, "counted": counted.duplicate(), "progress": progress.duplicate(true)}
 	if not reaper_quest.is_empty():
 		d["reaper_quest"] = reaper_quest.duplicate(true)
+	if not coop_receipts.is_empty():
+		d["coop_receipts"] = coop_receipts.duplicate()
 	return d
 
 
@@ -90,7 +94,49 @@ static func from_dict(d: Dictionary) -> PlayerProfile:
 	var rq := ReaperQuest.from_dict(d.get("reaper_quest"))
 	if rq.souls_count() > 0 or rq.reaper_unlocked():
 		p.reaper_quest = rq.to_dict()
+	var receipts: Variant = d.get("coop_receipts", {})
+	if receipts is Dictionary:
+		for id: Variant in receipts:
+			if id is String and not id.is_empty() and id.length() <= 128 and receipts.get(id, false) == true:
+				p.coop_receipts[id] = true
 	return p
+
+
+## Applique un lot sur une copie. Le profil actif ne change qu'après l'écriture
+## commune aux gains et à leurs reçus. Un lot déjà enregistré est confirmable tel quel.
+func commit_coop_rewards(path: String, batch: Dictionary) -> Array[String]:
+	var confirmed: Array[String] = []
+	if path.is_empty():
+		return confirmed
+	var next := from_dict(to_dict())
+	var changed := false
+	for id: Variant in batch:
+		var reward: Variant = batch.get(id, {})
+		if not id is String or id.is_empty() or id.length() > 128 or not reward is Dictionary:
+			continue
+		if not next.coop_receipts.has(id):
+			var hero_id := StringName(str(reward.get("hero", "")))
+			var biome := StringName(str(reward.get("soul_biome", "")))
+			if biome != &"":
+				var species := StringName(str(reward.get("soul_boss", "")))
+				if ReaperQuest.MINIBOSS_BY_BIOME.get(biome, &"") != species or species == &"":
+					continue
+				next.record_soul(biome, species)
+			elif ProgressDefs.TREES.has(hero_id):
+				ProgressBook.apply_coop_reward(next.progress, hero_id, reward)
+			else:
+				continue
+			next.coop_receipts[id] = true
+			changed = true
+		confirmed.append(id)
+	if changed:
+		if not SaveStore.write(path, KIND, next.to_dict(), true):
+			confirmed.clear()
+		else:
+			progress = next.progress
+			reaper_quest = next.reaper_quest
+			coop_receipts = next.coop_receipts
+	return confirmed
 
 
 ## Refonte : enregistre l'âme d'un mini-boss de biome. Vrai si c'est une nouvelle âme.

@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-06 | Après validation de la grille coop reçue, conserver le type des tableaux de collision encodé par l’hôte pour préserver l’empreinte de la salle. Couvrir toutes les salles des Crêtes et de la Forêt. | [D] délégué | docs/COOP_BIOMES_LOT1_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. La panne simulée relit une vraie reprise des Puits sans le champ d’ouverture des Crêtes. Chaque arrivée est contrôlée avec la zone de déclenchement de tous les seuils, sur les deux profils de la corniche et le repli. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. Seul le seuil visé par le robot peut déclencher une transition. Le robot attend la victoire dans la cave avant de reprendre une porte et les retours restent praticables pour les joueurs. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
 | 2026-12-06 | Dans la Descente, le robot poursuit les ennemis depuis un appui atteignable et emploie la visée ou les frappes aériennes contre les volants. La fumée indique la source de la mesure mémoire. | [D] délégué | docs/PUITS_DESCENTE_BLOCAGE_RAPPORT.md |
@@ -311,3 +312,11 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [V] utilisateur — Jeu à 2 dans les biomes.** (1) Ancien parcours à 2 remplacé pour les nouvelles parties ; les parties commencées le finissent. (2) Porte et voyage : les 2 héros debout au même endroit ; un héros à terre doit être relevé avant. (3) Partenaire déconnecté : l'autre combat dans le biome actuel, sans changer de biome ni voyager vite ; le partenaire garde sa part d'or et ses offres.
 
 - **06/12 [D] délégué — Biomes coop, lot 1.** L’argument `--coop-biomes-trial` ouvre uniquement les premières salles depuis le Refuge, dans une session sans sauvegarde. L’hôte exige la capacité V4 pour cette session et l’invité confirme la visite après accord sur le plan, les seuils et la géométrie. Un écart limité au terrain réutilise le transfert J8. Voir [le rapport](COOP_BIOMES_LOT1_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 2.** L’hôte reprend le maintien de 0,6 s et valide le seuil de la salle suivante avant le chargement. Les deux places arrivent au même point vérifié. Chaque offre non prise conserve sa place lors des revisites. Voir [le rapport](COOP_BIOMES_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 3.** Dans l’essai, le départ regroupe les deux héros debout à 24 px au plus du repère indiqué. La première demande admissible réserve une préparation de cinq secondes. L’invité vérifie l’arrivée et l’hôte revalide le départ avant de déplacer le groupe. Voir [le rapport](COOP_BIOMES_LOT3_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 4.** Cabre garde un stock de soins et de reliques par place aux prix existants. L’or ordinaire d’une salle crédite les participants et le coffre garde sa prise unique. La réservation du partenaire reste active jusqu’au Refuge. Le Cachot et la corniche des Crêtes utilisent un poste de rencontre sur leur terrain existant dans l’essai. Voir [le rapport](COOP_BIOMES_LOT4_RAPPORT.md).
+
+- **06/12 [D] délégué — Biomes coop, lot 5.** L’essai utilise des profils isolés. L’hôte valide les gains ordinaires au seuil franchi et transmet immédiatement l’âme permanente du mini-boss au dernier héros à avoir touché. Les gains prêts à verser restent associés au jeton de l’invité jusqu’à confirmation de son profil. Voir [le rapport](COOP_BIOMES_LOT5_RAPPORT.md).

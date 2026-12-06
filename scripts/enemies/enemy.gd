@@ -36,6 +36,7 @@ var target: Hero
 ## Instant du dernier coup reçu de chaque joueur (slot → horloge interne).
 ## Fondation des futures synergies coop (marques, réactions croisées) — non exploitée en J2.
 var last_hit_by: Dictionary = {}
+var last_hero_hit_slot: int = 0
 ## V3.2 : joueur qui a porté le coup fatal (0 = mort sans joueur : décor, chute…). Les âmes vont à lui seul.
 var killer_slot: int = 0
 ## Étiquette du coup fatal (« servant » = tué par un serviteur : la Faucheuse gagne moitié moins d'âmes).
@@ -342,6 +343,7 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 	_flash = FLASH_TIME
 	if info.source_slot > 0:
 		last_hit_by[info.source_slot] = _clock
+		last_hero_hit_slot = info.source_slot
 	damaged.emit(info)
 	Sfx.play(&"hit", 0.9 if info.derived else 1.0)
 	# Mort AVANT les effets secondaires : un effet imbriqué (détonation, réaction) ne peut plus faire

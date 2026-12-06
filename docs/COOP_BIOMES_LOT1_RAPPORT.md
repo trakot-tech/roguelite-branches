@@ -13,3 +13,7 @@ Les tests ENet utilisent une graine fixe et les profils suivants.
 | Contrôle historique | Les scénarios existants 41 et 42 jouent les routes A et B sous latence avec un invité sans annonce V4. |
 
 La suite hors ligne couvre la reconstruction des trois plans, le codec de géométrie et les valeurs par défaut de l’hébergement public. `bash -n tools/run_net_tests.sh` et `git diff --check` passent. La compilation GDScript et les scénarios Godot restent à exécuter dans GitHub Actions.
+
+La restauration convertissait les tableaux vides non typés des plateformes et dangers des Crêtes et de la Forêt en `Array[Rect2]`, ce qui changeait leur représentation binaire et donc l’empreinte de géométrie recalculée par l’invité.
+
+Le décodeur conserve les tableaux reçus après validation de leurs rectangles. La suite de régression couvre toutes les salles des Crêtes et de la Forêt, dont la corniche, les racines et la galerie. Les assertions d’origine restent en place. Les transitions du lot 2 et la préparation du voyage du lot 3 empruntent ce même décodeur. La revue des lots 4 et 5 n’a relevé aucune autre conversion des tableaux de géométrie.

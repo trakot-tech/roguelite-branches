@@ -35,6 +35,12 @@ func contains(h: Hero) -> bool:
 	return r.has_point(h.global_position + Vector2(0, -2))
 
 
+## Confirmation du même seuil par les deux places de l’essai coop.
+func contains_standing_pair(host: Hero, guest: Hero) -> bool:
+	return is_instance_valid(host) and is_instance_valid(guest) \
+		and not host.is_dead() and not guest.is_dead() and contains(host) and contains(guest)
+
+
 func _ready() -> void:
 	z_index = -1
 	if id() == &"to_lair":

@@ -1,0 +1,9 @@
+# Biomes en coop — Lot 4
+
+Derrière `--coop-biomes-trial`, l’hôte affecte l’or d’expédition à chaque place. Un nettoyage avec cible verse 3/2 puis 2/3. Le reçu associe les parts à l’expédition, au biome et au secteur. Le point de reprise enregistre dans la même écriture le reçu, les deux crédits et le prochain bénéficiaire des 3 pièces. Le secours reçoit aussi le crédit confirmé. Le combat et l’or ordinaire suivent le seuil existant.
+
+L’invité reçoit son solde et sa part par la méta fiable du protocole en place. Cabre vérifie le maintien, la portée, le stock et le solde de la place concernée sur l’hôte. Les offres de combat restent attribuées à leur place lors des visites. En cas de coupure, la réservation dure jusqu’au Refuge et l’invité garde ses offres et son solde. Les prix de Cabre restent à 15 pièces. Le Cachot et la corniche des Crêtes ont un poste de rencontre dans l’essai pour permettre des nettoyages sur plusieurs secteurs sans modifier le terrain.
+
+Le scénario ENet 53 à 150 ms par sens et 5 % de pertes contrôle la cible côté invité, le paiement au dernier ennemi, 3/2 puis 5/5, un doublon, une revisite, la prise d’une offre par sa place, le refus sur solde insuffisant et un achat par place. La variante sans cible contrôle un nettoyage sans bonus. Les robots franchissent les premières portes. Le scénario fixe la composition des deux rencontres corrompues et emploie des dégâts sans participant pour isoler le bonus. Le scénario 44 reste le contrôle du parcours historique à la même latence. La suite hors ligne contrôle notamment la place absente, l’offre à la revisite et le rejeu du secteur depuis le fichier de reprise.
+
+`git diff --check` et `bash -n tools/run_net_tests.sh` passent. Suites Godot et ENet à exécuter en CI. Le lanceur d’essai reste sans sauvegarde utilisateur. La reprise d’hôte avec reconnexion par jeton relève du lot 6.

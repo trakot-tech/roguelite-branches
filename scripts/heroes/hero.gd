@@ -199,11 +199,30 @@ func apply_data(new_data: HeroData) -> void:
 	primary_cd.reset()
 	zone_cd.reset()
 	dodge_cd.reset()
-	state = State.NORMAL
 	guard_cd.reset()
 	tech_cd.reset()
 	ultimate_cd.reset()
 	ultimate_charge = 0.0
+	_reset_entrance_motion()
+	hero_changed.emit(data)
+	queue_redraw()
+
+
+## Arrivée à un seuil avec le kit, les PV et les recharges de l'expédition.
+func enter_biome_room(at: Vector2) -> void:
+	global_position = at
+	_cancel_revive()
+	_reset_entrance_motion()
+	_jump_buffer = 0.0
+	_air_jumps_used = 0
+	_air_dodge_used = false
+	_dodge_can_earn_mastery = false
+	_dodge_can_count_perfect = false
+	intent.copy_from(HeroIntent.new())
+
+
+func _reset_entrance_motion() -> void:
+	state = State.NORMAL
 	act = Act.NONE
 	riposte_time = 0.0
 	_heavy_buffer = 0.0
@@ -213,8 +232,6 @@ func apply_data(new_data: HeroData) -> void:
 	_attack_buffer = 0.0
 	_hurt_time = 0.0
 	velocity = Vector2.ZERO
-	hero_changed.emit(data)
-	queue_redraw()
 
 
 ## Change de personnage EN JEU sans aucun avantage : même proportion de PV, recharges en
