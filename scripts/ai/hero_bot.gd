@@ -96,6 +96,8 @@ func _physics_process(delta: float) -> void:
 		pass
 	elif revive_partner and _revive_ally():
 		pass
+	elif offense_enabled and _attack_descent_target():
+		pass
 	elif offense_enabled and (nav_arena == null or _enemy_engaged()):
 		_attack()
 	elif nav_arena != null:
@@ -137,12 +139,16 @@ func set_plan(points: Array[Vector2], gate: StringName) -> void:
 	nav_gate = gate
 	_air_target_x = NAN
 	_lair_jump_direction = 0.0
+	_edge = {}
+	_runup = {}
 
 
 ## Ennemi vivant assez proche et à notre hauteur pour être combattu.
 func _enemy_engaged() -> bool:
 	var e := _nearest_enemy()
 	if e == null:
+		return false
+	if nav_arena != null and nav_arena.encounter == BiomeLayout.DESCENTE and e is Beast and (e as Beast).flying:
 		return false
 	# Ce boss garde sa position derrière les piliers. La porte verrouillée
 	# ne fournit aucun point d’approche et le graphe omet les blocs destructibles.
@@ -258,9 +264,12 @@ func _navigate(delta: float) -> void:
 	else:
 		var gate := nav_arena.gate_by_id(nav_gate)
 		if gate == null or not gate.is_open:
-			if approach_locked_gate_enemies and gate != null:
+			if gate != null and (approach_locked_gate_enemies or nav_arena.encounter == BiomeLayout.DESCENTE):
 				var target := _nearest_enemy()
 				if is_instance_valid(target):
+					if nav_arena.encounter == BiomeLayout.DESCENTE:
+						_approach_descent_enemy(target, delta)
+						return
 					_go_to(target.global_position, delta)
 					return
 			if offense_enabled:
@@ -277,6 +286,91 @@ func _navigate(delta: float) -> void:
 			_advance_in_lair(toward)
 			return
 	_go_to(goal, delta)
+
+
+## Dans la Descente, une cible mobile (vol, recul, chute) peut quitter les appuis du graphe.
+func _approach_descent_enemy(target: Enemy, delta: float) -> void:
+	var sim := nav_arena.nav_sim()
+	if sim == null:
+		_go_to(target.global_position, delta)
+		return
+	if _nav_committed():
+		_go_to_terrain(sim, hero.global_position, delta)
+		return
+	if not hero.is_on_floor():
+		return
+	var current := _spot_under(sim, hero.global_position)
+	if not sim.spots.has(current):
+		_go_to_terrain(sim, target.global_position, delta)
+		return
+	var mage: bool = hero.data.kind == HeroData.Kind.MAGE
+	var goal := _descent_combat_spot(sim, current, MageKit._aim_point(target), mage)
+	if not sim.spots.has(goal):
+		var post: Vector2 = target.get_meta(TestArena.ROOM_POST, target.global_position)
+		goal = _spot_under(sim, post)
+	if sim.spots.has(goal):
+		_go_to_terrain(sim, sim.spots[goal], delta)
+
+
+func _descent_combat_spot(sim: ReachSim, current: Vector2i, aim_point: Vector2, mage: bool) -> Vector2i:
+	var reachable := sim.human_runs(current)
+	var best := Vector2i(-1, -1)
+	var best_score: float = INF
+	for spot: Vector2i in sim.spots:
+		if not reachable.has(sim.runs[spot]) or sim.hazard_spots.has(spot):
+			continue
+		var feet: Vector2 = sim.spots[spot]
+		var dx: float = absf(aim_point.x - feet.x)
+		var dy: float = aim_point.y - feet.y
+		if mage:
+			if dx > MAGE_MAX or absf(dy) > 140.0:
+				continue
+		elif dx > (20.0 if dy < -24.0 else SABREUR_RANGE) or dy > 4.0 or dy < -90.0:
+			continue
+		var score: float = feet.distance_to(sim.spots[current]) + (dx if not mage else absf(dx - MAGE_MIN))
+		if score < best_score and _line_of_sight(sim.grid, feet + Vector2(0, -14), aim_point):
+			best = spot
+			best_score = score
+	return best
+
+
+func _attack_descent_target() -> bool:
+	if nav_arena == null or nav_arena.encounter != BiomeLayout.DESCENTE:
+		return false
+	var target := _nearest_enemy()
+	if not is_instance_valid(target):
+		return false
+	var offset := MageKit._aim_point(target) - hero.global_position
+	var flying: bool = target is Beast and (target as Beast).flying
+	if hero.data.kind == HeroData.Kind.MAGE:
+		var shot := MageKit._aim_point(target) - MageKit._muzzle(hero)
+		if not flying and absf(shot.y) <= 16.0:
+			return false
+		if shot.length() > MAGE_MAX or not MageKit._clear_shot(hero, target):
+			return false
+		_out.shoot = HeroIntent.encode_aim(shot)
+		_out.attack_pressed = true
+		_out.attack_held = true
+		last_action = "tir (visé)"
+		return true
+	if not flying or hero.data.kind != HeroData.Kind.SABREUR:
+		return false
+	if absf(offset.x) > 20.0 or offset.y < -90.0 or offset.y > 28.0:
+		return false
+	var sim := nav_arena.nav_sim()
+	if sim == null or not _line_of_sight(sim.grid, hero.global_position + Vector2(0, -14), MageKit._aim_point(target)):
+		return false
+	if offset.y < -48.0:
+		if hero.is_on_floor():
+			_jump()
+	else:
+		var vertical: float = -1.0 if offset.y < -23.0 else (1.0 if offset.y > 1.0 else 0.0)
+		_out.aim = Vector2(0, vertical)
+		if vertical == 0.0:
+			_out.move = signf(offset.x) * 0.25
+		_out.attack_pressed = true
+	last_action = "attaque (volant)"
+	return true
 
 
 ## Se rendre à un point par le chemin de surfaces (sans ronces si possible).
@@ -850,11 +944,13 @@ func _dodge(direction: float) -> void:
 func _nearest_enemy() -> Enemy:
 	var best: Enemy = null
 	var best_d: float = INF
+	var descent: bool = nav_arena != null and nav_arena.encounter == BiomeLayout.DESCENTE
 	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var e := node as Enemy
 		if e == null or not e.is_alive() or _ignored_until(e) > _clock:
 			continue
-		var d: float = absf(e.global_position.x - hero.global_position.x)
+		var diff := e.global_position - hero.global_position
+		var d: float = diff.length() if descent else absf(diff.x)
 		if d < best_d:
 			best_d = d
 			best = e

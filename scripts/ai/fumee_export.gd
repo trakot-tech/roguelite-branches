@@ -68,7 +68,8 @@ func _physics_process(_delta: float) -> void:
 	if not puits.is_empty():
 		_frames += 1
 		_room_frames += 1
-		_memory_peak = maxi(_memory_peak, _memory_bytes())
+		if _frames % Engine.physics_ticks_per_second == 0:
+			_memory_peak = maxi(_memory_peak, _memory_bytes())
 		if not is_instance_valid(_bot.hero) or _bot.hero.is_dead():
 			_finish("héros à terre ou indisponible")
 		elif not puits.get("release", false) and _seconds(_room_frames) >= ROOM_LIMIT_S:
@@ -154,7 +155,7 @@ func _record_visit(room: StringName, destination: StringName, entry: String, mil
 	var memory := _memory_bytes()
 	_memory_peak = maxi(_memory_peak, memory)
 	_visits.append({"room": room, "destination": destination, "entry": entry, "seconds": _seconds(_room_frames),
-		"transition_ms": milliseconds, "memory_bytes": memory,
+		"transition_ms": milliseconds, "memory_bytes": memory if memory > 0 else null,
 		"nav_misses": _bot.nav_misses.size() if is_instance_valid(_bot) else 0})
 	if is_instance_valid(_bot):
 		_bot.nav_misses.clear()
@@ -178,8 +179,21 @@ func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
 	var result := {"ok": issue == "", "issue": blockage, "seed": puits.get("seed", 51803),
 		"hero": puits.get("hero", &"sabreur"), "detour": puits.get("detour", false), "secret": _secret,
 		"seconds": _seconds(_frames), "wall_seconds": (Time.get_ticks_msec() - _t0) / 1000.0,
-		"memory_start_bytes": _memory_start, "memory_peak_bytes": _memory_peak, "visits": _visits,
+		"memory_source": _memory_source(), "visits": _visits,
+		"memory_start_bytes": _memory_start if _memory_start > 0 else null,
+		"memory_peak_bytes": _memory_peak if _memory_peak > 0 else null,
 		"checkpoint": checkpoint}
+	if issue != "" and arena.encounter == BiomeLayout.DESCENTE:
+		result["terrain"] = arena.sector_def().get("room_terrain", {})
+		var enemies: Array[Dictionary] = []
+		for node: Node in get_tree().get_nodes_in_group(&"enemies"):
+			if not is_instance_valid(node) or not node is Enemy:
+				continue
+			var enemy := node as Enemy
+			if enemy.is_alive():
+				enemies.append({"name": String(enemy.name), "position": str(enemy.global_position),
+					"post": str(enemy.get_meta(TestArena.ROOM_POST, Vector2.INF))})
+		result["enemies"] = enemies
 	print("FUMEE PUITS JSON " + JSON.stringify(result))
 	if OS.has_feature("web"):
 		arena.set_deferred("process_mode", Node.PROCESS_MODE_DISABLED)
@@ -190,8 +204,24 @@ func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
 
 
 static func _memory_bytes() -> int:
-	# La mémoire statique Godot peut être indisponible en export release.
+	if OS.has_feature("web"):
+		var bytes: Variant = JavaScriptBridge.eval("Number(performance.memory?.usedJSHeapSize || 0)", true)
+		return int(bytes) if bytes is float or bytes is int else 0
+	if OS.get_name() == "Linux":
+		var status := FileAccess.open("/proc/self/status", FileAccess.READ)
+		if status != null:
+			while not status.eof_reached():
+				var line := status.get_line()
+				if line.begins_with("VmRSS:"):
+					return line.trim_prefix("VmRSS:").strip_edges().get_slice(" ", 0).to_int() * 1024
+		return 0
 	return OS.get_static_memory_usage()
+
+
+static func _memory_source() -> String:
+	if OS.has_feature("web"):
+		return "javascript_heap"
+	return "process_rss" if OS.get_name() == "Linux" else "godot_static"
 
 
 static func _seconds(frames: int) -> float:

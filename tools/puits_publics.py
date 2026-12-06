@@ -73,7 +73,7 @@ def web_case(browser_type, url, output, stem, seed, hero, detour, checkpoint=Fal
     errors = []
     browser = browser_type.launch(args=[
         "--use-gl=swiftshader", "--enable-unsafe-swiftshader",
-        "--disable-dev-shm-usage", "--no-sandbox",
+        "--disable-dev-shm-usage", "--no-sandbox", "--enable-precise-memory-info",
     ])
     try:
         session = browser.new_browser_cdp_session()
@@ -124,6 +124,12 @@ def record(output, stem, seed, hero, detour, run):
         or result.get("secret") != (seed % 2 == 0)
     ):
         result.update(ok=False, issue="identité du cas ou présence du secret incorrecte")
+    if result.get("ok") and (
+        result.get("memory_source") not in {"process_rss", "javascript_heap"}
+        or not result.get("memory_start_bytes") or not result.get("memory_peak_bytes")
+        or any(not visit.get("memory_bytes") for visit in result.get("visits", []))
+    ):
+        result.update(ok=False, issue="mesure mémoire indisponible")
     (output / f"{stem}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return result
 
