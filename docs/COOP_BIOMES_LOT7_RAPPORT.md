@@ -35,3 +35,12 @@ La suite `suite_coop_biomes_relecture.gd` couvre les cinq corrections, dont la p
 Le lanceur active le bestiaire pour 53 à 55, 57 à 59 et les parcours publics 60 et 61. La variante sans cible du 53 conserve sa vérification à corruption initiale nulle. Le scénario 55 relance l’invité après la coupure attendue et sa détection par l’hôte. Le scénario 57 attend toujours le marqueur du combat en l’absence du partenaire et termine en échec s’il manque.
 
 La suite `suite_coop_biomes_ci.gd` vérifie les acteurs réellement chargés au Cachot avec la composition du pilote, dans les deux états du bestiaire. Syntaxe Bash, espaces du diff et relance du scénario 55 avec des processus simulés vérifiés localement. Compilation GDScript et exécution ENet à vérifier en CI.
+
+## Quatre échecs hors ligne après l’ouverture
+
+- **Correctifs Puits — attente obsolète.** La clôture d’une expédition solo suivie d’un hébergement ouvre une nouvelle expédition V4 au Refuge. Le test exige les trois portes publiques en mode hôte, garde le parcours historique pour la variante solo explicitement demandée et vérifie toujours l’abandon unique, les gains et l’effacement du seuil.
+- **Départ rapide — scénario hôte incomplet.** L’hôte arrive bien au Refuge. Seul à la porte, il ne pouvait plus sortir. L’affichage de `-1 / 60` donnait `-0.0 s`. Le test place un invité simulé déjà prêt à la porte B, puis chronomètre la marche réelle de l’hôte et le maintien de la porte jusqu’à l’entrée des Crêtes. La limite de cinq secondes et la fin du guide restent vérifiées.
+- **Halte — défaut du jeu.** Le seuil contenait les améliorations, mais la lecture des inventaires en mode hôte ignorait leur champ réservé au solo. La reprise le relit maintenant pour les deux places en V4. Le test de la halte exige toujours le seul retour de l’offre hôte et vérifie l’amélioration de l’invité absent. Une suite en fin de lanceur relit un seuil depuis un nouvel hôte avec une amélioration différente par place.
+- **Présentation — attente obsolète.** Le descriptif du lot 7 présente les trois biomes en solo et à deux. Le test vérifie ce périmètre et conserve les mentions sur les visuels provisoires, le boss final à venir et le jeu par Internet encore non vérifié.
+
+Le balayage de `tests/` et `scripts/` ne relève plus de continuation de condition commençant par `and` ou `or` dans une fonction anonyme. Les conditions retravaillées gardent leurs opérandes. Les quatre cas et les scénarios réseau restent à rejouer en CI.

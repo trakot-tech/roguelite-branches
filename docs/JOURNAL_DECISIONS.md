@@ -328,3 +328,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [D] délégué — Relecture des biomes en coop.** La halte des Puits inscrit chaque prise au seuil et garde la première offre de l’hôte dans les anciennes reprises. La place réservée conserve son déblocage de la Faucheuse si le pair omet le champ. La reprise de clôture garde les gains tant que la file n’est pas écrite. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
 
 - **06/12 [D] délégué — Recette réseau des biomes.** Les scénarios d’or, de gains et de reprise, ainsi que les trajets publics V4, activent le bestiaire explicitement. Dans la recette de renvoi des gains, la relance attend la déconnexion observée par l’hôte. Voir `docs/COOP_BIOMES_LOT7_RAPPORT.md`.
+
+- **06/12 [D] délégué — Vérifications hors ligne après l’ouverture des biomes en coop.** Le départ rapide hôte est mesuré depuis le Refuge avec l’invité simulé déjà prêt à la porte B. La clôture contrôlée conserve ses assertions sur les gains et vérifie les trois sorties hôte. La reprise V4 relit les améliorations d’arme de chaque place dans le champ facultatif existant. Voir `docs/COOP_BIOMES_LOT7_RAPPORT.md`.

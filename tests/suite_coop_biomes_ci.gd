@@ -18,7 +18,7 @@ func run(t: Node) -> void:
 	arena.run["puits_descent"] = SectorBuilder.draw_puits_descent(
 		arena.world.world_seed, int(arena.run.get("expedition", 0)))
 
-	var driver := DRIVER.new()
+	var driver = DRIVER.new()
 	driver.arena = arena
 	driver._pin_gold_encounter(BiomeLayout.CACHOT, Vector2(320, 320))
 	driver.free()

@@ -1548,8 +1548,8 @@ func _host_ultimes_duo() -> void:
 	check(refuge.get("enc", &"") == SectorDefs.START, "Ultimes duo : invité au Refuge")
 	arena.ask_equip_ultimate(host_id)
 	c_equip_ultimate.rpc_id(net._guest_peer, guest_id)
-	check(await wait_until(func() -> bool: return guest.ultimate_id == guest_id, 5.0)
-		and host.ultimate_id == host_id, "Ultimes duo : l’hôte confirme des choix distincts")
+	var guest_confirmed := await wait_until(func() -> bool: return guest.ultimate_id == guest_id, 5.0)
+	check(guest_confirmed and host.ultimate_id == host_id, "Ultimes duo : l’hôte confirme des choix distincts")
 	check(await _wait_ultimate_view(host, guest),
 		"Ultimes duo : les choix confirmés sont visibles au Refuge")
 
@@ -2242,8 +2242,8 @@ func _client_guest_profile() -> void:
 		# Après l'annonce du catalogue et avant le RPC de renvoi, effacer le gain en mémoire seule.
 		net.joined.connect(func(_slot: int) -> void: arena.profile.techniques.clear(), CONNECT_ONE_SHOT)
 	var responded := await wait_until(func() -> bool:
-		return not net.is_client() or (net.local_slot == NetSync.GUEST_SLOT
-			and arena.profile.techniques == [GUEST_PROFILE_TECH]), SCENARIO_WAIT)
+		return not net.is_client() or (net.local_slot == NetSync.GUEST_SLOT and
+			arena.profile.techniques == [GUEST_PROFILE_TECH]), SCENARIO_WAIT)
 	var saved := responded and net.is_client() and net.local_slot == NetSync.GUEST_SLOT \
 		and arena.profile.techniques == [GUEST_PROFILE_TECH] and _guest_profile_is_persisted()
 	check(saved, "Profil : gain renvoyé et écrit après reconnexion" if reconnecting else "Profil : gain de la victoire écrit sur disque")
@@ -2906,9 +2906,9 @@ func _coop_wait_crossing(target: StringName, entry: String, visit: int) -> bool:
 	var confirmed := await wait_until(_coop_confirmed, 5.0)
 	var view := await report_until(func(v: Dictionary) -> bool:
 		var map: Dictionary = v.get("map", {})
-		return v.get("enc", &"") == target and map.get("sv", -1) == visit + 1 \
-			and map.get("coop_entry", "") == entry and not map.get("loading", true) \
-			and map.get("gate_states", {}) == arena.coop_gates_state())
+		return v.get("enc", &"") == target and map.get("sv", -1) == visit + 1 and \
+			map.get("coop_entry", "") == entry and not map.get("loading", true) and \
+			map.get("gate_states", {}) == arena.coop_gates_state())
 	check(confirmed and not view.is_empty(), "Portes V4 : seuil, visite et états des portes confirmés chez l'invité")
 	return confirmed and not view.is_empty()
 
@@ -2979,9 +2979,9 @@ func _coop_split_and_revive() -> void:
 		return
 	_coop_host_door(BiomeLayout.FORET_PASSAGE)
 	var together := await wait_until(func() -> bool:
-		return arena.sector_version == visit and east.contains(host_hero()) and east.contains(guest_hero()) \
-			and host_hero().global_position.distance_to(guest_hero().global_position) <= Hero.REVIVE_RANGE \
-			and host_hero().is_on_floor() and guest_hero().is_on_floor(), 15.0)
+		return arena.sector_version == visit and east.contains(host_hero()) and east.contains(guest_hero()) and \
+			host_hero().global_position.distance_to(guest_hero().global_position) <= Hero.REVIVE_RANGE and \
+			host_hero().is_on_floor() and guest_hero().is_on_floor(), 15.0)
 	check(together and arena.sector_version == visit, "Portes V4 : les héros ont rejoint la même porte avant le départ")
 	if not together or arena.sector_version != visit:
 		return
@@ -3182,8 +3182,8 @@ func _coop_world_travel_case(critical: bool) -> void:
 		c_coop_travel_plan_fault.rpc_id(net._guest_peer, true)
 		c_coop_travel.rpc_id(net._guest_peer, true, BiomeLayout.PUITS, visit, true)
 		var failed_load := await report_until(func(v: Dictionary) -> bool:
-			return v.get("enc", &"") == BiomeLayout.CRETES_EXIT and v.get("travel_pause", false) \
-				and String(v.get("banner", "")).contains("Chargement impossible"))
+			return v.get("enc", &"") == BiomeLayout.CRETES_EXIT and v.get("travel_pause", false) and \
+				String(v.get("banner", "")).contains("Chargement impossible"))
 		check(not failed_load.is_empty() and arena.sector_version == visit and arena._coop_travel_pending.is_empty(),
 			"Carte du monde V4 : un plan divergent annule le chargement chez les deux pairs")
 		c_coop_travel_plan_fault.rpc_id(net._guest_peer, false)
@@ -3240,8 +3240,8 @@ func _coop_station_round_trip(forest: bool, test_combat: bool = false) -> void:
 		_coop_door_bot.set_plan([foot], &"")
 		c_coop_travel_walk.rpc_id(net._guest_peer, foot, arena.sector_version)
 		var together := await wait_until(func() -> bool:
-			return host_hero().position.distance_to(foot) < 18.0 \
-				and guest_hero().position.distance_to(foot) < 18.0, 10.0)
+			return host_hero().position.distance_to(foot) < 18.0 and \
+				guest_hero().position.distance_to(foot) < 18.0, 10.0)
 		_stop_coop_door_bot()
 		_coop_guest_door(&"")
 		check(together, "Voyage rapide V4 : les deux robots rejoignent la racine en arche")
@@ -3292,8 +3292,8 @@ func _coop_travel_disconnected() -> void:
 	c_quit.rpc_id(peer, 0)
 	arena.teleport_in_biome(BiomeLayout.RESERVE)
 	check(not arena._coop_travel_pending.is_empty(), "Voyages V4 : une préparation est active à la coupure")
-	if not await wait_until(func() -> bool: return not net.guest_connected() \
-			and arena._coop_travel_pending.is_empty(), 8.0):
+	if not await wait_until(func() -> bool: return not net.guest_connected() and \
+			arena._coop_travel_pending.is_empty(), 8.0):
 		check(false, "Voyages V4 : l'hôte détecte la déconnexion et annule le chargement")
 		return
 	check(not arena.teleport_in_biome(BiomeLayout.RESERVE) and arena.sector_version == visit
@@ -3423,9 +3423,9 @@ func _clear_gold_encounter(marked: bool, verify_remote: bool = true) -> bool:
 func _match_coop_gold(host_view: Vector2i, guest_view: Vector2i) -> bool:
 	var view := await report_until(func(v: Dictionary) -> bool:
 		var label: String = v.get("coop_gold_text", "")
-		return v.get("enc", &"") == arena.encounter and v.get("coop_gold", Vector2i(-1, -1)) == guest_view \
-			and ("Or d’expédition %d" % guest_view.x) in label \
-			and (guest_view.y == 0 or ("Votre part du nettoyage +%d" % guest_view.y) in label))
+		return v.get("enc", &"") == arena.encounter and v.get("coop_gold", Vector2i(-1, -1)) == guest_view and \
+			("Or d’expédition %d" % guest_view.x) in label and \
+			(guest_view.y == 0 or ("Votre part du nettoyage +%d" % guest_view.y) in label))
 	var matched: bool = not view.is_empty() and arena.coop_gold_view(NetSync.HOST_SLOT) == host_view
 	check(matched, "Or V4 : hôte %d (+%d), invité %d (+%d) dans %s" % [
 		host_view.x, host_view.y, guest_view.x, guest_view.y, arena.encounter])
@@ -3742,8 +3742,8 @@ func _lot6_cut_during_crossing() -> void:
 	if ready:
 		var view := await report_until(func(v: Dictionary) -> bool:
 			var map: Dictionary = v.get("map", {})
-			return map.get("sv", -1) == visit and map.get("ident", {}) == arena.current_gen \
-				and not map.get("loading", true) and v.get("room_offers", {}) == offers)
+			return map.get("sv", -1) == visit and map.get("ident", {}) == arena.current_gen and \
+				not map.get("loading", true) and v.get("room_offers", {}) == offers)
 		check(not offers.is_empty() and not view.is_empty(), "Reconnexion V4 : nouvelle carte et offres individuelles confirmées")
 		await _match_coop_gold(Vector2i(3, 3), Vector2i(2, 2))
 
@@ -3773,8 +3773,8 @@ func _lot6_resume() -> void:
 		return
 	var view := await report_until(func(v: Dictionary) -> bool:
 		var map: Dictionary = v.get("map", {})
-		return map.get("ident", {}) == arena.current_gen and not map.get("loading", true) \
-			and v.get("heroes", {}).size() == 2)
+		return map.get("ident", {}) == arena.current_gen and not map.get("loading", true) and \
+			v.get("heroes", {}).size() == 2)
 	var remote_heroes: Dictionary = view.get("heroes", {})
 	for slot: int in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
 		var expected: Dictionary = hs.get(slot, {})
@@ -3836,9 +3836,11 @@ func _lot7_round_trip(exit_id: StringName, first_room: StringName, doors: Array[
 	for door: StringName in doors:
 		if not await _lot7_cross(door):
 			return
-	var defeated := arena.outcomes.any(func(outcome: Dictionary) -> bool:
-		return outcome.get("enc", &"") == boss_room and outcome.get("result", "") == "victory"
-			and outcome.get("slots", []) == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT])
+	var defeated: bool = false
+	for outcome: Dictionary in arena.outcomes:
+		if outcome.get("enc", &"") == boss_room and outcome.get("result", "") == "victory" \
+				and outcome.get("slots", []) == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
+			defeated = true
 	var last: Dictionary = arena.world.expedition_log.back() if not arena.world.expedition_log.is_empty() else {}
 	check(defeated and last.get("outcome", "") == "fin_contenu"
 		and int(arena.run.get("expedition", 0)) == initial_expedition + 1 and arena.encounter == SectorDefs.START,

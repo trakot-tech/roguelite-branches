@@ -598,7 +598,9 @@ func test_fast_departure_normal_launch() -> void:
 		fresh_player()
 		var m := await new_menu(false)
 		var runner_scene: Node = t.get_tree().current_scene
-		m._launch({"mode": mode, "biomes": false, "no_journal": true, "save_dir": "user://guide_test_save_%s" % mode, "port": 24797, "bind": "127.0.0.1"})
+		var dir := "user://guide_fast_%s_%d" % [mode, Time.get_ticks_usec()]
+		m._launch({"mode": mode, "biomes": false, "no_journal": true,
+			"save_dir": dir, "port": 0, "bind": "127.0.0.1"})
 		await t._frames(2)
 		key_event(KEY_ESCAPE, true)
 		await t._frames(1)
@@ -610,17 +612,44 @@ func test_fast_departure_normal_launch() -> void:
 			if arena != null:
 				break
 		await t._frames(3)
-		var ok: bool = arena != null and arena.encounter == &"refuge" and arena.guide != null and arena.guide.active
-		var h: Hero = arena.hero if arena != null else null
-		var free_move: bool = h != null and h.use_device_input and not arena.pause_menu.visible
-		var f: int = await walk_out(arena, h, 300) if ok else -1
-		t.check(ok and free_move and f >= 0 and f < 300 and arena.encounter == &"b1" and arena.guide.finish_reason == "sortie",
-			"Départ rapide (%s, lancement normal, cartons passés d'un appui) : commandes libres, hors du Refuge en %.1f s (< 5 s)" % [mode, f / 60.0])
-		if arena != null:
+		var hosting := mode == "host"
+		var ready: bool = is_instance_valid(arena) and arena.encounter == SectorDefs.START \
+			and is_instance_valid(arena.guide) and arena.guide.active
+		var h: Hero = arena.hero if ready else null
+		var free_move: bool = is_instance_valid(h) and h.use_device_input and not arena.pause_menu.visible
+		if ready and hosting:
+			var gate := arena.gate_by_id(&"exit_b")
+			ready = arena.net.is_host() and arena.coop_biomes_active and is_instance_valid(gate) and gate.is_open
+			if ready:
+				# L’invité est déjà au seuil et a confirmé le Refuge. La recette ENet couvre sa connexion.
+				var guest := arena.spawn_guest(&"mage")
+				place(guest, RunGraph.gate_foot(gate.data))
+				arena.net.reserve_for("guide-depart-rapide")
+				for child: Node in arena.net.get_children():
+					if is_instance_valid(child) and child is NetSnapshotPump:
+						child.set_physics_process(false)
+				arena.net._guest_peer = 2
+				arena.net._guest_ready_visit = arena.sector_version
+		var frames: int = -1
+		if ready and free_move:
+			frames = await walk_out(arena, h, 300)
+			arena.net._guest_peer = 0
+			await t._frames(1)
+		var destination: StringName = BiomeLayout.CRETES_ENTRY if hosting else &"b1"
+		var elapsed := "%.1f s" % (frames / 60.0) if frames >= 0 else "sortie non atteinte"
+		t.check(ready and free_move and frames >= 0 and frames < 300
+			and arena.encounter == destination and arena.guide.finish_reason == "sortie",
+			"Départ rapide (%s, cartons passés d’un appui) : commandes libres et sortie en moins de 5 s (%s)" % [mode, elapsed])
+		if is_instance_valid(arena):
 			arena.queue_free()
+		if is_instance_valid(m):
+			m.queue_free()
 		t.get_tree().current_scene = runner_scene
 		t.get_tree().auto_accept_quit = true
 		await t._frames(4)
+		for file: String in DirAccess.get_files_at(dir):
+			DirAccess.remove_absolute(dir.path_join(file))
+		DirAccess.remove_absolute(dir)
 	fresh_player()
 
 

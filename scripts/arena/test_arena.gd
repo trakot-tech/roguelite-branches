@@ -3172,9 +3172,9 @@ func _credit_route_corruption() -> Vector2i:
 		var saved_version: Variant = snap.get("sector_version", -1)
 		var saved_run: Variant = snap.get("run", {})
 		var expedition: Variant = run.get("expedition", 0)
-		if recovery_flow(snap) == "biomes" and (saved_sector is String or saved_sector is StringName) \
-				and StringName(saved_sector) == encounter and saved_version is int \
-				and saved_version == sector_version and saved_run is Dictionary:
+		if (recovery_flow(snap) == "biomes" and (saved_sector is String or saved_sector is StringName) and
+				StringName(saved_sector) == encounter and saved_version is int and
+				saved_version == sector_version and saved_run is Dictionary):
 			var saved_expedition: Variant = saved_run.get("expedition", -1)
 			if saved_expedition is not int or expedition is not int or saved_expedition != expedition:
 				return
@@ -3526,7 +3526,7 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 		if RelicDefs.ORDER.has(id) and RelicDefs.usable_by(id, h.data.hero_id):
 			h.loadout.add(id)
 	var weapons: Variant = s.get("weapon_upgrades", [])
-	if biome_run and net.mode == NetSync.Mode.SOLO and weapons is Array:
+	if biome_run and (net.mode == NetSync.Mode.SOLO or coop_biomes_active) and weapons is Array:
 		for upgrade: Variant in weapons:
 			if upgrade is String or upgrade is StringName:
 				h.loadout.add_weapon_upgrade(StringName(upgrade), h.data.hero_id)

@@ -154,7 +154,7 @@ func _test_altar(t: Node, arena: TestArena) -> void:
 	offers = _altar_offers(arena)
 	host_offer = offers.get(NetSync.HOST_SLOT, null)
 	t.check(offers.size() == 1 and is_instance_valid(host_offer) and host_offer.offer_id == host_id
-		and guest.loadout.weapon_upgrades.has(guest_id),
+		and is_instance_valid(guest) and guest.absent and guest.loadout.weapon_upgrades.has(guest_id),
 		"Halte : seule l’offre hôte revient et l’invité garde son amélioration")
 	if is_instance_valid(host_offer):
 		arena.hero.position = host_offer.position
