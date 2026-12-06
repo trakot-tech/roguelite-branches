@@ -7,10 +7,9 @@ const BIOME: StringName = &"biome_cretes"
 
 func run(t: Node) -> void:
 	var definition: Dictionary = WorldGraph.biome(BIOME)
-	var kind: Variant = definition.get("mini_boss_id")
-	var status: Variant = definition.get("status")
-	t.check(kind is StringName and kind == KIND and status is StringName and status == &"a_venir",
-		"Guetteur : identifiant du graphe résolu pour les Crêtes à venir")
+	var kind: Variant = definition.get("mini_boss_id", &"")
+	t.check(kind is StringName and kind == KIND and WorldGraph.is_available(BIOME),
+		"Guetteur : identifiant du graphe résolu pour les Crêtes jouables")
 	t.check(not Bestiary.MINIBOSSES.has(KIND) and not Bestiary.SPECIES.has(KIND)
 		and not BiomeFauna.BIOMES[BIOME]["species"].has(KIND),
 		"Guetteur : exclu des tirages historiques et de la faune des Crêtes")

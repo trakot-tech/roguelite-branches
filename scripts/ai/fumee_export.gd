@@ -60,16 +60,27 @@ func _ready() -> void:
 		else:
 			_finish("", _checkpoint())
 		return
-	_path = itinerary(puits.get("detour", false), puits.get("cretes", false))
+	_begin_route(hero)
+	arena.add_child.call_deferred(_bot)
+
+
+func _begin_route(hero: Hero) -> void:
+	var cretes: bool = puits.get("cretes", false)
+	_path = itinerary(puits.get("detour", false), cretes)
 	_bot = HeroBot.new()
 	_bot.hero = hero
 	_bot.nav_arena = arena
 	_bot.use_techniques = true
 	_bot.collect_rewards = true
 	_bot.approach_locked_gate_enemies = not puits.get("release", false)
-	arena.add_child.call_deferred(_bot)
+	if cretes:
+		arena.smoke_gate_filter = _allows_gate
 	arena.sector_travel_measured.connect(_on_travel)
 	_plan_room()
+
+
+func _allows_gate(id: StringName) -> bool:
+	return not _done and is_instance_valid(_bot) and id == _bot.nav_gate
 
 
 func _physics_process(_delta: float) -> void:

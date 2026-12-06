@@ -168,9 +168,15 @@ func _check_public(dir: String) -> void:
 		"Lot 1 : l’âme est conservée et les XP du secteur restent rejouables une seule fois")
 	# Le secours reproduit une reprise publique des Puits antérieure aux Crêtes.
 	snap["run"].erase("public_cretes")
-	t.check(SaveStore.write(path, "reprise", snap) and _corrupt(path),
+	# La deuxième écriture copie le principal précédent (déjà ancien) dans le secours.
+	var old_backup_ready := SaveStore.write(path, "reprise", snap) \
+		and SaveStore.write(path, "reprise", snap) and _corrupt(path) \
+		and SaveStore.read(path, "reprise") == snap
+	t.check(old_backup_ready,
 		"Lot 1 : panne simulée du principal avec un secours relisible")
 	await _close(arena)
+	if not old_backup_ready:
+		return
 
 	arena = _launch(dir, {"recovery": "resume"})
 	if not is_instance_valid(arena):
@@ -185,9 +191,12 @@ func _check_public(dir: String) -> void:
 		and arrival is Vector2 and arena.hero.global_position == arrival
 		and is_instance_valid(threshold) and RunGraph.gate_foot(threshold.data) == foot,
 		"Lot 1 : secours au même plan, terrain, point d’arrivée et seuil")
-	t.check(not arena.public_cretes_enabled() and not WorldGraph.can_travel(BiomeLayout.PUITS,
-		BiomeLayout.CRETES, {"biome_id": BiomeLayout.PUITS, "defeated_boss_id": &"boss_geolier"},
-		arena.experimental_biomes, arena.public_cretes_enabled()),
+	var victory := {"biome_id": BiomeLayout.PUITS, "defeated_boss_id": &"boss_geolier"}
+	t.check(not arena.recovered_from.is_empty() and not arena.run.has("public_cretes")
+		and not arena.public_cretes_enabled()
+		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, victory, false, true)
+		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, victory,
+			arena.experimental_biomes, arena.public_cretes_enabled()),
 		"Lot 1 : la reprise publique antérieure garde les destinations de son expédition")
 	var gold: Variant = arena.run.get("biome_gold", 0)
 	t.check(gold is int and gold == 0 and _xp(arena.profile) == xp_before,

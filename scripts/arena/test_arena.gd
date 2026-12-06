@@ -167,6 +167,8 @@ var heroes: Dictionary = {}
 var local_slot: int = 1
 var outcomes: Array[Dictionary] = []
 var gates: Array[SectorGate] = []
+## Sélection de porte facultative pour un pilote de recette.
+var smoke_gate_filter: Callable
 ## Expédition en cours : route choisie, secteurs traversés, trouvailles par joueur.
 ## Préparé pour la sauvegarde/reprise (J6) : uniquement des données sérialisables.
 var run: Dictionary = {"route": "", "path": [], "trouvailles": {}}
@@ -2434,6 +2436,9 @@ func _process_gates(delta: float) -> void:
 	var down: Array[Hero] = team.filter(func(h: Hero) -> bool: return h.is_dead())
 	var hint: String = ""
 	for gate: SectorGate in gates:
+		if smoke_gate_filter.is_valid() and not smoke_gate_filter.call(gate.id()):
+			gate.hold = 0.0
+			continue
 		var inside: Array[Hero] = team.filter(func(h: Hero) -> bool: return gate.contains(h) and not h.is_dead())
 		if not gate.is_open or inside.is_empty():
 			gate.hold = 0.0
