@@ -42,8 +42,9 @@ func _check_graph() -> void:
 	t.check(WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, context, true)
 		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET, context, true)
 		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, context)
-		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET, context),
-		"Destinations : deux suites normales expérimentales après le Geôlier")
+		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET, context)
+		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET, context, false, true, false),
+		"Destinations : deux suites normales après le Geôlier, selon la version de l’expédition")
 	context["biome_id"] = BiomeLayout.CRETES
 	t.check(not WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.FORET, context, true),
 		"Destinations : une victoire des Puits ne valide pas les Crêtes")

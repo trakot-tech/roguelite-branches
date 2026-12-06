@@ -1800,6 +1800,7 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 			run["biome"] = String(BIOME_START)
 			if _solo_biome_rooms():
 				run["public_cretes"] = true
+				run["public_foret"] = true
 			run["brume"] = []
 			run["phenomena"] = {}
 			run["supernatural_intro"] = false
@@ -1869,9 +1870,7 @@ func _expedition_report(reason: String, new_technique: bool) -> String:
 	match reason:
 		"fin_contenu":
 			if biome_run:
-				if experimental_biomes or public_cretes_enabled():
-					return "FIN DU CONTENU DISPONIBLE — retour au Refuge. Le boss final est à venir."
-				return "FIN DU CONTENU DISPONIBLE — boss des Puits vaincu (ce n'est pas la fin du jeu)\nLes Crêtes brisées, la Forêt engloutie et le boss final arrivent plus tard."
+				return "FIN DU CONTENU DISPONIBLE — retour au Refuge. Le boss final est à venir."
 			# Revue UX J7 : annoncer clairement la fin de la démo (sans fausse victoire finale).
 			var text: String = "FIN DE LA DÉMO — Palier 1 franchi · fin du contenu disponible (expédition non achevée)"
 			if new_technique:
@@ -1922,7 +1921,7 @@ func _on_conflict_resolved(state: ConflictState) -> void:
 
 ## Refonte V4 : sorties réorientées dans le nouveau déroulé (copie modifiée, l'ancienne définition reste intacte).
 ## Les portes du Refuge suivent la disponibilité du mode courant.
-## L’essai publié conserve le trajet des Puits via a1 et le repaire.
+## Le déroulé sans salles conserve le trajet des Puits via a1 et le repaire.
 func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 	var to_refuge_soon: bool = id == SectorDefs.START and biome_mode
 	if not to_refuge_soon and not (biome_run and id != SectorDefs.START):
@@ -1933,8 +1932,10 @@ func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 		# Le graphe du monde décide : biome jouable = sortie ouverte ; sinon fermée et annoncée « à venir ».
 		var biome: StringName = WorldGraph.starts()[BIOME_EXITS.find(gid)]
 		var title: String = WorldGraph.biome(biome)["title"]
-		var room_start := WorldGraph.room_start(biome) if _solo_biome_rooms() else &""
-		if WorldGraph.destination_available(biome, room_start != &"" and experimental_biomes, room_start != &""):
+		# Les portes sont posées avant que _track_run initialise la nouvelle expédition.
+		var opens_rooms := _solo_biome_rooms()
+		var room_start := WorldGraph.room_start(biome) if opens_rooms else &""
+		if WorldGraph.destination_available(biome, opens_rooms and experimental_biomes, opens_rooms, opens_rooms):
 			out["label"] = "%s%s" % [title, " ↑" if gid == &"exit_a" else ""]
 			out["requires_clear"] = false
 			if room_start != &"":
@@ -2139,6 +2140,11 @@ func public_cretes_enabled() -> bool:
 	return _solo_biome_rooms() and run.get("public_cretes", false) == true
 
 
+## Une reprise des Puits ou des Crêtes antérieure au lot 4 garde ses destinations.
+func public_foret_enabled() -> bool:
+	return _solo_biome_rooms() and run.get("public_foret", false) == true
+
+
 func can_view_world_map() -> bool:
 	return _solo_biome_rooms() and biome_run and (encounter == SectorDefs.START or _room_entry != "")
 
@@ -2165,7 +2171,8 @@ func can_travel_world_map(destination: StringName) -> bool:
 		_: return false
 	var h := local_hero()
 	return is_instance_valid(h) and not h.is_dead() \
-		and WorldGraph.can_travel(source, destination, world_map_context(), experimental_biomes, public_cretes_enabled())
+		and WorldGraph.can_travel(source, destination, world_map_context(), experimental_biomes,
+			public_cretes_enabled(), public_foret_enabled())
 
 
 func travel_world_map(destination: StringName) -> bool:
@@ -2186,14 +2193,16 @@ func travel_world_map(destination: StringName) -> bool:
 
 func can_view_biome_map() -> bool:
 	return _solo_biome_rooms() and biome_run and _room_entry != "" \
-		and run.get("biome") == String(BiomeLayout.PUITS)
+		and run.get("biome", "") in [String(BiomeLayout.PUITS), String(BiomeLayout.FORET)]
 
 
 func biome_map_chart() -> Dictionary:
 	if not can_view_biome_map():
 		return {}
-	var plan := BiomeLayout.build_puits(run.get("puits_descent", {}), _room_returns(),
-		_layout_has_secret(), int(run.get("puits_layout_version", 0)))
+	var plan := BiomeLayout.regional_plan(StringName(run.get("biome", "")), world.world_seed)
+	if plan.is_empty():
+		plan = BiomeLayout.build_puits(run.get("puits_descent", {}), _room_returns(),
+			_layout_has_secret(), int(run.get("puits_layout_version", 0)))
 	return BiomeMap.revealed(plan, run, encounter)
 
 
@@ -2209,7 +2218,7 @@ func biome_teleport_destination() -> StringName:
 	if stations.size() != 2 or encounter not in stations or _remaining != 0:
 		return &""
 	var h := local_hero()
-	if h == null or h.is_dead():
+	if not is_instance_valid(h) or h.is_dead():
 		return &""
 	return stations[1] if encounter == stations[0] else stations[0]
 
@@ -2217,7 +2226,12 @@ func biome_teleport_destination() -> StringName:
 func teleport_in_biome(destination: StringName) -> bool:
 	if destination == &"" or destination != biome_teleport_destination():
 		return false
-	# Ces deux salles sans combat réutilisent leur arrivée normale sur sol plein.
+	if run.get("biome", "") == String(BiomeLayout.FORET):
+		var plan := BiomeLayout.regional_plan(BiomeLayout.FORET, world.world_seed)
+		var room := BiomeLayout.regional_room_def(destination, plan)
+		var station: Dictionary = room.get("travel_station", {})
+		var entry: String = station.get("entry", "")
+		return not entry.is_empty() and _travel_to_sector(destination, entry)
 	return _travel_to_sector(destination, "arrival")
 
 

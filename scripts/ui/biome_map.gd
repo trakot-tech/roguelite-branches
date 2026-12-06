@@ -1,6 +1,6 @@
 class_name BiomeMap
 extends Control
-## Carte schématique des Puits. Le plan complet ne sert qu'à filtrer les visites.
+## Carte schématique du biome courant. Le plan complet ne sert qu'à filtrer les visites.
 
 const ROOMS: Dictionary = {
 	BiomeLayout.ENTRY: [Vector2(80, 36), "Entrée"],
@@ -12,6 +12,12 @@ const ROOMS: Dictionary = {
 	BiomeLayout.BOSS: [Vector2(250, 180), "Antre"],
 	BiomeLayout.ALTAR: [Vector2(80, 180), "Halte d’autel"],
 	BiomeLayout.EXIT: [Vector2(420, 180), "Sortie"],
+	BiomeLayout.FORET_ENTRY: [Vector2(80, 36), "Lisière"],
+	BiomeLayout.FORET_ROOTS: [Vector2(250, 36), "Chemin des racines"],
+	BiomeLayout.FORET_GLADE: [Vector2(420, 36), "Clairière"],
+	BiomeLayout.FORET_PASSAGE: [Vector2(250, 108), "Galerie"],
+	BiomeLayout.FORET_BOSS: [Vector2(250, 180), "Grand arbre"],
+	BiomeLayout.FORET_EXIT: [Vector2(420, 180), "Trouée"],
 }
 const ROOM_BOX := Vector2(156, 36)
 const CURRENT_COLOR := Color("#ffe4a3")
@@ -81,7 +87,7 @@ func _draw() -> void:
 		var center: Vector2 = offset + ROOMS[id][0]
 		var label: String = ROOMS[id][1]
 		if id in _stations:
-			label += " · Borne"
+			label += " · Racines" if id in [BiomeLayout.FORET_ENTRY, BiomeLayout.FORET_GLADE] else " · Borne"
 		var color := CURRENT_COLOR if id == chart["current"] else KNOWN_COLOR
 		var rect := Rect2(center - ROOM_BOX / 2.0, ROOM_BOX)
 		draw_rect(rect, Color("#202b38"))

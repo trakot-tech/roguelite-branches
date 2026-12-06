@@ -30,15 +30,15 @@ func _check_graph(t: Node) -> void:
 				"V4 : la sortie %s → %s permet de rejoindre le final" % [id, edge["to"]])
 	t.check(WorldGraph.is_available(PUITS), "V4 : les Puits sont jouables")
 	t.check(WorldGraph.is_available(CRETES), "V4 : les Crêtes sont jouables")
-	for id: StringName in [FORET, FINAL]:
-		t.check(WorldGraph.biome(id)["status"] == &"a_venir" and not WorldGraph.is_available(id),
-			"V4 : %s est signalé à venir" % id)
+	t.check(WorldGraph.is_available(FORET), "V4 : la Forêt est jouable")
+	t.check(WorldGraph.biome(FINAL)["status"] == &"a_venir" and not WorldGraph.is_available(FINAL),
+		"V4 : le boss final est signalé à venir")
 	t.check(WorldGraph.biome(&"puits").is_empty() and WorldGraph.biome(&"cretes").is_empty(),
 		"V4 : anciennes clés distinctes")
 	t.check(WorldGraph.exits_after(PUITS, {"biome_id": PUITS}).is_empty()
 		and WorldGraph.exits_after(CRETES, _apres_boss(PUITS)).is_empty(),
 		"V4 : sorties fermées avant le bon boss")
-	for to: StringName in [FORET, FINAL, PUITS, &"inconnu"]:
+	for to: StringName in [FINAL, PUITS, &"inconnu"]:
 		t.check(not WorldGraph.can_travel(PUITS, to, _apres_boss(PUITS)),
 			"V4 : trajet indisponible ou absent refusé vers %s" % to)
 

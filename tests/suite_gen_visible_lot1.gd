@@ -168,6 +168,7 @@ func _check_public(dir: String) -> void:
 		"Lot 1 : l’âme est conservée et les XP du secteur restent rejouables une seule fois")
 	# Le secours reproduit une reprise publique des Puits antérieure aux Crêtes.
 	snap["run"].erase("public_cretes")
+	snap["run"].erase("public_foret")
 	# La deuxième écriture copie le principal précédent (déjà ancien) dans le secours.
 	var old_backup_ready := SaveStore.write(path, "reprise", snap) \
 		and SaveStore.write(path, "reprise", snap) and _corrupt(path) \
@@ -193,7 +194,7 @@ func _check_public(dir: String) -> void:
 		"Lot 1 : secours au même plan, terrain, point d’arrivée et seuil")
 	var victory := {"biome_id": BiomeLayout.PUITS, "defeated_boss_id": &"boss_geolier"}
 	t.check(not arena.recovered_from.is_empty() and not arena.run.has("public_cretes")
-		and not arena.public_cretes_enabled()
+		and not arena.public_cretes_enabled() and not arena.public_foret_enabled()
 		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, victory, false, true)
 		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, victory,
 			arena.experimental_biomes, arena.public_cretes_enabled()),
@@ -242,8 +243,8 @@ func _check_public_gates(arena: TestArena) -> void:
 	var foret := arena.gate_by_id(&"exit_c")
 	t.check(is_instance_valid(cretes) and cretes.is_open and cretes.data.get("to", &"") == BiomeLayout.CRETES_ENTRY,
 		"Lot 1 : seuil public des Crêtes ouvert au lot 3")
-	t.check(is_instance_valid(foret) and not foret.is_open and String(foret.data.get("label", "")).ends_with("(à venir)"),
-		"Lot 1 : départ public de la Forêt à venir")
+	t.check(is_instance_valid(foret) and foret.is_open and foret.data.get("to", &"") == BiomeLayout.FORET_ENTRY,
+		"Lot 1 : départ public de la Forêt ouvert au lot 4")
 
 
 func _check_map_at_exit(arena: TestArena) -> void:
@@ -261,9 +262,9 @@ func _check_map_at_exit(arena: TestArena) -> void:
 	menu.open(false)
 	menu._show_world_map()
 	var map := menu._world_map
-	t.check(is_instance_valid(map) and map.visible and map._choices.get_child_count() == 1
-		and arena.can_travel_world_map(BiomeLayout.CRETES) and not arena.can_travel_world_map(BiomeLayout.FORET)
-		and arena.encounter == BiomeLayout.EXIT, "Lot 1 : la carte de la sortie propose les Crêtes et garde la Forêt fermée")
+	t.check(is_instance_valid(map) and map.visible and map._choices.get_child_count() == 2
+		and arena.can_travel_world_map(BiomeLayout.CRETES) and arena.can_travel_world_map(BiomeLayout.FORET)
+		and arena.encounter == BiomeLayout.EXIT, "Lot 1 : la carte de la sortie propose les Crêtes et la Forêt")
 	menu.close()
 
 

@@ -300,7 +300,8 @@ func _show_biome_map() -> void:
 		if c != null:
 			c.hide()
 	_hide_ultimate_choices()
-	_title.text = "Carte des Puits"
+	var forest := arena.run.get("biome", "") == String(BiomeLayout.FORET)
+	_title.text = "Carte de la Forêt" if forest else "Carte des Puits"
 	_text.text = "En doré, votre salle actuelle."
 	_biome_map.show_chart(chart, arena.biome_teleport_stations())
 	var destination := arena.biome_teleport_destination()
@@ -312,7 +313,8 @@ func _show_biome_map() -> void:
 			_btn_teleport.pressed.connect(_on_teleport)
 			_box.add_child(_btn_teleport)
 			_box.move_child(_btn_teleport, _btn_a.get_index() + 1)
-		_btn_teleport.text = "Voyager vers la borne · %s" % BiomeMap.ROOMS[destination][1]
+		var travel_label := "Voyager par les racines" if forest else "Voyager vers la borne"
+		_btn_teleport.text = "%s · %s" % [travel_label, BiomeMap.ROOMS[destination][1]]
 		_btn_teleport.show()
 	elif _btn_teleport != null:
 		_btn_teleport.hide()
@@ -355,7 +357,8 @@ func _show_world_map() -> void:
 	_title.text = "Carte du monde"
 	_text.text = "Choisissez votre départ en franchissant un seuil du Refuge." if context.is_empty() \
 		else "Les départs s’ouvrent à la sortie du biome, après la victoire."
-	_world_map.show_routes(context, arena.can_travel_world_map, arena.experimental_biomes, arena.public_cretes_enabled())
+	_world_map.show_routes(context, arena.can_travel_world_map,
+		arena.experimental_biomes, arena.public_cretes_enabled(), arena.public_foret_enabled())
 	_world_map.show()
 	_btn_a.text = "Retour"
 	_btn_a.grab_focus()

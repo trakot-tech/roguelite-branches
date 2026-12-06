@@ -24,7 +24,15 @@ var _recorded_visit: bool = false
 var _done: bool = false
 
 
-static func itinerary(detour: bool, cretes: bool = false) -> Array[StringName]:
+static func itinerary(detour: bool, cretes: bool = false, foret: bool = false) -> Array[StringName]:
+	if foret:
+		var forest_rooms: Array[StringName] = [SectorDefs.START, BiomeLayout.FORET_ENTRY,
+			BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_BOSS]
+		if detour:
+			forest_rooms.append_array([BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_ROOTS,
+				BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_BOSS])
+		forest_rooms.append_array([BiomeLayout.FORET_EXIT, SectorDefs.START])
+		return forest_rooms
 	if cretes:
 		var ridge_rooms: Array[StringName] = [SectorDefs.START, BiomeLayout.CRETES_ENTRY, BiomeLayout.CRETES_RAMPARTS]
 		if detour:
@@ -48,7 +56,8 @@ func _ready() -> void:
 	arena.auto_respawn = false
 	var hero := arena.local_hero()
 	if not is_instance_valid(hero) or not arena.biome_rooms_enabled or arena.experimental_biomes \
-			or (puits.get("cretes", false) and not arena.public_cretes_enabled()):
+			or (puits.get("cretes", false) and not arena.public_cretes_enabled()) \
+			or (puits.get("foret", false) and not arena.public_foret_enabled()):
 		_finish("arène solo publique ou héros indisponible")
 		return
 	if arena.world.world_seed != int(puits.get("seed", 51803)) or hero.data.hero_id != puits.get("hero", &"sabreur"):
@@ -66,14 +75,15 @@ func _ready() -> void:
 
 func _begin_route(hero: Hero) -> void:
 	var cretes: bool = puits.get("cretes", false)
-	_path = itinerary(puits.get("detour", false), cretes)
+	var foret: bool = puits.get("foret", false)
+	_path = itinerary(puits.get("detour", false), cretes, foret)
 	_bot = HeroBot.new()
 	_bot.hero = hero
 	_bot.nav_arena = arena
 	_bot.use_techniques = true
 	_bot.collect_rewards = true
 	_bot.approach_locked_gate_enemies = not puits.get("release", false)
-	if cretes:
+	if cretes or foret:
 		arena.smoke_gate_filter = _allows_gate
 	arena.sector_travel_measured.connect(_on_travel)
 	_plan_room()
@@ -136,7 +146,13 @@ func _plan_room() -> void:
 	if room == BiomeLayout.CRETES_BOSS and not is_instance_valid(arena.tier_boss):
 		_finish("Souverain absent")
 		return
-	if room == BiomeLayout.EXIT:
+	if room == BiomeLayout.FORET_BOSS and not is_instance_valid(arena.boss) \
+			and arena.run.get("biome_boss_defeated", "") != "boss_esprit":
+		_finish("Esprit absent")
+		return
+	if room == BiomeLayout.FORET_EXIT:
+		_boss_defeated = arena.run.get("biome_boss_defeated", "") == "boss_esprit"
+	elif room == BiomeLayout.EXIT:
 		_boss_defeated = arena.run.get("biome_boss_defeated", "") == "boss_geolier"
 	elif room == BiomeLayout.CRETES_EXIT:
 		_boss_defeated = arena.run.get("biome_boss_defeated", "") == "boss_souverain"
@@ -241,7 +257,7 @@ func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
 			blockage += " depuis %s" % _visits[-1].get("room", "")
 	set_physics_process(false)
 	var result := {"ok": issue == "", "issue": blockage, "seed": puits.get("seed", 51803),
-		"biome": "cretes" if puits.get("cretes", false) else "puits",
+		"biome": "foret" if puits.get("foret", false) else ("cretes" if puits.get("cretes", false) else "puits"),
 		"hero": puits.get("hero", &"sabreur"), "detour": puits.get("detour", false), "secret": _secret,
 		"seconds": _seconds(_frames), "wall_seconds": (Time.get_ticks_msec() - _t0) / 1000.0,
 		"memory_source": _memory_source(), "visits": _visits,
@@ -273,6 +289,8 @@ func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
 	else:
 		if issue == "":
 			var boss_title := "Souverain" if puits.get("cretes", false) else "Geôlier"
+			if puits.get("foret", false):
+				boss_title = "Esprit"
 			print("FUMEE PUITS OK : %s vaincu, retour au Refuge" % boss_title)
 		else:
 			print("FUMEE PUITS ECHEC : " + blockage)

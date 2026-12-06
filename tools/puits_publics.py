@@ -21,8 +21,8 @@ def linux_case(binary, output, stem, seed, hero, detour, *, biome="puits"):
         binary, "--headless", "--fixed-fps", "60", "--", "--fumee-puits",
         f"--fumee-graine={seed}", f"--hero={hero}",
     ]
-    if biome == "cretes":
-        cmd.append("--fumee-cretes")
+    if biome in {"cretes", "foret"}:
+        cmd.append(f"--fumee-{biome}")
     if detour:
         cmd.append("--fumee-detour")
     run = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -170,7 +170,7 @@ def record(output, stem, seed, hero, detour, run, *, biome="puits"):
         result = run()
     except Exception as error:
         result = {"ok": False, "issue": str(error)}
-    expected_secret = detour if biome == "cretes" else seed % 2 == 0
+    expected_secret = {"cretes": detour, "puits": seed % 2 == 0}.get(biome)
     if result.get("ok") and (
         result.get("biome") != biome or result.get("seed") != seed or result.get("hero") != hero or result.get("detour") != detour
         or result.get("secret") != expected_secret
@@ -222,20 +222,24 @@ def matrix(output, platform, run):
                 report.write(f" · rechargement {resume['reload_seconds']:.2f} s")
             report.write("\n")
             ok = bool(resume.get("ok")) and ok
-        report.write(f"\n## Crêtes publiques · {platform}\n\n")
-        report.write("| Graine | Héros | Corniche et Souverain | Cave, liaison secrète et Souverain |\n")
-        report.write("|---:|---|---|---|\n")
-        for seed in SEEDS:
-            for hero in HEROES:
-                cases = []
-                for detour, route in ((False, "direct"), (True, "cave")):
-                    stem = f"cretes-{seed}-{hero}-{route}"
-                    case = record(output, stem, seed, hero, detour,
-                                  lambda: run(stem, seed, hero, detour, biome="cretes"), biome="cretes")
-                    cases.append(display(case))
-                    ok = bool(case.get("ok")) and ok
-                report.write(f"| {seed} | {hero} | {cases[0]} | {cases[1]} |\n")
-                report.flush()
+        for biome, title, detour_name, direct_label, detour_label in (
+            ("cretes", "Crêtes publiques", "cave", "Corniche et Souverain", "Cave, liaison secrète et Souverain"),
+            ("foret", "Forêt publique", "galerie", "Galerie et Esprit", "Aller-retour dans la galerie et Esprit"),
+        ):
+            report.write(f"\n## {title} · {platform}\n\n")
+            report.write(f"| Graine | Héros | {direct_label} | {detour_label} |\n")
+            report.write("|---:|---|---|---|\n")
+            for seed in SEEDS:
+                for hero in HEROES:
+                    cases = []
+                    for detour, route in ((False, "direct"), (True, detour_name)):
+                        stem = f"{biome}-{seed}-{hero}-{route}"
+                        case = record(output, stem, seed, hero, detour,
+                                      lambda: run(stem, seed, hero, detour, biome=biome), biome=biome)
+                        cases.append(display(case))
+                        ok = bool(case.get("ok")) and ok
+                    report.write(f"| {seed} | {hero} | {cases[0]} | {cases[1]} |\n")
+                    report.flush()
     return 0 if ok else 1
 
 
