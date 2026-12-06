@@ -299,3 +299,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **05/12 [D] délégué — Tests réseau fiables.** Un trou ou une fusion d’entrées constatés par l’hôte peuvent expliquer une correction douce à leur première réconciliation en connexion dégradée. Le contrôle de Rond attend le verrou, le relâchement et leur application chez l’hôte, où tout départ d’esquive est compté. Voir `docs/TESTS_RESEAU_FIABLES_RAPPORT.md`.
 
 - **06/12 [D] délégué — Deuxième passage des robots des Puits.** Le Mage juge le tir à partir de la bouche et du rayon réel avant de choisir son appui. Le stockage Web demande la synchronisation après validation du fichier final. La fumée du Sabreur vérifie le seuil du Cachot dans le fichier, dans IndexedDB et après rechargement. Voir `docs/PUITS_DESCENTE_BLOCAGE_RAPPORT.md`.
+
+- **06/12 [D] délégué — Troisième passage des robots des Puits.** Le jeu confirme le point de reprise Web sur les octets du principal dans IndexedDB et demande une confirmation de départ tant que l’écriture est en attente. Le robot vérifie la confirmation et le SHA-256 résolu avant de recharger. Voir `docs/PUITS_DESCENTE_BLOCAGE_RAPPORT.md`.

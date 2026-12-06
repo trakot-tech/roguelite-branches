@@ -218,6 +218,7 @@ var _arrival_banner: String = ""
 var _arrival_report: Dictionary = {}
 ## Diagnostic des sauvegardes (tests, rapport) : dernières écritures et reprise effectuée.
 var save_log: Array[String] = []
+var _web_recovery_sector: StringName = &""
 var recovered_from: Dictionary = {}
 
 @onready var hero: Hero = $Hero
@@ -2451,6 +2452,8 @@ func _process_gates(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _web_recovery_sector != &"":
+		_check_web_recovery()
 	_step_pregen()
 	var h := local_hero()
 	if h != _rumble_hero:
@@ -3108,9 +3111,24 @@ func write_recovery(entry: String) -> void:
 		else:
 			snap["biome_layout"] = BiomeLayout.room_checkpoint(world.world_seed, encounter, _room_entry, sector_def(), plan)
 	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap)
-	save_log.append(("reprise écrite : %s" % encounter) if ok else "échec écriture reprise : " + SaveStore.last_error)
 	if not ok:
+		save_log.append("échec écriture reprise : " + SaveStore.last_error)
 		_note_save_problem("POINT DE REPRISE NON ENREGISTRÉ (%s)" % SaveStore.last_error)
+	elif OS.has_feature("web") and save_dir.begins_with("user://"):
+		_web_recovery_sector = encounter
+	else:
+		save_log.append("reprise écrite : %s" % encounter)
+
+
+func _check_web_recovery() -> void:
+	var status := SaveStore.web_recovery_status(SaveStore.recovery_path(save_dir))
+	if status == "pending":
+		return
+	if status == "confirmed":
+		save_log.append("reprise écrite : %s" % _web_recovery_sector)
+	elif status != "superseded":
+		_note_save_problem("POINT DE REPRISE NON CONFIRMÉ PAR LE NAVIGATEUR")
+	_web_recovery_sector = &""
 
 
 ## Déroulé d'une reprise : « communautes » (champ absent = ancienne reprise) ou « biomes » ; "" = valeur inconnue.
