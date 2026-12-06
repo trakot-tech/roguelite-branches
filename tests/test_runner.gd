@@ -302,7 +302,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_organica_lot4.gd")
 	print("--- Organica, lot 6 (hostilité et premier cœur) ---")
 	await _suite("res://tests/suite_organica_lot6.gd")
-	print("--- Organica, lot 7 (cœurs nerveux, blindé, immunitaire, corrosif) ---")
+	print("--- Organica, lot 7 (les 6 autres cœurs) ---")
 	await _suite("res://tests/suite_organica_lot7.gd")
 
 

@@ -16,7 +16,16 @@ const FACTS: Dictionary = {
 	&"blinde": {"title": "Cœur blindé", "consequence": &"fragilite"},
 	&"corrosif": {"title": "Cœur corrosif", "consequence": &"fuites"},
 	&"immunitaire": {"title": "Cœur immunitaire", "consequence": &"riposte"},
+	&"symbiotique": {"title": "Cœur symbiotique", "consequence": &"liberation"},
+	&"mutant": {"title": "Cœur mutant", "consequence": &"mutation"},
 }
+## Propriétés qu'un cœur mutant peut emprunter (2 distinctes, gardées toute l'expédition).
+const MUTANT_POOL: Array[StringName] = [
+	&"musculaire", &"nerveux", &"blinde", &"corrosif", &"immunitaire", &"symbiotique",
+]
+## Cœur symbiotique : soin des monstres liés à chaque série terminée.
+const LINK_RANGE: float = 240.0
+const LINK_MEND: float = 0.10
 ## Cœur corrosif : flaques d'acide laissées au pied des décharges.
 const ACID: StringName = &"acide"
 const ACID_HEIGHT: float = 8.0
@@ -28,14 +37,23 @@ const IMMUNE_MAX_EXTRA: int = 2
 const ARMOR_PASS: float = 0.25
 
 var kind: StringName = &"musculaire"
+## Propriétés empruntées par un cœur mutant (vide sinon).
+var traits: Array[StringName] = []
 ## Séries d'attaques terminées (renforts du cœur immunitaire).
 var series: int = 0
 var hostility: StringName = OrganicaHostility.DORMANCE
 
 
 ## À appeler avant l'ajout à la scène : les PV sont fixés au premier _ready.
-func configure(heart_kind: StringName, level: StringName) -> bool:
+func configure(heart_kind: StringName, level: StringName, borrowed: Array[StringName] = []) -> bool:
 	if not FACTS.has(heart_kind) or OrganicaHostility.rank(level) < 0:
+		return false
+	if heart_kind == &"mutant":
+		if borrowed.size() != 2 or borrowed[0] == borrowed[1] \
+				or not MUTANT_POOL.has(borrowed[0]) or not MUTANT_POOL.has(borrowed[1]):
+			return false
+		traits.assign(borrowed)
+	elif not borrowed.is_empty():
 		return false
 	kind = heart_kind
 	hostility = level
@@ -56,9 +74,36 @@ func _init() -> void:
 	shoots.damage = BASE_WAVE
 
 
+## Les 2 propriétés d'un cœur mutant, tirées de la graine de l'expédition.
+static func mutant_traits(run_seed: int) -> Array[StringName]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = run_seed
+	var pool: Array[StringName] = MUTANT_POOL.duplicate()
+	var first: StringName = pool.pop_at(rng.randi_range(0, pool.size() - 1))
+	var second: StringName = pool[rng.randi_range(0, pool.size() - 1)]
+	var picked: Array[StringName] = [first, second]
+	return picked
+
+
+## Vrai si ce cœur a la propriété, en propre ou empruntée (cœur mutant).
+func has_trait(property_id: StringName) -> bool:
+	return kind == property_id or traits.has(property_id)
+
+
+## Conséquences après destruction : 2 pour le cœur mutant, sinon 1.
+func consequences() -> Array[StringName]:
+	var result: Array[StringName] = []
+	if kind == &"mutant":
+		for borrowed: StringName in traits:
+			result.append(FACTS[borrowed]["consequence"])
+	else:
+		result.append(FACTS[kind]["consequence"])
+	return result
+
+
 ## Cœur blindé : l'armure s'ouvre seulement pendant la récupération qui suit un coup.
 func armor_open() -> bool:
-	return kind != &"blinde" or phase == Phase.RECOVERY or phase == Phase.STAGGER or phase == Phase.DEAD
+	return not has_trait(&"blinde") or phase == Phase.RECOVERY or phase == Phase.STAGGER or phase == Phase.DEAD
 
 
 func receive_hit(info: DamageInfo, source: Node) -> bool:
@@ -72,12 +117,12 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 ## Décharges en plus des 2 de base : 1 pour le cœur nerveux ; pour le cœur
 ## immunitaire, 1 de plus toutes les 2 séries terminées, 2 au plus.
 func extra_columns() -> int:
-	match kind:
-		&"nerveux":
-			return 1
-		&"immunitaire":
-			return mini(IMMUNE_MAX_EXTRA, series / 2)
-	return 0
+	var extra: int = 0
+	if has_trait(&"nerveux"):
+		extra += 1
+	if has_trait(&"immunitaire"):
+		extra += series / 2
+	return mini(IMMUNE_MAX_EXTRA, extra)
 
 
 ## Les décharges en plus s'alignent de l'autre côté de la première, loin du cœur.
@@ -102,6 +147,25 @@ func _zones_for(spec: AttackSpec) -> Array[Rect2]:
 func _on_attack_finished() -> void:
 	series += 1
 	super()
+	if has_trait(&"symbiotique"):
+		mend_linked()
+
+
+## Cœur symbiotique : soigne les autres monstres proches de 10 % de leurs PV.
+## Renvoie le nombre de monstres soignés.
+func mend_linked() -> int:
+	var mended: int = 0
+	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
+		var other := node as Enemy
+		if not is_instance_valid(other) or other == self or other.health == null or other.health.is_dead():
+			continue
+		if other.global_position.distance_to(global_position) > LINK_RANGE:
+			continue
+		if other.health.hp >= other.health.max_hp:
+			continue
+		other.health.hp = mini(other.health.max_hp, other.health.hp + maxi(1, roundi(other.health.max_hp * LINK_MEND)))
+		mended += 1
+	return mended
 
 
 ## Cœur corrosif : à la fin des décharges, une flaque d'acide reste au pied de
@@ -109,7 +173,7 @@ func _on_attack_finished() -> void:
 func _enter_recovery() -> void:
 	var finished: AttackSpec = current
 	var drops: Array[Rect2] = []
-	if kind == &"corrosif" and finished == shoots:
+	if has_trait(&"corrosif") and finished == shoots:
 		for zone: Rect2 in _zones:
 			drops.append(Rect2(zone.position.x, zone.end.y - ACID_HEIGHT, zone.size.x, ACID_HEIGHT))
 	super()

@@ -1,5 +1,5 @@
 extends RefCounted
-## Lot 7 d'Organica : cœurs nerveux, blindé, immunitaire et corrosif (HRT-01).
+## Lot 7 d'Organica : les 6 cœurs après le cœur musculaire (HRT-01).
 
 const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 
@@ -13,6 +13,8 @@ func run(t: Node) -> void:
 	await _test_armor(t)
 	await _test_immune(t)
 	await _test_acid(t)
+	await _test_symbiosis(t)
+	await _test_mutant(t)
 
 
 func _heart(t: Node, kind: StringName, hero_x: float) -> OrganicaHeart:
@@ -108,3 +110,68 @@ func _test_acid(t: Node) -> void:
 	t.check(heart.lay_acid(Rect2(under.position.x, under.end.y - 8.0, under.size.x, 8.0)) == null,
 		"HRT-01 · jamais de flaque sous un héros")
 	await t._cleanup(heart.get_parent())
+
+
+func _test_symbiosis(t: Node) -> void:
+	var heart := await _heart(t, &"symbiotique", 480.0)
+	var world := heart.get_parent()
+	# Un monstre lié près du cœur, un autre trop loin.
+	var near := OrganicaHeart.new()
+	near.position = Vector2(400, 320)
+	world.add_child(near)
+	near.set_physics_process(false)
+	var far := OrganicaHeart.new()
+	far.position = Vector2(320 + OrganicaHeart.LINK_RANGE + 80.0, 320)
+	world.add_child(far)
+	far.set_physics_process(false)
+	await t._frames(2)
+	near.health.hp = 100
+	far.health.hp = 100
+	heart.health.hp = 100
+	heart.current = heart.shoots
+	heart._on_attack_finished()
+	t.check(near.health.hp == 160 and far.health.hp == 100 and heart.health.hp == 100,
+		"HRT-01 · le cœur symbiotique soigne les monstres proches (+10 %%), ni les lointains ni lui-même (%d, %d, %d)" % [
+			near.health.hp, far.health.hp, heart.health.hp])
+	await t._cleanup(world)
+
+
+func _test_mutant(t: Node) -> void:
+	var picks: Dictionary = {}
+	var distinct: bool = true
+	for run_seed: int in range(1, 40):
+		var pair: Array[StringName] = OrganicaHeart.mutant_traits(run_seed)
+		distinct = distinct and pair.size() == 2 and pair[0] != pair[1]
+		picks[pair[0]] = true
+		picks[pair[1]] = true
+	t.check(distinct and picks.size() >= 5 and OrganicaHeart.mutant_traits(7) == OrganicaHeart.mutant_traits(7),
+		"HRT-01 · le cœur mutant tire 2 propriétés distinctes, toujours les mêmes pour une graine")
+	var refused := OrganicaHeart.new()
+	var same: Array[StringName] = [&"nerveux", &"nerveux"]
+	var alone: Array[StringName] = [&"nerveux"]
+	t.check(not refused.configure(&"mutant", OrganicaHostility.DORMANCE, same)
+		and not refused.configure(&"mutant", OrganicaHostility.DORMANCE, alone)
+		and not refused.configure(&"nerveux", OrganicaHostility.DORMANCE, alone),
+		"HRT-01 · refus d'un mutant mal formé")
+	refused.free()
+	var world: Node2D = t._make_world()
+	var heart := OrganicaHeart.new()
+	var borrowed: Array[StringName] = [&"nerveux", &"blinde"]
+	t.check(heart.configure(&"mutant", OrganicaHostility.DORMANCE, borrowed), "HRT-01 · cœur mutant nerveux et blindé")
+	heart.position = Vector2(320, 320)
+	world.add_child(heart)
+	heart.set_physics_process(false)
+	var hero: Hero = t._spawn_hero(world, SABREUR, 480.0)
+	hero.player_slot = 1
+	heart.setup_team(1)
+	await t._frames(3)
+	heart.target = hero
+	hero.global_position.x = 480.0
+	var zones: int = heart._zones_for(heart.shoots).size()
+	heart.phase = Enemy.Phase.IDLE
+	var before: int = heart.health.hp
+	heart.receive_hit(DamageInfo.make(20, &"test"), null)
+	var expected: Array[StringName] = [&"chocs", &"fragilite"]
+	t.check(zones == 3 and before - heart.health.hp == 5 and heart.consequences() == expected,
+		"HRT-01 · le mutant combine les 2 propriétés et leurs 2 conséquences")
+	await t._cleanup(world)
