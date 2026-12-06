@@ -355,7 +355,7 @@ func _show_world_map() -> void:
 	_title.text = "Carte du monde"
 	_text.text = "Choisissez votre départ en franchissant un seuil du Refuge." if context.is_empty() \
 		else "Les départs s’ouvrent à la sortie du biome, après la victoire."
-	_world_map.show_routes(context, arena.can_travel_world_map, arena.experimental_biomes)
+	_world_map.show_routes(context, arena.can_travel_world_map, arena.experimental_biomes, arena.public_cretes_enabled())
 	_world_map.show()
 	_btn_a.text = "Retour"
 	_btn_a.grab_focus()
