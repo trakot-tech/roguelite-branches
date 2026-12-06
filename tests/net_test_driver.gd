@@ -177,7 +177,8 @@ func _ready() -> void:
 			_host_coop_biomes_lot5.call_deferred()
 		"coop_biomes_lot5_client":
 			net.test_hold_coop_reward_ack = _has_arg("--couper-recu")
-			if arena.profile.origin == "neuf":
+			if not arena.profile.faucheuse_unlocked():
+				_lot5_unlock_reaper()
 				check(arena.profile.save(arena.profile_path), "Gains V4 : profil invité isolé créé")
 		"coop_biomes_lot6_coupure", "coop_biomes_lot6_panne", "coop_biomes_lot6_reprise":
 			_timeout = 120.0
@@ -2348,7 +2349,8 @@ func map_view() -> Dictionary:
 		geom = MapPool.fingerprint(BiomeLayout.coop_geometry(d))
 	return {"coop_plan": arena.coop_client_fingerprint, "coop_geometry": geom, "coop_entry": arena._room_entry,
 		"gate_states": arena.coop_gates_state() if arena.coop_biomes_active else {},
-		"enc": arena.encounter, "ident": arena.map_identity(), "has_terrain": d.has("terrain"),
+		"enc": arena.encounter, "ident": arena.current_gen.duplicate(true) if arena.coop_biomes_active else arena.map_identity(),
+		"has_terrain": d.has("terrain"),
 		"dfp": MapPool.def_fingerprint(d) if d.has("terrain") and not arena.coop_biomes_active else "", "blocks": hash("|".join(rects)), "nblocks": rects.size(),
 		"gates": gate_rects, "finds": finds, "types": _client_types(), "loading": arena._client_loading, "failed": arena.client_load_failed, "intent_move": net.local_intent.move,
 		"hero_frozen": lh != null and lh.process_mode == Node.PROCESS_MODE_DISABLED, "req": net.grids_requested, "recv": net.grids_received,
@@ -2896,9 +2898,15 @@ func _coop_host_door(gate_id: StringName) -> void:
 	_coop_door_bot = _coop_refuge_bot(host_hero(), gate_id)
 
 
-func _coop_wait_crossing(target: StringName, entry: String, visit: int) -> bool:
+func _coop_wait_crossing(target: StringName, entry: String, visit: int, guest_bot: HeroBot = null) -> bool:
 	var changed := await wait_until(func() -> bool: return arena.sector_version != visit, 18.0)
 	_stop_coop_door_bot()
+	if is_instance_valid(guest_bot):
+		guest_bot.set_physics_process(false)
+		guest_bot.queue_free()
+		_relay = null
+		if not changed and net.guest_connected():
+			_coop_guest_door(&"")
 	var arrived: bool = changed and arena.encounter == target and arena.sector_version == visit + 1 and arena._room_entry == entry
 	check(arrived, "Portes V4 : un passage vers %s au seuil %s" % [target, entry])
 	if not arrived:
@@ -3520,19 +3528,23 @@ func _lot5_disk_profile() -> Dictionary:
 		"kills": reaper.get("stats", {}).get(&"kills", 0)}
 
 
-func _host_coop_biomes_lot5() -> void:
-	arena.world.world_seed = 12345
-	# Prépare le déblocage canonique du kit pour les deux places, dans le profil isolé.
+func _lot5_unlock_reaper() -> void:
 	var quest := ReaperQuest.new()
 	for biome: StringName in ReaperQuest.MINIBOSS_BY_BIOME:
 		quest.record_miniboss(biome, ReaperQuest.MINIBOSS_BY_BIOME.get(biome, &""))
 	quest.record_secret_boss()
 	arena.profile.reaper_quest = quest.to_dict()
+
+
+func _host_coop_biomes_lot5() -> void:
+	arena.world.world_seed = 12345
+	_lot5_unlock_reaper()
 	host_hero().swap_data(TestArena.FAUCHEUSE)
 	check(arena.profile.save(arena.profile_path), "Gains V4 : profil hôte isolé créé")
 	if await wait_until(_coop_confirmed, 20.0):
-		check(guest_hero().data.hero_id == &"faucheuse", "Gains V4 : deux places jouent la Faucheuse")
-		if await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
+		var both_reapers: bool = host_hero().data.hero_id == &"faucheuse" and guest_hero().data.hero_id == &"faucheuse"
+		check(both_reapers, "Gains V4 : deux places jouent la Faucheuse")
+		if both_reapers and await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
 			_pin_gold_encounter(BiomeLayout.CACHOT, Vector2(320, 320))
 			if await _coop_cross(&"puits_passage", BiomeLayout.CACHOT, "arrival"):
 				await _lot5_play_rewards()
@@ -3562,7 +3574,8 @@ func _lot5_play_rewards() -> void:
 	# Immobilise les cibles au poste pour exercer les coups via les commandes normales.
 	marked.set_physics_process(false)
 	other.set_physics_process(false)
-	var post: Vector2 = marked.global_position
+	var post: Vector2 = marked.get_meta(TestArena.ROOM_POST, marked.global_position)
+	marked.global_position = post
 	other.global_position = post + Vector2(95, 0)
 	var host_gauge := host_hero().kit.soul_gauge()
 	var guest_gauge := guest_hero().kit.soul_gauge()
@@ -3742,10 +3755,15 @@ func _lot6_cut_during_crossing() -> void:
 	if ready:
 		var view := await report_until(func(v: Dictionary) -> bool:
 			var map: Dictionary = v.get("map", {})
-			return map.get("sv", -1) == visit and map.get("ident", {}) == arena.current_gen and \
-				not map.get("loading", true) and v.get("room_offers", {}) == offers)
+			return _lot6_map_matches(map, visit) and v.get("room_offers", {}) == offers)
 		check(not offers.is_empty() and not view.is_empty(), "Reconnexion V4 : nouvelle carte et offres individuelles confirmées")
 		await _match_coop_gold(Vector2i(3, 3), Vector2i(2, 2))
+
+
+func _lot6_map_matches(map: Dictionary, visit: int) -> bool:
+	return map.get("sv", -1) == visit and map.get("ident", {}) == arena.current_gen \
+		and map.get("coop_geometry", "") == arena.current_gen.get("geometry", "") \
+		and not map.get("loading", true)
 
 
 func _lot6_resume() -> void:
@@ -3773,8 +3791,7 @@ func _lot6_resume() -> void:
 		return
 	var view := await report_until(func(v: Dictionary) -> bool:
 		var map: Dictionary = v.get("map", {})
-		return map.get("ident", {}) == arena.current_gen and not map.get("loading", true) and \
-			v.get("heroes", {}).size() == 2)
+		return _lot6_map_matches(map, arena.sector_version) and v.get("heroes", {}).size() == 2)
 	var remote_heroes: Dictionary = view.get("heroes", {})
 	for slot: int in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
 		var expected: Dictionary = hs.get(slot, {})
@@ -3868,8 +3885,14 @@ func _lot7_cross(id: StringName, expected: StringName = &"") -> bool:
 	arena.smoke_gate_filter = func(candidate: StringName) -> bool: return candidate == id
 	var visit: int = arena.sector_version
 	_coop_host_door(id)
-	_coop_guest_door(id)
-	return await _coop_wait_crossing(target, "" if target == SectorDefs.START else entry, visit)
+	var guest_bot: HeroBot
+	if arena.encounter == BiomeLayout.DESCENTE:
+		# Sur la Descente, le relais observe les appuis autoritaires pour les sauts de précision.
+		_relay = HeroIntent.new()
+		guest_bot = _coop_refuge_bot(guest_hero(), id, _relay)
+	else:
+		_coop_guest_door(id)
+	return await _coop_wait_crossing(target, "" if target == SectorDefs.START else entry, visit, guest_bot)
 
 
 func _lot7_fight(door: StringName, won: Callable, limit: float) -> bool:

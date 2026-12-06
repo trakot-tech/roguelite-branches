@@ -547,6 +547,9 @@ var _runup: Dictionary = {}
 
 
 func _go_to_terrain(sim: ReachSim, goal: Vector2, delta: float) -> void:
+	if _steps_sim != sim:
+		_edge = {}
+		_runup = {}
 	var pos := hero.global_position
 	if not _edge.is_empty():
 		_exec_edge(sim, delta)
@@ -663,15 +666,21 @@ func _begin_edge(sim: ReachSim, e: Dictionary, from: Vector2i) -> void:
 func _exec_edge(sim: ReachSim, delta: float) -> void:
 	var e := _edge
 	_edge_stall += delta
-	var dropped: bool = e["kind"] != &"fall" or hero.global_position.y > (sim.spots[_edge_from] as Vector2).y + 2.0
+	var start: Vector2 = sim.spots.get(_edge_from, hero.global_position)
+	var dropped: bool = e["kind"] != &"fall" or hero.global_position.y > start.y + 2.0
 	if _edge_frame > 3 and ((hero.is_on_floor() and dropped) or _edge_stall > 3.0):
 		var real := _spot_under(sim, hero.global_position)
 		_edge = {}
-		if real.x >= 0 and sim.runs[real] == sim.runs[e["to"]]:
+		var target_run: int = sim.runs.get(e["to"], -1)
+		if target_run >= 0 and sim.runs.get(real, -1) == target_run:
 			if not _steps.is_empty():
 				_steps.pop_front()
 			return
-		var key := Vector2i(sim.runs[_edge_from], sim.runs[e["to"]])
+		var source_run: int = sim.runs.get(_edge_from, -1)
+		if source_run < 0 or target_run < 0:
+			_steps = []
+			return
+		var key := Vector2i(source_run, target_run)
 		_fails[key] = int(_fails.get(key, 0)) + 1
 		nav_misses.append({"from": _edge_from, "to": e["to"], "reel": hero.global_position, "kind": e["kind"], "e": e})
 		if debug_nav:

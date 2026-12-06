@@ -44,3 +44,16 @@ La suite `suite_coop_biomes_ci.gd` vérifie les acteurs réellement chargés au 
 - **Présentation — attente obsolète.** Le descriptif du lot 7 présente les trois biomes en solo et à deux. Le test vérifie ce périmètre et conserve les mentions sur les visuels provisoires, le boss final à venir et le jeu par Internet encore non vérifié.
 
 Le balayage de `tests/` et `scripts/` ne relève plus de continuation de condition commençant par `and` ou `or` dans une fonction anonyme. Les conditions retravaillées gardent leurs opérandes. Les quatre cas et les scénarios réseau restent à rejouer en CI.
+
+## Échecs réseau après les 9 130 tests hors ligne
+
+- **54 et 55, deux Faucheuses — scénario.** Le profil isolé de l’invité omettait la quête terminée, donc l’hôte lui attribuait le Mage conformément au déblocage individuel.
+- **54 et 55, frappe non létale de J2 — scénario.** La frappe de faux attendue était confiée au Mage et la chauve-souris était immobilisée à sa position de vol courante, deux conditions que le pilote corrige en préparant le kit demandé et en replaçant la cible à son poste avant le premier coup.
+- **57, carte et offres après reconnexion — scénario.** Le rapport de l’invité lisait l’identité du réservoir, vide pour une salle coop V4, ce qui faisait expirer l’attente avant la comparaison des offres.
+- **58 et 59, héros et PV après reprise — scénario.** La même comparaison d’identités incompatibles renvoyait un rapport vide avant que les assertions puissent lire les héros et leurs PV.
+- **60, passage de la Descente à l’Antre — pilotage de la recette.** Le pilote de porte de l’invité se fondait sur ses appuis prédits pendant les réconciliations de la Descente, alors que le maintien de la porte dépend des positions autoritaires des deux héros.
+- **60, erreur dans `HeroBot._exec_edge` — robot.** Un mouvement encore mémorisé référençait un appui absent du graphe courant, et la lecture directe de sa bande levait une erreur.
+
+Le pilote compare maintenant l’identité V4 et l’empreinte de la géométrie reconstruite pour la visite attendue. Il compare toujours les offres et les héros avec leurs PV. Dans la Descente, le robot invité lit les appuis de l’hôte et ses intentions transitent par l’invité comme pendant le combat. Le test exige toujours une seule transition par la porte et la confirmation du seuil par l’invité. Le diagnostic du passage reste à confirmer en CI.
+
+Le robot invalide les étapes dont le graphe a changé et lit les bandes avec une valeur par défaut. Les mouvements valides conservent leurs règles. La suite ajoutée couvre le profil préparé, la comparaison des cartes et les deux cas de navigation, avec ou sans appui valide. `git diff --check` et la syntaxe Bash du lanceur passent. Godot et ENet restent à vérifier en CI.
