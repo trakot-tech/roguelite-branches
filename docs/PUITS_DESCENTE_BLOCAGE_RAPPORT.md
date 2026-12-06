@@ -17,3 +17,24 @@ Le robot de la Descente choisit désormais un appui atteignable à portée, avec
 La fumée indique la source de `memory_bytes`. Sous Linux, c’est le RSS du processus. Sous Chromium, c’est le tas JavaScript, qui exclut le tas WebAssembly. Le pic RSS Chromium, mesuré séparément par le lanceur, reste disponible comme mesure de l’empreinte totale du navigateur pendant le test. Une mesure indisponible est représentée par `null`. La CI contrôle la présence des mesures pour les parcours réussis. En cas d’échec dans la Descente, le JSON indique aussi l’identité du terrain ainsi que les positions et les postes des survivants.
 
 Godot n’a pas été lancé sur le serveur. La suite GDScript et le retour effectif au Refuge avec les deux héros, sur les deux exports, restent à vérifier en CI.
+
+## Deuxième passage · 13 réussites sur 17
+
+### Mage, graine 51803 · défaut du robot
+
+Les trois échecs ont l’empreinte `7f0f0f9e66652477393af5299354ec3dbe50a707753a2c7f1b25fad67cab4ed9` de `a1_17`. Les neuf postes instanciés observés sur le Web correspondent à trois rats, deux chauves-souris, trois rats et un fantassin. Les quatre survivants Linux occupent des postes également présents sur le Web. Le détour n’explique aucun changement de terrain ou de composition. La graine fixe la génération. Le déplacement, le recul et les choix du robot dépendent de l’état du combat à chaque pas. Les journaux ne contiennent pas le premier pas où les trajectoires divergent. Le parcours Linux direct est passé, les deux parcours Web s’arrêtent au même endroit et Linux par la Réserve franchit ce premier groupe avant de bloquer plus loin.
+
+- **Web, direct et Réserve.** À (601,53 ; 55,93), les pieds du rat le plus proche sont 16,00002 px plus haut. Le combat ordinaire du robot écarte une cible à plus de 16 px de hauteur. Sa branche de tir visé écarte aussi le rat, car son centre est à environ 3,5 px en hauteur de la bouche du Mage. La proximité d’un appui sélectionné et l’absence de tentative de tir expliquent « navigation » sans saut raté.
+- **Linux, Réserve.** À (1457,61 ; 63,93), près du rat en (1480,60 ; 15,93), la ligne de vue entre la bouche et le centre du rat passe. Le projectile de rayon 4 px rencontre la corniche en (1480 ; 16). Le robot pouvait donc répéter « tir (visé) » sans toucher. Des appuis en hauteur à l’ouest offrent un tir dégagé.
+
+Le robot du Mage emploie la même visée dans la Descente pour les tirs directs et pour chercher un appui. Il tient compte du changement d’orientation avant le tir, de la direction encodée par la commande et du rayon du projectile. Il écarte les appuis trop proches pour déclencher un déplacement et réutilise le suivi des PV pour cesser d’insister sur une cible. La nouvelle suite couvre les deux positions relevées. Le terrain et les appuis alternatifs ont été relus et contrôlés indépendamment en Python. Les chemins praticables, le passage du Mage Linux direct et les succès du Sabreur ne font apparaître aucun blocage de joueur.
+
+### Sabreur, retour de la Réserve · défaut de reprise observé côté jeu Web
+
+Les 18,38 s correspondent à l’arrivée au Cachot, avec l’entrée `from_reserve`, le coffre pris, 15 pièces et les PV intacts. Le premier JSON venait de l’arène en mémoire. Il ne prouvait aucune écriture. Au rechargement, le scénario a utilisé le bouton normal de reprise et le jeu a rouvert la Réserve à son arrivée (60 ; 264). Le dernier seuil disponible pour ce rechargement était donc celui de la Réserve.
+
+Le chemin de jeu appelle bien `write_recovery` après le chargement du Cachot et la restauration des PV, avant de signaler la fin de la transition au robot. Le chemin de fichier est commun aux deux phases. Les anciennes traces ne donnent ni l’état du fichier principal ni l’usage éventuel du secours. Elles ne permettent pas de départager une écriture inaboutie dans `user://` et une persistance IndexedDB inaboutie. L’écriture vérifie désormais que le fichier final contient exactement le corps attendu, puis demande explicitement la synchronisation Web après le remplacement. Cette demande est asynchrone. [API Web de Godot 4.7](https://docs.godotengine.org/en/4.7/classes/class_javascriptbridge.html#class-javascriptbridge-method-force-fs-sync)
+
+La nouvelle suite ouvre le coffre par son interaction, emprunte la porte de retour, relit le fichier principal puis relance le solo pour vérifier la position, les PV, les pièces, le coffre et l’identité du terrain. La fumée Chromium compare désormais le seuil relu par Godot, les octets du principal dans IndexedDB, puis l’état restauré après un rechargement réel. Ces contrôles distinguent une défaillance d’écriture, de persistance ou de restauration.
+
+La syntaxe du lanceur Python et le diff ont été vérifiés. Godot n’a pas été lancé sur le serveur. Le verdict après correction sur les quatre cas reste à obtenir en CI.
