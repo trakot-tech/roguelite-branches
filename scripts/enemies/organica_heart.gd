@@ -12,7 +12,11 @@ const BASE_WAVE: int = 10
 ## Conséquence persistante après la destruction (cahier §3), appliquée au lot 7.
 const FACTS: Dictionary = {
 	&"musculaire": {"title": "Cœur musculaire", "consequence": &"effondrements"},
+	&"nerveux": {"title": "Cœur nerveux", "consequence": &"chocs"},
+	&"blinde": {"title": "Cœur blindé", "consequence": &"fragilite"},
 }
+## Cœur blindé : part des dégâts qui traverse l'armure hors des ouvertures.
+const ARMOR_PASS: float = 0.25
 
 var kind: StringName = &"musculaire"
 var hostility: StringName = OrganicaHostility.DORMANCE
@@ -39,6 +43,34 @@ func _init() -> void:
 	shoots.id = &"coeur_ondes"
 	sweep.damage = BASE_CONTRACTION
 	shoots.damage = BASE_WAVE
+
+
+## Cœur blindé : l'armure s'ouvre seulement pendant la récupération qui suit un coup.
+func armor_open() -> bool:
+	return kind != &"blinde" or phase == Phase.RECOVERY or phase == Phase.STAGGER or phase == Phase.DEAD
+
+
+func receive_hit(info: DamageInfo, source: Node) -> bool:
+	if armor_open() or info == null:
+		return super(info, source)
+	var reduced: DamageInfo = info.copy()
+	reduced.amount = maxi(1, int(floor(info.amount * ARMOR_PASS)))
+	return super(reduced, source)
+
+
+## Cœur nerveux : une troisième décharge, de l'autre côté de la première.
+## Le contrôle de fuite de l'Esprit refuse l'attaque si aucun refuge ne reste.
+func _zones_for(spec: AttackSpec) -> Array[Rect2]:
+	var zones: Array[Rect2] = super(spec)
+	if kind != &"nerveux" or spec != shoots or zones.is_empty() or not is_instance_valid(target):
+		return zones
+	var min_x: float = EDGE_MARGIN + SHOOT_WIDTH / 2.0
+	var first: float = clampf(target.global_position.x, min_x, room_width - min_x)
+	var third: float = first + (-SHOOT_SPACING if first < global_position.x else SHOOT_SPACING)
+	if third >= min_x and third <= room_width - min_x:
+		var left: float = third - SHOOT_WIDTH / 2.0
+		_append_ground_band(zones, left, left + SHOOT_WIDTH, SHOOT_HEIGHT)
+	return zones
 
 
 func boss_title() -> String:
