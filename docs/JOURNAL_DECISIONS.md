@@ -361,3 +361,15 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [D] délégué — Final 4.** Toutes les reprises de coup exposent le crible. La vanne centrale s’ouvre à l’immobilisation du Veilleur et le filet reste visible derrière les personnages. Les poses des deux pairs suivent les états de combat déjà transmis. Voir [le rapport](FINAL_LOT4_RAPPORT.md).
 
 - **06/12 [D] délégué — Régressions Esprit et Retenue.** Le contrôle du gradin applique la tolérance flottante aux rectangles issus des rayons. Le montage solo passe par la carte du monde et les contrôles de victoire suivent la confirmation du reçu et le retour arbitré par l’hôte. Voir [Esprit 1](ESPRIT_LOT1_RAPPORT.md) et [Final 6](FINAL_LOT6_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 7.** Le trajet direct passe par les Puits, les Crêtes et la Forêt. Les graines 51803 et 2 sont jouées sur Linux et Web. Le Sabreur valide le carton au clavier et le Mage à la manette. Voir [le rapport](FINAL_LOT7_RAPPORT.md).
+
+- **06/12 [D] délégué — Plan Organica.** Préparer le parcours étendu après le Veilleur, vérifier d’abord la référence Hautcreux et éprouver les contractions sûres en solo et à deux avant de produire le bestiaire et les fins. Les choix de jeu proposés restent révisables. Voir [le plan](v4/ORGANICA_PLAN.md).
+
+- **06/12 [D] délégué — Organica, lot 1.** L’essai utilise un profil solo séparé et une salle d’attente sans combat. Le reçu du Veilleur rouvre sa porte après une panne et permet de réparer le Relevé. Quitter l’attente clôt l’expédition en abandon. Voir [le rapport](ORGANICA_LOT1_RAPPORT.md).
+
+- **06/12 [D] délégué — Organica, lot 2.** Les artères, le détour et le raccourci gardent un retour possible depuis chaque salle, impasse comprise. Les valves ajoutent des passages à sens unique. Le validateur exige que toutes les salles restent reliées à la sortie même avec toutes les valves fermées. Voir [le rapport](ORGANICA_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Organica, lot 3.** Dans l’essai, chaque cœur détruit inverse la valve et modifie la voûte de sa salle. Le sol reste continu. Une variante élargie sert de repli si le resserrement échoue. La contraction attend un appui sûr dans chaque salle occupée. Voir [le rapport](ORGANICA_LOT3_RAPPORT.md).
+
+- **06/12 [D] délégué — Organica, lot 4.** L’essai utilise un fichier de reprise dédié et la salle du cœur identifie le reçu de contraction dans l’expédition. Une valve mémorisée garde sa dernière flèche et devient incertaine après une contraction, jusqu’à une nouvelle observation du seuil. Voir [le rapport](ORGANICA_LOT4_RAPPORT.md).

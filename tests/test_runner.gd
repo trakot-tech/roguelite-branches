@@ -292,6 +292,14 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_souverain_lot2.gd")
 	await _suite("res://tests/suite_esprit_lot2.gd")
 	await _suite("res://tests/suite_final_lot4.gd")
+	await _suite("res://tests/suite_final_lot7.gd")
+	await _suite("res://tests/suite_organica_lot1.gd")
+	print("--- Organica, lot 2 (graphe orienté) ---")
+	await _suite("res://tests/suite_organica_lot2.gd")
+	print("--- Organica, lot 3 (terrain et contraction) ---")
+	await _suite("res://tests/suite_organica_lot3.gd")
+	print("--- Organica, lot 4 (reprises et carte mémoire) ---")
+	await _suite("res://tests/suite_organica_lot4.gd")
 
 
 # --- Aides ----------------------------------------------------------------

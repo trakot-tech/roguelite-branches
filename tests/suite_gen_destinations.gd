@@ -111,7 +111,7 @@ func _check_travel() -> void:
 			sovereign._die()
 		if _cross(arena, BiomeLayout.CRETES_EXIT, BiomeLayout.CRETES_EXIT):
 			t.check(not arena.travel_world_map(FINAL) and arena.encounter == BiomeLayout.CRETES_EXIT,
-				"Destinations : le final à venir reste inaccessible après victoire")
+				"Destinations : le final reste verrouillé après une seule victoire")
 			var h := arena.local_hero()
 			t.check(h != null, "Destinations : le héros est présent à la sortie")
 			if h != null:

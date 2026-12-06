@@ -35,6 +35,7 @@ const CRETES_ROOMS: Dictionary = {
 
 var chart: Dictionary = {}
 var _stations: Array[StringName] = []
+var _organica_chart: bool = false
 
 
 static func revealed(plan: Dictionary, run: Dictionary, current: StringName) -> Dictionary:
@@ -65,12 +66,24 @@ func _init() -> void:
 
 func show_chart(data: Dictionary, stations: Array[StringName] = []) -> void:
 	chart = data
+	_organica_chart = false
 	_stations = stations
 	show()
 	queue_redraw()
 
 
+## N'accepte que la projection personnelle produite par OrganicaState.chart().
+func show_organica_chart(data: Dictionary) -> void:
+	chart = data
+	_organica_chart = true
+	show()
+	queue_redraw()
+
+
 func _draw() -> void:
+	if _organica_chart:
+		_draw_organica()
+		return
 	var current: StringName = chart.get("current", &"")
 	var layout: Dictionary = CRETES_ROOMS if CRETES_ROOMS.has(current) else ROOMS
 	var offset := Vector2((size.x - custom_minimum_size.x) / 2.0, 0)
@@ -107,3 +120,46 @@ func _draw() -> void:
 		var baseline := center.y + (font.get_ascent(font_size) - font.get_descent(font_size)) / 2.0
 		draw_string(font, Vector2(rect.position.x + 4.0, baseline), label,
 			HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 8.0, font_size, color)
+
+func _draw_organica() -> void:
+	var rooms: Dictionary = chart.get("rooms", {})
+	var centers: Dictionary = {}
+	var index := 0
+	var left := (size.x - 500.0) / 2.0
+	for room_id: int in rooms:
+		centers[room_id] = Vector2(left + 54.0 + 98.0 * (index % 5), 27.0 + 54.0 * floori(index / 5.0))
+		index += 1
+	var font := get_theme_default_font()
+	var font_size := GameSettings.font(12)
+	for link: Dictionary in chart.get("connections", []):
+		var source: Vector2 = centers[link["from"]]
+		var target: Vector2 = centers[link["to"]]
+		var middle := source.lerp(target, 0.5)
+		if link["uncertain"]:
+			draw_dashed_line(source, target, KNOWN_COLOR, 2.0, 5.0)
+		else:
+			draw_line(source, target, KNOWN_COLOR, 2.0)
+		if link["valve"]:
+			var direction := source.direction_to(target)
+			var tail := middle - direction * 7.0
+			var flank := direction.orthogonal() * 4.0
+			draw_line(tail + flank, middle, KNOWN_COLOR, 2.0)
+			draw_line(tail - flank, middle, KNOWN_COLOR, 2.0)
+		if link["uncertain"]:
+			draw_string(font, middle + Vector2(4, -4), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, CURRENT_COLOR)
+	var current: int = chart.get("current", -1)
+	for room_id: int in rooms:
+		var seen: Dictionary = rooms[room_id]
+		var center: Vector2 = centers[room_id]
+		var rect := Rect2(center - Vector2(39, 13), Vector2(78, 26))
+		var color := CURRENT_COLOR if room_id == current else KNOWN_COLOR
+		draw_rect(rect, Color("#202b38"))
+		draw_rect(rect, color, false, 2.0 if room_id == current else 1.0)
+		var label := "Salle %d" % room_id
+		if seen["heart"] != &"":
+			label = "Cœur brisé" if seen["destroyed"] else "Cœur"
+		if seen["marked"]:
+			label += " ★"
+		var baseline := center.y + (font.get_ascent(font_size) - font.get_descent(font_size)) / 2.0
+		draw_string(font, Vector2(rect.position.x + 2.0, baseline), label,
+			HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 4.0, font_size, color)

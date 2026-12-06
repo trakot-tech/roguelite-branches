@@ -12,16 +12,17 @@ SEEDS = (51803, 2)
 HEROES = ("sabreur", "mage")
 PREFIX = "FUMEE PUITS JSON "
 TIMEOUT = 1000
+FINAL_TIMEOUT = 3800
 
 
 def linux_case(binary, output, stem, seed, hero, detour, *, biome="puits"):
     rss = output / f"{stem}.rss"
     cmd = [
-        "/usr/bin/time", "-f", "%M", "-o", str(rss), "timeout", str(TIMEOUT),
+        "/usr/bin/time", "-f", "%M", "-o", str(rss), "timeout", str(FINAL_TIMEOUT if biome == "final" else TIMEOUT),
         binary, "--headless", "--fixed-fps", "60", "--", "--fumee-puits",
         f"--fumee-graine={seed}", f"--hero={hero}",
     ]
-    if biome in {"cretes", "foret"}:
+    if biome in {"cretes", "foret", "final"}:
         cmd.append(f"--fumee-{biome}")
     if detour:
         cmd.append("--fumee-detour")
@@ -128,7 +129,12 @@ def web_case(browser_type, url, output, stem, seed, hero, detour, *, checkpoint=
         if checkpoint:
             params["phase"] = "checkpoint"
         page.goto(url + "?" + urlencode(params))
-        result = web_wait(page, session, TIMEOUT)
+        result = web_wait(page, session, FINAL_TIMEOUT if biome == "final" else TIMEOUT)
+        if biome == "final":
+            try:
+                page.screenshot(path=output / f"{stem}.png", timeout=10_000)
+            except Exception as error:
+                result["screenshot_error"] = str(error)
         if checkpoint and result.get("ok"):
             saved = result.get("checkpoint", {})
             if (
@@ -170,18 +176,29 @@ def record(output, stem, seed, hero, detour, run, *, biome="puits"):
         result = run()
     except Exception as error:
         result = {"ok": False, "issue": str(error)}
-    expected_secret = {"cretes": detour, "puits": seed % 2 == 0}.get(biome)
+    expected_secret = {"cretes": detour, "puits": seed % 2 == 0, "final": seed % 2 == 0}.get(biome)
     if result.get("ok") and (
         result.get("biome") != biome or result.get("seed") != seed or result.get("hero") != hero or result.get("detour") != detour
         or result.get("secret") != expected_secret
     ):
         result.update(ok=False, issue="identité du cas ou présence du secret incorrecte")
+    if biome == "final" and result.get("ok"):
+        if result.get("pilot_rescue_moves") != 0:
+            result.update(ok=False, issue="déplacement de secours du pilote")
+        elif (
+            result.get("robot_victory") is not True
+            or result.get("carton_dismissed") is not True
+            or not 0 < (result.get("final_combat_seconds") or 0) <= result.get("seconds", 0)
+        ):
+            result.update(ok=False, issue="preuve de victoire autonome incomplète")
     if result.get("ok") and (
         result.get("memory_source") not in {"process_rss", "javascript_heap"}
         or not result.get("memory_start_bytes") or not result.get("memory_peak_bytes")
         or any(not visit.get("memory_bytes") for visit in result.get("visits", []))
     ):
         result.update(ok=False, issue="mesure mémoire indisponible")
+    if biome == "final" and not result.get("ok"):
+        result["robot_victory"] = False
     (output / f"{stem}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return result
 
@@ -189,6 +206,9 @@ def record(output, stem, seed, hero, detour, run, *, biome="puits"):
 def display(result):
     duration = f"{result['seconds']:.1f} s" if "seconds" in result else "—"
     rss = f"{result['rss_peak_kib'] / 1024:.1f} Mio" if result.get("rss_peak_kib") else "—"
+    fight = result.get("final_combat_seconds")
+    if fight is not None:
+        duration += f" · Veilleur {fight:.1f} s"
     status = "Réussi" if result.get("ok") else "Échec"
     issue = " ".join(str(result.get("issue") or "").split())[:300].replace("|", r"\|")
     return f"{status} · {duration} · RSS {rss}" + (f" · {issue}" if issue else "")
@@ -243,19 +263,38 @@ def matrix(output, platform, run):
     return 0 if ok else 1
 
 
+def final_matrix(output, platform, run):
+    output.mkdir(parents=True, exist_ok=True)
+    ok = True
+    with (output / "resume.md").open("w", encoding="utf-8") as report:
+        report.write(f"## Puits → Crêtes → Forêt → Retenue → Refuge · {platform}\n\n")
+        report.write("| Graine | Héros | Résultat |\n|---:|---|---|\n")
+        for seed in SEEDS:
+            for hero in HEROES:
+                stem = f"final-{seed}-{hero}"
+                case = record(output, stem, seed, hero, False,
+                              lambda: run(stem, seed, hero, False, biome="final"), biome="final")
+                report.write(f"| {seed} | {hero} | {display(case)} |\n")
+                report.flush()
+                ok = bool(case.get("ok")) and ok
+    return 0 if ok else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("linux", "web"))
     parser.add_argument("target", help="Binaire Linux ou URL locale de l’export Web")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--final", action="store_true", help="Jouer uniquement l’expédition complète")
     args = parser.parse_args()
+    play = final_matrix if args.final else matrix
     if args.platform == "linux":
-        return matrix(args.output, "Linux",
+        return play(args.output, "Linux",
                       lambda *case, **opts: linux_case(args.target, args.output, *case, **opts))
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
-        return matrix(args.output, "Web",
+        return play(args.output, "Web",
                       lambda *case, **opts: web_case(playwright.chromium, args.target, args.output, *case, **opts))
 
 

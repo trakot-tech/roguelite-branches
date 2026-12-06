@@ -385,6 +385,8 @@ func client_view() -> Dictionary:
 				view["veilleur_simule"] = veilleur.process_mode != Node.PROCESS_MODE_DISABLED
 	if arena.coop_biomes_active:
 		view["retenue_note"] = arena.profile.retenue_note
+		var report: ExpeditionReport = arena.hud.report_panel
+		view["expedition_report_title"] = report.data.get("title", "") if is_instance_valid(report) and report.visible else ""
 		view["room_offers"] = _coop_room_offers()
 		view["coop_gold"] = arena.coop_gold_view(NetSync.GUEST_SLOT)
 		view["coop_gold_text"] = arena.hud.corruption_text
@@ -4104,7 +4106,7 @@ func _final_lot5_fight() -> void:
 	if not ready or not await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
 		return
 	# Le parcours des trois biomes est couvert par le lot 1. Préparer son résultat au seuil.
-	arena.run[WorldGraph.FINAL_ACCESS] = true
+	check(WorldGraph.final_enabled(arena.run), "Final 7 : l’expédition publique autorise la Retenue")
 	arena.run["completed_biomes"] = [String(BiomeLayout.PUITS), String(BiomeLayout.CRETES), String(BiomeLayout.FORET)]
 	arena.run["biome"] = String(WorldGraph.FINAL_ID)
 	arena.run["boss_id"] = String(WorldGraph.FINAL_ID)
@@ -4197,9 +4199,11 @@ func _final_lot5_fight() -> void:
 	if not revived or not await _coop_wait_crossing(SectorDefs.START, "", visit):
 		return
 	var credited := await report_until(func(view: Dictionary) -> bool:
-		return view.get("enc", &"") == SectorDefs.START and view.get("retenue_note", false))
-	check(not credited.is_empty() and arena.profile.retenue_note and arena.world.expeditions_completed == 1,
-		"Final 5 : sortie à deux et relevé crédité aux deux profils")
+		return view.get("enc", &"") == SectorDefs.START and view.get("retenue_note", false) and view.get("expedition_report_title", "") == "Hautcreux traversé")
+	var report: ExpeditionReport = arena.hud.report_panel
+	check(not credited.is_empty() and arena.profile.retenue_note and arena.world.expeditions_completed == 1
+		and is_instance_valid(report) and report.visible and report.data.get("title", "") == "Hautcreux traversé",
+		"Final 7 : sortie à deux, bilan affiché et relevé crédité aux deux profils")
 
 
 func _final_lot5_check_announcement(expected: Dictionary, moment: String) -> void:

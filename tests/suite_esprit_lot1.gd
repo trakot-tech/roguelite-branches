@@ -154,10 +154,14 @@ func _steps(t: Node) -> void:
 	step.add_child(collision)
 	world.add_child(step)
 	await t._frames(2)
+	# Le gradin peut pousser le héros de quelques pixels : la cible est replacée avant la mesure.
+	spirit.target.global_position.x = 496.0
 	var zones: Array[Rect2] = spirit._zones_for(spirit.shoots)
-	t.check(zones.size() == 3 and zones[0].is_equal_approx(Rect2(480, 232, 16, 88))
-		and zones[1].is_equal_approx(Rect2(496, 216, 16, 88)),
-		"Esprit : les marques épousent le gradin")
+	var fits: bool = zones.size() == 3 and zones[0].is_equal_approx(Rect2(480, 232, 16, 88)) \
+		and zones[1].is_equal_approx(Rect2(496, 216, 16, 88))
+	if not fits:
+		print("  détail gradin : ", zones)
+	t.check(fits, "Esprit : les marques épousent le gradin")
 	await t._cleanup(world)
 
 

@@ -643,9 +643,9 @@ func test_host_address_is_local_only() -> void:
 	t.check(all_private, "Hebergement : seules des adresses IPv4 LOCALES sont affichees (%s), jamais presentees comme publiques" % ", ".join(ips))
 	var about := MainMenu.ABOUT_TEXT
 	t.check(about.contains("En solo ou à deux") and about.contains("Puits oubliés") and about.contains("Crêtes brisées")
-		and about.contains("Forêt engloutie") and about.contains("PROVISOIRES") and about.contains("Le boss final est à venir.")
+		and about.contains("Forêt engloutie") and about.contains("PROVISOIRES") and about.contains("ouvrir la Retenue et affronter le Veilleur.")
 		and about.contains("le jeu par Internet n'a pas encore été vérifié"),
-		"Présentation de la démo : trois biomes en solo ou à deux, visuels provisoires, boss final à venir, Internet non vérifié")
+		"Présentation de la démo : trois biomes en solo ou à deux, visuels provisoires, Retenue et Veilleur, Internet non vérifié")
 
 
 func test_session_log_written() -> void:

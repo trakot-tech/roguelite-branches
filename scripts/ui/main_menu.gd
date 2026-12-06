@@ -21,7 +21,7 @@ const NET_TEST_DRIVER: String = "res://tests/net_test_driver.gd"
 const SAVE_DIR: String = "user://save"
 const ABOUT_TEXT: String = """Cette version est une DÉMONSTRATION de test, pas le jeu complet.
 
-• En solo ou à deux, explorez les Puits oubliés depuis le Refuge et affrontez le Geôlier. Dans les Crêtes brisées, franchissez la corniche et affrontez le Souverain. Dans la Forêt engloutie, traversez la galerie des racines et affrontez l’Esprit. Le boss final est à venir. En coop, restez tous les deux debout à la même porte ou au même repère pour partir.
+• En solo ou à deux, explorez les Puits oubliés depuis le Refuge et affrontez le Geôlier. Dans les Crêtes brisées, franchissez la corniche et affrontez le Souverain. Dans la Forêt engloutie, traversez la galerie des racines et affrontez l’Esprit. Battez les trois boss dans la même expédition pour ouvrir la Retenue et affronter le Veilleur. En coop, restez tous les deux debout à la même porte ou au même repère pour partir.
 • Graphismes, sons et textes sont PROVISOIRES (premier pixel art, sons synthétiques).
 • Coop à deux : testée en réseau local simulé ; le jeu par Internet n'a pas encore été vérifié.
 • Une pause (Échap, Start ou Options) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
@@ -105,6 +105,7 @@ func _puits_smoke_options() -> Dictionary:
 	return {"seed": seed_value, "hero": smoke_hero, "detour": detour, "phase": phase,
 		"cretes": ParcoursWeb.url_param("biome") == "cretes" if web else args.has("--fumee-cretes"),
 		"foret": ParcoursWeb.url_param("biome") == "foret" if web else args.has("--fumee-foret"),
+		"final": ParcoursWeb.url_param("biome") == "final" if web else args.has("--fumee-final"),
 		"release": not web and args.size() == 1}
 
 
@@ -581,6 +582,8 @@ func _parse_args() -> Dictionary:
 			cfg["loss"] = float(arg.get_slice("=", 1))
 		elif arg == "--net-test-legacy-coop":
 			cfg["net_test_legacy_coop"] = true
+		elif arg == "--organica-trial":
+			cfg["organica_trial"] = true
 		elif arg == "--coop-biomes-trial":
 			cfg["coop_biomes_trial"] = true
 		elif arg == "--no-predict":
@@ -653,6 +656,13 @@ func _launch(cfg: Dictionary) -> void:
 		cfg["save_dir"] = save_dir
 	if bool(cfg.get("resume_menu_rooms", false)):
 		cfg.merge({"biomes": true, "biome_rooms": true}, true)
+	if cfg.get("organica_trial", false) == true:
+		if cfg.get("dev", false) == true and cfg.get("mode", "") == "solo":
+			var trial_dir: String = cfg.get("save_dir", "")
+			cfg["save_dir"] = "user://organica_trial" if trial_dir.is_empty() else trial_dir + "_organica"
+			cfg.get_or_add("recovery", "resume")
+		else:
+			cfg.erase("organica_trial")
 	var configured := cfg.duplicate()
 	_configure_flow(configured, experimental_rooms and not bool(cfg.get("resolved_room_dir", false)))
 	var dir: String = configured.get("save_dir", "")

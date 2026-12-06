@@ -4,6 +4,9 @@ extends RefCounted
 
 const FINAL_ID: StringName = BiomeLayout.FINAL_BIOME
 const FINAL_ACCESS: String = "public_final"
+const EXTENDED_FIELD: String = "extended_route_version"
+const EXTENDED_VERSION: int = 1
+const ORGANICA_ID: StringName = BiomeLayout.ORGANICA
 const NORMAL: StringName = &"normal"
 const SECRET: StringName = &"secret"
 const CRETES_SECRET_BOSS: StringName = &"boss_secret_cave_cretes"
@@ -23,7 +26,7 @@ const _BIOMES: Dictionary = {
 		"title": "La Forêt engloutie", "boss_id": &"boss_esprit",
 		"status": &"jouable", "mini_boss_id": &"mini_boss_foret",
 	},
-	FINAL_ID: {"title": "La Retenue", "boss_id": FINAL_ID, "status": &"a_venir"},
+	FINAL_ID: {"title": "La Retenue", "boss_id": FINAL_ID, "status": &"jouable"},
 }
 # Connexions provisoires. Une arête secrète exige un secret_boss_id.
 const _EXITS: Dictionary = {
@@ -104,6 +107,16 @@ static func exits_after(id: StringName, run_state: Dictionary) -> Array[Dictiona
 static func final_enabled(state: Dictionary) -> bool:
 	var enabled: Variant = state.get(FINAL_ACCESS, false)
 	return enabled is bool and enabled
+
+
+static func extended_enabled(state: Dictionary) -> bool:
+	var version: Variant = state.get(EXTENDED_FIELD, 0)
+	return final_enabled(state) and version is int and version == EXTENDED_VERSION
+
+
+## Issue physique de la Retenue, hors des destinations de voyage rapide.
+static func retenue_exit(state: Dictionary) -> StringName:
+	return BiomeLayout.ORGANICA_WAITING if extended_enabled(state) else SectorDefs.START
 
 
 static func _boss_matches(id: StringName, state: Dictionary) -> bool:

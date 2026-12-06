@@ -1,0 +1,341 @@
+class_name OrganicaState
+extends RefCounted
+## Reprise autonome. L'hôte fournit les appuis et les observations de chaque place.
+## Les indices de salle et de lien restent stables pour toute l'expédition.
+
+const VERSION: int = 1
+const FILE: String = "organica.sav"
+const SLOTS: int = 2
+
+var _seed: int
+var _terrain := OrganicaTerrain.new()
+# Un reçu par cœur, dans l'ordre des contractions. La salle identifie le reçu
+# dans cette expédition et la variante fixe le terrain à reconstruire.
+var _applied: Array[Dictionary] = []
+var _positions: Dictionary = {}
+var _memory: Dictionary = {}
+
+
+static func begin(run_seed: int) -> OrganicaState:
+	var result := OrganicaState.new()
+	result._seed = run_seed
+	if not result._terrain.build(run_seed):
+		return null
+	var entry: int = result._terrain.state["plan"]["entry"]
+	if not result.set_safe_position(0, entry, OrganicaTerrain.ENTRY_FEET):
+		return null
+	return result
+
+
+func room_definition(room_id: int) -> Dictionary:
+	var rooms: Array = _terrain.state.get("rooms", [])
+	if not _valid_index(room_id, rooms.size()):
+		return {}
+	return rooms[room_id]
+
+
+func set_safe_position(slot: int, room_id: int, feet: Vector2) -> bool:
+	if not _valid_index(slot, SLOTS) or not feet.is_finite():
+		return false
+	if not _safe_feet(room_id, feet):
+		return false
+	_positions[slot] = {"room": room_id, "feet": feet}
+	return true
+
+
+func announce_contraction(room_id: int) -> String:
+	return _terrain.announce_contraction(room_id)
+
+
+## Écrit le reçu, le cœur, les liens, le terrain et les appuis dans le même seuil.
+## Sur le Web, attendre la confirmation de web_recovery_status avant d’annoncer la reprise.
+## Sur échec d'écriture, l'annonce reste en attente et la tentative est rejouable.
+func commit_contraction(dir: String, positions: Dictionary) -> bool:
+	var checked := _checked_positions(positions)
+	if checked.is_empty():
+		return false
+	for slot: int in _positions:
+		if not checked.has(slot):
+			return false
+	var before := _terrain.state
+	var waiting := _terrain.pending_room
+	if not _terrain.apply_contraction(checked.values()):
+		return false
+	var previous_positions := _positions
+	_positions = checked
+	var variant_id: int = room_definition(waiting)["room_terrain"]["passage"]
+	_applied.append({"room": waiting, "variant": variant_id})
+	if save(dir):
+		return true
+	_applied.pop_back()
+	_positions = previous_positions
+	_terrain.state = before
+	_terrain.pending_room = waiting
+	return false
+
+
+## Une visite mémorise la salle. Fournir seulement les indices des seuils
+## effectivement vus, y compris le côté fermé d'une valve s'il est visible.
+func observe(slot: int, room_id: int, visible_links: Array[int] = []) -> bool:
+	var plan: Dictionary = _terrain.state["plan"]
+	if not _valid_index(slot, SLOTS) or not _valid_index(room_id, plan["rooms"].size()):
+		return false
+	var links: Array = plan["links"]
+	if visible_links.size() > links.size():
+		return false
+	for link_id: int in visible_links:
+		if not _valid_index(link_id, links.size()) or not _incident(links[link_id], room_id):
+			return false
+	var memory := _slot_memory(slot)
+	var old_room: Dictionary = memory["rooms"].get(room_id, {})
+	var destroyed: Dictionary = _terrain.state["destroyed"]
+	memory["rooms"][room_id] = {
+		"revision": _applied.size(), "destroyed": destroyed.has(room_id),
+		"marked": old_room.get("marked", false),
+	}
+	for link_id: int in visible_links:
+		memory["links"][link_id] = _applied.size()
+	_memory[slot] = memory
+	return true
+
+
+func mark_room(slot: int, room_id: int, marked: bool) -> bool:
+	var rooms: Dictionary = _slot_memory(slot)["rooms"]
+	if not rooms.has(room_id):
+		return false
+	rooms[room_id]["marked"] = marked
+	return true
+
+
+## Projection pour une place. Une observation de seuil n'affiche aucun voisin
+## tant que sa salle n'a pas été vue par cette même place.
+func chart(slot: int, current: int = -1) -> Dictionary:
+	var memory := _slot_memory(slot)
+	var rooms: Dictionary = {}
+	var initial := OrganicaLayout.generate(_seed)
+	for room_id: int in memory["rooms"]:
+		var seen: Dictionary = memory["rooms"][room_id]
+		var variant_id := OrganicaTerrain.base_variant(_seed, room_id)
+		for index: int in range(seen["revision"]):
+			if _applied[index]["room"] == room_id:
+				variant_id = _applied[index]["variant"]
+				break
+		rooms[room_id] = {
+			"heart": initial["rooms"][room_id]["heart"], "destroyed": seen["destroyed"],
+			"variant": variant_id, "marked": seen["marked"],
+		}
+	var connections: Array[Dictionary] = []
+	for link_id: int in memory["links"]:
+		var link: Dictionary = initial["links"][link_id]
+		if not rooms.has(link["from"]) or not rooms.has(link["to"]):
+			continue
+		var revision: int = memory["links"][link_id]
+		var valve: bool = link["kind"] == &"valve"
+		var reversed := valve and revision % 2 == 1
+		connections.append({
+			"from": link["to"] if reversed else link["from"],
+			"to": link["from"] if reversed else link["to"],
+			"valve": valve, "uncertain": valve and revision < _applied.size(),
+		})
+	return {"rooms": rooms, "connections": connections, "current": current if rooms.has(current) else -1}
+
+
+func to_dict() -> Dictionary:
+	var rooms: Array[int] = []
+	for room: Dictionary in _terrain.state["rooms"]:
+		rooms.append(room["room_terrain"]["passage"])
+	return {
+		"version": VERSION, "seed": _seed, "plan": _terrain.state["plan"].duplicate(true),
+		"variants": rooms, "destroyed": _terrain.state["destroyed"].duplicate(),
+		"applied": _applied.duplicate(true), "pending": _terrain.pending_room,
+		"positions": _positions.duplicate(true), "memory": _memory.duplicate(true),
+	}
+
+
+static func from_dict(data: Dictionary) -> OrganicaState:
+	var version: Variant = data.get("version", -1)
+	var run_seed: Variant = data.get("seed", null)
+	if not version is int or version != VERSION or not run_seed is int:
+		return null
+	var plan := OrganicaLayout.generate(run_seed)
+	var variants: Array[int] = []
+	var hearts: Dictionary = {}
+	for room_id: int in range(plan["rooms"].size()):
+		variants.append(OrganicaTerrain.base_variant(run_seed, room_id))
+		var heart: StringName = plan["rooms"][room_id]["heart"]
+		if heart != &"":
+			hearts[room_id] = heart
+	var applied: Variant = data.get("applied", null)
+	if not applied is Array or applied.size() > hearts.size():
+		return null
+	var destroyed: Dictionary = {}
+	var revisions: Dictionary = {}
+	for receipt: Variant in applied:
+		if not receipt is Dictionary or receipt.size() != 2:
+			return null
+		var room_id: Variant = receipt.get("room", -1)
+		var variant_id: Variant = receipt.get("variant", -1)
+		if not room_id is int or not hearts.has(room_id) or destroyed.has(room_id) or not variant_id is int:
+			return null
+		var alternate: int = 1 - variants[room_id]
+		if variant_id != alternate and variant_id != 2 + alternate:
+			return null
+		variants[room_id] = variant_id
+		destroyed[room_id] = hearts[room_id]
+		revisions[room_id] = destroyed.size()
+		OrganicaTerrain.reverse_valve(plan)
+	var waiting: Variant = data.get("pending", -1)
+	if not waiting is int:
+		return null
+	if waiting != -1:
+		if not hearts.has(waiting) or destroyed.has(waiting):
+			return null
+		destroyed[waiting] = hearts[waiting]
+		revisions[waiting] = applied.size() + 1
+	if not _matches_plan(data, plan, variants, destroyed):
+		return null
+	var memory: Variant = data.get("memory", {})
+	if not _valid_memory(memory, plan, applied.size(), revisions):
+		return null
+	var result := OrganicaState.new()
+	result._seed = run_seed
+	if not result._terrain.restore(plan, variants, destroyed, waiting):
+		return null
+	result._positions = result._checked_positions(data.get("positions", null))
+	if result._positions.is_empty():
+		return null
+	result._applied.assign(applied.duplicate(true))
+	result._memory = memory.duplicate(true)
+	return result
+
+
+func save(dir: String) -> bool:
+	return not dir.is_empty() and SaveStore.write(dir.path_join(FILE), "reprise", to_dict(), false, true, _valid_payload)
+
+
+static func web_recovery_status(dir: String) -> String:
+	return SaveStore.web_recovery_status(dir.path_join(FILE))
+
+
+static func load_recovery(dir: String) -> OrganicaState:
+	if dir.is_empty():
+		return null
+	var result: Array[OrganicaState] = []
+	SaveStore.read(dir.path_join(FILE), "reprise", func(payload: Dictionary) -> bool:
+		var recovered := from_dict(payload)
+		if recovered == null:
+			return false
+		result.append(recovered)
+		return true
+	)
+	return null if result.is_empty() else result[0]
+
+
+static func _valid_payload(data: Dictionary) -> bool:
+	return from_dict(data) != null
+
+
+func _slot_memory(slot: int) -> Dictionary:
+	return _memory.get(slot, {"rooms": {}, "links": {}})
+
+
+func _checked_positions(raw: Variant) -> Dictionary:
+	if not raw is Dictionary or raw.is_empty() or raw.size() > SLOTS or not raw.has(0):
+		return {}
+	var positions: Dictionary = {}
+	var room_count: int = _terrain.state["rooms"].size()
+	for slot: Variant in raw:
+		if not _valid_index(slot, SLOTS):
+			return {}
+		var position: Variant = raw[slot]
+		if not position is Dictionary or position.size() != 2:
+			return {}
+		var room_id: Variant = position.get("room", -1)
+		var feet: Variant = position.get("feet", Vector2.INF)
+		if not _valid_index(room_id, room_count) or not feet is Vector2 or not feet.is_finite():
+			return {}
+		if not _safe_feet(room_id, feet):
+			return {}
+		positions[slot] = {"room": room_id, "feet": feet}
+	return positions
+
+
+func _safe_feet(room_id: int, feet: Vector2) -> bool:
+	var room := room_definition(room_id)
+	if room.is_empty():
+		return false
+	if feet.x < 0.0 or feet.x >= room["width"] or feet.y < room["top"] or feet.y >= room["bottom"]:
+		return false
+	return OrganicaTerrain.can_exit(room, feet)
+
+
+static func _matches_plan(data: Dictionary, expected: Dictionary, variants: Array[int], destroyed: Dictionary) -> bool:
+	var plan: Variant = data.get("plan", null)
+	var saved_variants: Variant = data.get("variants", null)
+	var saved_destroyed: Variant = data.get("destroyed", null)
+	if not plan is Dictionary or plan.size() != expected.size() or not saved_variants is Array:
+		return false
+	if not saved_destroyed is Dictionary or saved_destroyed != destroyed or saved_variants.size() != variants.size():
+		return false
+	for index: int in range(variants.size()):
+		if not saved_variants[index] is int or saved_variants[index] != variants[index]:
+			return false
+	for field: String in ["entry", "exit"]:
+		if not plan.get(field, null) is int or plan[field] != expected[field]:
+			return false
+	for field: String in ["rooms", "links"]:
+		var entries: Variant = plan.get(field, null)
+		var expected_entries: Array = expected[field]
+		if not entries is Array or entries.size() != expected_entries.size():
+			return false
+		for index: int in range(entries.size()):
+			if not entries[index] is Dictionary or entries[index] != expected_entries[index]:
+				return false
+			if field == "links" and (not entries[index]["from"] is int or not entries[index]["to"] is int):
+				return false
+	return true
+
+
+static func _valid_memory(memory: Variant, plan: Dictionary, revision: int, destroyed_at: Dictionary) -> bool:
+	if not memory is Dictionary or memory.size() > SLOTS:
+		return false
+	var room_count: int = plan["rooms"].size()
+	var links: Array = plan["links"]
+	for slot: Variant in memory:
+		var seen: Variant = memory[slot]
+		if not _valid_index(slot, SLOTS) or not seen is Dictionary or seen.size() != 2:
+			return false
+		var rooms: Variant = seen.get("rooms", null)
+		var observed_links: Variant = seen.get("links", null)
+		if not rooms is Dictionary or rooms.size() > room_count or not observed_links is Dictionary or observed_links.size() > links.size():
+			return false
+		for room_id: Variant in rooms:
+			var spot: Variant = rooms[room_id]
+			if not _valid_index(room_id, room_count) or not spot is Dictionary or spot.size() != 3:
+				return false
+			var seen_revision: Variant = spot.get("revision", -1)
+			var destroyed: Variant = spot.get("destroyed", null)
+			if not _valid_index(seen_revision, revision + 1) or not destroyed is bool or not spot.get("marked", null) is bool:
+				return false
+			var changed: int = destroyed_at.get(room_id, revision + 2)
+			# La destruction peut être observée pendant l'annonce, avant le reçu.
+			if (destroyed and changed > seen_revision + 1) or (not destroyed and changed <= seen_revision):
+				return false
+		for link_id: Variant in observed_links:
+			var seen_revision: Variant = observed_links[link_id]
+			if not _valid_index(link_id, links.size()) or not _valid_index(seen_revision, revision + 1):
+				return false
+			var link: Dictionary = links[link_id]
+			var source: Dictionary = rooms.get(link["from"], {})
+			var target: Dictionary = rooms.get(link["to"], {})
+			if maxi(source.get("revision", -1), target.get("revision", -1)) < seen_revision:
+				return false
+	return true
+
+
+static func _valid_index(value: Variant, count: int) -> bool:
+	return value is int and value >= 0 and value < count
+
+
+static func _incident(link: Dictionary, room_id: int) -> bool:
+	return room_id == link["from"] or room_id == link["to"]

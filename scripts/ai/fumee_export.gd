@@ -5,6 +5,7 @@ extends Node
 const SETTLE_FRAMES: int = 180
 const TIMEOUT_S: float = 90.0
 const ROOM_LIMIT_S: float = 150.0
+const FINAL_ROOM_LIMIT_S: float = 240.0
 
 var arena: TestArena
 var puits: Dictionary = {}
@@ -22,6 +23,17 @@ var _memory_peak: int = 0
 var _visits: Array[Dictionary] = []
 var _recorded_visit: bool = false
 var _done: bool = false
+var _expedition: int = -1
+var _final_combat_frames: int = -1
+var _carton_seen: bool = false
+var _carton_dismissed: bool = false
+
+const FINAL_BIOMES: Array[String] = ["biome_puits", "biome_cretes", "biome_foret"]
+const WORLD_TRANSITIONS: Dictionary = {
+	BiomeLayout.EXIT: BiomeLayout.CRETES,
+	BiomeLayout.CRETES_EXIT: BiomeLayout.FORET,
+	BiomeLayout.FORET_EXIT: WorldGraph.FINAL_ID,
+}
 
 
 static func itinerary(detour: bool, cretes: bool = false, foret: bool = false) -> Array[StringName]:
@@ -43,6 +55,15 @@ static func itinerary(detour: bool, cretes: bool = false, foret: bool = false) -
 	if detour:
 		rooms.append_array([BiomeLayout.RESERVE, BiomeLayout.CACHOT])
 	rooms.append_array([BiomeLayout.DESCENTE, BiomeLayout.BOSS, BiomeLayout.EXIT, SectorDefs.START])
+	return rooms
+
+
+static func final_itinerary() -> Array[StringName]:
+	var rooms := itinerary(false)
+	rooms.pop_back()
+	rooms.append_array(itinerary(false, true).slice(1, -1))
+	rooms.append_array(itinerary(false, false, true).slice(1, -1))
+	rooms.append_array([BiomeLayout.FINAL_ROOM, SectorDefs.START])
 	return rooms
 
 
@@ -69,6 +90,11 @@ func _ready() -> void:
 		else:
 			_finish("", _checkpoint())
 		return
+	if puits.get("final", false) and not (arena.public_cretes_enabled() and arena.public_foret_enabled()
+			and WorldGraph.final_enabled(arena.run)):
+		_finish("Retenue indisponible pour cette nouvelle expédition")
+		return
+	_expedition = int(arena.run.get("expedition", -1))
 	_begin_route(hero)
 	arena.add_child.call_deferred(_bot)
 
@@ -76,14 +102,15 @@ func _ready() -> void:
 func _begin_route(hero: Hero) -> void:
 	var cretes: bool = puits.get("cretes", false)
 	var foret: bool = puits.get("foret", false)
-	_path = itinerary(puits.get("detour", false), cretes, foret)
+	var full: bool = puits.get("final", false)
+	_path = final_itinerary() if full else itinerary(puits.get("detour", false), cretes, foret)
 	_bot = HeroBot.new()
 	_bot.hero = hero
 	_bot.nav_arena = arena
 	_bot.use_techniques = true
 	_bot.collect_rewards = true
 	_bot.approach_locked_gate_enemies = not puits.get("release", false)
-	if cretes or foret:
+	if cretes or foret or full:
 		arena.smoke_gate_filter = _allows_gate
 	arena.sector_travel_measured.connect(_on_travel)
 	_plan_room()
@@ -101,6 +128,8 @@ func _physics_process(_delta: float) -> void:
 			_memory_peak = maxi(_memory_peak, _memory_bytes())
 		if not is_instance_valid(_bot) or not is_instance_valid(_bot.hero) or _bot.hero.is_dead():
 			_finish("héros à terre ou indisponible")
+		elif puits.get("final", false) and _path[_step] == BiomeLayout.FINAL_ROOM:
+			_follow_final()
 		elif not puits.get("release", false) and _seconds(_room_frames) >= ROOM_LIMIT_S:
 			_finish("délai dans la salle")
 		elif Time.get_ticks_msec() - _t0 > 420000 and puits.get("release", false):
@@ -156,9 +185,24 @@ func _plan_room() -> void:
 		_boss_defeated = arena.run.get("biome_boss_defeated", "") == "boss_geolier"
 	elif room == BiomeLayout.CRETES_EXIT:
 		_boss_defeated = arena.run.get("biome_boss_defeated", "") == "boss_souverain"
-		_secret = arena.can_travel_world_map(BiomeLayout.PUITS)
-		if _secret != puits.get("detour", false):
-			_finish("liaison secrète vers les Puits inattendue à la sortie des Crêtes")
+		if not puits.get("final", false):
+			_secret = arena.can_travel_world_map(BiomeLayout.PUITS)
+			if _secret != puits.get("detour", false):
+				_finish("liaison secrète vers les Puits inattendue à la sortie des Crêtes")
+				return
+	if puits.get("final", false):
+		if WORLD_TRANSITIONS.has(room):
+			if not _boss_defeated:
+				_finish("victoire régionale manquante")
+				return
+			_bot.set_plan([], &"")
+			_cross_world_map.call_deferred(WORLD_TRANSITIONS[room])
+			return
+		if room == BiomeLayout.FINAL_ROOM:
+			if not is_instance_valid(arena.tier_boss) or not arena.tier_boss is BossVeilleur:
+				_finish("Veilleur absent")
+				return
+			_bot.set_plan([Vector2(240, 280)], BiomeLayout.FINAL_EXIT)
 			return
 	var destination := _path[_step + 1]
 	for gate: SectorGate in arena.gates:
@@ -168,6 +212,57 @@ func _plan_room() -> void:
 	_finish("porte introuvable vers %s" % destination)
 
 
+func _cross_world_map(biome: StringName) -> void:
+	if _done:
+		return
+	var travelled := arena.travel_world_map(biome)
+	if not travelled and not _done:
+		_finish("liaison de la carte refusée vers %s" % biome)
+
+
+func _follow_final() -> void:
+	if arena.encounter == SectorDefs.START:
+		_record_visit(BiomeLayout.FINAL_ROOM, SectorDefs.START, arena._room_entry, null)
+		var entries := arena.world.expedition_log
+		var last: Dictionary = entries[-1] if not entries.is_empty() else {}
+		var report: ExpeditionReport = arena.hud.report_panel
+		if _carton_dismissed and _final_combat_frames > 0 and last.get("expedition", -2) == _expedition \
+				and last.get("outcome", "") == WorldState.HAUTCREUX_TRAVERSE \
+				and last.get("completed_biomes", []) == FINAL_BIOMES \
+				and is_instance_valid(report) and report.visible and report.data.get("title", "") == "Hautcreux traversé":
+			_finish("")
+		else:
+			_finish("retour sans carton passé ou bilan de l’expédition complète")
+		return
+	if _seconds(_room_frames) >= FINAL_ROOM_LIMIT_S:
+		_finish("délai dans la Retenue")
+		return
+	if _final_combat_frames < 0 and (arena._final_pending or arena._final_confirmed(arena.run)):
+		_final_combat_frames = _room_frames
+	var carton: ExpeditionReport = arena.hud.final_carton
+	if _carton_seen or not is_instance_valid(carton):
+		return
+	_carton_seen = true
+	carton.closed.connect(func() -> void: _carton_dismissed = true, CONNECT_ONE_SHOT)
+	# Exercer la validation du carton par le circuit d’entrée du jeu.
+	if puits.get("hero", &"sabreur") == &"mage":
+		var pad := InputEventJoypadButton.new()
+		pad.button_index = JOY_BUTTON_A
+		_press_carton.call_deferred(pad)
+	else:
+		var key := InputEventKey.new()
+		key.physical_keycode = KEY_ENTER
+		_press_carton.call_deferred(key)
+
+
+func _press_carton(event: InputEvent) -> void:
+	event.set("pressed", true)
+	get_viewport().push_input(event)
+	var released := event.duplicate() as InputEvent
+	released.set("pressed", false)
+	get_viewport().push_input(released)
+
+
 func _on_travel(destination: StringName, entry: String, ok: bool, milliseconds: float) -> void:
 	if _done:
 		return
@@ -175,6 +270,9 @@ func _on_travel(destination: StringName, entry: String, ok: bool, milliseconds: 
 	_record_visit(room, destination, entry, milliseconds)
 	if not ok:
 		_finish("transition refusée")
+		return
+	if puits.get("final", false) and int(arena.run.get("expedition", -2)) != _expedition:
+		_finish("changement d’expédition en cours de parcours")
 		return
 	if room == BiomeLayout.RESERVE and not BiomeRoomState.read(arena.run, room).get("chest_taken", false):
 		_finish("coffre de la Réserve manqué")
@@ -264,6 +362,13 @@ func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
 		"memory_start_bytes": _memory_start if _memory_start > 0 else null,
 		"memory_peak_bytes": _memory_peak if _memory_peak > 0 else null,
 		"checkpoint": checkpoint}
+	if puits.get("final", false):
+		result["biome"] = "final"
+		result["final_combat_seconds"] = _seconds(_final_combat_frames) if _final_combat_frames >= 0 else null
+		result["carton_dismissed"] = _carton_dismissed
+		# Aucun repositionnement forcé. Un blocage produit un échec, même avec des ratés de navigation.
+		result["pilot_rescue_moves"] = 0
+		result["robot_victory"] = issue == ""
 	if issue != "" and arena.encounter == BiomeLayout.DESCENTE:
 		result["terrain"] = arena.sector_def().get("room_terrain", {})
 		result["physics_ticks_per_second"] = Engine.physics_ticks_per_second
@@ -291,6 +396,8 @@ func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
 			var boss_title := "Souverain" if puits.get("cretes", false) else "Geôlier"
 			if puits.get("foret", false):
 				boss_title = "Esprit"
+			if puits.get("final", false):
+				boss_title = "Veilleur"
 			print("FUMEE PUITS OK : %s vaincu, retour au Refuge" % boss_title)
 		else:
 			print("FUMEE PUITS ECHEC : " + blockage)

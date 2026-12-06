@@ -9,15 +9,16 @@ on:
   workflow_dispatch:
     inputs:
       banc:
-        description: "Parcours public (exports Linux et Web) ou banc de salles historique"
+        description: "Parcours public des biomes, expédition complète ou banc de salles historique"
         type: choice
-        options: [public, salles]
+        options: [public, final, salles]
         default: public
 
 permissions:
   contents: read
 
 env:
+  ROUTE_OPTION: ${{ inputs.banc == 'final' && '--final' || '' }}
   GODOT_VERSION: "4.7.2"
 
 jobs:
@@ -41,7 +42,7 @@ jobs:
           unzip -q tpl.tpz -d tpl
           mv tpl/templates/* ~/.local/share/godot/export_templates/${V}.stable/
       - name: Importer et exporter les versions publiques
-        if: inputs.banc == 'public'
+        if: inputs.banc == 'public' || inputs.banc == 'final'
         run: |
           mkdir -p out build/linux build/web
           timeout 900 godot --headless --path . --import > out/import.log 2>&1
@@ -51,11 +52,11 @@ jobs:
           test -x build/linux/RogueliteBranches.x86_64
           test -s build/web/index.wasm && test -s build/web/index.pck
       - name: Jouer depuis le menu Linux
-        if: inputs.banc == 'public'
+        if: inputs.banc == 'public' || inputs.banc == 'final'
         run: |
-          XDG_DATA_HOME="$PWD/out/data-linux" python3 tools/puits_publics.py linux build/linux/RogueliteBranches.x86_64 out/linux
+          XDG_DATA_HOME="$PWD/out/data-linux" python3 tools/puits_publics.py linux build/linux/RogueliteBranches.x86_64 out/linux ${ROUTE_OPTION:+"$ROUTE_OPTION"}
       - name: Jouer et reprendre depuis le menu Web
-        if: "!cancelled() && inputs.banc == 'public'"
+        if: "!cancelled() && (inputs.banc == 'public' || inputs.banc == 'final')"
         run: |
           test -s build/web/index.wasm
           pip install -q playwright
@@ -63,7 +64,7 @@ jobs:
           python -m http.server 8060 --bind 127.0.0.1 --directory build/web > out/http.log 2>&1 &
           trap 'kill "$!"' EXIT
           curl --retry 5 --retry-connrefused -fsS -o /dev/null http://127.0.0.1:8060/
-          python tools/puits_publics.py web http://127.0.0.1:8060/ out/web
+          python tools/puits_publics.py web http://127.0.0.1:8060/ out/web ${ROUTE_OPTION:+"$ROUTE_OPTION"}
       - name: Importer et mesurer en headless
         if: inputs.banc == 'salles'
         run: |
@@ -113,7 +114,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mesures-puits
+          name: mesures-${{ inputs.banc == 'final' && 'final' || 'puits' }}
           path: |
             out/*.md
             out/*.json

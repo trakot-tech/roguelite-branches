@@ -24,6 +24,13 @@ var button: Button
 
 ## Construit les données du bilan (pur, testable). info : voir test_arena._expedition_summary.
 static func build(reason: String, info: Dictionary) -> Dictionary:
+	if reason == "hautcreux_intermediaire":
+		var kept: String = "Équipement, or et améliorations."
+		if info.get("new_retenue_note", false) == true:
+			kept += "\nRelevé de la Retenue · à consulter auprès de Vernelle."
+		return {"win": true, "title": "Hautcreux traversé · Bilan intermédiaire",
+			"sub": "La sortie vers Organica est ouverte.", "kept": kept,
+			"lost": "Rien.", "world": "L’expédition se poursuit."}
 	var title: String
 	var sub: String
 	var win: bool = false
@@ -35,7 +42,10 @@ static func build(reason: String, info: Dictionary) -> Dictionary:
 		"fin_contenu":
 			win = true
 			title = "PALIER 1 FRANCHI"
-			if bool(info.get("biomes", false)):
+			if info.get("public_final", false) == true:
+				title = "EXPÉDITION PARTIELLE"
+				sub = "Battez les trois boss de biome dans la même expédition pour ouvrir la Retenue."
+			elif bool(info.get("biomes", false)):
 				title = "FIN DU CONTENU DISPONIBLE"
 				sub = "Boss des Puits vaincu. Ce n'est pas la fin du jeu : la suite arrive plus tard."
 			else:

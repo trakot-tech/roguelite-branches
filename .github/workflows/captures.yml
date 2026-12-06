@@ -8,6 +8,10 @@ on:
         description: "Jouer les Puits, les Crêtes et la Forêt en solo public sur Linux et Web"
         type: boolean
         default: false
+      final_public:
+        description: "Jouer Puits → Crêtes → Forêt → Retenue → Refuge sur Linux et Web"
+        type: boolean
+        default: false
       scene:
         description: "Scène de capture (ex. res://tests/decor_shots.tscn)"
         required: true
@@ -29,9 +33,17 @@ jobs:
     with:
       banc: public
 
+  final:
+    if: inputs.final_public
+    uses: ./.github/workflows/mesures-puits.yml
+    permissions:
+      contents: read
+    with:
+      banc: final
+
   shots:
     if: >-
-      !inputs.puits_publics && (github.repository == 'trakot-tech/roguelite-branches-dev' ||
+      !inputs.puits_publics && !inputs.final_public && (github.repository == 'trakot-tech/roguelite-branches-dev' ||
       (github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/essais-v2'))
     runs-on: ubuntu-latest
     timeout-minutes: 40
