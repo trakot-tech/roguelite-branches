@@ -146,7 +146,7 @@ func _plan_room() -> void:
 	if room == BiomeLayout.CRETES_BOSS and not is_instance_valid(arena.tier_boss):
 		_finish("Souverain absent")
 		return
-	if room == BiomeLayout.FORET_BOSS and not is_instance_valid(arena.boss) \
+	if room == BiomeLayout.FORET_BOSS and not is_instance_valid(arena.tier_boss) \
 			and arena.run.get("biome_boss_defeated", "") != "boss_esprit":
 		_finish("Esprit absent")
 		return

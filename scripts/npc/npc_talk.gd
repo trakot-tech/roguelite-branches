@@ -112,7 +112,7 @@ func _blocked() -> bool:
 	if arena.get("pause_menu") != null and (arena.pause_menu as Node).get("visible") == true:
 		return true
 	var hud: Variant = arena.get("hud")
-	if hud != null and hud.get("report_panel") != null and is_instance_valid(hud.report_panel):
+	if hud != null and (is_instance_valid(hud.get("report_panel")) or is_instance_valid(hud.get("final_carton"))):
 		return true
 	return false
 
@@ -215,11 +215,15 @@ func open_with(npc: NpcActor) -> bool:
 		return false
 	var slot: int = h.player_slot
 	var boxes: Array[String] = []
-	if guide != null and is_instance_valid(guide) and guide.has_method("vernelle_override"):
+	if npc.npc_id == &"vernelle" and arena.encounter == SectorDefs.START and arena.profile.retenue_note \
+			and (arena.biome_run or arena.coop_biomes_active):
+		line_id = "vernelle.retenue.releve"
+		boxes = NpcLines.boxes(line_id)
+	elif guide != null and is_instance_valid(guide) and guide.has_method("vernelle_override"):
 		boxes = guide.vernelle_override(npc)
-	if not boxes.is_empty():
-		line_id = "guide.vernelle.parler"
-	else:
+		if not boxes.is_empty():
+			line_id = "guide.vernelle.parler"
+	if boxes.is_empty():
 		line_id = npc.next_line_for(slot)
 		if line_id == "":
 			return false

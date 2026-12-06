@@ -105,10 +105,10 @@ static func from_dict(data: Variant) -> RunFlow:
 	var flow: RunFlow = RunFlow.new()
 	if not data is Dictionary:
 		return flow
-	var version: Variant = data.get("version")
+	var version: Variant = data.get("version", 0)
 	if (not version is int and not version is float) or version != VERSION:
 		return flow
-	var label: Variant = data.get("state")
+	var label: Variant = data.get("state", "")
 	if not label is String or not State.has(label):
 		return flow
 	var restored_state: State = int(State[label]) as State

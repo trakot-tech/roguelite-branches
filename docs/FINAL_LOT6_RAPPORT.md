@@ -1,0 +1,9 @@
+# Final 6 — victoire, bilan et reprise
+
+Le bilan et le journal inscrivent « Hautcreux traversé » et conservent le trajet. Le premier succès donne un relevé à lire auprès de Vernelle au Refuge. À la Retenue, le filet reste visible deux secondes avant le carton de première victoire. Entrée, Espace ou A permettent de continuer. Chaque victoire ramène au Refuge.
+
+La défaite simultanée prime tant que la victoire est en attente. Le reçu de victoire est écrit dans le point de reprise avant le carton. Une panne avant ce reçu ramène au seuil. Après le reçu, la reprise clôture au Refuge. La file V4 garde la part de l’invité absent et ses acquittements sont rejouables. Le relevé ne change ni les statistiques du profil ni la corruption de l’ancien parcours.
+
+Le Veilleur ignore les héros en vol hors de portée de la zone. La mesure utilise un profil de test sans sauvegarde où la Faucheuse est débloquée.
+
+La suite Final 6 couvre l’écriture du reçu, la panne entre le monde et le profil, le renvoi invité, les acquittements, le bilan et le retour, la défaite simultanée, l’abandon et une reprise historique. Godot et les suites restent à lancer sur GitHub.

@@ -75,7 +75,7 @@ func _expedition(gate_id: StringName, biome: StringName, boss_id: StringName,
 				"Départs %s : le boss verrouille la sortie" % biome)
 		else:
 			t.check(false, "Départs %s : seuil de sortie et héros présents" % biome)
-		var enemy: Enemy = arena.boss if biome == BiomeLayout.FORET else arena.tier_boss
+		var enemy: Enemy = arena.tier_boss
 		var found: bool = enemy is Geolier if biome == BiomeLayout.PUITS else false
 		if biome != BiomeLayout.PUITS and enemy != null and enemy.has_method("boss_title"):
 			var actual: Variant = enemy.call("boss_title")

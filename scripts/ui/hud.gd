@@ -62,6 +62,7 @@ var _loadout: RichTextLabel
 var _reward: RichTextLabel
 ## Bilan d'expédition (panneau modal au refuge), null si fermé.
 var report_panel: ExpeditionReport
+var final_carton: ExpeditionReport
 
 
 func _ready() -> void:
@@ -204,6 +205,25 @@ func show_report(report: Dictionary) -> void:
 	report_panel = ExpeditionReport.new()
 	report_panel.setup(report)
 	add_child(report_panel)
+	if is_instance_valid(final_carton):
+		move_child(final_carton, -1)
+		final_carton.button.grab_focus.call_deferred()
+
+
+func show_final_carton() -> ExpeditionReport:
+	if is_instance_valid(final_carton):
+		return final_carton
+	final_carton = ExpeditionReport.new()
+	final_carton.setup({"win": true, "title": "Hautcreux traversé. Fin de la démo.", "carton": true})
+	add_child(final_carton)
+	final_carton.closed.connect(_on_final_carton_closed)
+	return final_carton
+
+
+func _on_final_carton_closed() -> void:
+	final_carton = null
+	if is_instance_valid(report_panel):
+		report_panel.button.grab_focus.call_deferred()
 
 
 func is_help_visible() -> bool:

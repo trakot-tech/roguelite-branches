@@ -3327,6 +3327,7 @@ func _coop_travel_disconnected() -> void:
 		and arena.hud.banner.contains("connectés"), "Voyages V4 : voyage rapide refusé après déconnexion")
 	# Place ensuite l'hôte dans la situation d'une sortie gagnée pendant l'absence.
 	arena.run["biome_boss_defeated"] = String(WorldGraph.biome(BiomeLayout.PUITS)["boss_id"])
+	BiomeRoomState.edit(arena.run, BiomeLayout.BOSS)["cleared"] = true
 	arena.load_sector(BiomeLayout.EXIT)
 	host_hero().position = arena._coop_travel_marker(arena.sector_def(), true)
 	visit = arena.sector_version

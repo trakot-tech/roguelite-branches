@@ -3,6 +3,7 @@ extends Control
 ## Carte schématique du biome courant. Le plan complet ne sert qu'à filtrer les visites.
 
 const ROOMS: Dictionary = {
+	BiomeLayout.FINAL_ROOM: [Vector2(250, 108), "La Retenue"],
 	BiomeLayout.ENTRY: [Vector2(80, 36), "Entrée"],
 	BiomeLayout.CACHOT: [Vector2(250, 36), "Cachot"],
 	BiomeLayout.RESERVE: [Vector2(420, 36), "Réserve"],

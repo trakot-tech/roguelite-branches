@@ -340,3 +340,13 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [D] délégué — Plan du boss final.** Après la publication du jeu à deux, remettre le Souverain et l’Esprit au niveau du Geôlier, puis ouvrir la Retenue après les trois victoires de la même expédition. La victoire clôt la démo du Hautcreux, avant le chantier Organica. Voir [le plan](v4/BOSS_FINAL_PLAN.md).
 
 - **06/12 [D] délégué — Souverain 1.** Le Bastion V4 active une pause de 0,8 s avec la lance redressée. L'hôte vérifie une issue accessible depuis chaque héros et peut supprimer les braises à la fin de la course si les positions ont changé. Voir [le rapport](SOUVERAIN_LOT1_RAPPORT.md).
+
+- **06/12 [D] délégué — Esprit 1.** La racine balaie 176 px autour du tronc et les pousses laissent 56 px entre elles. Le retrait à mi-vie dure 0,8 s. La reprise reste au dernier seuil franchi et les gains gardent le poids de l’ancien Esprit. Le duo V4 vérifie que l’invité sait lire le nouveau type de boss. Voir [le rapport](ESPRIT_LOT1_RAPPORT.md).
+
+- **[D] 06/12/2026 — Final 1.** La Retenue utilise deux épaules de 16 px et reprend temporairement le combat de BossPuits, sous le titre « Le Veilleur », ainsi que le retour provisoire au Refuge. La capacité réseau est facultative et le protocole reste à 11.
+
+- **06/12 [D] délégué — Final 2.** Le Veilleur reste au centre, joue la phase 1 sur toute sa vie et attend un appui pour vérifier les issues de tous les héros. Le balayage épouse les épaules. La Retenue exige la capacité du nouveau Veilleur en coop au protocole 11. Voir [le rapport](FINAL_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 3.** Le Veilleur marque les seuils par une pause de 0,80 s et alterne les racines seules avec les racines après une vanne. La vidange conserve son ouverture si le balai manque d’issue ou si son annonce est interrompue. Voir [le rapport](FINAL_LOT3_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 6.** La vanne reste visible deux secondes. Une chute simultanée l’emporte avant l’écriture du reçu. Le carton du premier succès ouvre le retour au Refuge, et Vernelle y fait lire le Relevé de la Retenue. Voir [le rapport](FINAL_LOT6_RAPPORT.md).

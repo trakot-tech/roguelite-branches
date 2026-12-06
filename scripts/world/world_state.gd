@@ -57,7 +57,9 @@ var tier_boss_defeats: int = 0
 ## Fin du contenu du prototype atteinte au moins une fois (retour provisoire) : ce n'est PAS
 ## une expédition réussie. expeditions_completed reste à 0 en V1 (seul le boss final la validera).
 var prototype_content_end: bool = false
+const HAUTCREUX_TRAVERSE: String = "hautcreux_traverse"
 var expeditions_completed: int = 0
+var hautcreux_completed: int = 0
 ## Surnaturel : rien pendant la première expédition. Après la PREMIÈRE victoire contre un boss de
 ## palier, la première manifestation est programmée pour l'expédition SUIVANTE, sur TOUTE route
 ## (J6). Elle n'est « vue » que lorsqu'elle se produit réellement devant l'équipe : une expédition
@@ -195,11 +197,19 @@ func record_phenomenon_witnessed(sector: StringName, layout: StringName, intro: 
 ## Issue d'une expédition au retour au refuge. "fin_contenu" = palier franchi PUIS retour par le
 ## dispositif provisoire (fin du contenu disponible) ; jamais une expédition complète réussie.
 func record_expedition_end(outcome: String, info: Dictionary = {}) -> void:
+	if outcome == HAUTCREUX_TRAVERSE:
+		for previous: Dictionary in expedition_log:
+			if previous.get("expedition", -1) == expeditions_started:
+				return
+		expeditions_completed += 1
+		hautcreux_completed += 1
 	if outcome == "fin_contenu":
 		content_end_returns += 1
 		prototype_content_end = true
 	var entry: Dictionary = info.duplicate(true)
 	entry["outcome"] = outcome
+	if outcome == HAUTCREUX_TRAVERSE:
+		entry["outcome_label"] = "Hautcreux traversé"
 	entry["expedition"] = expeditions_started
 	expedition_log.append(entry)
 	while expedition_log.size() > HISTORY_MAX:
@@ -379,7 +389,7 @@ func to_dict() -> Dictionary:
 		"last_attacker": last_attacker, "history": history.duplicate(true),
 		"expeditions_started": expeditions_started, "conflicts_resolved": conflicts_resolved,
 		"tier_boss_defeats": tier_boss_defeats, "prototype_content_end": prototype_content_end,
-		"expeditions_completed": expeditions_completed,
+		"expeditions_completed": expeditions_completed, "hautcreux_completed": hautcreux_completed,
 		"supernatural_intro_pending": supernatural_intro_pending, "supernatural_intro_seen": supernatural_intro_seen,
 		"chief_defeats": chief_defeats.duplicate(), "techniques_unlocked": techniques_unlocked.duplicate(),
 		"world_seed": world_seed, "phenomena_witnessed": phenomena_witnessed, "witness_log": witness_log.duplicate(true),
@@ -404,7 +414,8 @@ static func from_dict(d: Dictionary) -> WorldState:
 	w.conflicts_resolved = _int(d.get("conflicts_resolved"))
 	w.tier_boss_defeats = _int(d.get("tier_boss_defeats"))
 	w.prototype_content_end = d.get("prototype_content_end", false) == true
-	w.expeditions_completed = _int(d.get("expeditions_completed"))
+	w.expeditions_completed = _int(d.get("expeditions_completed", 0))
+	w.hautcreux_completed = clampi(_int(d.get("hautcreux_completed", 0)), 0, maxi(0, w.expeditions_completed))
 	w.supernatural_intro_pending = d.get("supernatural_intro_pending", false) == true
 	w.supernatural_intro_seen = d.get("supernatural_intro_seen", false) == true
 	var cd: Dictionary = _dict(d.get("chief_defeats"), w.chief_defeats)
@@ -503,7 +514,8 @@ func corruption_of(route: String) -> int:
 func shift_corruption(route: String, delta: int) -> void:
 	if not CORRUPTION_BASE.has(route):
 		return
-	var cap: int = CORRUPTION_BEGINNER_CAP if expeditions_completed < CORRUPTION_BEGINNER_RUNS else 100
+	var historical_completed: int = expeditions_completed - hautcreux_completed
+	var cap: int = CORRUPTION_BEGINNER_CAP if historical_completed < CORRUPTION_BEGINNER_RUNS else 100
 	var v: int = clampi(corruption_of(route) + delta, 0, 100)
 	corruption[route] = mini(v, maxi(cap, corruption_of(route)))
 

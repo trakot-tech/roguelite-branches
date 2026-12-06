@@ -109,6 +109,8 @@ var _sent_clan_roster := false
 var _guest_peer: int = 0
 var _guest_token: String = ""
 var _guest_coop_capable: bool = false
+var _guest_esprit_capable: bool = false
+var _guest_final_capable: bool = false
 var guest_faucheuse_unlocked: bool = false
 var guest_techniques: Array[StringName] = []
 ## V2.5 : talents, voie et arme de l'invité (un résumé par héros, revalidé ici) ; récompenses en attente pour lui.
@@ -326,7 +328,8 @@ func _join_techniques() -> Array[StringName]:
 func _join_options() -> Dictionary:
 	if test_omit_coop_capability:
 		return {}
-	return {"coop_v4": true, "faucheuse_unlocked": arena.profile != null and arena.profile.faucheuse_unlocked()}
+	return {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true,
+		"faucheuse_unlocked": arena.profile != null and arena.profile.faucheuse_unlocked()}
 
 
 func _on_connection_failed() -> void:
@@ -355,6 +358,8 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 		if _pending_peers.has(peer) and options is Dictionary:
 			_pending_join_options[peer] = {
 				"coop_v4": options.get("coop_v4", false) == true,
+				"boss_esprit": options.get("boss_esprit", false) == true,
+				"boss_veilleur": options.get("boss_veilleur", false) == true,
 				"faucheuse_unlocked": options.get("faucheuse_unlocked", null),
 			}
 		return
@@ -382,11 +387,17 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	# Compatibilité avec l'annonce intégrée des premiers clients V4.
 	var capable: bool = options.get("coop_v4", false) == true \
 		or (techniques is Dictionary and techniques.get("coop_v4", false) == true)
+	var esprit_capable: bool = options.get("boss_esprit", false) == true
+	var final_capable: bool = options.get("boss_veilleur", false) == true
 	var refusal: String = ""
 	if protocol != PROTOCOL:
 		refusal = "Version incompatible (jeu hôte : protocole %d, invité : %d). Mettez les deux jeux à la même version." % [PROTOCOL, protocol]
 	elif arena.coop_biomes_active and not capable:
 		refusal = "Cette expédition nécessite la capacité coop V4. Mettez le jeu de l’invité à jour."
+	elif arena.coop_biomes_active and not esprit_capable:
+		refusal = "Cette expédition V4 inclut le nouveau combat de l’Esprit. Mettez le jeu de l’invité à jour."
+	elif arena.coop_biomes_active and arena.encounter == BiomeLayout.FINAL_ROOM and not final_capable:
+		refusal = "La Retenue nécessite une mise à jour du jeu de l’invité."
 	elif not is_valid_token(token):
 		refusal = "Jeton invalide"
 	elif _guest_peer != 0 and token != _guest_token:
@@ -404,6 +415,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 			_disconnect_later(peer)
 		return
 	_guest_coop_capable = capable
+	_guest_esprit_capable = esprit_capable
+	_guest_final_capable = final_capable
 	guest_regional_loot = false
 	guest_techniques = PlayerProfile.network_techniques(techniques.get("techniques", []) if techniques is Dictionary else techniques)
 	_apply_guest_join_options(options, token == _guest_token)
@@ -459,12 +472,19 @@ func _guest_starting_hero(hero_id: StringName) -> StringName:
 ## Une version ancienne peut finir le parcours historique avec son partenaire.
 ## Au Refuge, la place reste réservée au même jeton pendant la mise à jour.
 func require_coop_biomes_guest() -> void:
-	if not guest_connected() or _guest_coop_capable:
+	if not guest_connected() or (_guest_coop_capable and _guest_esprit_capable):
 		return
 	var peer: int = _guest_peer
-	_rpc_join_refused.rpc_id(peer, "Les nouveaux départs nécessitent la capacité coop V4. Mettez le jeu à jour et reconnectez-vous.")
+	var reason: String = "Les nouveaux départs nécessitent la capacité coop V4. Mettez le jeu à jour et reconnectez-vous."
+	if _guest_coop_capable:
+		reason = "Les départs V4 incluent le nouveau combat de l’Esprit. Mettez le jeu à jour et reconnectez-vous."
+	_rpc_join_refused.rpc_id(peer, reason)
 	_on_peer_disconnected(peer)
 	_disconnect_later(peer)
+
+
+func guest_supports_final() -> bool:
+	return guest_connected() and _guest_final_capable
 
 
 func _accept_guest(peer: int) -> void:
@@ -1202,6 +1222,8 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"boss_puits": "res://scripts/enemies/boss_puits.gd",
 	&"boss_cretes": "res://scripts/enemies/boss_cretes.gd",
 	&"geolier": "res://scripts/enemies/geolier.gd",
+	&"boss_esprit": "res://scripts/enemies/boss_esprit.gd",
+	&"boss_veilleur": "res://scripts/enemies/boss_final.gd",
 	&"pedestal": "res://scripts/world/reward_pedestal.gd",
 	&"fx_flash": "res://scripts/world/fx_flash.gd",
 	&"imprint": "res://scripts/world/imprint.gd",

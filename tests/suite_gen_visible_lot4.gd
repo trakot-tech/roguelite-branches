@@ -154,7 +154,7 @@ func _check_gallery_and_exit(arena: TestArena, dir: String) -> TestArena:
 	var gate := arena.gate_by_id(BiomeLayout.FORET_EXIT)
 	t.check(is_instance_valid(gate) and not gate.is_open
 		and not arena.can_travel_world_map(BiomeLayout.CRETES), "Lot 4 : l’Esprit verrouille la sortie")
-	var spirit := arena.boss
+	var spirit := arena.tier_boss
 	t.check(is_instance_valid(spirit), "Lot 4 : l’Esprit attend au grand arbre")
 	if not is_instance_valid(spirit):
 		return arena
