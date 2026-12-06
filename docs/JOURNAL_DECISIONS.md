@@ -335,3 +335,8 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [D] délégué — Quatrième CI des biomes en coop.** Le pilote des gains fixe deux postes distincts pour les cibles et le robot de sortie de la Descente tient compte du délai du relais pour aligner ses appuis et juger ses sauts. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
 
 - **06/12 [D] délégué — Cinquième CI des biomes en coop.** Le scénario 60 donne douze secondes aux robots dans la Descente, puis les place au pied de la porte ouverte si la visite se poursuit avec le duo connecté et confirmé. Le maintien de la porte reste arbitré par l’hôte et le pilote exige le seuil `arrival` de l’Antre confirmé par l’invité. Voir [le rapport](COOP_BIOMES_LOT7_RAPPORT.md).
+- **06/12 [V] utilisateur — Tests à la fin.** L'utilisateur testera à la fin de tout puis guidera les retouches ; continuer sans attendre son avis : jeu à 2, puis boss final, puis Organica.
+
+- **06/12 [D] délégué — Plan du boss final.** Après la publication du jeu à deux, remettre le Souverain et l’Esprit au niveau du Geôlier, puis ouvrir la Retenue après les trois victoires de la même expédition. La victoire clôt la démo du Hautcreux, avant le chantier Organica. Voir [le plan](v4/BOSS_FINAL_PLAN.md).
+
+- **06/12 [D] délégué — Souverain 1.** Le Bastion V4 active une pause de 0,8 s avec la lance redressée. L'hôte vérifie une issue accessible depuis chaque héros et peut supprimer les braises à la fin de la course si les positions ont changé. Voir [le rapport](SOUVERAIN_LOT1_RAPPORT.md).

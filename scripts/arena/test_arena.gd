@@ -2162,8 +2162,9 @@ func _spawn_tier_boss(def: Dictionary) -> void:
 	b.rng_seed = boss_seed
 	b.position = def["boss"]
 	if biome_run and not geolier_test:
-		if encounter == BiomeLayout.CRETES_BOSS:
+		if encounter == BiomeLayout.CRETES_BOSS and is_instance_valid(b) and b is BossCretes:
 			b.title_override = "Le Souverain"
+			(b as BossCretes).enable_souverain()
 		b.show_banner = false
 	actors.add_child(b)
 	b.setup_team(present_heroes().size())

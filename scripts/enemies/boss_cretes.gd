@@ -31,6 +31,9 @@ const TRAIL_ARM: float = 0.5
 const LANCE_REACH: float = 120.0
 const LANCE_HEIGHT := Vector2(6.0, 24.0)
 const IMPACT_FORCE: int = 3
+const PHASE_POSE_TIME: float = 0.8
+const FINAL_OPENING: float = 1.4
+const ESCAPE_STEP: float = 4.0
 
 var leap := AttackSpec.make(&"cretes_leap", &"slam", 0.75, LEAP_TIME, 0.6, 16)
 var trail := AttackSpec.make(&"cretes_trail", &"charge", 0.75, TRAIL_MAX / TRAIL_SPEED, 1.0, 12)
@@ -44,6 +47,16 @@ var _lance_len: float = LANCE_REACH
 ## Bonds restants dans la série en cours (phase 2 / coop : deux bonds successifs).
 var _extra_leaps: int = 0
 var _leap_clock: float = 0.0
+var _souverain: bool = false
+var _phase_pose_until: float = 0.0
+var _first_landing_at: float = 0.0
+var _lance_zone := Rect2()
+var _ember_warning := Rect2()
+
+
+func enable_souverain() -> void:
+	_souverain = true
+	phase_two_enabled = false  # le seuil est traité entre deux coups
 
 
 func _init() -> void:
@@ -153,6 +166,11 @@ func _leap_target() -> Hero:
 	if h == null:
 		return null
 	var land := Vector2(h.global_position.x, surface_below(h.global_position))
+	if _souverain:
+		var warning: float = leap.windup
+		if _surface_width(land) < NARROW_SURFACE:
+			warning += NARROW_EXTRA_WINDUP
+		return h if _heroes_can_escape(_splash_at(land), warning + LEAP_TIME) else null
 	if safe_span_around(land) >= LEAP_SAFE_SPAN:
 		return h
 	# Cible sur une surface plus étroite que l'éclat (pilier, rebord) : elle peut toujours en sauter
@@ -193,15 +211,110 @@ func safe_span_around(land: Vector2, extra_fire: Rect2 = Rect2()) -> float:
 	return best
 
 
+## Une issue doit être accessible dans le temps de l'annonce, pour chaque héros.
+## Les dangers déjà posés comptent aussi, même s'ils couvent encore.
+func _heroes_can_escape(zone: Rect2, warning: float) -> bool:
+	var terrain: Array[Rect2] = []
+	for n: Node in get_tree().get_nodes_in_group(&"hazards"):
+		var hazard := n as Hazard
+		if hazard != null and hazard.active and not hazard.is_queued_for_deletion():
+			terrain.append(hazard.rect)
+	for hero: Hero in alive_heroes():
+		if not _hero_can_escape(hero, zone, warning, terrain):
+			return false
+	return true
+
+
+func _hero_can_escape(hero: Hero, zone: Rect2, warning: float, terrain: Array[Rect2]) -> bool:
+	var body: Rect2 = hero._body_rect()
+	if _safe_body(body, zone, terrain):
+		return true
+	var speed: float = hero.data.run_speed * 0.75
+	if speed <= 0.0:
+		return false
+	var feet := Vector2(body.get_center().x, body.end.y)
+	for side: float in [-1.0, 1.0]:
+		var distance: float = ESCAPE_STEP
+		while distance <= speed * warning:
+			var motion := Vector2(side * distance, 0.0)
+			if hero.test_move(hero.global_transform, motion):
+				break
+			var landing: Rect2 = Rect2(body.position + motion, body.size)
+			var remaining: float = warning - distance / speed
+			var max_drop: float = minf(112.0, hero.data.gravity * remaining * remaining / 2.0)
+			var from: Vector2 = feet + motion - Vector2(0, 3.0)
+			var ray := PhysicsRayQueryParameters2D.create(from, from + Vector2(0, max_drop + 3.0),
+				Combat.WORLD_MASK | Combat.PLATFORM_MASK)
+			var hit: Dictionary = get_world_2d().direct_space_state.intersect_ray(ray)
+			if hit.is_empty():
+				break
+			var floor_point: Vector2 = hit["position"]
+			var drop: float = floor_point.y - feet.y
+			landing.position.y += drop
+			var crossing := Rect2(body.position + motion, body.size)
+			if not _safe_body(crossing, Rect2(), terrain, body):
+				break
+			if _safe_body(landing, zone, terrain) and (drop <= 3.0 or _clear_drop(hero, motion, drop)):
+				return true
+			if absf(drop) > 3.0:
+				var edge: Transform2D = hero.global_transform
+				edge.origin += motion
+				if not hero.test_move(edge, Vector2(0, 3.0)):
+					break
+			distance += ESCAPE_STEP
+	return false
+
+
+func _clear_drop(hero: Hero, motion: Vector2, drop: float) -> bool:
+	var origin: Transform2D = hero.global_transform
+	origin.origin += motion
+	return not hero.test_move(origin, Vector2(0, drop - 2.0))
+
+
+func _safe_body(body: Rect2, zone: Rect2, terrain: Array[Rect2], origin: Rect2 = Rect2()) -> bool:
+	if zone.has_area() and body.intersects(zone):
+		return false
+	for danger: Rect2 in terrain:
+		if body.intersects(danger) and not origin.intersects(danger):
+			return false
+	return true
+
+
 # --- Déroulé ----------------------------------------------------------------
+
+func start_attack(spec: AttackSpec) -> void:
+	if _souverain:
+		if _clock < _phase_pose_until:
+			return
+		var direction: int = 1 if target == null or target.global_position.x >= global_position.x else -1
+		if spec == leap:
+			var hero := _leap_target()
+			if hero == null:
+				return
+			_leap_to = Vector2(hero.global_position.x, surface_below(hero.global_position))
+		elif spec == trail:
+			var end_x: float = _trail_end(direction)
+			if absf(end_x - global_position.x) < 1.0 or not _heroes_can_escape(_trail_zone(global_position.x, end_x), spec.windup):
+				return
+		elif spec == lance:
+			var reach: float = _lance_reach(direction, 0.0)
+			var zone: Rect2 = _lance_rect_at(direction, reach)
+			if not zone.has_area() or not _heroes_can_escape(zone, spec.windup):
+				return
+			_lance_zone = zone
+			_lance_len = reach + 6.0 if reach < LANCE_REACH else reach
+		velocity.x = 0.0
+	super(spec)
+
 
 func _on_windup_start(spec: AttackSpec) -> void:
 	if spec == leap:
-		var h := _leap_target()
-		if h == null:
-			h = target
+		if not _souverain:
+			var h := _leap_target()
+			if h == null:
+				h = target
+			_leap_to = Vector2(h.global_position.x, surface_below(h.global_position))
 		_leap_from = global_position
-		_leap_to = Vector2(h.global_position.x, surface_below(h.global_position))
 		facing = 1 if _leap_to.x >= global_position.x else -1
 		# Cible sur une surface étroite (pilier, rebord) : télégraphe allongé, le temps d'en sauter.
 		if _surface_width(_leap_to) < NARROW_SURFACE:
@@ -209,20 +322,24 @@ func _on_windup_start(spec: AttackSpec) -> void:
 	elif spec == trail:
 		facing = 1 if target.global_position.x >= global_position.x else -1
 		_trail_from = global_position.x
-		_trail_to = _trail_end()
-	elif spec == lance:
-		_lance_len = _lance_reach()
+		_trail_to = _trail_end(facing)
+		if _souverain:
+			_ember_warning = _ember_rect(_trail_to)
+			if not _heroes_can_escape(_ember_warning, spec.windup + spec.active + TRAIL_ARM):
+				_ember_warning = Rect2()
+	elif spec == lance and not _souverain:
+		_lance_len = _lance_reach(facing)
 
 
 ## Fin de traînée : ≤ TRAIL_MAX, avant un mur ou un bord de la surface.
-func _trail_end() -> float:
+func _trail_end(direction: int) -> float:
 	var x: float = global_position.x
 	var step: float = 8.0
 	var travelled: float = 0.0
 	while travelled < TRAIL_MAX:
-		var nx: float = x + facing * step
-		var foot := Vector2(nx + facing * SIZE.x / 2.0, global_position.y)
-		var wall := PhysicsRayQueryParameters2D.create(Vector2(x, global_position.y - 10.0), Vector2(nx + facing * SIZE.x / 2.0, global_position.y - 10.0), Combat.WORLD_MASK)
+		var nx: float = x + direction * step
+		var foot := Vector2(nx + direction * SIZE.x / 2.0, global_position.y)
+		var wall := PhysicsRayQueryParameters2D.create(Vector2(x, global_position.y - 10.0), Vector2(nx + direction * SIZE.x / 2.0, global_position.y - 10.0), Combat.WORLD_MASK)
 		if not get_world_2d().direct_space_state.intersect_ray(wall).is_empty():
 			break
 		if absf(surface_below(foot) - global_position.y) > 3.0:
@@ -233,13 +350,13 @@ func _trail_end() -> float:
 
 
 ## Portée de la lance : jusqu'au premier obstacle plein (un pilier couvre — une fois).
-func _lance_reach() -> float:
-	var from := global_position + Vector2(facing * SIZE.x / 2.0, -(LANCE_HEIGHT.x + LANCE_HEIGHT.y) / 2.0)
-	var query := PhysicsRayQueryParameters2D.create(from, from + Vector2(facing * LANCE_REACH, 0), Combat.WORLD_MASK)
+func _lance_reach(direction: int, overlap: float = 6.0) -> float:
+	var from := global_position + Vector2(direction * SIZE.x / 2.0, -(LANCE_HEIGHT.x + LANCE_HEIGHT.y) / 2.0)
+	var query := PhysicsRayQueryParameters2D.create(from, from + Vector2(direction * LANCE_REACH, 0), Combat.WORLD_MASK)
 	var hit := get_world_2d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
 		return LANCE_REACH
-	return absf(float(hit["position"].x) - from.x) + 6.0
+	return absf(float(hit["position"].x) - from.x) + overlap
 
 
 func _on_active_start(spec: AttackSpec) -> void:
@@ -248,7 +365,11 @@ func _on_active_start(spec: AttackSpec) -> void:
 		collision_mask = 0  # trajectoire contrôlée ; reprise des collisions à la réception
 	elif spec == lance:
 		# La force d'impact s'exerce au bout de la lance : un bloc fragile cède (et a protégé).
-		Combat.impact(self, lance_rect(), IMPACT_FORCE)
+		var impact: Rect2 = lance_rect()
+		if _souverain:
+			var overlap: float = _lance_len - impact.size.x
+			impact = impact.grow_individual(overlap if facing < 0 else 0.0, 0.0, overlap if facing > 0 else 0.0, 0.0)
+		Combat.impact(self, impact, IMPACT_FORCE)
 
 
 func step(delta: float) -> void:
@@ -286,6 +407,8 @@ func _on_attack_finished() -> void:
 	var was_leap: bool = current == leap
 	super()
 	collision_mask = Combat.WORLD_MASK | Combat.PLATFORM_MASK
+	if _souverain and _start_phase_pose():
+		return
 	# Phase 2 ou coop : second bond, seulement après la réception du premier (+ délai ≥ 0,3 s).
 	if was_leap and (boss_phase == 2 or coop) and _extra_leaps == 0:
 		_extra_leaps = 1
@@ -294,7 +417,27 @@ func _on_attack_finished() -> void:
 		_extra_leaps = 0
 
 
+func _start_phase_pose() -> bool:
+	if boss_phase != 1 or health.hp * 2 > health.max_hp or health.is_dead():
+		return false
+	boss_phase = 2
+	current = null
+	_extra_leaps = 0
+	velocity.x = 0.0
+	_phase_pose_until = _clock + PHASE_POSE_TIME
+	Sfx.play(&"clang")
+	phase_changed.emit(2)
+	return true
+
+
 func _think(delta: float) -> void:
+	if _souverain:
+		_update_team()
+		if _start_phase_pose() or _clock < _phase_pose_until:
+			velocity.x = 0.0
+			return
+		if _extra_leaps > 0 and target == null:
+			_extra_leaps = 0
 	# Série de bonds : le second bond part une fois le délai écoulé, s'il reste équitable ;
 	# aucune autre attaque ne peut s'intercaler pendant ce délai.
 	if _extra_leaps > 0 and target != null:
@@ -303,7 +446,16 @@ func _think(delta: float) -> void:
 		if _gap > 0.0 or not is_on_floor():
 			return
 		_extra_leaps = -1
-		if _leap_target() != null:
+		if _souverain:
+			start_attack(leap)
+			if phase == Phase.WINDUP:
+				return
+			if boss_phase == 2:
+				# Le repos a déjà commencé à la première réception.
+				phase = Phase.RECOVERY
+				phase_time = maxf(_first_landing_at + FINAL_OPENING - _clock, 0.0)
+				return
+		elif _leap_target() != null:
 			start_attack(leap)
 			return
 		_extra_leaps = 0  # second bond refusé (non équitable) : la série suivante reste possible
@@ -316,22 +468,47 @@ func _think(delta: float) -> void:
 ## Équité : la braise s'arrête toujours à SAFE_SPAN d'un mur/bord dans le sens de la course (un
 ## héros acculé n'est jamais piégé dans le feu), et n'est pas posée si elle ne laisserait pas
 ## SAFE_SPAN de sol sûr autour de la cible.
-func _lay_trail() -> void:
-	var d: float = signf(global_position.x - _trail_from)
+func _ember_rect(end_x: float) -> Rect2:
+	var d: float = signf(end_x - _trail_from)
 	var start: float = _trail_from - d * SIZE.x / 2.0
-	var stop: float = global_position.x + d * SIZE.x / 2.0
-	if absf(global_position.x - _trail_from) < TRAIL_MAX - 1.0:
+	var stop: float = end_x + d * SIZE.x / 2.0
+	if absf(end_x - _trail_from) < TRAIL_MAX - 1.0:
 		stop -= d * SAFE_SPAN  # course arrêtée par un mur ou un bord : coin laissé sûr
+	if _souverain and (stop - start) * d < 16.0:
+		return Rect2()
 	var x0: float = minf(start, stop)
 	var x1: float = maxf(start, stop)
 	if x1 - x0 < 16.0:
+		return Rect2()
+	return Rect2(x0, global_position.y - TRAIL_HEIGHT, x1 - x0, TRAIL_HEIGHT)
+
+
+func _lay_trail() -> void:
+	var r := _ember_rect(global_position.x)
+	if _souverain:
+		r = r.intersection(_ember_warning)
+		if r.size.x < 16.0 or not _heroes_can_escape(r, TRAIL_ARM):
+			return
+	elif not r.has_area():
 		return
-	var r := Rect2(x0, global_position.y - TRAIL_HEIGHT, x1 - x0, TRAIL_HEIGHT)
-	if target != null and safe_span_around(Vector2(target.global_position.x, surface_below(target.global_position)), r) < SAFE_SPAN:
+	elif target != null and safe_span_around(Vector2(target.global_position.x, surface_below(target.global_position)), r) < SAFE_SPAN:
 		return
 	var hz := Hazard.new()
 	hz.setup(r, true, Hazard.FIRE, TRAIL_LIFE if boss_phase == 1 else TRAIL_LIFE_P2, TRAIL_ARM)
 	get_parent().add_child(hz)
+
+
+func receive_hit(info: DamageInfo, source: Node) -> bool:
+	var landing_opening: float = 0.0
+	if _souverain and boss_phase == 2:
+		if phase == Phase.RECOVERY and current == leap:
+			landing_opening = maxf(phase_time, _first_landing_at + FINAL_OPENING - _clock)
+		elif phase == Phase.STAGGER:
+			landing_opening = phase_time
+	var applied: bool = super(info, source)
+	if _souverain and phase == Phase.STAGGER:
+		phase_time = maxf(phase_time, landing_opening)
+	return applied
 
 
 func _on_staggered() -> void:
@@ -341,21 +518,34 @@ func _on_staggered() -> void:
 
 
 func splash_rect() -> Rect2:
-	return Rect2(_leap_to.x - SPLASH.x / 2.0, _leap_to.y - SPLASH.y, SPLASH.x, SPLASH.y)
+	return _splash_at(_leap_to)
+
+
+func _splash_at(landing: Vector2) -> Rect2:
+	return Rect2(landing.x - SPLASH.x / 2.0, landing.y - SPLASH.y, SPLASH.x, SPLASH.y)
 
 
 func lance_rect() -> Rect2:
-	var x: float = global_position.x + (SIZE.x / 2.0 if facing > 0 else -SIZE.x / 2.0 - _lance_len)
-	return Rect2(x, global_position.y - LANCE_HEIGHT.y, _lance_len, LANCE_HEIGHT.y - LANCE_HEIGHT.x)
+	return _lance_zone if _souverain else _lance_rect_at(facing, _lance_len)
+
+
+func _lance_rect_at(direction: int, reach: float) -> Rect2:
+	var x: float = global_position.x + (SIZE.x / 2.0 if direction > 0 else -SIZE.x / 2.0 - reach)
+	return Rect2(x, global_position.y - LANCE_HEIGHT.y, reach, LANCE_HEIGHT.y - LANCE_HEIGHT.x)
+
+
+func _trail_zone(from_x: float, to_x: float) -> Rect2:
+	var x0: float = minf(from_x, to_x) - SIZE.x / 2.0
+	var x1: float = maxf(from_x, to_x) + SIZE.x / 2.0
+	var zone := Rect2(x0, global_position.y - SIZE.y, x1 - x0, SIZE.y)
+	return zone.grow_individual(3.0, 0.0, 3.0, 0.0) if _souverain else zone
 
 
 func telegraph_rects() -> Array[Rect2]:
 	if current == lance:
 		return [lance_rect()]
 	if current == trail:
-		var x0: float = minf(_trail_from, _trail_to) - SIZE.x / 2.0
-		var x1: float = maxf(_trail_from, _trail_to) + SIZE.x / 2.0
-		return [Rect2(x0, global_position.y - SIZE.y, x1 - x0, SIZE.y)]
+		return [_trail_zone(_trail_from, _trail_to)]
 	if current == leap and phase == Phase.WINDUP:
 		return []
 	return []
@@ -365,13 +555,18 @@ func get_threats() -> Array[Dictionary]:
 	var out := super()
 	if current == leap and (phase == Phase.WINDUP or phase == Phase.ACTIVE):
 		var ttk: float = (phase_time + LEAP_TIME) if phase == Phase.WINDUP else maxf(LEAP_TIME - _leap_clock, 0.0)
-		out.append({"rect": Rect2(_leap_to.x - LEAP_MARK.x / 2.0, _leap_to.y - LEAP_MARK.y, LEAP_MARK.x, LEAP_MARK.y),
+		var zone: Rect2 = splash_rect() if _souverain else Rect2(_leap_to.x - LEAP_MARK.x / 2.0, _leap_to.y - LEAP_MARK.y, LEAP_MARK.x, LEAP_MARK.y)
+		out.append({"rect": zone,
 			"time_to_hit": ttk, "kind": &"slam", "source": _leap_from, "velocity": Vector2.ZERO, "speed": 0.0, "id": get_instance_id()})
 	return out
 
 
 func _draw_telegraphs() -> void:
 	super()
+	if _souverain and current == trail and phase == Phase.WINDUP and _ember_warning.has_area():
+		var band := Rect2(to_local(_ember_warning.position), _ember_warning.size)
+		draw_rect(band, Hazard.FIRE_COLOR, false, 2.0)
+		_draw_hatching(band)
 	if current == leap and (phase == Phase.WINDUP or phase == Phase.ACTIVE):
 		var p: float = windup_progress() if phase == Phase.WINDUP else 1.0
 		var l := to_local(_leap_to)
@@ -389,14 +584,25 @@ func _draw() -> void:
 	# Lance (placeholder) : ramenée en arrière pendant la préparation de l'estoc.
 	var back: float = -8.0 if (current == lance and phase == Phase.WINDUP) else 0.0
 	var y: float = -(LANCE_HEIGHT.x + LANCE_HEIGHT.y) / 2.0
+	if _souverain and _clock < _phase_pose_until:
+		draw_set_transform(Vector2(0, y), -facing * PI / 2.0)
+		y = 0.0
 	draw_line(Vector2(facing * (back - 4.0), y), Vector2(facing * (SIZE.x / 2.0 + 14.0 + back), y), Color(0.9, 0.8, 0.6), 2.0)
 	draw_colored_polygon(PackedVector2Array([Vector2(facing * (SIZE.x / 2.0 + 14.0 + back), y - 3.0), Vector2(facing * (SIZE.x / 2.0 + 20.0 + back), y), Vector2(facing * (SIZE.x / 2.0 + 14.0 + back), y + 3.0)]), Color(1.0, 0.6, 0.2))
+	draw_set_transform(Vector2.ZERO)
 	if current == leap and phase == Phase.WINDUP:
 		draw_rect(Rect2(-SIZE.x / 2.0, -6.0, SIZE.x, 3.0), Color(1, 0.6, 0.2, 0.8))  # accroupi, prêt à bondir
 
 
 func net_state() -> Dictionary:
 	var s := super()
+	if _souverain:
+		s["sv"] = true
+		s["sp"] = maxf(_phase_pose_until - _clock, 0.0)
+		if current == lance:
+			s["lz"] = _lance_zone
+		elif current == trail:
+			s["ew"] = _ember_warning
 	if current == leap:
 		s["lf"] = _leap_from
 		s["lt"] = _leap_to
@@ -409,6 +615,10 @@ func net_state() -> Dictionary:
 
 
 func apply_net_state(s: Dictionary) -> void:
+	_souverain = s.get("sv", false)
+	_phase_pose_until = _clock + float(s.get("sp", 0.0))
+	_lance_zone = s.get("lz", Rect2())
+	_ember_warning = s.get("ew", Rect2())
 	_leap_from = s.get("lf", _leap_from)
 	_leap_to = s.get("lt", _leap_to)
 	_trail_from = s.get("tf", _trail_from)
@@ -436,6 +646,11 @@ func _enter_recovery() -> void:
 		hit_heroes_in(splash_rect())
 	var final_speed: float = velocity.x
 	super()
+	if _souverain and current == leap and boss_phase == 2:
+		_first_landing_at = _clock
+		if _extra_leaps < 0 or _leap_target() == null:
+			_extra_leaps = -1
+			phase_time = FINAL_OPENING
 	if current == trail:
 		# Le pas de déplacement de cette image vient après le changement de phase.
 		velocity.x = final_speed
