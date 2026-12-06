@@ -166,9 +166,17 @@ func _check_public(dir: String) -> void:
 	var persisted := PlayerProfile.from_dict(SaveStore.read(PlayerProfile.path_for(dir), PlayerProfile.KIND))
 	t.check(persisted.souls_count() == souls_before + 1 and _xp(persisted) == xp_before,
 		"Lot 1 : l’âme est conservée et les XP du secteur restent rejouables une seule fois")
-	t.check(SaveStore.write(path, "reprise", snap) and _corrupt(path),
+	# Le secours reproduit une reprise publique des Puits antérieure aux Crêtes.
+	snap["run"].erase("public_cretes")
+	# La deuxième écriture copie le principal précédent (déjà ancien) dans le secours.
+	var old_backup_ready := SaveStore.write(path, "reprise", snap) \
+		and SaveStore.write(path, "reprise", snap) and _corrupt(path) \
+		and SaveStore.read(path, "reprise") == snap
+	t.check(old_backup_ready,
 		"Lot 1 : panne simulée du principal avec un secours relisible")
 	await _close(arena)
+	if not old_backup_ready:
+		return
 
 	arena = _launch(dir, {"recovery": "resume"})
 	if not is_instance_valid(arena):
@@ -183,6 +191,13 @@ func _check_public(dir: String) -> void:
 		and arrival is Vector2 and arena.hero.global_position == arrival
 		and is_instance_valid(threshold) and RunGraph.gate_foot(threshold.data) == foot,
 		"Lot 1 : secours au même plan, terrain, point d’arrivée et seuil")
+	var victory := {"biome_id": BiomeLayout.PUITS, "defeated_boss_id": &"boss_geolier"}
+	t.check(not arena.recovered_from.is_empty() and not arena.run.has("public_cretes")
+		and not arena.public_cretes_enabled()
+		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, victory, false, true)
+		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, victory,
+			arena.experimental_biomes, arena.public_cretes_enabled()),
+		"Lot 1 : la reprise publique antérieure garde les destinations de son expédition")
 	var gold: Variant = arena.run.get("biome_gold", 0)
 	t.check(gold is int and gold == 0 and _xp(arena.profile) == xp_before,
 		"Lot 1 : les gains postérieurs au seuil ne sont pas réinjectés")
@@ -223,16 +238,12 @@ func _check_public_gates(arena: TestArena) -> void:
 	t.check(arena.biome_run and arena.conflict == null and arena.can_view_world_map()
 		and is_instance_valid(puits) and puits.is_open and puits.data.get("to", &"") == BiomeLayout.ENTRY,
 		"Lot 1 : nouvelle expédition publique vers la première salle des Puits")
-	for id: StringName in [&"exit_b", &"exit_c"]:
-		var gate := arena.gate_by_id(id)
-		t.check(is_instance_valid(gate) and not gate.is_open
-			and String(gate.data.get("label", "")).ends_with("(à venir)"),
-			"Lot 1 : départ public %s à venir" % id)
-	var context := {"biome_id": BiomeLayout.PUITS, "defeated_boss_id": &"boss_geolier"}
-	for biome: StringName in [BiomeLayout.CRETES, BiomeLayout.FORET]:
-		t.check(not WorldGraph.destination_available(biome, arena.experimental_biomes)
-			and not WorldGraph.can_travel(BiomeLayout.PUITS, biome, context, arena.experimental_biomes),
-			"Lot 1 : destination publique %s à venir, même après le Geôlier" % biome)
+	var cretes := arena.gate_by_id(&"exit_b")
+	var foret := arena.gate_by_id(&"exit_c")
+	t.check(is_instance_valid(cretes) and cretes.is_open and cretes.data.get("to", &"") == BiomeLayout.CRETES_ENTRY,
+		"Lot 1 : seuil public des Crêtes ouvert au lot 3")
+	t.check(is_instance_valid(foret) and not foret.is_open and String(foret.data.get("label", "")).ends_with("(à venir)"),
+		"Lot 1 : départ public de la Forêt à venir")
 
 
 func _check_map_at_exit(arena: TestArena) -> void:
@@ -250,9 +261,9 @@ func _check_map_at_exit(arena: TestArena) -> void:
 	menu.open(false)
 	menu._show_world_map()
 	var map := menu._world_map
-	t.check(is_instance_valid(map) and map.visible and map._choices.get_child_count() == 0
-		and not arena.travel_world_map(BiomeLayout.CRETES) and not arena.travel_world_map(BiomeLayout.FORET)
-		and arena.encounter == BiomeLayout.EXIT, "Lot 1 : la carte de la sortie ne propose aucun biome à venir")
+	t.check(is_instance_valid(map) and map.visible and map._choices.get_child_count() == 1
+		and arena.can_travel_world_map(BiomeLayout.CRETES) and not arena.can_travel_world_map(BiomeLayout.FORET)
+		and arena.encounter == BiomeLayout.EXIT, "Lot 1 : la carte de la sortie propose les Crêtes et garde la Forêt fermée")
 	menu.close()
 
 

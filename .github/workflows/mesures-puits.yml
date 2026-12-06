@@ -1,4 +1,4 @@
-name: Mesures des Puits et du Web
+name: Mesures des Puits et des Crêtes
 
 on:
   workflow_call:
@@ -25,7 +25,7 @@ jobs:
     # Dépôt privé indisponible (facturation) : lancé à la main sur la branche d'essais publique.
     if: github.repository == 'trakot-tech/roguelite-branches-dev' || (github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/essais-v2')
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
         with:

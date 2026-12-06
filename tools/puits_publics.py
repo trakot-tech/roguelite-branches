@@ -14,13 +14,15 @@ PREFIX = "FUMEE PUITS JSON "
 TIMEOUT = 1000
 
 
-def linux_case(binary, output, stem, seed, hero, detour):
+def linux_case(binary, output, stem, seed, hero, detour, *, biome="puits"):
     rss = output / f"{stem}.rss"
     cmd = [
         "/usr/bin/time", "-f", "%M", "-o", str(rss), "timeout", str(TIMEOUT),
         binary, "--headless", "--fixed-fps", "60", "--", "--fumee-puits",
         f"--fumee-graine={seed}", f"--hero={hero}",
     ]
+    if biome == "cretes":
+        cmd.append("--fumee-cretes")
     if detour:
         cmd.append("--fumee-detour")
     run = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -110,7 +112,7 @@ def wait_for_persistent_checkpoint(page, storage):
     return observation
 
 
-def web_case(browser_type, url, output, stem, seed, hero, detour, checkpoint=False):
+def web_case(browser_type, url, output, stem, seed, hero, detour, *, checkpoint=False, biome="puits"):
     console = []
     errors = []
     browser = browser_type.launch(args=[
@@ -122,7 +124,7 @@ def web_case(browser_type, url, output, stem, seed, hero, detour, checkpoint=Fal
         page = browser.new_page()
         page.on("console", lambda message: console.append(message.text))
         page.on("pageerror", lambda error: errors.append(str(error)))
-        params = dict(fumee_puits=1, graine=seed, heros=hero, detour=int(detour))
+        params = dict(fumee_puits=1, graine=seed, heros=hero, detour=int(detour), biome=biome)
         if checkpoint:
             params["phase"] = "checkpoint"
         page.goto(url + "?" + urlencode(params))
@@ -163,14 +165,15 @@ def web_case(browser_type, url, output, stem, seed, hero, detour, checkpoint=Fal
         (output / f"{stem}.log").write_text("\n".join(console + errors) + "\n", encoding="utf-8")
 
 
-def record(output, stem, seed, hero, detour, run):
+def record(output, stem, seed, hero, detour, run, *, biome="puits"):
     try:
         result = run()
     except Exception as error:
         result = {"ok": False, "issue": str(error)}
+    expected_secret = detour if biome == "cretes" else seed % 2 == 0
     if result.get("ok") and (
-        result.get("seed") != seed or result.get("hero") != hero or result.get("detour") != detour
-        or result.get("secret") != (seed % 2 == 0)
+        result.get("biome") != biome or result.get("seed") != seed or result.get("hero") != hero or result.get("detour") != detour
+        or result.get("secret") != expected_secret
     ):
         result.update(ok=False, issue="identité du cas ou présence du secret incorrecte")
     if result.get("ok") and (
@@ -219,6 +222,20 @@ def matrix(output, platform, run):
                 report.write(f" · rechargement {resume['reload_seconds']:.2f} s")
             report.write("\n")
             ok = bool(resume.get("ok")) and ok
+        report.write(f"\n## Crêtes publiques · {platform}\n\n")
+        report.write("| Graine | Héros | Corniche et Souverain | Cave, liaison secrète et Souverain |\n")
+        report.write("|---:|---|---|---|\n")
+        for seed in SEEDS:
+            for hero in HEROES:
+                cases = []
+                for detour, route in ((False, "direct"), (True, "cave")):
+                    stem = f"cretes-{seed}-{hero}-{route}"
+                    case = record(output, stem, seed, hero, detour,
+                                  lambda: run(stem, seed, hero, detour, biome="cretes"), biome="cretes")
+                    cases.append(display(case))
+                    ok = bool(case.get("ok")) and ok
+                report.write(f"| {seed} | {hero} | {cases[0]} | {cases[1]} |\n")
+                report.flush()
     return 0 if ok else 1
 
 
@@ -230,7 +247,7 @@ def main():
     args = parser.parse_args()
     if args.platform == "linux":
         return matrix(args.output, "Linux",
-                      lambda *case: linux_case(args.target, args.output, *case))
+                      lambda *case, **opts: linux_case(args.target, args.output, *case, **opts))
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:

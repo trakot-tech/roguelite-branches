@@ -24,6 +24,7 @@ var _diagram: Control
 var _choices: VBoxContainer
 var _context: Dictionary
 var _experimental_biomes: bool = false
+var _public_cretes: bool = true
 
 
 func _ready() -> void:
@@ -35,9 +36,11 @@ func _ready() -> void:
 	add_child(_choices)
 
 
-func show_routes(context: Dictionary, can_depart: Callable, experimental_biomes: bool = false) -> void:
+func show_routes(context: Dictionary, can_depart: Callable, experimental_biomes: bool = false,
+		public_cretes: bool = true) -> void:
 	_context = context
 	_experimental_biomes = experimental_biomes
+	_public_cretes = public_cretes
 	_diagram.queue_redraw()
 	for child: Node in _choices.get_children():
 		_choices.remove_child(child)
@@ -89,7 +92,7 @@ func _draw_routes() -> void:
 			status = "Vous êtes ici"
 		elif completed is Array and String(id) in completed:
 			status = "Franchi"
-		elif not WorldGraph.destination_available(id, _experimental_biomes):
+		elif not WorldGraph.destination_available(id, _experimental_biomes, _public_cretes):
 			status = "À venir"
 		var pos := Vector2(rect.position.x + 7, center.y + (4 if status.is_empty() else -2))
 		_diagram.draw_string(font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettings.font(12), color)

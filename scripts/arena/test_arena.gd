@@ -167,6 +167,8 @@ var heroes: Dictionary = {}
 var local_slot: int = 1
 var outcomes: Array[Dictionary] = []
 var gates: Array[SectorGate] = []
+## Sélection de porte facultative pour un pilote de recette.
+var smoke_gate_filter: Callable
 ## Expédition en cours : route choisie, secteurs traversés, trouvailles par joueur.
 ## Préparé pour la sauvegarde/reprise (J6) : uniquement des données sérialisables.
 var run: Dictionary = {"route": "", "path": [], "trouvailles": {}}
@@ -1796,6 +1798,8 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 			conflict = null
 			biome_run = true
 			run["biome"] = String(BIOME_START)
+			if _solo_biome_rooms():
+				run["public_cretes"] = true
 			run["brume"] = []
 			run["phenomena"] = {}
 			run["supernatural_intro"] = false
@@ -1865,7 +1869,7 @@ func _expedition_report(reason: String, new_technique: bool) -> String:
 	match reason:
 		"fin_contenu":
 			if biome_run:
-				if experimental_biomes and _solo_biome_rooms() and run.has("rooms_visited"):
+				if experimental_biomes or public_cretes_enabled():
 					return "FIN DU CONTENU DISPONIBLE — retour au Refuge. Le boss final est à venir."
 				return "FIN DU CONTENU DISPONIBLE — boss des Puits vaincu (ce n'est pas la fin du jeu)\nLes Crêtes brisées, la Forêt engloutie et le boss final arrivent plus tard."
 			# Revue UX J7 : annoncer clairement la fin de la démo (sans fausse victoire finale).
@@ -1930,7 +1934,7 @@ func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 		var biome: StringName = WorldGraph.starts()[BIOME_EXITS.find(gid)]
 		var title: String = WorldGraph.biome(biome)["title"]
 		var room_start := WorldGraph.room_start(biome) if _solo_biome_rooms() else &""
-		if WorldGraph.destination_available(biome, _solo_biome_rooms() and experimental_biomes):
+		if WorldGraph.destination_available(biome, room_start != &"" and experimental_biomes, room_start != &""):
 			out["label"] = "%s%s" % [title, " ↑" if gid == &"exit_a" else ""]
 			out["requires_clear"] = false
 			if room_start != &"":
@@ -2117,7 +2121,7 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 				h.restore_ultimate(keep[slot]["ultimate"])
 				if encounter == SectorDefs.START:
 					h.ultimate_charge = 0.0
-	if experimental_biomes and _room_entry != "" and encounter in [BiomeLayout.EXIT, BiomeLayout.CRETES_EXIT, BiomeLayout.FORET_EXIT]:
+	if [BiomeLayout.PUITS, BiomeLayout.CRETES, BiomeLayout.FORET].any(can_travel_world_map):
 		hud.banner = "Consultez la carte du monde dans la pause pour choisir la suite."
 	# Entrée validée d'un secteur d'expédition = point de reprise technique cohérent.
 	write_recovery(entry)
@@ -2128,6 +2132,11 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 
 func _solo_biome_rooms() -> bool:
 	return biome_rooms_enabled and net != null and net.mode == NetSync.Mode.SOLO
+
+
+## Les reprises sans ce champ conservent les destinations publiques des Puits du lot 1.
+func public_cretes_enabled() -> bool:
+	return _solo_biome_rooms() and run.get("public_cretes", false) == true
 
 
 func can_view_world_map() -> bool:
@@ -2155,8 +2164,8 @@ func can_travel_world_map(destination: StringName) -> bool:
 		BiomeLayout.FORET_EXIT: source = BiomeLayout.FORET
 		_: return false
 	var h := local_hero()
-	return h != null and not h.is_dead() \
-		and WorldGraph.can_travel(source, destination, world_map_context(), experimental_biomes)
+	return is_instance_valid(h) and not h.is_dead() \
+		and WorldGraph.can_travel(source, destination, world_map_context(), experimental_biomes, public_cretes_enabled())
 
 
 func travel_world_map(destination: StringName) -> bool:
@@ -2427,6 +2436,9 @@ func _process_gates(delta: float) -> void:
 	var down: Array[Hero] = team.filter(func(h: Hero) -> bool: return h.is_dead())
 	var hint: String = ""
 	for gate: SectorGate in gates:
+		if smoke_gate_filter.is_valid() and not smoke_gate_filter.call(gate.id()):
+			gate.hold = 0.0
+			continue
 		var inside: Array[Hero] = team.filter(func(h: Hero) -> bool: return gate.contains(h) and not h.is_dead())
 		if not gate.is_open or inside.is_empty():
 			gate.hold = 0.0

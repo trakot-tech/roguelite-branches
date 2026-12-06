@@ -4,6 +4,8 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-06 | Recette des Crêtes. La panne simulée relit une vraie reprise des Puits sans le champ d’ouverture des Crêtes. Chaque arrivée est contrôlée avec la zone de déclenchement de tous les seuils, sur les deux profils de la corniche et le repli. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
+| 2026-12-06 | Recette des Crêtes. Seul le seuil visé par le robot peut déclencher une transition. Le robot attend la victoire dans la cave avant de reprendre une porte et les retours restent praticables pour les joueurs. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
 | 2026-12-06 | Dans la Descente, le robot poursuit les ennemis depuis un appui atteignable et emploie la visée ou les frappes aériennes contre les volants. La fumée indique la source de la mesure mémoire. | [D] délégué | docs/PUITS_DESCENTE_BLOCAGE_RAPPORT.md |
 | 2026-12-05 | Puits publics, lot 2. Les exports Linux et Web croisent les graines 51803 et 2 avec les deux héros, en direct et par la Réserve. Chromium recharge au retour de la Réserve et reprend par le menu. Le délai de mesure est de 150 s par salle. | [D] délégué | docs/GEN_VISIBLE_LOT2_RAPPORT.md |
 | 2026-12-05 | Sabreur lot 15a, chaque nouveau coup affiche son impact puis sa reprise au pivot existant. La silhouette de sortie d’esquive prime sur la direction tenue et les rectangles suivent le réglage des effets. | [D] délégué | docs/POSES_SABREUR_RAPPORT.md |
@@ -301,3 +303,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [D] délégué — Deuxième passage des robots des Puits.** Le Mage juge le tir à partir de la bouche et du rayon réel avant de choisir son appui. Le stockage Web demande la synchronisation après validation du fichier final. La fumée du Sabreur vérifie le seuil du Cachot dans le fichier, dans IndexedDB et après rechargement. Voir `docs/PUITS_DESCENTE_BLOCAGE_RAPPORT.md`.
 
 - **06/12 [D] délégué — Troisième passage des robots des Puits.** Le jeu confirme le point de reprise Web sur les octets du principal dans IndexedDB et demande une confirmation de départ tant que l’écriture est en attente. Le robot vérifie la confirmation et le SHA-256 résolu avant de recharger. Voir `docs/PUITS_DESCENTE_BLOCAGE_RAPPORT.md`.
+- **06/12 [V] utilisateur — Suite des biomes.** Rendre les Crêtes puis la Forêt jouables sans attendre l'avis sur les Puits. Geôlier, combat et durée des Puits : pas encore testés, réglages gardés.
+- **06/12 [D] délégué — Génération visible, lot 3.** Les Crêtes ouvrent au Refuge et sur la carte des nouvelles expéditions solo. Les reprises publiques des Puits antérieures au lot gardent leurs destinations jusqu’au retour. La cave et le Souverain inscrivent leur victoire au seuil suivant. Les robots Linux et Web jouent le trajet direct et le détour par la cave. Voir `docs/GEN_VISIBLE_LOT3_RAPPORT.md`.

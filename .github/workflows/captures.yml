@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       puits_publics:
-        description: "Jouer les Puits publics sur Linux et Web"
+        description: "Jouer les Puits et les Crêtes publics sur Linux et Web"
         type: boolean
         default: false
       scene:

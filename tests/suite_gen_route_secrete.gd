@@ -39,8 +39,8 @@ func _check_graph() -> void:
 	context[WorldGraph.SECRET_VICTORIES] = [WorldGraph.CRETES_SECRET_BOSS]
 	t.check(_revealed(context) and WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.PUITS, context, true)
 		and WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.FORET, context, true)
-		and not WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.PUITS, context),
-		"Route secrète : le bon boss ajoute les Puits dans le mode expérimental")
+		and WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.PUITS, context),
+		"Route secrète : le bon boss ajoute les Puits en solo public et en essai")
 	context["completed_biomes"] = [String(BiomeLayout.PUITS)]
 	t.check(not WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.PUITS, context, true)
 		and WorldGraph.can_travel(BiomeLayout.CRETES, BiomeLayout.FORET, context, true),

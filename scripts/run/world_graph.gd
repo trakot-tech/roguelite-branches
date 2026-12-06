@@ -16,7 +16,7 @@ const _BIOMES: Dictionary = {
 	},
 	&"biome_cretes": {
 		"title": "Les Crêtes brisées", "boss_id": &"boss_souverain",
-		"status": &"a_venir", "mini_boss_id": &"mini_boss_cretes",
+		"status": &"jouable", "mini_boss_id": &"mini_boss_cretes",
 	},
 	&"biome_foret": {
 		"title": "La Forêt engloutie", "boss_id": &"boss_esprit",
@@ -73,8 +73,8 @@ static func has_secret_victory(run_state: Dictionary, target: StringName) -> boo
 static func exits_after(id: StringName, run_state: Dictionary) -> Array[Dictionary]:
 	var exits: Array[Dictionary] = []
 	var definition := biome(id)
-	var current: Variant = run_state.get("biome_id")
-	var defeated: Variant = run_state.get("defeated_boss_id")
+	var current: Variant = run_state.get("biome_id", "")
+	var defeated: Variant = run_state.get("defeated_boss_id", "")
 	var completed: Variant = run_state.get("completed_biomes", [])
 	if definition.is_empty() or not (current is String or current is StringName) \
 			or StringName(current) != id or not (defeated is String or defeated is StringName) \
@@ -97,17 +97,21 @@ static func valid_completed_biomes(completed: Variant, current: StringName) -> b
 	return true
 
 
-static func can_travel(from: StringName, to: StringName, run_state: Dictionary, experimental: bool = false) -> bool:
-	if not destination_available(from, experimental) or not destination_available(to, experimental):
+static func can_travel(from: StringName, to: StringName, run_state: Dictionary,
+		experimental: bool = false, public_cretes: bool = true) -> bool:
+	if not destination_available(from, experimental, public_cretes) \
+			or not destination_available(to, experimental, public_cretes):
 		return false
 	for edge: Dictionary in exits_after(from, run_state):
-		if edge["to"] == to and (experimental or edge["type"] == NORMAL):
+		if edge["to"] == to:
 			return true
 	return false
 
 
-static func destination_available(id: StringName, experimental: bool) -> bool:
-	return room_start(id) != &"" if experimental else is_available(id)
+static func destination_available(id: StringName, experimental: bool, public_cretes: bool = true) -> bool:
+	if experimental:
+		return room_start(id) != &""
+	return is_available(id) and (id != BiomeLayout.CRETES or public_cretes)
 
 
 static func is_available(id: StringName) -> bool:

@@ -8,12 +8,6 @@ func run(t: Node) -> void:
 	_check_plan(t, plan)
 	_check_rooms(t, plan)
 	_check_passages(t, plan)
-	var availability: Variant = WorldGraph.biome(BiomeLayout.CRETES).get("status")
-	t.check(availability is StringName and availability == &"a_venir"
-		and not WorldGraph.is_available(BiomeLayout.CRETES)
-		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES,
-			{"biome_id": BiomeLayout.PUITS, "defeated_boss_id": &"boss_geolier"}),
-		"Crêtes : le biome reste fermé, même après la victoire sur le Geôlier")
 
 
 func _check_plan(t: Node, plan: Dictionary) -> void:

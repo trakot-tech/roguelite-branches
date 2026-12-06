@@ -21,7 +21,7 @@ const NET_TEST_DRIVER: String = "res://tests/net_test_driver.gd"
 const SAVE_DIR: String = "user://save"
 const ABOUT_TEXT: String = """Cette version est une DÉMONSTRATION de test, pas le jeu complet.
 
-• En solo, explorez les Puits oubliés depuis le Refuge et affrontez le Geôlier. Les Crêtes, la Forêt et le boss final sont à venir. En coop, les deux routes du Refuge mènent au conflit des communautés et au chef du premier palier.
+• En solo, explorez les Puits oubliés depuis le Refuge et affrontez le Geôlier. Dans les Crêtes brisées, franchissez la corniche et affrontez le Souverain. La Forêt et le boss final sont à venir. En coop, les deux routes du Refuge mènent au conflit des communautés et au chef du premier palier.
 • Graphismes, sons et textes sont PROVISOIRES (premier pixel art, sons synthétiques).
 • Coop à deux : testée en réseau local simulé ; le jeu par Internet n'a pas encore été vérifié.
 • Une pause (Échap, Start ou Options) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
@@ -100,6 +100,7 @@ func _puits_smoke_options() -> Dictionary:
 			if arg.begins_with("--fumee-graine="):
 				seed_value = int(arg.get_slice("=", 1))
 	return {"seed": seed_value, "hero": smoke_hero, "detour": detour, "phase": phase,
+		"cretes": ParcoursWeb.url_param("biome") == "cretes" if web else args.has("--fumee-cretes"),
 		"release": not web and args.size() == 1}
 
 
