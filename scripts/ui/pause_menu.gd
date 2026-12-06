@@ -300,7 +300,7 @@ func _show_biome_map() -> void:
 		if c != null:
 			c.hide()
 	_hide_ultimate_choices()
-	var forest := arena.run.get("biome", "") == String(BiomeLayout.FORET)
+	var forest: bool = arena.run.get("biome", "") == String(BiomeLayout.FORET)
 	_title.text = "Carte de la Forêt" if forest else "Carte des Puits"
 	_text.text = "En doré, votre salle actuelle."
 	_biome_map.show_chart(chart, arena.biome_teleport_stations())
