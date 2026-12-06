@@ -69,9 +69,11 @@ verdict "processus hôte" $HC; verdict "invité relancé" $C2
 
 run_pair() { # nom, port, scénario hôte, options supplémentaires (communes aux deux instances)
 	local name=$1 port=$2 scen=$3; shift 3
+	local client_scen=relay_client
+	if [ "$scen" = coop_biomes ]; then client_scen=coop_biomes_client; fi
 	run --host --bind=127.0.0.1 --port=$port --hero=sabreur --net-test=$scen "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
 	sleep 1.5
-	run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test=relay_client "$@" > "$OUT/${name}_invite.log" 2>&1 & local c=$!
+	run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test="$client_scen" "$@" > "$OUT/${name}_invite.log" 2>&1 & local c=$!
 	wait $h; local hc=$?; wait $c; local cc=$?
 	grep -E "^NET (ok|ECHEC|mesure)|NETRESULT" "$OUT/${name}_hote.log"
 	verdict "processus hôte" $hc; verdict "processus invité" $cc
@@ -313,6 +315,27 @@ run_pair_cut 44_corruption_duo 24746 corruption_duo --lag=150 --loss=0.05
 
 echo "== Scénario 45 : ultimes distincts au Refuge, passage et reconnexion sous 150 ms par sens et 5 % de pertes simulées"
 run_pair_cut 45_ultimes_duo 24747 ultimes_duo --lag=150 --loss=0.05
+
+echo "== Scénario 46 : identités coop V4 des trois biomes, 80 ms par sens et 2 % de pertes"
+run_pair 46_puits 24748 coop_biomes --coop-biomes-trial --biome-exit=exit_a --lag=80 --loss=0.02
+run_pair 46_cretes 24749 coop_biomes --coop-biomes-trial --biome-exit=exit_b --lag=80 --loss=0.02
+run_pair 46_foret 24750 coop_biomes --coop-biomes-trial --biome-exit=exit_c --lag=80 --loss=0.02
+
+echo "== Scénario 47 : blocages et repli coop V4, 150 ms par sens et 5 % de pertes"
+run_pair 47_grille 24751 coop_biomes --coop-biomes-trial --lag=150 --loss=0.05 --mode=grid --diverge --grid-delay=3000 --leak-input
+run_pair 47_plan 24752 coop_biomes --coop-biomes-trial --lag=150 --loss=0.05 --mode=plan --coop-plan-difference --leak-input
+run_pair 47_tardive 24753 coop_biomes --coop-biomes-trial --lag=150 --loss=0.05 --mode=late --diverge --grid-delay=1700 --stale-reply
+run --host --bind=127.0.0.1 --port=24754 --hero=sabreur --net-test=coop_biomes --coop-biomes-trial --mode=capability --lag=150 --loss=0.05 > "$OUT/47_capacite_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24754 --hero=mage --token=jeton-47-capacite --net-test=coop_biomes_client --coop-biomes-trial --lag=150 --loss=0.05 > "$OUT/47_capacite_invite.log" 2>&1
+CC=$?
+run --join=127.0.0.1 --port=24754 --hero=mage --token=jeton-47-capacite --net-test=coop_biomes_ancien --coop-biomes-trial --lag=150 --loss=0.05 > "$OUT/47_capacite_ancien.log" 2>&1
+CA=$?
+wait $H; HC=$?
+grep -E "^NET (ok|ECHEC|refus)|NETRESULT" "$OUT/47_capacite_hote.log" "$OUT/47_capacite_ancien.log"
+verdict "coop V4 capacité, hôte" $HC
+verdict "coop V4 capacité, invité compatible" $CC
+verdict "coop V4 capacité, invité sans capacité" $CA
 
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"

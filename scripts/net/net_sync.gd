@@ -294,7 +294,15 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
-	_rpc_request_join.rpc_id(1, PROTOCOL if test_protocol == 0 else test_protocol, _join_token, _join_hero, arena.profile.techniques if arena.profile != null else [])
+	var techniques: Array = arena.profile.techniques if arena.profile != null else []
+	var offer: Variant = techniques
+	if arena.net_config.get("coop_biomes_trial", false) and not test_omit_coop_capability:
+		offer = {"techniques": techniques, "coop_v4": true}
+	var protocol: int = PROTOCOL if test_protocol == 0 else test_protocol
+	if arena.net_config.get("coop_biomes_trial", false):
+		_emit(func() -> void: _rpc_request_join.rpc_id(1, protocol, _join_token, _join_hero, offer), false)
+	else:
+		_rpc_request_join.rpc_id(1, protocol, _join_token, _join_hero, offer)
 
 
 func _on_connection_failed() -> void:
@@ -329,9 +337,12 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	var peer: int = multiplayer.get_remote_sender_id()
 	print("NetSync : demande de connexion du pair %d (invité actuel %d, réserve %.1f s)" % [peer, _guest_peer, _reserve_left])
 	_pending_peers.erase(peer)
+	var capable: bool = techniques is Dictionary and techniques.get("coop_v4", false) == true
 	var refusal: String = ""
 	if protocol != PROTOCOL:
 		refusal = "Version incompatible (jeu hôte : protocole %d, invité : %d). Mettez les deux jeux à la même version." % [PROTOCOL, protocol]
+	elif arena.coop_biomes_active and not capable:
+		refusal = "Cet essai nécessite la capacité coop V4. Relancez l’invité en mode d’essai compatible."
 	elif not is_valid_token(token):
 		refusal = "Jeton invalide"
 	elif _guest_peer != 0 and token != _guest_token:
@@ -340,11 +351,16 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		refusal = "Place réservée au joueur déconnecté"
 	if refusal != "":
 		refusals += 1
-		_rpc_join_refused.rpc_id(peer, refusal)
-		_disconnect_later(peer)
+		if arena.coop_biomes_active:
+			_emit(func() -> void:
+				_rpc_join_refused.rpc_id(peer, refusal)
+				_disconnect_later(peer), false)
+		else:
+			_rpc_join_refused.rpc_id(peer, refusal)
+			_disconnect_later(peer)
 		return
 	guest_regional_loot = false
-	guest_techniques = PlayerProfile.network_techniques(techniques)
+	guest_techniques = PlayerProfile.network_techniques(techniques.get("techniques", []) if capable else techniques)
 	for id: StringName in _guest_earned:
 		if not guest_techniques.has(id):
 			guest_techniques.append(id)
@@ -431,7 +447,12 @@ func _reset_input_tracking() -> void:
 ## Intention de l'invité : non fiable et ordonnée (seule la plus récente compte).
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _rpc_input(data: PackedFloat32Array) -> void:
-	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer or (data.size() != INPUT_SIZE and data.size() != INPUT_SIZE + 2):
+	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer:
+		return
+	if arena.coop_biomes_active:
+		if data.size() != INPUT_SIZE + 1 or not is_finite(data[INPUT_SIZE]) or int(data[INPUT_SIZE]) != arena.sector_version:
+			return
+	elif data.size() != INPUT_SIZE and data.size() != INPUT_SIZE + 2:
 		return
 	var seq: int = int(data[INPUT_SEQ])
 	# Séquence ancienne (doublon, retard) ou saut absurde (paquet forgé) : ignorée.
@@ -458,6 +479,14 @@ func host_begin_map_visit() -> void:
 	_input_queue.clear()
 	_remote_intent = HeroIntent.new()
 	_last_applied_seq = -1
+	if arena.coop_biomes_active:
+		_last_counts = zero_counts()
+		_last_input_ms = 0
+
+
+func client_begin_coop_visit() -> void:
+	_edge_counts = zero_counts()
+	local_intent.copy_from(HeroIntent.new())
 
 
 func _discard_input_edges(data: PackedFloat32Array) -> void:
@@ -466,14 +495,15 @@ func _discard_input_edges(data: PackedFloat32Array) -> void:
 			_last_counts[i] = maxi(_last_counts[i], int(data[INPUT_EDGES + i]))
 
 
-## Hôte : l'invité n'a pas confirmé sa carte pour la visite en cours (secteurs générés seulement ; J7 inchangé).
+## Hôte : attend la confirmation pour les visites de l'essai V4 et les cartes J8.
 func _guest_gated() -> bool:
-	return arena != null and not arena.current_gen.is_empty() and _guest_ready_visit != arena.sector_version
+	return arena != null and (arena.coop_biomes_active or not arena.current_gen.is_empty()) and _guest_ready_visit != arena.sector_version
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_map_ready(visit: int) -> void:
-	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer:
+	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer \
+			and (not arena.coop_biomes_active or visit == arena.sector_version):
 		_guest_ready_visit = visit
 
 
@@ -485,7 +515,10 @@ func guest_guided() -> bool:
 ## Invité : la carte de cette visite est validée et posée.
 func client_map_ready(visit: int) -> void:
 	if is_client() and local_slot != 0:
-		_rpc_map_ready.rpc_id(1, visit)
+		if arena.coop_biomes_active:
+			_emit(func() -> void: _rpc_map_ready.rpc_id(1, visit), false)
+		else:
+			_rpc_map_ready.rpc_id(1, visit)
 
 
 ## Applique une intention reçue (maintiens + fronts déduits des compteurs cumulés).
@@ -519,12 +552,13 @@ func _apply_input_packet(data: PackedFloat32Array) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_request_swap() -> void:
-	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer:
+	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer \
+			and not (arena.coop_biomes_active and _guest_gated()):
 		arena.swap_hero_for_slot(GUEST_SLOT)
 
 
 func request_swap() -> void:
-	if is_client() and local_slot != 0:
+	if is_client() and local_slot != 0 and not (arena.coop_biomes_active and arena._client_loading):
 		_rpc_request_swap.rpc_id(1)
 
 
@@ -602,6 +636,7 @@ var grids_refused: int = 0
 var grid_requests_accepted: int = 0  # hôte
 var grids_ignored: int = 0
 var grid_ignored_by: Dictionary = {}  # raison -> nombre : sector, visit, identity, idle, invalid
+var test_omit_coop_capability: bool = false  # invité de test au protocole 11 sans annonce V4
 ## Hôte, TESTS : délai de la réponse (ms) ; falsification unique de l'identité de la 1re réponse.
 var test_grid_delay_ms: int = 0
 var test_grid_tamper_once: bool = false
@@ -627,7 +662,10 @@ func note_ignored(reason: String) -> void:
 func request_grid(sector: StringName, visit: int, gen: Dictionary) -> void:
 	if is_client() and local_slot != 0:
 		grids_requested += 1
-		_rpc_request_grid.rpc_id(1, String(sector), visit, gen)
+		if arena.coop_biomes_active:
+			_emit(func() -> void: _rpc_request_grid.rpc_id(1, String(sector), visit, gen), false)
+		else:
+			_rpc_request_grid.rpc_id(1, String(sector), visit, gen)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -652,7 +690,11 @@ func _rpc_request_grid(sector: String, visit: int, gen: Dictionary) -> void:
 			(reply_gen["pool"] as Dictionary)["fp"] = "falsifie"
 		else:
 			reply_gen["rf"] = "falsifie"
-	var data: PackedByteArray = SectorBuilder.grid_bytes(arena.sector_def())
+	var data: PackedByteArray
+	if gen.get("p", "") == "coop_v4":
+		data = MapPool.pack(BiomeLayout.coop_geometry(arena.sector_def()))
+	else:
+		data = SectorBuilder.grid_bytes(arena.sector_def())
 	if test_grid_delay_ms > 0:
 		await get_tree().create_timer(test_grid_delay_ms / 1000.0).timeout
 	# Revérifié JUSTE avant l'envoi (le pair ou la visite ont pu changer pendant l'attente).
@@ -810,7 +852,9 @@ func _physics_process(delta: float) -> void:
 		if use_device_input:
 			local_intent.read_device()
 		if arena._client_loading and not test_leak_input:
-			local_intent.copy_from(HeroIntent.new())  # carte pas prête : aucune commande envoyée
+			local_intent.copy_from(HeroIntent.new())
+			if arena.coop_biomes_active:
+				return
 		var sim := _send_input()
 		_predict(sim, delta)
 
@@ -828,7 +872,9 @@ func _send_input() -> HeroIntent:
 	for c: int in _edge_counts:
 		data.append(float(c))
 	data.append(float(_seq))
-	if _amber_tap_seq >= 0 and _seq - _amber_tap_seq < AMBER_TAP_FRAMES \
+	if arena.coop_biomes_active:
+		data.append(float(arena._client_sector_version))
+	elif _amber_tap_seq >= 0 and _seq - _amber_tap_seq < AMBER_TAP_FRAMES \
 			and _amber_tap_visit == arena._client_sector_version and not arena._client_loading:
 		data.append(float(_amber_tap_seq))
 		data.append(float(_amber_tap_visit))
@@ -983,6 +1029,9 @@ func build_snapshot() -> Dictionary:
 	# J8 : identité de génération du secteur (dans l instantané même : l invité l a au chargement).
 	if not arena.current_gen.is_empty():
 		snap_out["gen"] = arena.current_gen
+	if arena.coop_biomes_active:
+		snap_out["coop_v4"] = true
+		snap_out["vg"] = arena.coop_gates_state()
 	if test_prediction_probe:
 		snap_out["test_input_disruptions"] = test_input_gaps + inputs_merged
 	return snap_out
@@ -1180,6 +1229,8 @@ func _rpc_guest_progress(raw: Variant) -> void:
 	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer:
 		return
 	if raw is Dictionary and raw.has("ultimate"):
+		if arena.coop_biomes_active and _guest_gated():
+			return
 		var choice: Variant = raw.get("ultimate", {})
 		if choice is Dictionary:
 			var id: Variant = choice.get("id", &"")
@@ -1189,9 +1240,11 @@ func _rpc_guest_progress(raw: Variant) -> void:
 				arena.equip_ultimate_for_slot(GUEST_SLOT, StringName(id), StringName(clan), visit)
 		return
 	var summaries := sanitize_summaries(raw)
-	var altar: Variant = raw.get("altar") if raw is Dictionary else null
+	var altar: Variant = raw.get("altar", null) if raw is Dictionary else null
 	var faucheuse: Dictionary = summaries.get(BranchAltar.HERO, {})
 	if altar is Dictionary:
+		if arena.coop_biomes_active and _guest_gated():
+			return
 		arena.arbitrate_branch_altar(altar, faucheuse)
 		return
 	if arena.encounter != SectorDefs.START and guest_progress.has(BranchAltar.HERO):

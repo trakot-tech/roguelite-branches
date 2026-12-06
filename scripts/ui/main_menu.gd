@@ -565,6 +565,8 @@ func _parse_args() -> Dictionary:
 			cfg["lag"] = int(arg.get_slice("=", 1))
 		elif arg.begins_with("--loss="):
 			cfg["loss"] = float(arg.get_slice("=", 1))
+		elif arg == "--coop-biomes-trial":
+			cfg["coop_biomes_trial"] = true
 		elif arg == "--no-predict":
 			cfg["predict"] = false
 		elif arg == "--stay":
@@ -599,6 +601,12 @@ func _launch(cfg: Dictionary) -> void:
 		terrain_dug = true  # parcours automatique de la CI : terrain creusé demandé par l'URL
 	if cfg.get("mode", "solo") != "solo" and not coop_available():
 		cfg["mode"] = "solo"
+	if cfg.get("mode", "solo") == "solo":
+		cfg.erase("coop_biomes_trial")
+	elif cfg.get("coop_biomes_trial", false):
+		cfg.merge({"save_dir": "", "guide": false, "no_journal": true}, true)
+		if not cfg.has("token"):
+			cfg["token"] = "essai-v4-%08x%08x" % [randi(), randi()]
 	if not cfg.has("hero") and ParcoursWeb.hero_override() != &"":
 		cfg["hero"] = ParcoursWeb.hero_override()  # parcours automatique de la CI : héros demandé par l'URL (?heros=mage)
 	if not cfg.has("hero"):

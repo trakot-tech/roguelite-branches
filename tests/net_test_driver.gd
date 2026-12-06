@@ -74,6 +74,8 @@ func _ready() -> void:
 		net.test_leak_input = true  # invité : envoie ses commandes même en chargement
 	if _arg("--load-timeout", "") != "":
 		arena.client_load_timeout_s = float(_arg("--load-timeout", "10"))
+	net.test_omit_coop_capability = scenario == "coop_biomes_ancien"
+	arena.test_coop_plan_difference = _has_arg("--coop-plan-difference")
 	if scenario == "client_version":
 		# 9 : dernière version avant l’activation du Geôlier en coop.
 		net.test_protocol = int(_arg("--protocol", "99"))
@@ -159,6 +161,15 @@ func _ready() -> void:
 			net.joined.connect(func(_s: int) -> void:
 				print("NET ECHEC accepte avec un autre protocole")
 				_finish(1))
+		"coop_biomes":
+			_host_coop_biomes.call_deferred()
+		"coop_biomes_client":
+			_client_coop_biomes.call_deferred()
+		"coop_biomes_ancien":
+			net.join_refused.connect(func(reason: String) -> void:
+				print("NET refus coop V4 : ", reason)
+				_finish(0 if reason.contains("capacité coop V4") else 1))
+			net.joined.connect(func(_slot: int) -> void: _finish(1))
 		"j8map":
 			_host_j8map.call_deferred()
 		"j8site":
@@ -2263,8 +2274,13 @@ func map_view() -> Dictionary:
 	for g: SectorGate in arena.gates:
 		gate_rects.append(str(g.data["rect"]))
 	var lh := arena.local_hero()
-	return {"enc": arena.encounter, "ident": arena.map_identity(), "has_terrain": d.has("terrain"),
-		"dfp": MapPool.def_fingerprint(d) if d.has("terrain") else "", "blocks": hash("|".join(rects)), "nblocks": rects.size(),
+	var geom: String = ""
+	if arena.coop_biomes_active and arena._room_entry != "" and d.has("terrain"):
+		geom = MapPool.fingerprint(BiomeLayout.coop_geometry(d))
+	return {"coop_plan": arena.coop_client_fingerprint, "coop_geometry": geom, "coop_entry": arena._room_entry,
+		"gate_states": arena.coop_gates_state() if arena.coop_biomes_active else {},
+		"enc": arena.encounter, "ident": arena.map_identity(), "has_terrain": d.has("terrain"),
+		"dfp": MapPool.def_fingerprint(d) if d.has("terrain") and not arena.coop_biomes_active else "", "blocks": hash("|".join(rects)), "nblocks": rects.size(),
 		"gates": gate_rects, "finds": finds, "types": _client_types(), "loading": arena._client_loading, "failed": arena.client_load_failed, "intent_move": net.local_intent.move,
 		"hero_frozen": lh != null and lh.process_mode == Node.PROCESS_MODE_DISABLED, "req": net.grids_requested, "recv": net.grids_received,
 		"ignored": net.grid_ignored_by.duplicate(), "refused": net.grids_refused, "sv": arena._client_sector_version, "banner": arena.hud.banner}
@@ -2641,4 +2657,125 @@ func _host_pnj() -> void:
 		[label, reopened, dodge_ready, held_locked, applied_release, dodges[0], gh.global_position.x - gx])
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+func _coop_refuge_bot(h: Hero, gate_id: StringName, intent: HeroIntent = null) -> HeroBot:
+	var bot := HeroBot.new()
+	bot.hero = h
+	bot.out_intent = intent
+	bot.nav_arena = arena
+	bot.offense_enabled = false
+	bot.defense_enabled = false
+	bot.noise_seed = h.player_slot
+	bot.set_plan([], gate_id)
+	arena.add_child(bot)
+	return bot
+
+
+func _client_coop_biomes() -> void:
+	var ready := await wait_until(func() -> bool:
+		return arena.coop_biomes_active and not arena._client_loading and is_instance_valid(arena.local_hero()), 20.0)
+	if not ready:
+		_finish(1)
+		return
+	net.use_device_input = false
+	var gate_id := StringName(_arg("--biome-exit", "exit_c"))
+	var bot := _coop_refuge_bot(arena.local_hero(), gate_id, net.local_intent)
+	await wait_until(func() -> bool: return arena.encounter != SectorDefs.START, 25.0)
+	bot.set_physics_process(false)
+	net.local_intent.copy_from(HeroIntent.new())
+
+
+func _host_coop_biomes() -> void:
+	arena.world.world_seed = 12345
+	var ready := await wait_until(func() -> bool: return net.guest_connected() and not net._guest_gated(), 20.0)
+	check(ready, "Coop V4 : invité compatible, Refuge confirmé")
+	if not ready:
+		_finish(1)
+		return
+	var gate_id := StringName(_arg("--biome-exit", "exit_c"))
+	var gate := arena.gate_by_id(gate_id)
+	if not is_instance_valid(gate):
+		check(false, "Coop V4 : sortie du Refuge disponible")
+		c_quit.rpc_id(net._guest_peer, 1)
+		await wait_s(0.5)
+		_finish(1)
+		return
+	var target: StringName = gate.data["to"]
+	var bot := _coop_refuge_bot(host_hero(), gate_id)
+	var entered := await wait_until(func() -> bool: return arena.encounter == target, 25.0)
+	bot.set_physics_process(false)
+	reset_host_intent()
+	check(entered and not SectorDefs.SECTORS.has(target), "Coop V4 : les deux robots franchissent %s vers %s" % [gate_id, target])
+	if not entered or SectorDefs.SECTORS.has(target):
+		c_quit.rpc_id(net._guest_peer, 1)
+		await wait_s(0.5)
+		_finish(1)
+		return
+	var mode: String = _arg("--mode", "normal")
+	if mode in ["grid", "plan"]:
+		var x: float = guest_hero().global_position.x
+		var received: int = net.inputs_received
+		var gated: int = net.inputs_gated
+		var waiting := await report_until(func(view: Dictionary) -> bool:
+			var map: Dictionary = view.get("map", {})
+			return map.get("loading", false) and map.get("sv", -1) == arena.sector_version, 4.0)
+		_check_waiting("Coop V4 %s" % mode, waiting)
+		client_intent({"move": 1.0, "jump_pressed": true})
+		await wait_s(0.65)
+		check(net._guest_gated() and net.inputs_gated > gated and net.inputs_received == received
+			and absf(guest_hero().global_position.x - x) < 2.0,
+			"Coop V4 : commandes de la visite écartées par l’hôte pendant le chargement")
+		client_intent({"move": 0.0, "jump_pressed": false})
+		if mode == "plan":
+			var blocked: Dictionary = (await report()).get("map", {})
+			check(blocked.get("failed", false) and blocked.get("req", -1) == 0
+				and String(blocked.get("banner", "")).contains("Plan du biome incompatible") and net._guest_gated(),
+				"Coop V4 : empreinte de plan différente, aucune demande de grille et motif visible")
+			c_quit.rpc_id(net._guest_peer, 0 if _failed == 0 else 1)
+			await wait_s(0.5)
+			_finish(0 if _failed == 0 else 1)
+			return
+	if mode == "late":
+		check(await wait_until(func() -> bool: return net.grid_requests_accepted > 0, 10.0),
+			"Coop V4 : requête reçue avant le changement de visite")
+		net.test_hold_snapshots(2300)
+		arena.load_sector(target, "arrival")
+		net.test_grid_delay_ms = 0
+	var view := await _guest_map_ready(18.0)
+	var confirmed := await wait_until(func() -> bool: return not net._guest_gated(), 5.0)
+	var client_map: Dictionary = view.get("map", {})
+	var local_map := map_view()
+	var plan_fp: String = arena.current_gen.get("plan", "")
+	check(confirmed and not plan_fp.is_empty() and client_map.get("coop_plan", "") == plan_fp,
+		"Coop V4 %s : empreintes du plan égales et visite confirmée" % target)
+	check(client_map.get("coop_geometry", "") == local_map["coop_geometry"]
+		and client_map.get("blocks", -1) == local_map["blocks"] and client_map.get("nblocks", 0) > 0
+		and client_map.get("gate_states", {}) == local_map["gate_states"]
+		and client_map.get("coop_entry", "") == local_map["coop_entry"],
+		"Coop V4 %s : géométrie, collisions, portes et seuil d’arrivée égaux" % target)
+	if mode == "normal":
+		check(client_map.get("req", -1) == 0, "Coop V4 : reconstruction locale sans transfert")
+	elif mode == "grid":
+		check(client_map.get("recv", 0) > 0 and net.grid_requests_accepted > 0,
+			"Coop V4 : grille autoritaire reçue et appliquée")
+	elif mode == "late":
+		var ignored: Dictionary = client_map.get("ignored", {})
+		check(ignored.get("announced", 0) > 0, "Coop V4 : grille tardive ignorée avant l’instantané de la nouvelle visite")
+	var before: int = net.inputs_received
+	check(await wait_until(func() -> bool: return net.inputs_received > before, 3.0),
+		"Coop V4 : commandes de la visite acceptées après confirmation")
+	c_quit.rpc_id(net._guest_peer, 0 if _failed == 0 else 1)
+	if mode == "capability":
+		var visit: int = arena.sector_version
+		var token: String = net._guest_token
+		var refused := await wait_until(func() -> bool:
+			return net.refusals > 0 and not net.guest_connected(), 15.0)
+		check(refused and not net.guest_connected() and net._guest_token == token
+			and arena.sector_version == visit and arena.encounter == target,
+			"Coop V4 : retour au même jeton sans capacité refusé, place et visite conservées")
+		await wait_s(0.8)
+	else:
+		await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)
