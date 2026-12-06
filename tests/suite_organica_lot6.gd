@@ -108,8 +108,8 @@ func _test_heart(t: Node) -> void:
 	heart.setup_team(1)
 	await t._frames(3)
 	heart.target = hero
-	t.check(heart.health.max_hp == 750 and heart.sweep.damage == 14 and heart.shoots.damage == 12,
-		"HRT-01 · PV et dégâts suivent l'hostilité (750 PV, 14 et 12)")
+	t.check(heart.health.max_hp == 750 and heart.sweep.damage == 14 and heart.shoots.damage == 11,
+		"HRT-01 · PV et dégâts suivent l'hostilité (750 PV, 14 et 11)")
 	t.check(heart.boss_title() == "Cœur musculaire" and heart.consequence() == &"effondrements"
 		and heart.net_type() == &"organica_heart", "HRT-01 · nom, conséquence et type réseau du cœur")
 	t.check(heart.choose_attack() == heart.sweep, "HRT-01 · contraction quand le héros est au contact")
