@@ -56,6 +56,7 @@ var _join_error: Label
 var _silent_focus: bool = false
 var _veil: ColorRect
 var _pending_room_switch: Dictionary = {}
+var _puits_smoke: Dictionary = {}
 const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 
 
@@ -68,22 +69,69 @@ func _ready() -> void:
 		_launch.call_deferred(cfg)
 		return
 	GameSettings.apply()
+	_puits_smoke = _puits_smoke_options()
+	if not _puits_smoke.is_empty() and not _prepare_puits_smoke():
+		return
 	add_child(Sfx.new())
 	_build_ui()
-	show_screen(&"main" if GameSettings.intro_seen else &"about")
-	if OS.get_cmdline_user_args().has("--fumee-puits"):
+	show_screen(&"main" if GameSettings.intro_seen or not _puits_smoke.is_empty() else &"about")
+	if not _puits_smoke.is_empty():
 		_start_puits_smoke.call_deferred()
 
 
-func _start_puits_smoke() -> void:
-	if not GameSettings.intro_seen:
-		(_first_focus[&"about"] as Button).pressed.emit()
-	save_dir = "user://fumee_puits_%d" % Time.get_ticks_usec()
-	if not SaveStore.write(SaveStore.world_path(save_dir), "monde", {"world": {"world_seed": 51803}}):
-		push_error("FUMEE PUITS : impossible de préparer le monde")
+func _puits_smoke_options() -> Dictionary:
+	var args := OS.get_cmdline_user_args()
+	var web := ParcoursWeb.url_param("fumee_puits") == "1"
+	if not web and not args.has("--fumee-puits"):
+		return {}
+	var seed_value := 51803
+	var smoke_hero: StringName = &"sabreur"
+	var detour := false
+	var phase := ""
+	if web:
+		seed_value = int(ParcoursWeb.url_param("graine"))
+		smoke_hero = &"mage" if ParcoursWeb.url_param("heros") == "mage" else &"sabreur"
+		detour = ParcoursWeb.url_param("detour") == "1"
+		phase = ParcoursWeb.url_param("phase")
+	else:
+		smoke_hero = &"mage" if _parse_args().get("hero", &"") == &"mage" else &"sabreur"
+		detour = args.has("--fumee-detour")
+		for arg: String in args:
+			if arg.begins_with("--fumee-graine="):
+				seed_value = int(arg.get_slice("=", 1))
+	return {"seed": seed_value, "hero": smoke_hero, "detour": detour, "phase": phase,
+		"release": not web and args.size() == 1}
+
+
+func _prepare_puits_smoke() -> bool:
+	var phase: String = _puits_smoke.get("phase", "")
+	var seed_value: int = _puits_smoke.get("seed", 51803)
+	var smoke_hero: StringName = _puits_smoke.get("hero", &"sabreur")
+	if phase in ["checkpoint", "resume"]:
+		save_dir = "user://fumee_puits_reprise_%d_%s" % [seed_value, smoke_hero]
+	else:
+		save_dir = "user://fumee_puits_%d" % Time.get_ticks_usec()
+	if phase == "resume":
+		if SaveStore.read(SaveStore.recovery_path(save_dir), "reprise").has("biome_layout"):
+			return true
+	elif SaveStore.write(SaveStore.world_path(save_dir), "monde", {"world": {"world_seed": seed_value}}):
+		return true
+	var issue := "impossible de préparer le monde ou de lire le seuil sauvegardé"
+	print("FUMEE PUITS ECHEC : " + issue)
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.__fumee_puits = " + JSON.stringify({"ok": false, "issue": issue}), true)
+	else:
 		get_tree().quit(1)
-		return
-	_solo_button.pressed.emit()
+	return false
+
+
+func _start_puits_smoke() -> void:
+	if _puits_smoke.get("hero", &"sabreur") == &"mage":
+		_hero_button.pressed.emit()
+	if _puits_smoke.get("phase", "") == "resume":
+		(_first_focus[&"main"] as Button).pressed.emit()
+	else:
+		_solo_button.pressed.emit()
 
 
 # --- Construction -------------------------------------------------------------
@@ -155,10 +203,7 @@ func _build_main() -> void:
 		_first_focus[&"main"] = resume
 		box.add_child(_label("(Commencer sans reprendre compte comme un abandon)", 11))
 	_solo_button = _button("Jouer en solo", func() -> void:
-		var cfg := {"mode": "solo"}
-		if OS.get_cmdline_user_args().has("--fumee-puits"):
-			cfg.merge({"fumee_puits": true, "guide": false, "no_journal": true})
-		_launch(cfg))
+		_launch({"mode": "solo"}))
 	box.add_child(_solo_button)
 	# V3 (en développement) : la Faucheuse se joue seulement en mode essai, sur les mannequins, sans toucher à la sauvegarde.
 	if coop_available():
@@ -546,6 +591,8 @@ func _parse_args() -> Dictionary:
 
 
 func _launch(cfg: Dictionary) -> void:
+	if not _puits_smoke.is_empty():
+		cfg.merge({"fumee_puits": _puits_smoke, "guide": false, "no_journal": true})
 	if ParcoursWeb.terrain_override() == "creuse":
 		terrain_dug = true  # parcours automatique de la CI : terrain creusé demandé par l'URL
 	if cfg.get("mode", "solo") != "solo" and not coop_available():
@@ -678,11 +725,11 @@ func _start_arena(cfg: Dictionary) -> void:
 	tree.root.add_child(arena)
 	tree.current_scene = arena
 	ParcoursWeb.attach_if_requested(arena)  # parcours automatique de la CI (paramètre d'URL) ; null par défaut
-	if bool(cfg.get("fumee", false)) or bool(cfg.get("fumee_puits", false)):
+	if bool(cfg.get("fumee", false)) or cfg.has("fumee_puits"):
 		var fumee := FumeeExport.new()
 		fumee.name = "FumeeExport"
 		fumee.arena = arena
-		fumee.play_puits = bool(cfg.get("fumee_puits", false))
+		fumee.puits = cfg.get("fumee_puits", {})
 		arena.add_child(fumee)
 	queue_free()
 

@@ -1,49 +1,83 @@
 class_name FumeeExport
 extends Node
-## Fumée de la version EXPORTÉE (binaire Linux lancé en headless par la CI) : INACTIF par défaut, demandé par « -- --solo --fumee ».
-## Attend que l'arène soit en place au refuge avec un héros vivant, laisse tourner la physique quelques secondes, puis imprime
-## « FUMEE OK ... » et quitte avec le code 0 ; sinon « FUMEE ECHEC ... » et le code 1 après le délai.
-## Aucun effet sur le jeu normal ni sur les tests (le menu n'ajoute ce nœud que sur l'argument --fumee).
+## Fumée des exports, activée explicitement depuis MainMenu.
 
 const SETTLE_FRAMES: int = 180
 const TIMEOUT_S: float = 90.0
-
-const PUITS_PATH: Array[StringName] = [SectorDefs.START, BiomeLayout.ENTRY, BiomeLayout.CACHOT,
-	BiomeLayout.DESCENTE, BiomeLayout.BOSS, BiomeLayout.EXIT, SectorDefs.START]
+const ROOM_LIMIT_S: float = 150.0
 
 var arena: TestArena
-var play_puits: bool = false
+var puits: Dictionary = {}
 var _bot: HeroBot
-var _puits_step: int = 0
+var _path: Array[StringName] = []
+var _step: int = 0
 var _geolier_defeated: bool = false
+var _secret: Variant = null
 var _frames: int = 0
+var _room_frames: int = 0
 var _t0: int = 0
+var _memory_start: int = 0
+var _memory_peak: int = 0
+var _visits: Array[Dictionary] = []
+var _recorded_visit: bool = false
+var _done: bool = false
+
+
+static func itinerary(detour: bool) -> Array[StringName]:
+	var rooms: Array[StringName] = [SectorDefs.START, BiomeLayout.ENTRY, BiomeLayout.CACHOT]
+	if detour:
+		rooms.append_array([BiomeLayout.RESERVE, BiomeLayout.CACHOT])
+	rooms.append_array([BiomeLayout.DESCENTE, BiomeLayout.BOSS, BiomeLayout.EXIT, SectorDefs.START])
+	return rooms
 
 
 func _ready() -> void:
 	_t0 = Time.get_ticks_msec()
-	if play_puits:
-		arena.auto_respawn = false
-		_bot = HeroBot.new()
-		_bot.hero = arena.local_hero()
-		_bot.nav_arena = arena
-		_bot.use_techniques = true
-		_bot.collect_rewards = true
-		arena.add_child.call_deferred(_bot)
-		arena.sector_entered.connect(_on_puits_sector)
-		_on_puits_sector(arena.encounter, "")
+	if puits.is_empty():
+		print("FUMEE demarree : secteur demande %s" % arena.start_encounter)
 		return
-	print("FUMEE demarree : secteur demande %s" % arena.start_encounter)
+	_memory_start = _memory_bytes()
+	_memory_peak = _memory_start
+	arena.auto_respawn = false
+	var hero := arena.local_hero()
+	if not is_instance_valid(hero) or not arena.biome_rooms_enabled or arena.experimental_biomes:
+		_finish("arène solo publique ou héros indisponible")
+		return
+	if arena.world.world_seed != int(puits.get("seed", 51803)) or hero.data.hero_id != puits.get("hero", &"sabreur"):
+		_finish("graine ou héros inattendu")
+		return
+	if puits.get("phase", "") == "resume":
+		if arena.recovered_from.is_empty() or arena.encounter != BiomeLayout.CACHOT or arena._room_entry != "from_reserve":
+			_finish("reprise attendue au retour de la Réserve")
+		else:
+			_finish("", _checkpoint())
+		return
+	_path = itinerary(puits.get("detour", false))
+	_bot = HeroBot.new()
+	_bot.hero = hero
+	_bot.nav_arena = arena
+	_bot.use_techniques = true
+	_bot.collect_rewards = true
+	_bot.approach_locked_gate_enemies = not puits.get("release", false)
+	arena.add_child.call_deferred(_bot)
+	arena.sector_travel_measured.connect(_on_travel)
+	_plan_room()
 
 
 func _physics_process(_delta: float) -> void:
-	if play_puits:
-		if not is_instance_valid(_bot.hero) or _bot.hero.is_dead() \
-				or Time.get_ticks_msec() - _t0 > 420000:
-			_fail_puits()
+	if not puits.is_empty():
+		_frames += 1
+		_room_frames += 1
+		_memory_peak = maxi(_memory_peak, _memory_bytes())
+		if not is_instance_valid(_bot.hero) or _bot.hero.is_dead():
+			_finish("héros à terre ou indisponible")
+		elif not puits.get("release", false) and _seconds(_room_frames) >= ROOM_LIMIT_S:
+			_finish("délai dans la salle")
+		elif Time.get_ticks_msec() - _t0 > 420000 and puits.get("release", false):
+			_finish("délai global de la fumée de publication")
 		return
 	var hero: Hero = arena.local_hero()
-	if hero != null and arena.encounter == SectorDefs.START and not hero.is_dead():
+	if is_instance_valid(hero) and arena.encounter == SectorDefs.START and not hero.is_dead():
 		_frames += 1
 		if _frames >= SETTLE_FRAMES:
 			print("FUMEE OK : secteur=%s heros=%s pv=%d position=(%d,%d) terrain=%s images=%d" % [arena.encounter, hero.data.hero_id,
@@ -55,31 +89,110 @@ func _physics_process(_delta: float) -> void:
 		get_tree().quit(1)
 
 
-func _on_puits_sector(sector: StringName, _entry: String) -> void:
-	if _puits_step >= PUITS_PATH.size() or sector != PUITS_PATH[_puits_step]:
-		_fail_puits()
+func _plan_room() -> void:
+	var room := arena.encounter
+	if room != _path[_step]:
+		_finish("arrivée inattendue %s (attendu %s)" % [room, _path[_step]])
 		return
-	print("FUMEE PUITS : secteur=%s" % sector)
-	_puits_step += 1
-	if _puits_step == PUITS_PATH.size():
-		var log_entries := arena.world.expedition_log
-		if not log_entries.is_empty() and log_entries[-1].get("outcome", "") == "fin_contenu" \
-				and _geolier_defeated:
-			print("FUMEE PUITS OK : Geôlier vaincu, retour au Refuge")
-			get_tree().quit(0)
-		else:
-			_fail_puits()
+	if room == BiomeLayout.CACHOT:
+		_secret = is_instance_valid(arena.gate_by_id(BiomeLayout.SECRET_GATE))
+		if _secret != BiomeLayout.has_secret(arena.world.world_seed):
+			_finish("présence inattendue du passage secret")
+			return
+	if room == BiomeLayout.BOSS and (not is_instance_valid(arena.tier_boss) or not arena.tier_boss is Geolier):
+		_finish("Geôlier absent")
 		return
-	if sector == BiomeLayout.BOSS and (not is_instance_valid(arena.tier_boss) or not arena.tier_boss is Geolier):
-		_fail_puits()
-		return
-	if sector == BiomeLayout.EXIT:
+	if room == BiomeLayout.EXIT:
 		_geolier_defeated = arena.run.get("biome_boss_defeated", "") == "boss_geolier"
-	_bot.set_plan([], &"exit_a" if sector == SectorDefs.START else &"puits_passage")
+	var destination := _path[_step + 1]
+	for gate: SectorGate in arena.gates:
+		if gate.data.get("to", &"") == destination:
+			_bot.set_plan([], gate.id())
+			return
+	_finish("porte introuvable vers %s" % destination)
 
 
-func _fail_puits() -> void:
-	print("FUMEE PUITS ECHEC : secteur=%s étape=%d dernier ordre=%s" %
-		[arena.encounter, _puits_step, _bot.last_action])
+func _on_travel(destination: StringName, entry: String, ok: bool, milliseconds: float) -> void:
+	if _done:
+		return
+	var room := _path[_step]
+	_record_visit(room, destination, entry, milliseconds)
+	if not ok:
+		_finish("transition refusée")
+		return
+	if room == BiomeLayout.RESERVE and not BiomeRoomState.read(arena.run, room).get("chest_taken", false):
+		_finish("coffre de la Réserve manqué")
+		return
+	print("FUMEE PUITS : secteur=%s" % destination)
+	_step += 1
+	if _step == _path.size() - 1:
+		var log_entries := arena.world.expedition_log
+		if destination == SectorDefs.START and _geolier_defeated and not log_entries.is_empty() \
+				and log_entries[-1].get("outcome", "") == "fin_contenu":
+			_finish("")
+		else:
+			_finish("retour sans bilan de victoire du Geôlier")
+		return
+	if puits.get("phase", "") == "checkpoint" and destination == BiomeLayout.CACHOT and entry == "from_reserve":
+		_finish("", _checkpoint())
+		return
+	_room_frames = 0
+	_recorded_visit = false
+	_plan_room()
+
+
+func _checkpoint() -> Dictionary:
+	var hero := arena.local_hero()
+	return {"room": String(arena.encounter), "entry": arena._room_entry, "seed": arena.world.world_seed,
+		"hero": String(hero.data.hero_id), "hp": hero.health.hp, "gold": arena.run.get("biome_gold", 0),
+		"chest_taken": BiomeRoomState.read(arena.run, BiomeLayout.RESERVE).get("chest_taken", false),
+		"terrain": arena.run.get("puits_descent", {}), "visits": arena.run.get("rooms_visited", {}),
+		"position": [hero.position.x, hero.position.y]}
+
+
+func _record_visit(room: StringName, destination: StringName, entry: String, milliseconds: Variant) -> void:
+	var memory := _memory_bytes()
+	_memory_peak = maxi(_memory_peak, memory)
+	_visits.append({"room": room, "destination": destination, "entry": entry, "seconds": _seconds(_room_frames),
+		"transition_ms": milliseconds, "memory_bytes": memory,
+		"nav_misses": _bot.nav_misses.size() if is_instance_valid(_bot) else 0})
+	if is_instance_valid(_bot):
+		_bot.nav_misses.clear()
+	_recorded_visit = true
+
+
+func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
+	_done = true
+	var blockage := ""
+	if issue != "":
+		var action := _bot.last_action if is_instance_valid(_bot) else ""
+		var hero := arena.local_hero()
+		var position_text := str(hero.global_position) if is_instance_valid(hero) else "?"
+		blockage = "%s (%s, %s, %d ennemis, position %s)" % [issue, arena.encounter, action, arena._remaining, position_text]
+		if not _recorded_visit:
+			_record_visit(arena.encounter, &"", "", null)
+		# La salle source figure dans la dernière visite, même si une transition a déjà abouti.
+		if not _visits.is_empty() and _visits[-1].get("room", &"") != arena.encounter:
+			blockage += " depuis %s" % _visits[-1].get("room", "")
 	set_physics_process(false)
-	get_tree().quit(1)
+	var result := {"ok": issue == "", "issue": blockage, "seed": puits.get("seed", 51803),
+		"hero": puits.get("hero", &"sabreur"), "detour": puits.get("detour", false), "secret": _secret,
+		"seconds": _seconds(_frames), "wall_seconds": (Time.get_ticks_msec() - _t0) / 1000.0,
+		"memory_start_bytes": _memory_start, "memory_peak_bytes": _memory_peak, "visits": _visits,
+		"checkpoint": checkpoint}
+	print("FUMEE PUITS JSON " + JSON.stringify(result))
+	if OS.has_feature("web"):
+		arena.set_deferred("process_mode", Node.PROCESS_MODE_DISABLED)
+		JavaScriptBridge.eval("window.__fumee_puits = " + JSON.stringify(result), true)
+	else:
+		print("FUMEE PUITS OK : Geôlier vaincu, retour au Refuge" if issue == "" else "FUMEE PUITS ECHEC : " + blockage)
+		get_tree().quit(0 if issue == "" else 1)
+
+
+static func _memory_bytes() -> int:
+	# La mémoire statique Godot peut être indisponible en export release.
+	return OS.get_static_memory_usage()
+
+
+static func _seconds(frames: int) -> float:
+	return float(frames) / Engine.physics_ticks_per_second

@@ -77,8 +77,9 @@ var guard_cd := Cooldown.new()
 var tech_cd := Cooldown.new()
 var ultimate_cd := Cooldown.new()
 const ULTIMATE_CHARGE_MAX: float = 100.0
-const ULTIMATE_CHARGE_PER_HP: float = 0.125
-const ULTIMATE_KILL_BONUS: float = 2.5
+## Décision [V] du 06/12 : jauge plus rapide, environ 6 ennemis ordinaires (au lieu de 10).
+const ULTIMATE_CHARGE_PER_HP: float = 0.2
+const ULTIMATE_KILL_BONUS: float = 4.0
 const ULTIMATE_NAMES: Dictionary = {
 	&"tempete_de_lames": "Tempête de lames",
 	&"coupe_de_precision": "Coupe de précision",
@@ -845,8 +846,8 @@ func try_primary() -> bool:
 			_lock_time *= 1.0 - quick * 0.5
 	if ok and not replaying:
 		gesture.emit(&"attack")
-	if ok and not predicting:
-		Sfx.play(&"swing", 1.15 if data.kind == HeroData.Kind.MAGE else 1.0)
+	if ok and not predicting and data.kind != HeroData.Kind.MAGE:
+		Sfx.play(&"swing", 1.0)
 	return ok
 
 

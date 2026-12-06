@@ -4,6 +4,10 @@ name: Captures en jeu
 on:
   workflow_dispatch:
     inputs:
+      puits_publics:
+        description: "Jouer les Puits publics sur Linux et Web"
+        type: boolean
+        default: false
       scene:
         description: "Scène de capture (ex. res://tests/decor_shots.tscn)"
         required: true
@@ -17,8 +21,18 @@ env:
   GODOT_VERSION: "4.7.2"
 
 jobs:
+  puits:
+    if: inputs.puits_publics
+    uses: ./.github/workflows/mesures-puits.yml
+    permissions:
+      contents: read
+    with:
+      banc: public
+
   shots:
-    if: github.repository == 'trakot-tech/roguelite-branches-dev' || (github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/essais-v2')
+    if: >-
+      !inputs.puits_publics && (github.repository == 'trakot-tech/roguelite-branches-dev' ||
+      (github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/essais-v2'))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

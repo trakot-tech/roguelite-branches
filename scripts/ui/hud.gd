@@ -373,8 +373,8 @@ func _update_team(right_bottom: float) -> float:
 		if not partner.absent and not partner.is_dead():
 			_coop.text += "\n" + _cooldowns(partner)
 			# Partenaire : seulement quand son ultime est prêt (une ligne trop longue passerait à la ligne).
-			if ultimate_short(partner) == "Ultime : prête":
-				_coop.text += " · Ultime : prête"
+			if ultimate_short(partner) == ULTIMATE_READY:
+				_coop.text += " · " + ULTIMATE_READY
 		_coop.position = Vector2(8, bottom + 3.0)
 		_coop.size.y = _coop.get_minimum_size().y
 		bottom = _place_health_bar(_partner_hp, partner.health, _coop.position.y + _coop.size.y)
@@ -408,6 +408,9 @@ func _techniques(h: Hero) -> String:
 	return line + _voie_text(h)
 
 
+const ULTIMATE_READY: String = "Ultime\u00a0:\u00a0prête"
+
+
 static func ultimate_line(h: Hero) -> String:
 	var equipped := h.displayed_ultimate()
 	var charge: float = equipped.get("charge", 0.0)
@@ -424,11 +427,12 @@ static func ultimate_short(h: Hero) -> String:
 	var charge: float = equipped.get("charge", 0.0)
 	var left: float = equipped.get("remaining", 0.0)
 	if charge >= Hero.ULTIMATE_CHARGE_MAX and left <= 0.0:
-		return "Ultime : prête"
+		return ULTIMATE_READY
 	# Pas de « ✦ » ici : ce signe vient d'une police de secours plus haute, qui grandissait le bloc.
-	var text := "Ultime : %d/100" % floori(charge)
+	# Espaces insécables : si la ligne est trop longue, « Ultime » et sa valeur passent ensemble à la ligne.
+	var text := "Ultime\u00a0:\u00a0%d/100" % floori(charge)
 	if left > 0.0:
-		text += " · %.1f s" % (ceilf(left * 10.0) / 10.0)
+		text += "\u00a0·\u00a0%.1f\u00a0s" % (ceilf(left * 10.0) / 10.0)
 	return text
 
 

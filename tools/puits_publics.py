@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Joue le solo public depuis les exports Linux et Web, puis produit le résumé CI."""
+
+import argparse
+import json
+import subprocess
+from pathlib import Path
+from time import monotonic
+from urllib.parse import urlencode
+
+SEEDS = (51803, 2)
+HEROES = ("sabreur", "mage")
+PREFIX = "FUMEE PUITS JSON "
+TIMEOUT = 1000
+
+
+def linux_case(binary, output, stem, seed, hero, detour):
+    rss = output / f"{stem}.rss"
+    cmd = [
+        "/usr/bin/time", "-f", "%M", "-o", str(rss), "timeout", str(TIMEOUT),
+        binary, "--headless", "--fixed-fps", "60", "--", "--fumee-puits",
+        f"--fumee-graine={seed}", f"--hero={hero}",
+    ]
+    if detour:
+        cmd.append("--fumee-detour")
+    run = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (output / f"{stem}.log").write_text(run.stdout, encoding="utf-8")
+    result = next(
+        (json.loads(line[len(PREFIX):]) for line in run.stdout.splitlines() if line.startswith(PREFIX)),
+        {"ok": False, "issue": f"aucun résultat Godot (code {run.returncode})"},
+    )
+    if run.returncode and result.get("ok"):
+        result.update(ok=False, issue=f"sortie Linux {run.returncode}")
+    if "SCRIPT ERROR" in run.stdout:
+        result.update(ok=False, issue=f"{result.get('issue') or 'parcours terminé'} · erreur GDScript (journal)")
+    if rss.exists():
+        values = rss.read_text().splitlines()
+        if values and values[-1].isdigit():
+            result["rss_peak_kib"] = int(values[-1])
+    return result
+
+
+def chromium_rss(session):
+    # Somme des RSS des processus Chromium, incluant la mémoire native/Wasm.
+    total = 0
+    for process in session.send("SystemInfo.getProcessInfo")["processInfo"]:
+        try:
+            status = Path(f"/proc/{process['id']}/status").read_text()
+        except FileNotFoundError:
+            continue
+        for line in status.splitlines():
+            if line.startswith("VmRSS:"):
+                total += int(line.split()[1])
+                break
+    return total
+
+
+def web_wait(page, session, timeout):
+    deadline = monotonic() + timeout
+    peak = 0
+    while monotonic() < deadline:
+        peak = max(peak, chromium_rss(session))
+        result = page.evaluate("window.__fumee_puits || null")
+        if result is not None:
+            result["rss_peak_kib"] = peak
+            return result
+        page.wait_for_timeout(1000)
+    return {"ok": False, "issue": "délai Chromium sans résultat Godot", "rss_peak_kib": peak}
+
+
+def web_case(browser_type, url, output, stem, seed, hero, detour, checkpoint=False):
+    console = []
+    errors = []
+    browser = browser_type.launch(args=[
+        "--use-gl=swiftshader", "--enable-unsafe-swiftshader",
+        "--disable-dev-shm-usage", "--no-sandbox",
+    ])
+    try:
+        session = browser.new_browser_cdp_session()
+        page = browser.new_page()
+        page.on("console", lambda message: console.append(message.text))
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        params = dict(fumee_puits=1, graine=seed, heros=hero, detour=int(detour))
+        if checkpoint:
+            params["phase"] = "checkpoint"
+        page.goto(url + "?" + urlencode(params))
+        result = web_wait(page, session, TIMEOUT)
+        if checkpoint and result.get("ok"):
+            saved = result.get("checkpoint", {})
+            if (
+                saved.get("room") != "puits_cachot" or saved.get("entry") != "from_reserve"
+                or saved.get("seed") != seed or saved.get("hero") != hero
+                or not saved.get("chest_taken") or saved.get("gold", 0) <= 0
+                or not saved.get("terrain") or len(saved.get("position", [])) != 2
+            ):
+                result.update(ok=False, issue="point de reprise incomplet")
+            else:
+                # Godot synchronise user:// vers IndexedDB de manière différée.
+                page.wait_for_timeout(3000)
+                params["phase"] = "resume"
+                page.evaluate("(query) => history.replaceState(null, '', query)", "?" + urlencode(params))
+                start = monotonic()
+                page.reload()
+                after = web_wait(page, session, 120)
+                result["resume"] = after
+                result["reload_seconds"] = monotonic() - start
+                if not after.get("ok") or after.get("checkpoint") != saved:
+                    result.update(ok=False, issue=after.get("issue") or "état différent après rechargement")
+        if errors or any("SCRIPT ERROR" in line for line in console):
+            result.update(ok=False, issue=f"{result.get('issue') or 'parcours terminé'} · erreur de script (journal)")
+        return result
+    finally:
+        browser.close()
+        (output / f"{stem}.log").write_text("\n".join(console + errors) + "\n", encoding="utf-8")
+
+
+def record(output, stem, seed, hero, detour, run):
+    try:
+        result = run()
+    except Exception as error:
+        result = {"ok": False, "issue": str(error)}
+    if result.get("ok") and (
+        result.get("seed") != seed or result.get("hero") != hero or result.get("detour") != detour
+        or result.get("secret") != (seed % 2 == 0)
+    ):
+        result.update(ok=False, issue="identité du cas ou présence du secret incorrecte")
+    (output / f"{stem}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return result
+
+
+def display(result):
+    duration = f"{result['seconds']:.1f} s" if "seconds" in result else "—"
+    rss = f"{result['rss_peak_kib'] / 1024:.1f} Mio" if result.get("rss_peak_kib") else "—"
+    status = "Réussi" if result.get("ok") else "Échec"
+    issue = " ".join(str(result.get("issue") or "").split())[:300].replace("|", r"\|")
+    return f"{status} · {duration} · RSS {rss}" + (f" · {issue}" if issue else "")
+
+
+def matrix(output, platform, run):
+    output.mkdir(parents=True, exist_ok=True)
+    ok = True
+    with (output / "resume.md").open("w", encoding="utf-8") as report:
+        report.write(f"## Puits publics · {platform}\n\n")
+        report.write("| Graine | Héros | Secret observé | Trajet direct | Détour par la Réserve |\n")
+        report.write("|---:|---|---|---|---|\n")
+        for seed in SEEDS:
+            for hero in HEROES:
+                direct = record(output, f"{seed}-{hero}-direct", seed, hero, False,
+                                lambda: run(f"{seed}-{hero}-direct", seed, hero, False))
+                detour = record(output, f"{seed}-{hero}-reserve", seed, hero, True,
+                                lambda: run(f"{seed}-{hero}-reserve", seed, hero, True))
+                observed = {case["secret"] for case in (direct, detour) if case.get("secret") is not None}
+                secret = {frozenset({True}): "oui", frozenset({False}): "non",
+                          frozenset({True, False}): "incohérent"}.get(frozenset(observed), "—")
+                report.write(f"| {seed} | {hero} | {secret} | {display(direct)} | {display(detour)} |\n")
+                report.flush()
+                ok = bool(direct.get("ok") and detour.get("ok")) and ok
+        if platform == "Web":
+            stem = "51803-sabreur-reprise"
+            resume = record(output, stem, 51803, "sabreur", True,
+                            lambda: run(stem, 51803, "sabreur", True, checkpoint=True))
+            report.write(f"\n**Rechargement Web · graine 51803 · Sabreur** — {display(resume)}")
+            if "reload_seconds" in resume:
+                report.write(f" · rechargement {resume['reload_seconds']:.2f} s")
+            report.write("\n")
+            ok = bool(resume.get("ok")) and ok
+    return 0 if ok else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=("linux", "web"))
+    parser.add_argument("target", help="Binaire Linux ou URL locale de l’export Web")
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    if args.platform == "linux":
+        return matrix(args.output, "Linux",
+                      lambda *case: linux_case(args.target, args.output, *case))
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        return matrix(args.output, "Web",
+                      lambda *case, **opts: web_case(playwright.chromium, args.target, args.output, *case, **opts))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

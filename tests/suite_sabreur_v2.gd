@@ -298,11 +298,13 @@ func _check_hud() -> void:
 	world.add_child(hud)
 	await t._frames(3)
 	h.restore_extra_cooldowns([1.2, 0.0, 12.0])
+	h.ultimate_charge = 37.0
 	hud._process(0.0)
-	# Refonte V4 : l'ultime a sa propre ligne (jauge de charge + recharge) sous les recharges.
-	t.check("Défense : 1.2 s · Rapide : prête" in hud._status.text and "/100 · 12.0 s" in hud._status.text, "Sabreur V2 : recharges affichées (%s)" % hud._status.text.replace("\n", " / "))
+	# Refonte V4 : la jauge d'ultime suit les recharges, sur la même ligne, libellé et valeur insécables.
+	var ult_text := "Ultime\u00a0:\u00a037/100\u00a0·\u00a012.0\u00a0s"
+	t.check(Hud.ultimate_short(h) == ult_text and ("Défense : 1.2 s · Rapide : prête · " + ult_text) in hud._status.text, "Sabreur V2 : recharges affichées (%s)" % hud._status.text.replace("\n", " / "))
 	h.swap_data(preload("res://data/heroes/mage.tres"))
 	hud._process(0.0)
-	t.check("Ultime : " in hud._status.text and "/100" in hud._status.text, "Sabreur V2 : recharges aussi affichées pour le Mage")
+	t.check(Hud.ultimate_short(h) in hud._status.text and "/100" in Hud.ultimate_short(h), "Sabreur V2 : recharges aussi affichées pour le Mage")
 	t.check("ultime" in Hud.help_text() and "SABREUR" in HowToPlay.text(), "Sabreur V2 : aide et « Comment jouer » complétées")
 	await t._cleanup(world)

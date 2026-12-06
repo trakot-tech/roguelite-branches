@@ -15,6 +15,8 @@ signal encounter_cleared(encounter: StringName)
 signal encounter_outcome(outcome: Dictionary)
 ## Changement de secteur effectué (hôte/solo) : (secteur, entrée).
 signal sector_entered(sector: StringName, entry: String)
+## Mesure facultative après l'écriture du point de reprise.
+signal sector_travel_measured(destination: StringName, entry: String, ok: bool, milliseconds: float)
 
 const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 const MAGE: HeroData = preload("res://data/heroes/mage.tres")
@@ -2069,6 +2071,7 @@ func _take_gate(gate: SectorGate) -> void:
 
 func _travel_to_sector(destination: StringName, entry: String, starts_rooms: bool = false,
 		opens_shortcut: bool = false) -> bool:
+	var started := Time.get_ticks_usec() if not sector_travel_measured.get_connections().is_empty() else 0
 	var keep: Dictionary = {}
 	for slot: int in heroes:
 		var h := hero_for_slot(slot)
@@ -2094,6 +2097,8 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 			run.erase("puits_layout_version")
 			run["biome"] = previous_biome
 			run["boss_id"] = previous_boss
+		if started > 0:
+			sector_travel_measured.emit(destination, entry, false, (Time.get_ticks_usec() - started) / 1000.0)
 		return false
 	if opens_shortcut:
 		run[BiomeRoomState.SHORTCUT_FIELD] = true
@@ -2115,6 +2120,8 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 		hud.banner = "Consultez la carte du monde dans la pause pour choisir la suite."
 	# Entrée validée d'un secteur d'expédition = point de reprise technique cohérent.
 	write_recovery(entry)
+	if started > 0:
+		sector_travel_measured.emit(destination, entry, true, (Time.get_ticks_usec() - started) / 1000.0)
 	return true
 
 
@@ -3689,7 +3696,8 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 				h.process_mode = Node.PROCESS_MODE_DISABLED
 			_client_reload_pending = _client_reload_pending or reloaded
 		elif h.predicted and entry[1].has("mv"):
-			net.queue_reconcile(h, entry[1]["mv"], int(snap.get("ack", -1)), reloaded or created or swapped)
+			net.queue_reconcile(h, entry[1]["mv"], int(snap.get("ack", -1)), reloaded or created or swapped,
+				int(snap.get("test_input_disruptions", -1)))
 	for slot: int in heroes.keys():
 		if not seen.has(slot) and slot != NetSync.HOST_SLOT:
 			var stale := hero_for_slot(slot)

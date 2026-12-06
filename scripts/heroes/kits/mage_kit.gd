@@ -7,7 +7,6 @@ const LINK_WINDOW: float = 0.45
 const PROJ_SPEED: float = 260.0
 const PROJ_DAMAGE: int = 6
 const PROJ_COOLDOWN: float = 0.2
-const PERFECT_DODGE_ADVANCE: float = 0.1
 const PROJ_LIFETIME: float = 1.0
 const PROJ_LOCK: float = 0.08
 const PROJ_MOVE_FACTOR: float = 0.85
@@ -245,10 +244,13 @@ func allows_hold_fire() -> bool:
 
 func primary(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
-		return _riposte(hero)
-	var advance: float = PERFECT_DODGE_ADVANCE if _perfect_dodge_window > 0.0 else 0.0
-	if hero.primary_cd.remaining > advance:
+		var fired: bool = _riposte(hero)
+		if fired and not hero.predicting and not hero.replaying:
+			Sfx.play(&"swing", 1.15)
+		return fired
+	if hero.primary_cd.remaining > 0.0:
 		return false
+	var empowered: bool = _perfect_dodge_window > 0.0
 	_perfect_dodge_window = 0.0
 	var exit_direction: Vector2 = _exit_direction
 	var dash_exit: bool = exit_direction != Vector2.ZERO and _dash_exit_window > 0.0
@@ -262,7 +264,9 @@ func primary(hero: Hero) -> bool:
 	_trait_window = PROJ_LOCK + LINK_WINDOW
 	var visual_only: bool = hero.predicting or hero.replaying
 	var dir: Vector2 = exit_direction if dash_exit else _cast_direction(hero, visual_only)
-	if not visual_only:
+	if not visual_only and empowered:
+		_emit_heavy_bolt(hero, dir, false)
+	elif not visual_only:
 		var projectile := Projectile.new()
 		if dash_exit or linked_return:
 			projectile.radius = HEAVY_RADIUS
@@ -273,6 +277,7 @@ func primary(hero: Hero) -> bool:
 		projectile.setup(dir * speed, DamageInfo.from_player(hero.player_slot, PROJ_DAMAGE, &"mage_bolt"), lifetime, MAGIC_COLOR)
 		hero.get_parent().add_child(projectile)
 		projectile.global_position = _muzzle(hero)
+		Sfx.play(&"swing", 1.15)
 	hero.primary_cd.start(PROJ_COOLDOWN)
 	hero.lock(PROJ_LOCK, PROJ_MOVE_FACTOR, &"shot_dash_exit" if dash_exit else _shot_pose(dir))
 	return true
@@ -439,6 +444,10 @@ func _heavy_shot(hero: Hero, charged: bool) -> void:
 		hero.gesture.emit(&"heavy")
 	if visual_only:
 		return
+	_emit_heavy_bolt(hero, dir, charged)
+
+
+func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool) -> void:
 	var info := DamageInfo.from_player(hero.player_slot, CHARGED_DAMAGE if charged else HEAVY_DAMAGE,
 		&"mage_charged" if charged else &"mage_heavy", Vector2(signf(dir.x) * (160.0 if charged else 80.0), -30.0))
 	info.tag = SabreurKit.GUARD_BREAK

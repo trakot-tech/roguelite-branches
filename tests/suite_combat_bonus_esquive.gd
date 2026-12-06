@@ -101,22 +101,21 @@ func _mage() -> void:
 	hero.primary_cd.start(0.08)
 	t.check(not hero.try_primary(), "Bonus Mage : la recharge normale bloque encore le trait")
 	hero.set_movement_state(snapshot)
-	hero.primary_cd.start(0.12)
-	t.check(not hero.try_primary(), "Bonus Mage : le trait attend les 100 dernières ms")
 	hero.primary_cd.start(0.08)
+	t.check(not hero.try_primary() and kit.link_state().has("perfect_dodge"),
+		"Bonus Mage : la recharge normale préserve le bonus du trait")
+	hero.primary_cd.reset()
 	t.check(hero.try_primary() and not kit.link_state().has("perfect_dodge")
 		and is_equal_approx(hero.primary_cd.remaining, MageKit.PROJ_COOLDOWN),
-		"Bonus Mage : le trait part plus tôt une fois et relance sa recharge normale")
+		"Bonus Mage : le trait consomme le bonus et relance sa recharge normale")
 
 	await t._frames(60)
 	hero.dodge_cd.reset()
 	t.check(hero.try_dodge(), "Bonus Mage : nouvelle esquive disponible")
 	_impact(hero, enemy)
-	t.check(kit.link_state().has("perfect_dodge"), "Bonus Mage : nouvelle avance obtenue")
+	t.check(kit.link_state().has("perfect_dodge"), "Bonus Mage : nouveau tir renforcé prêt")
 	await t._frames(32)
-	hero.primary_cd.start(0.08)
-	t.check(not kit.link_state().has("perfect_dodge") and not hero.try_primary(),
-		"Bonus Mage : l’avance non utilisée expire")
+	t.check(not kit.link_state().has("perfect_dodge"), "Bonus Mage : le renfort non utilisé expire")
 	await t._cleanup(world)
 
 

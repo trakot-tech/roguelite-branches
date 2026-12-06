@@ -1,7 +1,18 @@
 name: Mesures des Puits et du Web
 
 on:
+  workflow_call:
+    inputs:
+      banc:
+        type: string
+        default: public
   workflow_dispatch:
+    inputs:
+      banc:
+        description: "Parcours public (exports Linux et Web) ou banc de salles historique"
+        type: choice
+        options: [public, salles]
+        default: public
 
 permissions:
   contents: read
@@ -14,7 +25,7 @@ jobs:
     # Dépôt privé indisponible (facturation) : lancé à la main sur la branche d'essais publique.
     if: github.repository == 'trakot-tech/roguelite-branches-dev' || (github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/essais-v2')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +40,32 @@ jobs:
           mkdir -p ~/.local/share/godot/export_templates/${V}.stable
           unzip -q tpl.tpz -d tpl
           mv tpl/templates/* ~/.local/share/godot/export_templates/${V}.stable/
+      - name: Importer et exporter les versions publiques
+        if: inputs.banc == 'public'
+        run: |
+          mkdir -p out build/linux build/web
+          timeout 900 godot --headless --path . --import > out/import.log 2>&1
+          if grep -F 'SCRIPT ERROR' out/import.log; then exit 1; fi
+          godot --headless --path . --export-release Linux build/linux/RogueliteBranches.x86_64 > out/export-linux.log 2>&1
+          godot --headless --path . --export-release Web build/web/index.html > out/export-web.log 2>&1
+          test -x build/linux/RogueliteBranches.x86_64
+          test -s build/web/index.wasm && test -s build/web/index.pck
+      - name: Jouer depuis le menu Linux
+        if: inputs.banc == 'public'
+        run: |
+          XDG_DATA_HOME="$PWD/out/data-linux" python3 tools/puits_publics.py linux build/linux/RogueliteBranches.x86_64 out/linux
+      - name: Jouer et reprendre depuis le menu Web
+        if: "!cancelled() && inputs.banc == 'public'"
+        run: |
+          test -s build/web/index.wasm
+          pip install -q playwright
+          python -m playwright install --with-deps --only-shell chromium
+          python -m http.server 8060 --bind 127.0.0.1 --directory build/web > out/http.log 2>&1 &
+          trap 'kill "$!"' EXIT
+          curl --retry 5 --retry-connrefused -fsS -o /dev/null http://127.0.0.1:8060/
+          python tools/puits_publics.py web http://127.0.0.1:8060/ out/web
       - name: Importer et mesurer en headless
+        if: inputs.banc == 'salles'
         run: |
           mkdir -p out
           timeout 900 godot --headless --path . --import > out/import.log 2>&1
@@ -37,6 +73,7 @@ jobs:
           test "$(grep -c '^## .*graine' out/mesures-puits.md)" -eq 12
           if grep -F 'SCRIPT ERROR' out/godot.log; then exit 1; fi
       - name: Exporter uniquement la variante Web de mesure
+        if: inputs.banc == 'salles'
         run: |
           mkdir -p build
           python3 - <<'PY'
@@ -58,6 +95,7 @@ jobs:
           godot --headless --path . --export-release Web build/index.html > out/export-web.log 2>&1
           test -s build/index.wasm && test -s build/index.pck
       - name: Vérifier la reprise après rechargement dans Chromium
+        if: inputs.banc == 'salles'
         run: |
           pip install -q playwright
           python -m playwright install --with-deps --only-shell chromium
@@ -68,7 +106,7 @@ jobs:
       - name: Résumé
         if: always()
         run: |
-          for report in out/mesures-puits.md out/reprise-web.md; do
+          for report in out/linux/resume.md out/web/resume.md out/mesures-puits.md out/reprise-web.md; do
             if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
           done
       - name: Rapports et journaux
@@ -80,4 +118,6 @@ jobs:
             out/*.md
             out/*.json
             out/*.log
+            out/linux/
+            out/web/
           retention-days: 14

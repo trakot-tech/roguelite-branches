@@ -212,6 +212,7 @@ func _line_of_sight(grid: TerrainGrid, a: Vector2, b: Vector2) -> bool:
 ## Tests de boucle complète (J6) : ramasser ses propres récompenses accessibles (piédestaux),
 ## y compris une trace du phénomène quand l'affleurement la rend atteignable.
 var collect_rewards: bool = false
+var approach_locked_gate_enemies: bool = false
 const REWARD_GIVE_UP: float = 15.0
 var _reward_tries: Dictionary = {}
 
@@ -257,6 +258,11 @@ func _navigate(delta: float) -> void:
 	else:
 		var gate := nav_arena.gate_by_id(nav_gate)
 		if gate == null or not gate.is_open:
+			if approach_locked_gate_enemies and gate != null:
+				var target := _nearest_enemy()
+				if is_instance_valid(target):
+					_go_to(target.global_position, delta)
+					return
 			if offense_enabled:
 				_attack()
 			return
