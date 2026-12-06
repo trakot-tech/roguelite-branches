@@ -84,6 +84,9 @@ func _test_progression(t: Node) -> void:
 			expected.append(OrganicaHostility.level(total, destroyed))
 		t.check(steady and levels == expected and refused_twice,
 			"HRT-02 · graine %d (%d cœurs) : un niveau par cœur, sans saut ni double destruction" % [run_seed, total])
+		var effects: Array[StringName] = expedition.active_consequences()
+		t.check(effects.size() >= hearts.size() - 1 and effects.size() <= hearts.size() + 1,
+			"HRT-01 · graine %d : une conséquence durable par cœur détruit (%s)" % [run_seed, effects])
 		t.check(expedition.final_room() == hearts.back() and expedition.hostility() == OrganicaHostility.AGONIE,
 			"HRT-02 · graine %d : le dernier cœur ouvre le combat final dans sa salle" % run_seed)
 		var before_last: StringName = levels[levels.size() - 2] if levels.size() >= 2 else &""

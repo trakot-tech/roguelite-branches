@@ -62,6 +62,30 @@ func destroyed_count() -> int:
 	return destroyed.size()
 
 
+## Conséquences durables des cœurs déjà détruits, sans doublon, dans l'ordre
+## des destructions. Un cœur mutant apporte celles de ses 2 propriétés.
+func active_consequences() -> Array[StringName]:
+	var rooms: Array[int] = []
+	for receipt: Dictionary in _applied:
+		rooms.append(int(receipt.get("room", -1)))
+	if _terrain.pending_room != -1:
+		rooms.append(_terrain.pending_room)
+	var destroyed: Dictionary = _terrain.state["destroyed"]
+	var result: Array[StringName] = []
+	for room_id: int in rooms:
+		var heart: StringName = destroyed.get(room_id, &"")
+		var kinds: Array[StringName] = []
+		if heart == &"mutant":
+			kinds = OrganicaHeart.mutant_traits(_seed)
+		elif OrganicaHeart.FACTS.has(heart):
+			kinds.append(heart)
+		for kind: StringName in kinds:
+			var effect: StringName = OrganicaHeart.FACTS[kind]["consequence"]
+			if not result.has(effect):
+				result.append(effect)
+	return result
+
+
 func hostility() -> StringName:
 	return OrganicaHostility.level(heart_total(), destroyed_count())
 
