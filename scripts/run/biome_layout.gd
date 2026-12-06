@@ -79,6 +79,14 @@ const _CRETES_PASSAGE_PROFILES: Array = [
 	[[0, 40], [20, 38], [35, 36], [50, 38], [60, 40]],
 ]
 
+const FINAL_BIOME: StringName = &"boss_final"
+const FINAL_ROOM: StringName = &"retenue"
+const ORGANICA: StringName = &"biome_organica"
+const ORGANICA_WAITING: StringName = &"organica_attente"
+const ORGANICA_WAITING_VERSION: int = 1
+const FINAL_EXIT: StringName = &"retenue_sortie"
+const FINAL_VERSION: int = 1
+
 const FORET_VERSION: int = 1
 const FORET: StringName = &"biome_foret"
 const FORET_ENTRY: StringName = &"foret_entree"
@@ -198,7 +206,7 @@ static func fingerprint(plan: Dictionary) -> String:
 		parts.append(plan["shortcut"])
 	if plan["biome_id"] is StringName and plan["biome_id"] == CRETES:
 		parts.append([plan["version"], plan["passage"]])
-	if plan["biome_id"] is StringName and plan["biome_id"] == FORET:
+	if plan["biome_id"] in [FORET, FINAL_BIOME, ORGANICA]:
 		parts.append([plan["version"], plan["passage"]])
 	return var_to_str(parts).sha256_text()
 
@@ -676,6 +684,7 @@ static func foret_room_def(id: StringName, plan: Dictionary) -> Dictionary:
 	if id == FORET_BOSS:
 		def["boss"] = _foret_foot(grid, 320)
 		def["boss_id"] = &"boss_esprit"
+		def["tier_boss"] = true
 	if _FORET_ROOT_STATIONS.has(id):
 		entries["root_station"] = _foret_foot(grid, 272)
 		def["travel_station"] = {
@@ -736,10 +745,54 @@ static func _foret_foot(grid: TerrainGrid, x: int) -> Vector2:
 			return Vector2(x, row * TerrainGrid.CELL)
 	return Vector2.INF
 
+static func _final_room_def() -> Dictionary:
+	var grid := TerrainGrid.new(80, 40, TerrainGrid.SOLID)
+	grid.style = &"puits"
+	for x: int in range(2, 78):
+		var shoulder := (x >= 20 and x < 26) or (x >= 54 and x < 60)
+		for y: int in range(4, 33 if shoulder else 35):
+			grid.set_cell(x, y, TerrainGrid.AIR)
+	var gate := _passage(FINAL_EXIT, Vector2(576, 280), SectorDefs.START, "home")
+	gate["label"] = "Retour au Refuge"
+	gate["closed_label"] = "Le Veilleur garde la sortie"
+	gate["requires_clear"] = true
+	var def := {"kind": "lair", "route": "", "title": "La Retenue", "terrain": grid,
+		"width": 640.0, "height": 320.0, "top": 0.0, "bottom": 320.0,
+		"solid": grid.merged_rects(TerrainGrid.SOLID), "platforms": [], "hazards": [], "fragile": [],
+		"grunts": [], "lanceurs": [], "dummies": [], "trouvailles": [], "sources": [],
+		"boss": Vector2(320, 280), "boss_id": FINAL_BIOME, "tier_boss": true,
+		"entries": {"arrival": Vector2(80, 280)}, "gates": [gate]}
+	def["room_terrain"] = {"p": "site:retenue", "v": FINAL_VERSION, "passage": 0,
+		"c": SiteDug.identity_checksum(grid, def)}
+	return def
+
+
+static func _organica_waiting_def() -> Dictionary:
+	var grid := TerrainGrid.new(48, 40, TerrainGrid.SOLID)
+	grid.style = &"puits"
+	for x: int in range(2, 46):
+		for y: int in range(8, 35):
+			grid.set_cell(x, y, TerrainGrid.AIR)
+	var def := {"kind": "hall", "route": "", "title": "Organica · Salle d’attente", "terrain": grid,
+		"width": 384.0, "height": 320.0, "top": 0.0, "bottom": 320.0, "tint": Color(0.13, 0.18, 0.16),
+		"solid": grid.merged_rects(TerrainGrid.SOLID), "platforms": [], "hazards": [], "fragile": [],
+		"grunts": [], "lanceurs": [], "dummies": [], "trouvailles": [], "sources": [],
+		"boss": null, "entries": {"arrival": Vector2(80, 280)}, "gates": []}
+	def["room_terrain"] = {"p": "site:organica_attente", "v": ORGANICA_WAITING_VERSION, "passage": 0,
+		"c": SiteDug.identity_checksum(grid, def)}
+	return def
+
+
 static func regional_plan(biome: StringName, seed: int) -> Dictionary:
 	match biome:
 		CRETES: return build_cretes(seed)
 		FORET: return build_foret(seed)
+		FINAL_BIOME:
+			return {"biome_id": biome, "version": FINAL_VERSION, "passage": 0,
+				"rooms": {FINAL_ROOM: &"boss"}, "connections": []}
+		ORGANICA:
+			return {"biome_id": biome, "version": ORGANICA_WAITING_VERSION, "passage": 0,
+				"rooms": {ORGANICA_WAITING: &"hall"}, "connections": []}
 	return {}
 
 
@@ -748,6 +801,8 @@ static func regional_room_def(id: StringName, plan: Dictionary) -> Dictionary:
 	match plan["biome_id"]:
 		CRETES: def = cretes_room_def(id, plan)
 		FORET: def = foret_room_def(id, plan)
+		FINAL_BIOME: return _final_room_def() if id == FINAL_ROOM else {}
+		ORGANICA: return _organica_waiting_def() if id == ORGANICA_WAITING else {}
 		_: return {}
 	if not def.is_empty() and id in [CRETES_EXIT, FORET_EXIT]:
 		var grid: TerrainGrid = def["terrain"]
@@ -871,3 +926,48 @@ static func coop_apply_geometry(def: Dictionary, raw: Variant, expected: String)
 	def["top"] = bounds[2]
 	def["bottom"] = bounds[3]
 	return true
+
+
+## Définition d'essai, avec un seuil fixe par voisin, même du côté fermé d'une valve.
+static func organica_room_def(room_id: int, plan: Dictionary, grid: TerrainGrid, variant_id: int) -> Dictionary:
+	var neighbors: Dictionary = {}
+	for link: Dictionary in plan["links"]:
+		var source: int = link["from"]
+		var target: int = link["to"]
+		if source == room_id:
+			neighbors[target] = true
+		elif target == room_id:
+			neighbors[source] = link["kind"] != &"valve"
+	var ids: Array = neighbors.keys()
+	ids.sort()
+	var size := grid.size_px()
+	var entries: Dictionary = {"arrival": Vector2(412, 160)}
+	var gates: Array[Dictionary] = []
+	var exits: Array[Vector2] = []
+	for index: int in range(ids.size()):
+		var neighbor: int = ids[index]
+		var feet := Vector2(84 + 56 * index, 160)
+		var destination := StringName("organica_%d" % neighbor)
+		entries[String(destination)] = feet + Vector2(26, 0)
+		if neighbors[neighbor]:
+			var gate := _passage(destination, feet, destination, "organica_%d" % room_id)
+			gate["label"] = "Salle %d" % neighbor
+			gates.append(gate)
+			exits.append(feet)
+	if room_id == plan["exit"]:
+		var feet := Vector2(444, 160)
+		gates.append(_passage(&"sortie", feet, &"sortie", "arrival"))
+		gates.back()["label"] = "Sortie d’essai"
+		exits.append(feet)
+	var def := {
+		"title": "Organica · Salle %d" % room_id, "kind": "room", "route": "",
+		"width": size.x, "height": size.y, "top": grid.origin.y, "bottom": grid.origin.y + size.y,
+		"tint": Color(0.19, 0.13, 0.16), "terrain": grid,
+		"solid": SectorBuilder.solid_rects(grid), "platforms": grid.one_way_rects(),
+		"hazards": grid.hazard_rects(), "fragile": [], "entries": entries, "gates": gates,
+		"exits": exits, "grunts": [], "lanceurs": [], "dummies": [], "trouvailles": [], "sources": [],
+		"boss": null,
+	}
+	def["room_terrain"] = {"p": "organica:%d" % room_id, "v": 1, "passage": variant_id,
+		"c": SiteDug.identity_checksum(grid, def)}
+	return def

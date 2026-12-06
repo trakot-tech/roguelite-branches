@@ -12,6 +12,7 @@ enum State {
 	FIN_CONTENU,
 	VICTOIRE_FINALE,
 	MORT,
+	HAUTCREUX_FRANCHI,
 }
 
 const VERSION: int = 1
@@ -45,16 +46,18 @@ func enter_boss(boss_id: StringName, encounter_id: StringName) -> bool:
 	return true
 
 
-func defeat_boss(encounter_id: StringName) -> bool:
+func defeat_boss(encounter_id: StringName, extended: bool = false) -> bool:
 	if _state != State.BOSS or encounter_id != _encounter_id:
 		return false
-	_state = State.VICTOIRE_FINALE if _boss_id == WorldGraph.FINAL_ID else State.RECOMPENSE
+	_state = State.RECOMPENSE
+	if _boss_id == WorldGraph.FINAL_ID:
+		_state = State.HAUTCREUX_FRANCHI if extended else State.VICTOIRE_FINALE
 	return true
 
 
 ## Rend true une seule fois pour la rencontre gagnée. L'appelant applique le butin.
 func credit_reward(encounter_id: StringName) -> bool:
-	if _state != State.RECOMPENSE and _state != State.VICTOIRE_FINALE:
+	if _state not in [State.RECOMPENSE, State.VICTOIRE_FINALE, State.HAUTCREUX_FRANCHI]:
 		return false
 	if encounter_id != _encounter_id or encounter_id in _credited:
 		return false
@@ -105,10 +108,10 @@ static func from_dict(data: Variant) -> RunFlow:
 	var flow: RunFlow = RunFlow.new()
 	if not data is Dictionary:
 		return flow
-	var version: Variant = data.get("version")
+	var version: Variant = data.get("version", 0)
 	if (not version is int and not version is float) or version != VERSION:
 		return flow
-	var label: Variant = data.get("state")
+	var label: Variant = data.get("state", "")
 	if not label is String or not State.has(label):
 		return flow
 	var restored_state: State = int(State[label]) as State
@@ -122,7 +125,7 @@ static func from_dict(data: Variant) -> RunFlow:
 		if not raw_id is String or raw_id.is_empty() or StringName(raw_id) in credited:
 			return flow
 		credited.append(StringName(raw_id))
-	var has_encounter: bool = restored_state in [State.BOSS, State.RECOMPENSE, State.VICTOIRE_FINALE]
+	var has_encounter: bool = restored_state in [State.BOSS, State.RECOMPENSE, State.VICTOIRE_FINALE, State.HAUTCREUX_FRANCHI]
 	if has_encounter:
 		if boss.is_empty() or encounter.is_empty():
 			return flow
@@ -130,7 +133,7 @@ static func from_dict(data: Variant) -> RunFlow:
 			return flow
 		if restored_state == State.RECOMPENSE and boss == String(WorldGraph.FINAL_ID):
 			return flow
-		if restored_state == State.VICTOIRE_FINALE and boss != String(WorldGraph.FINAL_ID):
+		if restored_state in [State.VICTOIRE_FINALE, State.HAUTCREUX_FRANCHI] and boss != String(WorldGraph.FINAL_ID):
 			return flow
 	elif not boss.is_empty() or not encounter.is_empty():
 		return flow

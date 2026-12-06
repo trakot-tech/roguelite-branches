@@ -14,7 +14,7 @@ const TITLES: Dictionary = {
 	BiomeLayout.PUITS: "Les Puits",
 	BiomeLayout.CRETES: "Les Crêtes",
 	BiomeLayout.FORET: "La Forêt",
-	WorldGraph.FINAL_ID: "Boss final",
+	WorldGraph.FINAL_ID: "La Retenue",
 }
 const NODE_SIZE := Vector2(112, 36)
 const ROUTE_COLOR := Color(0.65, 0.72, 0.79)
@@ -88,6 +88,10 @@ func _draw_routes() -> void:
 	var font := get_theme_default_font()
 	var current: Variant = _context.get("biome_id", "")
 	var completed: Variant = _context.get("completed_biomes", [])
+	var final_enabled := WorldGraph.final_enabled(_context)
+	var final_open := false
+	if current is String or current is StringName:
+		final_open = WorldGraph.can_travel(StringName(current), WorldGraph.FINAL_ID, _context)
 	for id: StringName in POSITIONS:
 		var center: Vector2 = POSITIONS[id] + offset
 		var rect := Rect2(center - NODE_SIZE * 0.5, NODE_SIZE)
@@ -101,6 +105,8 @@ func _draw_routes() -> void:
 			status = "Vous êtes ici"
 		elif completed is Array and String(id) in completed:
 			status = "Franchi"
+		elif id == WorldGraph.FINAL_ID and final_enabled:
+			status = "Ouverte" if final_open else "Verrouillée"
 		elif not WorldGraph.destination_available(id, _experimental_biomes, _public_cretes, _public_foret):
 			status = "À venir"
 		var pos := Vector2(rect.position.x + 7, center.y + (4 if status.is_empty() else -2))

@@ -95,7 +95,8 @@ static func recovery_exists(dir: String) -> bool:
 ## Sur le Web, la persistance du point de reprise se vérifie séparément.
 ## Une issue terminale peut remplacer aussi le secours une fois le principal vérifié.
 ## Une réparation depuis le secours protège cette copie pendant le remplacement.
-static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false, keep_previous: bool = true) -> bool:
+## Le filtre facultatif contrôle aussi l’état du principal avant sa copie en secours.
+static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false, keep_previous: bool = true, validate: Callable = Callable()) -> bool:
 	last_warning = ""
 	var dir: String = path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(dir):
@@ -122,7 +123,7 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 	# et l'appelant le montre au joueur.
 	var had_valid: bool = false
 	if FileAccess.file_exists(path):
-		had_valid = not _read_one(path, kind).is_empty()
+		had_valid = not _read_one(path, kind, "", validate).is_empty()
 		if had_valid and keep_previous and not _refresh_backup(path, kind):
 			last_warning = "copie de secours non mise à jour (%s)" % path.get_file()
 	# 3. Remplacement par renommage. Le principal n'est JAMAIS supprimé tant que le remplacement
@@ -188,18 +189,18 @@ static func _restore_from_backup(path: String, kind: String) -> bool:
 
 
 ## Lit un fichier ; {} si absent, illisible, d'une autre nature, d'un autre format ou altéré.
-## Essaie la copie de secours si le fichier principal est inutilisable.
-static func read(path: String, kind: String) -> Dictionary:
-	var d := _read_one(path, kind)
+## Essaie la copie de secours si le fichier principal est inutilisable ou refusé par le filtre.
+static func read(path: String, kind: String, validate: Callable = Callable()) -> Dictionary:
+	var d := _read_one(path, kind, "", validate)
 	if d.is_empty() and FileAccess.file_exists(path + ".bak"):
 		var reason: String = last_error
-		d = _read_one(path + ".bak", kind)
+		d = _read_one(path + ".bak", kind, "", validate)
 		if not d.is_empty():
 			last_error = "fichier principal inutilisable (%s) : copie de secours relue" % reason
 	return d
 
 
-static func _read_one(path: String, kind: String, expected_body: String = "") -> Dictionary:
+static func _read_one(path: String, kind: String, expected_body: String = "", validate: Callable = Callable()) -> Dictionary:
 	last_error = ""
 	if not FileAccess.file_exists(path):
 		last_error = "absent"
@@ -228,6 +229,9 @@ static func _read_one(path: String, kind: String, expected_body: String = "") ->
 	var payload: Variant = str_to_var(body)
 	if not (payload is Dictionary):
 		last_error = "contenu invalide"
+		return {}
+	if validate.is_valid() and not validate.call(payload):
+		last_error = "contenu de reprise invalide"
 		return {}
 	return payload
 

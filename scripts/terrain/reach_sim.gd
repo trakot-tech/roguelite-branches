@@ -820,3 +820,32 @@ func _crosses(a: Vector2i, b: Vector2i, banned: Dictionary) -> bool:
 		if banned.has(Vector2i(x, a.y)):
 			return true
 	return false
+
+
+## Raccorde des pieds réels au graphe par un pas horizontal, appuyé et libre sur tout le trajet.
+## Une position en l'air ou un appui trop loin ne fournit pas de point de départ sûr.
+func grounded_spot(feet: Vector2) -> Vector2i:
+	var none := Vector2i(-1, -1)
+	if not feet.is_finite() or not grid.body_clear(feet) or _in_hazard(feet.x, feet.y):
+		return none
+	var key := nearest_spot(feet)
+	if not spots.has(key):
+		return none
+	var spot: Vector2 = spots[key]
+	if absf(spot.y - feet.y) > 0.5:
+		return none
+	var left := minf(spot.x, feet.x)
+	var right := maxf(spot.x, feet.x)
+	var top := minf(spot.y, feet.y) - BODY_H
+	var swept := Rect2(left - HALF_W, top, right - left + HALF_W * 2.0, spot.y - top)
+	if grid.box_hits_solid(swept) or hazard_spots.has(key):
+		return none
+	# Une colonne de roche sous chaque centre entre les deux pieds suffit pour ce pas.
+	var first := grid.to_cell(Vector2(left, spot.y + 0.5))
+	var last := grid.to_cell(Vector2(right, spot.y + 0.5))
+	for column: int in range(first.x, last.x + 1):
+		if not grid.in_bounds(column, first.y) or not grid.is_solid(column, first.y):
+			return none
+		if _in_hazard(grid.origin.x + (column + 0.5) * TerrainGrid.CELL, spot.y):
+			return none
+	return key

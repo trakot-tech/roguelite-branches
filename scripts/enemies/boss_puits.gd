@@ -281,6 +281,8 @@ func net_state() -> Dictionary:
 		s["cf"] = _charge_from
 		s["ct"] = _charge_to
 	s["ws"] = _wall_stun
+	if not title_override.is_empty():
+		s["title"] = title_override
 	return s
 
 
@@ -289,4 +291,6 @@ func apply_net_state(s: Dictionary) -> void:
 	_charge_from = s.get("cf", _charge_from)
 	_charge_to = s.get("ct", _charge_to)
 	_wall_stun = s.get("ws", false)
+	var title: Variant = s.get("title", "")
+	title_override = title if title is String and title.length() <= 32 else ""
 	super(s)

@@ -408,6 +408,11 @@ func _show_world_map(focus_back: bool = true) -> void:
 		else "Les départs s’ouvrent à la sortie du biome, après la victoire."
 	if arena.coop_biomes_active and not context.is_empty():
 		_text.text += " Réunissez les deux héros au repère de la sortie."
+	var current: Variant = context.get("biome_id", "")
+	if current is String or current is StringName:
+		var missing := WorldGraph.missing_after_boss(StringName(current), context)
+		if missing != &"":
+			_text.text += "\nLa Retenue exige trois victoires. Boss manquant : %s." % WorldGraph.biome(missing)["title"]
 	_world_map.show_routes(context, arena.can_travel_world_map,
 		arena.experimental_biomes or arena.coop_biomes_active, arena.public_cretes_enabled(), arena.public_foret_enabled())
 	_world_map.show()

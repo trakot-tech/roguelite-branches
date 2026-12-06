@@ -285,13 +285,18 @@ grep -hE "^NET (ok|ECHEC)|NETRESULT" "$OUT"/38_*.log
 run_pair_cut() { # nom, port, scénario hôte, options communes
 	local name=$1 port=$2 scen=$3; shift 3
 	local mark="$OUT/${name}_marqueur"; rm -f "$mark"
-	RUN_TIMEOUT=400 run --host --bind=127.0.0.1 --port=$port --hero="${PAIR_HOST_HERO:-sabreur}" --net-test=$scen --marker="$mark" "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
+	local host_save=() guest_save=()
+	if [ -n "${PAIR_SAVE_ROOT:-}" ]; then
+		host_save=("--save-dir=$PAIR_SAVE_ROOT/hote")
+		guest_save=("--save-dir=$PAIR_SAVE_ROOT/invite")
+	fi
+	RUN_TIMEOUT=400 run --host --bind=127.0.0.1 --port=$port --hero="${PAIR_HOST_HERO:-sabreur}" --net-test=$scen --marker="$mark" "${host_save[@]}" "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
 	sleep 1.5
-	RUN_TIMEOUT=400 run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test=relay_client "$@" > "$OUT/${name}_invite1.log" 2>&1
+	RUN_TIMEOUT=400 run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test=relay_client "${guest_save[@]}" "$@" > "$OUT/${name}_invite1.log" 2>&1
 	local c1=$?
 	for _ in $(seq 1 600); do [ -f "$mark" ] && break; sleep 0.2; done
 	[ -f "$mark" ] || { echo "  ECHEC marqueur de coupure absent"; FAIL=1; }
-	RUN_TIMEOUT=400 run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test=relay_client "$@" > "$OUT/${name}_invite2.log" 2>&1 & local c=$!
+	RUN_TIMEOUT=400 run --join=127.0.0.1 --port=$port --hero=mage --token=jeton-$name --net-test=relay_client "${guest_save[@]}" "$@" > "$OUT/${name}_invite2.log" 2>&1 & local c=$!
 	wait $h; local hc=$?; wait $c; local cc=$?
 	grep -E "^NET (ok|ECHEC|mesure)|NETRESULT" "$OUT/${name}_hote.log"
 	verdict "processus hôte" $hc; verdict "invité (part)" $c1; verdict "invité (revient)" $cc
@@ -537,6 +542,10 @@ echo "== Scénario 61 : détour et voyage rapide après reconnexion, 150 ms par 
 run_lot7_reconnect
 echo "== Scénario 62 : reprise de B au format historique depuis le lancement public"
 run_lot7_legacy
+
+echo "== Scénario 63 : Veilleur en duo, coupure pendant l’annonce, relève et sortie à deux"
+PROFILE63=$(mktemp -d "$OUT/63_profils.XXXXXX") || exit 1
+PAIR_SAVE_ROOT="$PROFILE63" run_pair_cut 63_final_lot5 24775 final_lot5 --coop-biomes-trial --lag=80 --loss=0.02
 
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"

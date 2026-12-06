@@ -36,6 +36,7 @@ jobs:
           grep -aE "^RESULTAT : [0-9]+ ok, 0 echec" out/hors_ligne.log
           # Objets restés en mémoire à la fermeture (information seulement) : suite des menus à la manette, seule.
           XDG_DATA_HOME=$PWD/out/data_mem timeout 300 godot --verbose --headless --path . --fixed-fps 60 res://tests/test_runner.tscn -- --only=res://tests/suite_manette_menus.gd > out/memoire.log 2>&1 || true
+      # Le lanceur inclut le Veilleur à 80 ms par sens et 2 % de pertes.
       - name: Suite réseau
         if: always()
         timeout-minutes: 60

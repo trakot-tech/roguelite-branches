@@ -154,7 +154,7 @@ func _check_gallery_and_exit(arena: TestArena, dir: String) -> TestArena:
 	var gate := arena.gate_by_id(BiomeLayout.FORET_EXIT)
 	t.check(is_instance_valid(gate) and not gate.is_open
 		and not arena.can_travel_world_map(BiomeLayout.CRETES), "Lot 4 : l’Esprit verrouille la sortie")
-	var spirit := arena.boss
+	var spirit := arena.tier_boss
 	t.check(is_instance_valid(spirit), "Lot 4 : l’Esprit attend au grand arbre")
 	if not is_instance_valid(spirit):
 		return arena
@@ -172,8 +172,8 @@ func _check_gallery_and_exit(arena: TestArena, dir: String) -> TestArena:
 	if _cross(arena, &"retour_refuge", SectorDefs.START):
 		var log_entries := arena.world.expedition_log
 		t.check(not log_entries.is_empty() and log_entries[-1].get("outcome", "") == "fin_contenu"
-			and arena.hud.banner.contains("Le boss final est à venir."),
-			"Lot 4 : le Refuge annonce la fin du contenu et le boss final à venir")
+			and arena.hud.banner.contains("expédition partielle"),
+			"Lot 4 : le Refuge annonce un retour après une expédition partielle")
 	return arena
 
 
@@ -195,15 +195,19 @@ func _check_old_recovery(dir: String) -> void:
 	var path := SaveStore.recovery_path(dir)
 	var snapshot := SaveStore.read(path, "reprise")
 	var saved_run: Dictionary = snapshot.get("run", {})
-	t.check(saved_run.erase("public_foret") and SaveStore.write(path, "reprise", snapshot),
-		"Lot 4 : reprise des Puits enregistrée sans le champ Forêt")
+	var no_final := saved_run.erase(WorldGraph.FINAL_ACCESS)
+	t.check(no_final and saved_run.erase("public_foret") and SaveStore.write(path, "reprise", snapshot),
+		"Reprise ancienne des Puits enregistrée sans les champs Forêt et Retenue")
 	await t._cleanup(arena)
 	arena = _open(dir)
 	t.check(arena.encounter == BiomeLayout.EXIT and not arena.recovered_from.is_empty()
 		and not arena.run.has("public_foret") and not arena.public_foret_enabled()
+		and not arena.run.has(WorldGraph.FINAL_ACCESS) and not WorldGraph.final_enabled(arena.run)
 		and arena.can_travel_world_map(BiomeLayout.CRETES) and not arena.travel_world_map(BiomeLayout.FORET),
 		"Lot 4 : une ancienne expédition garde les Crêtes et la Forêt attend le prochain départ")
 	if _cross(arena, &"puits_passage", SectorDefs.START):
+		t.check(arena.hud.banner.contains("Le boss final est à venir.") and WorldGraph.final_enabled(arena.run),
+			"Final 7 : le bilan garde l’ancien texte et le Refuge prépare une nouvelle expédition ouverte")
 		t.check(arena.public_foret_enabled() and _cross(arena, &"exit_c", BiomeLayout.FORET_ENTRY),
 			"Lot 4 : la Forêt s’ouvre après le retour de l’ancienne expédition")
 	await t._cleanup(arena)

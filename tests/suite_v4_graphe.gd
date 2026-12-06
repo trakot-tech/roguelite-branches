@@ -31,8 +31,9 @@ func _check_graph(t: Node) -> void:
 	t.check(WorldGraph.is_available(PUITS), "V4 : les Puits sont jouables")
 	t.check(WorldGraph.is_available(CRETES), "V4 : les Crêtes sont jouables")
 	t.check(WorldGraph.is_available(FORET), "V4 : la Forêt est jouable")
-	t.check(WorldGraph.biome(FINAL)["status"] == &"a_venir" and not WorldGraph.is_available(FINAL),
-		"V4 : le boss final est signalé à venir")
+	t.check(WorldGraph.is_available(FINAL) and FINAL not in WorldGraph.starts()
+		and not WorldGraph.destination_available(FINAL, false),
+		"V4 : la Retenue est jouable via une expédition éligible")
 	t.check(WorldGraph.biome(&"puits").is_empty() and WorldGraph.biome(&"cretes").is_empty(),
 		"V4 : anciennes clés distinctes")
 	t.check(WorldGraph.exits_after(PUITS, {"biome_id": PUITS}).is_empty()

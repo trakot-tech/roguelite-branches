@@ -34,7 +34,10 @@ static func _texture(id: StringName, key: String) -> Texture2D:
 
 static func anim_info(id: StringName, anim: StringName) -> Dictionary:
 	var anims: Dictionary = SpriteCatalog.SHEETS[id]["anims"]
-	return anims.get(anim, anims[&"idle"])
+	# La valeur par défaut de get() est toujours évaluée : ne lire « idle » qu'en repli.
+	if anims.has(anim):
+		return anims[anim]
+	return anims.get(&"idle", anims.values()[0] if not anims.is_empty() else {})
 
 
 static func has_anim(id: StringName, anim: StringName) -> bool:

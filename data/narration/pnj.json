@@ -1174,6 +1174,26 @@
    "texte": [
     "{heros}, prends le bout sec de la laine.\nJ'ai gardé le reste pour éponger les patins."
    ]
+  },
+  {
+   "id": "vernelle.retenue.accueil",
+   "pnj": "vernelle",
+   "quand": {"refuge_v4": true},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": ["Si tu rapportes un relevé, je le garderai au sec."]
+  },
+  {
+   "id": "vernelle.retenue.releve",
+   "pnj": "vernelle",
+   "quand": {"retenue_note": true},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Relevé de la Retenue",
+    "Trois conduites se rejoignent sous le crible.\nAprès la chute du Veilleur, la vanne aval reste ouverte.",
+    "J’ai posé un bol sous le filet rapporté au Refuge.\nIl se remplit encore."
+   ]
   }
  ]
 }

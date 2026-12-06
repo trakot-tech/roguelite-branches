@@ -18,7 +18,7 @@ const PATH: String = "res://data/narration/pnj.json"
 ## Clés de condition comprises (les suffixes _min / _max s'appliquent aux clés numériques).
 const KEYS: Array[String] = ["premiere", "exp", "dernier_retour", "echecs", "dernier_camp", "dernier_camp_defini",
 	"dernier_cause", "dernier_vainqueur", "dernier_attaquant", "paliers", "chef_puits_vaincu", "chef_cretes_vaincu",
-	"rancoeur_puits", "rancoeur_cretes", "dette_puits", "dette_cretes", "eau_puits", "eau_cretes", "surnaturel_vu", "coop", "niche_ambre_prete", "niche_ambre_ouverte", "souvenir_clan", "releve_clan",
+	"rancoeur_puits", "rancoeur_cretes", "dette_puits", "dette_cretes", "eau_puits", "eau_cretes", "surnaturel_vu", "coop", "niche_ambre_prete", "niche_ambre_ouverte", "souvenir_clan", "releve_clan", "retenue_note", "refuge_v4",
 	"piquet_vu", "filet_ancien"]
 ## Format écran (PNJ.md §0.5) : 1 à 3 lignes de 60 caractères au plus par boîte.
 const MAX_LINES: int = 3
@@ -137,6 +137,8 @@ static func context(world: WorldState, extra: Dictionary = {}) -> Dictionary:
 ## est une victoire de palier ; « retour » (retour au refuge sans chef vaincu) ne dit rien de l'issue.
 static func outcome_key(outcome: String) -> String:
 	match outcome:
+		WorldState.HAUTCREUX_TRAVERSE:
+			return WorldState.HAUTCREUX_TRAVERSE
 		"fin_contenu":
 			return "victoire"
 		"echec":

@@ -181,14 +181,7 @@ static func _to_def(id: StringName, base: Dictionary, res: Dictionary, plan: Dic
 		g2["rect"] = Rect2(x.x - 20.0, x.y - 60.0, 40.0, 60.0)
 		gates.append(g2)
 	def["gates"] = gates
-	var solid: Array[Rect2] = grid.merged_rects(TerrainGrid.SOLID)
-	# Cadre : au-delà de la grille, roche (comme pour le validateur). Invisible (habillage hors champ).
-	var pad: float = 64.0
-	solid.append(Rect2(grid.origin.x - pad, top - pad, pad, size.y + pad * 2.0))
-	solid.append(Rect2(grid.origin.x + size.x, top - pad, pad, size.y + pad * 2.0))
-	solid.append(Rect2(grid.origin.x, top - pad, size.x, pad))
-	solid.append(Rect2(grid.origin.x, bottom, size.x, pad))
-	def["solid"] = solid
+	def["solid"] = solid_rects(grid)
 	def["platforms"] = grid.one_way_rects()
 	def["hazards"] = grid.hazard_rects()
 	def["dummies"] = []
@@ -208,3 +201,18 @@ static func _to_def(id: StringName, base: Dictionary, res: Dictionary, plan: Dic
 			def["phenomena"] = PhenomenonPlanner.plan(id, grid, sp, v, int(res["seed"]))
 	return def
 
+
+
+## Collisions communes aux secteurs générés et aux galeries creusées.
+static func solid_rects(grid: TerrainGrid) -> Array[Rect2]:
+	var size := grid.size_px()
+	var top := grid.origin.y
+	var bottom := top + size.y
+	var solid: Array[Rect2] = grid.merged_rects(TerrainGrid.SOLID)
+	# Cadre : au-delà de la grille, roche (comme pour le validateur). Invisible (habillage hors champ).
+	var pad: float = 64.0
+	solid.append(Rect2(grid.origin.x - pad, top - pad, pad, size.y + pad * 2.0))
+	solid.append(Rect2(grid.origin.x + size.x, top - pad, pad, size.y + pad * 2.0))
+	solid.append(Rect2(grid.origin.x, top - pad, size.x, pad))
+	solid.append(Rect2(grid.origin.x, bottom, size.x, pad))
+	return solid

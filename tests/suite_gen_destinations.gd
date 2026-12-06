@@ -111,7 +111,7 @@ func _check_travel() -> void:
 			sovereign._die()
 		if _cross(arena, BiomeLayout.CRETES_EXIT, BiomeLayout.CRETES_EXIT):
 			t.check(not arena.travel_world_map(FINAL) and arena.encounter == BiomeLayout.CRETES_EXIT,
-				"Destinations : le final à venir reste inaccessible après victoire")
+				"Destinations : le final reste verrouillé après une seule victoire")
 			var h := arena.local_hero()
 			t.check(h != null, "Destinations : le héros est présent à la sortie")
 			if h != null:
@@ -155,15 +155,15 @@ func _check_resumed_forest(arena: TestArena) -> void:
 	if not _cross(arena, BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_ROOTS) or not _cross(arena, BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_PASSAGE) \
 			or not _cross(arena, BiomeLayout.FORET_BOSS, BiomeLayout.FORET_BOSS):
 		return
-	var spirit := arena.boss
+	var spirit := arena.tier_boss
 	t.check(spirit != null, "Destinations : l’Esprit est présent après reprise")
 	if spirit != null:
 		spirit._die()
 	if not _cross(arena, BiomeLayout.FORET_EXIT, BiomeLayout.FORET_EXIT):
 		return
 	var exits := WorldGraph.exits_after(BiomeLayout.FORET, arena.world_map_context())
-	t.check(exits.size() == 1 and exits[0]["to"] == FINAL and not arena.travel_world_map(BiomeLayout.CRETES),
-		"Destinations : la victoire suivante laisse le chemin du final et ferme la boucle")
+	t.check(exits.size() == 1 and exits[0]["to"] == BiomeLayout.PUITS and not arena.travel_world_map(BiomeLayout.CRETES),
+		"Destinations : la victoire suivante ouvre les Puits et ferme la boucle")
 	if _cross(arena, &"retour_refuge", SectorDefs.START):
 		var log_entries := arena.world.expedition_log
 		t.check(log_entries.size() == 1 and log_entries[0]["outcome"] == "fin_contenu"

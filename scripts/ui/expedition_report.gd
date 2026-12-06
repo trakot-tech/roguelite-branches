@@ -24,14 +24,28 @@ var button: Button
 
 ## Construit les données du bilan (pur, testable). info : voir test_arena._expedition_summary.
 static func build(reason: String, info: Dictionary) -> Dictionary:
+	if reason == "hautcreux_intermediaire":
+		var kept: String = "Équipement, or et améliorations."
+		if info.get("new_retenue_note", false) == true:
+			kept += "\nRelevé de la Retenue · à consulter auprès de Vernelle."
+		return {"win": true, "title": "Hautcreux traversé · Bilan intermédiaire",
+			"sub": "La sortie vers Organica est ouverte.", "kept": kept,
+			"lost": "Rien.", "world": "L’expédition se poursuit."}
 	var title: String
 	var sub: String
 	var win: bool = false
 	match reason:
+		WorldState.HAUTCREUX_TRAVERSE:
+			win = true
+			title = "Hautcreux traversé"
+			sub = "Le Veilleur s’est immobilisé. L’eau passe vers l’aval."
 		"fin_contenu":
 			win = true
 			title = "PALIER 1 FRANCHI"
-			if bool(info.get("biomes", false)):
+			if info.get("public_final", false) == true:
+				title = "EXPÉDITION PARTIELLE"
+				sub = "Battez les trois boss de biome dans la même expédition pour ouvrir la Retenue."
+			elif bool(info.get("biomes", false)):
 				title = "FIN DU CONTENU DISPONIBLE"
 				sub = "Boss des Puits vaincu. Ce n'est pas la fin du jeu : la suite arrive plus tard."
 			else:
@@ -62,6 +76,15 @@ static func build(reason: String, info: Dictionary) -> Dictionary:
 	var world_text: String = "%s · %s\nRéserves d'eau : Puits %d · Crêtes %d" % [camp_text, chief_text, int(info.get("water_puits", 0)), int(info.get("water_cretes", 0))]
 	if bool(info.get("biomes", false)):
 		world_text = "Monde de la refonte (essai) : rien ne change d'une expédition à l'autre"
+	if reason == WorldState.HAUTCREUX_TRAVERSE:
+		var itinerary: Array = info.get("completed_biomes", [])
+		var places: PackedStringArray = []
+		for biome: Variant in itinerary:
+			places.append(String(WorldGraph.biome(StringName(str(biome))).get("title", str(biome))))
+		places.append("La Retenue")
+		world_text = " → ".join(places)
+		if info.get("new_retenue_note", false) == true:
+			kept += "\nRelevé de la Retenue · à consulter auprès de Vernelle."
 	return {"win": win, "title": title, "sub": sub, "kept": kept, "lost": lost, "world": world_text}
 
 
@@ -86,9 +109,10 @@ func setup(report: Dictionary) -> void:
 	style.set_border_width_all(2)
 	style.set_content_margin_all(MARGIN)
 	panel.add_theme_stylebox_override("panel", style)
-	panel.position = PANEL_POS
-	panel.custom_minimum_size = PANEL_SIZE
-	panel.size = PANEL_SIZE
+	var carton: bool = data.get("carton", false)
+	panel.position = Vector2(20, 116) if carton else PANEL_POS
+	panel.custom_minimum_size = Vector2(600, 128) if carton else PANEL_SIZE
+	panel.size = panel.custom_minimum_size
 	add_child(panel)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -105,13 +129,14 @@ func setup(report: Dictionary) -> void:
 	var inner_w: float = PANEL_SIZE.x - 2.0 * MARGIN - 20.0
 	var title := _label(box, data["title"], GameSettings.FONT_ENLARGED, C_WIN if bool(data["win"]) else C_FAIL, inner_w)
 	title.add_theme_font_override("font", GameSettings.TITLE_FONT)
-	_label(box, data["sub"], 12, C_TEXT, inner_w)
-	_label(box, "GARDÉ", 14, C_KEEP, inner_w, false)
-	_label(box, data["kept"], 12, C_TEXT, inner_w)
-	_label(box, "PERDU", 14, C_LOST, inner_w, false)
-	_label(box, data["lost"], 12, C_TEXT, inner_w)
-	_label(box, "MONDE", 14, C_WORLD, inner_w, false)
-	_label(box, data["world"], 12, C_TEXT, inner_w)
+	if not carton:
+		_label(box, data["sub"], 12, C_TEXT, inner_w)
+		_label(box, "GARDÉ", 14, C_KEEP, inner_w, false)
+		_label(box, data["kept"], 12, C_TEXT, inner_w)
+		_label(box, "PERDU", 14, C_LOST, inner_w, false)
+		_label(box, data["lost"], 12, C_TEXT, inner_w)
+		_label(box, "MONDE", 14, C_WORLD, inner_w, false)
+		_label(box, data["world"], 12, C_TEXT, inner_w)
 	button = Button.new()
 	button.text = "Continuer (Entrée / Espace / A)"
 	button.add_theme_font_size_override("font_size", GameSettings.font(12))
@@ -134,6 +159,8 @@ func _label(parent: Control, text: String, size: int, color: Color, width: float
 
 
 func close() -> void:
+	if not visible:
+		return
 	visible = false
 	closed.emit()
 	queue_free()

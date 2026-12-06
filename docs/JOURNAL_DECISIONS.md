@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-06 | Souverain. Le saut sur place couvre le passage du boss. La fuite par-dessus les braises exige une réception sûre et un trajet dégagé au moment de leur armement. | [D] délégué | docs/SOUVERAIN_LOT1_RAPPORT.md |
 | 2026-12-06 | Après validation de la grille coop reçue, conserver le type des tableaux de collision encodé par l’hôte pour préserver l’empreinte de la salle. Couvrir toutes les salles des Crêtes et de la Forêt. | [D] délégué | docs/COOP_BIOMES_LOT1_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. La panne simulée relit une vraie reprise des Puits sans le champ d’ouverture des Crêtes. Chaque arrivée est contrôlée avec la zone de déclenchement de tous les seuils, sur les deux profils de la corniche et le repli. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. Seul le seuil visé par le robot peut déclencher une transition. Le robot attend la victoire dans la cave avant de reprendre une porte et les retours restent praticables pour les joueurs. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
@@ -338,3 +339,37 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - **06/12 [V] utilisateur — Tests à la fin.** L'utilisateur testera à la fin de tout puis guidera les retouches ; continuer sans attendre son avis : jeu à 2, puis boss final, puis Organica.
 
 - **06/12 [D] délégué — Plan du boss final.** Après la publication du jeu à deux, remettre le Souverain et l’Esprit au niveau du Geôlier, puis ouvrir la Retenue après les trois victoires de la même expédition. La victoire clôt la démo du Hautcreux, avant le chantier Organica. Voir [le plan](v4/BOSS_FINAL_PLAN.md).
+
+- **06/12 [D] délégué — Souverain 1.** Le Bastion V4 active une pause de 0,8 s avec la lance redressée. L'hôte vérifie une issue accessible depuis chaque héros et peut supprimer les braises à la fin de la course si les positions ont changé. Voir [le rapport](SOUVERAIN_LOT1_RAPPORT.md).
+
+- **06/12 [D] délégué — Esprit 1.** La racine balaie 176 px autour du tronc et les pousses laissent 56 px entre elles. Le retrait à mi-vie dure 0,8 s. La reprise reste au dernier seuil franchi et les gains gardent le poids de l’ancien Esprit. Le duo V4 vérifie que l’invité sait lire le nouveau type de boss. Voir [le rapport](ESPRIT_LOT1_RAPPORT.md).
+
+- **[D] 06/12/2026 — Final 1.** La Retenue utilise deux épaules de 16 px et reprend temporairement le combat de BossPuits, sous le titre « Le Veilleur », ainsi que le retour provisoire au Refuge. La capacité réseau est facultative et le protocole reste à 11.
+
+- **06/12 [D] délégué — Final 2.** Le Veilleur reste au centre, joue la phase 1 sur toute sa vie et attend un appui pour vérifier les issues de tous les héros. Le balayage épouse les épaules. La Retenue exige la capacité du nouveau Veilleur en coop au protocole 11. Voir [le rapport](FINAL_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 3.** Le Veilleur marque les seuils par une pause de 0,80 s et alterne les racines seules avec les racines après une vanne. La vidange conserve son ouverture si le balai manque d’issue ou si son annonce est interrompue. Voir [le rapport](FINAL_LOT3_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 6.** La vanne reste visible deux secondes. Une chute simultanée l’emporte avant l’écriture du reçu. Le carton du premier succès ouvre le retour au Refuge, et Vernelle y fait lire le Relevé de la Retenue. Voir [le rapport](FINAL_LOT6_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 5.** L’arrondi des PV lors d’un changement d’équipe conserve le côté du seuil de phase. Après la victoire en coop, un héros à terre doit être relevé par son partenaire avant la sortie commune. Voir [le rapport](FINAL_LOT5_RAPPORT.md).
+
+- **06/12 [D] délégué — Souverain 2.** Le Bastion utilise les poses dédiées pendant les coups, la pause de phase et le retrait. La réception dure 0,14 s dans la reprise existante et son seuil est facultatif dans l’instantané. Le chef historique conserve sa planche, qui sert de repli au Souverain. Voir [le rapport](SOUVERAIN_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Esprit 2.** Le relâchement du balayage s’affiche en phase 1 et l’ouverture de phase 2 montre le cœur pendant toute sa durée. Les deux pairs choisissent les poses à partir des états de combat déjà transmis. Voir [le rapport](ESPRIT_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 4.** Toutes les reprises de coup exposent le crible. La vanne centrale s’ouvre à l’immobilisation du Veilleur et le filet reste visible derrière les personnages. Les poses des deux pairs suivent les états de combat déjà transmis. Voir [le rapport](FINAL_LOT4_RAPPORT.md).
+
+- **06/12 [D] délégué — Régressions Esprit et Retenue.** Le contrôle du gradin applique la tolérance flottante aux rectangles issus des rayons. Le montage solo passe par la carte du monde et les contrôles de victoire suivent la confirmation du reçu et le retour arbitré par l’hôte. Voir [Esprit 1](ESPRIT_LOT1_RAPPORT.md) et [Final 6](FINAL_LOT6_RAPPORT.md).
+
+- **06/12 [D] délégué — Final 7.** Le trajet direct passe par les Puits, les Crêtes et la Forêt. Les graines 51803 et 2 sont jouées sur Linux et Web. Le Sabreur valide le carton au clavier et le Mage à la manette. Voir [le rapport](FINAL_LOT7_RAPPORT.md).
+
+- **06/12 [D] délégué — Plan Organica.** Préparer le parcours étendu après le Veilleur, vérifier d’abord la référence Hautcreux et éprouver les contractions sûres en solo et à deux avant de produire le bestiaire et les fins. Les choix de jeu proposés restent révisables. Voir [le plan](v4/ORGANICA_PLAN.md).
+
+- **06/12 [D] délégué — Organica, lot 1.** L’essai utilise un profil solo séparé et une salle d’attente sans combat. Le reçu du Veilleur rouvre sa porte après une panne et permet de réparer le Relevé. Quitter l’attente clôt l’expédition en abandon. Voir [le rapport](ORGANICA_LOT1_RAPPORT.md).
+
+- **06/12 [D] délégué — Organica, lot 2.** Les artères, le détour et le raccourci gardent un retour possible depuis chaque salle, impasse comprise. Les valves ajoutent des passages à sens unique. Le validateur exige que toutes les salles restent reliées à la sortie même avec toutes les valves fermées. Voir [le rapport](ORGANICA_LOT2_RAPPORT.md).
+
+- **06/12 [D] délégué — Organica, lot 3.** Dans l’essai, chaque cœur détruit inverse la valve et modifie la voûte de sa salle. Le sol reste continu. Une variante élargie sert de repli si le resserrement échoue. La contraction attend un appui sûr dans chaque salle occupée. Voir [le rapport](ORGANICA_LOT3_RAPPORT.md).
+
+- **06/12 [D] délégué — Organica, lot 4.** L’essai utilise un fichier de reprise dédié et la salle du cœur identifie le reçu de contraction dans l’expédition. Une valve mémorisée garde sa dernière flèche et devient incertaine après une contraction, jusqu’à une nouvelle observation du seuil. Voir [le rapport](ORGANICA_LOT4_RAPPORT.md).

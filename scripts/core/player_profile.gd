@@ -30,6 +30,7 @@ var origin: String = ""
 var reaper_quest: Dictionary = {}
 ## Reçus V4 facultatifs. Les garder tant qu'un hôte peut renvoyer le gain.
 var coop_receipts: Dictionary = {}
+var retenue_note: bool = false
 
 
 ## Chemin du profil : dans le dossier de sauvegarde, à côté du monde. « Nouveau monde » l'épargne
@@ -68,6 +69,8 @@ func to_dict() -> Dictionary:
 		d["reaper_quest"] = reaper_quest.duplicate(true)
 	if not coop_receipts.is_empty():
 		d["coop_receipts"] = coop_receipts.duplicate()
+	if retenue_note:
+		d["retenue_note"] = true
 	return d
 
 
@@ -75,6 +78,7 @@ func to_dict() -> Dictionary:
 ## acceptée en lecture (champs inconnus ignorés). Jamais de plantage.
 static func from_dict(d: Dictionary) -> PlayerProfile:
 	var p := PlayerProfile.new()
+	p.retenue_note = d.get("retenue_note", false) == true
 	var roster: Variant = d.get("members")
 	if roster is Dictionary:
 		for clan: StringName in ClanMember.CLANS:
@@ -117,7 +121,9 @@ func commit_coop_rewards(path: String, batch: Dictionary) -> Array[String]:
 		if not next.coop_receipts.has(id):
 			var hero_id := StringName(str(reward.get("hero", "")))
 			var biome := StringName(str(reward.get("soul_biome", "")))
-			if biome != &"":
+			if reward.get("retenue_note", false) == true:
+				next.retenue_note = true
+			elif biome != &"":
 				var species := StringName(str(reward.get("soul_boss", "")))
 				if ReaperQuest.MINIBOSS_BY_BIOME.get(biome, &"") != species or species == &"":
 					continue
@@ -136,6 +142,7 @@ func commit_coop_rewards(path: String, batch: Dictionary) -> Array[String]:
 			progress = next.progress
 			reaper_quest = next.reaper_quest
 			coop_receipts = next.coop_receipts
+			retenue_note = next.retenue_note
 	return confirmed
 
 
@@ -202,6 +209,9 @@ func absorb_world(wd: Dictionary, migrating: bool = false) -> bool:
 	for e: Variant in (log_v if log_v is Array else []):
 		if not (e is Dictionary) or not (e.get("expedition", null) is int):
 			continue
+		if e.get("outcome", "") == WorldState.HAUTCREUX_TRAVERSE and not retenue_note:
+			retenue_note = true
+			changed = true
 		var key: String = expedition_key(seed_i, int(e["expedition"]))
 		if migrating:
 			if not counted.has(key):

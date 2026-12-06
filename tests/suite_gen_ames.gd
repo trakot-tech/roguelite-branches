@@ -106,7 +106,7 @@ func _expedition(arena: TestArena, departure: StringName, kind: StringName, appr
 		return false
 	if not _cross(arena, finish[0], finish[0]) or not _cross(arena, finish[1], finish[1]):
 		return false
-	var boss: Enemy = arena.boss if room == BiomeLayout.FORET_GLADE else arena.tier_boss
+	var boss: Enemy = arena.tier_boss
 	if boss == null:
 		t.check(false, "Âmes : le boss principal est présent pour terminer l’expédition")
 		return false
