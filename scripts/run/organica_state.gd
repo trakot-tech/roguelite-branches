@@ -47,6 +47,38 @@ func announce_contraction(room_id: int) -> String:
 	return _terrain.announce_contraction(room_id)
 
 
+## Nombre de cœurs du plan (3 à 5), détruits ou non.
+func heart_total() -> int:
+	var total: int = 0
+	for room: Dictionary in _terrain.state["plan"]["rooms"]:
+		if room.get("heart", &"") != &"":
+			total += 1
+	return total
+
+
+## Un cœur compte comme détruit dès l'annonce, avant même la contraction.
+func destroyed_count() -> int:
+	var destroyed: Dictionary = _terrain.state["destroyed"]
+	return destroyed.size()
+
+
+func hostility() -> StringName:
+	return OrganicaHostility.level(heart_total(), destroyed_count())
+
+
+## Salle du dernier cœur détruit quand il n'en reste plus : le combat final s'y ouvre.
+## -1 tant qu'un cœur reste debout.
+func final_room() -> int:
+	if heart_total() == 0 or destroyed_count() < heart_total():
+		return -1
+	if _terrain.pending_room != -1:
+		return _terrain.pending_room
+	if _applied.is_empty():
+		return -1
+	var last: Dictionary = _applied.back()
+	return int(last.get("room", -1))
+
+
 ## Écrit le reçu, le cœur, les liens, le terrain et les appuis dans le même seuil.
 ## Sur le Web, attendre la confirmation de web_recovery_status avant d’annoncer la reprise.
 ## Sur échec d'écriture, l'annonce reste en attente et la tentative est rejouable.
