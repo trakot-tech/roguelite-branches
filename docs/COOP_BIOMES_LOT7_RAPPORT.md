@@ -57,3 +57,10 @@ Le balayage de `tests/` et `scripts/` ne relève plus de continuation de conditi
 Le pilote compare maintenant l’identité V4 et l’empreinte de la géométrie reconstruite pour la visite attendue. Il compare toujours les offres et les héros avec leurs PV. Dans la Descente, le robot invité lit les appuis de l’hôte et ses intentions transitent par l’invité comme pendant le combat. Le test exige toujours une seule transition par la porte et la confirmation du seuil par l’invité. Le diagnostic du passage reste à confirmer en CI.
 
 Le robot invalide les étapes dont le graphe a changé et lit les bandes avec une valeur par défaut. Les mouvements valides conservent leurs règles. La suite ajoutée couvre le profil préparé, la comparaison des cartes et les deux cas de navigation, avec ou sans appui valide. `git diff --check` et la syntaxe Bash du lanceur passent. Godot et ENet restent à vérifier en CI.
+
+## Quatrième CI réseau
+
+- **54 et 55 — scénario.** À la première frappe sur le fantassin, le pilote déplaçait son corps depuis le pilier et lançait la requête physique de la faux dans le même pas, sans laisser la nouvelle position être prise en compte.
+- **60 — robot.** La porte de l’Antre était ouverte après la victoire, mais le robot de l’invité pouvait déclarer un saut raté après quatre pas alors que l’entrée relayée mettait environ 160 ms à revenir chez l’hôte.
+
+Le fantassin reste à un poste distinct pendant les quatre frappes. Le robot attend l’application des commandes relayées avant d’évaluer l’atterrissage et ralentit à l’approche d’un appui précis. La recette vérifie toujours les auteurs des coups, les âmes et l’XP, le maintien normal de la porte et la confirmation de la visite par l’invité. Les journaux ne donnaient ni les PV lors du coup raté ni les positions au seuil, désormais journalisés si l’échec revient. La suite hors ligne couvre le saut en transit et l’échec après le délai. Exécution Godot et ENet à confirmer en CI.

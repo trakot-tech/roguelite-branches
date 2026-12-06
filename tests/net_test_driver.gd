@@ -2900,6 +2900,12 @@ func _coop_host_door(gate_id: StringName) -> void:
 
 func _coop_wait_crossing(target: StringName, entry: String, visit: int, guest_bot: HeroBot = null) -> bool:
 	var changed := await wait_until(func() -> bool: return arena.sector_version != visit, 18.0)
+	if not changed and is_instance_valid(guest_bot):
+		var gate := arena.gate_by_id(guest_bot.nav_gate)
+		if is_instance_valid(gate):
+			print("NET porte bloquée %s : ouverte=%s, maintien=%.2f, duo prêt=%s, zone=%s, J1=%s (%s), J2=%s (%s)" %
+				[gate.id(), gate.is_open, gate.hold, _coop_confirmed(), gate.rect(),
+				host_hero().global_position, _coop_door_bot.last_action, guest_hero().global_position, guest_bot.last_action])
 	_stop_coop_door_bot()
 	if is_instance_valid(guest_bot):
 		guest_bot.set_physics_process(false)
@@ -3576,7 +3582,9 @@ func _lot5_play_rewards() -> void:
 	other.set_physics_process(false)
 	var post: Vector2 = marked.get_meta(TestArena.ROOM_POST, marked.global_position)
 	marked.global_position = post
-	other.global_position = post + Vector2(95, 0)
+	# Deux postes fixes et hors de portée l'un de l'autre. Le fantassin reste à l'est du pilier.
+	other.global_position = post + Vector2(130, 0)
+	await get_tree().physics_frame
 	var host_gauge := host_hero().kit.soul_gauge()
 	var guest_gauge := guest_hero().kit.soul_gauge()
 	for h: Hero in [host_hero(), guest_hero()]:
@@ -3592,12 +3600,11 @@ func _lot5_play_rewards() -> void:
 	arena._award_kill(marked)  # même notification rejouée
 	check(is_equal_approx(host_gauge.value, marked_soul) and is_zero_approx(guest_gauge.value),
 		"Gains V4 : âme de la créature corrompue au dernier coup seulement, même en cas de doublon")
-	other.global_position = post
-	if not await _lot5_strike(other, NetSync.HOST_SLOT, false):
+	if not await _lot5_strike(other, NetSync.HOST_SLOT, false, -1):
 		return
 	# Vieillit le vrai impact à l'horloge de la cible immobilisée.
 	other._clock += 10.1
-	if not await _lot5_strike(other, NetSync.GUEST_SLOT, true):
+	if not await _lot5_strike(other, NetSync.GUEST_SLOT, true, -1):
 		return
 	check(is_equal_approx(host_gauge.value, marked_soul) and is_equal_approx(guest_gauge.value, other_soul),
 		"Gains V4 : l'invité reçoit l'âme de son propre dernier coup")
@@ -3635,12 +3642,16 @@ func _lot5_play_rewards() -> void:
 		"Gains V4 : renvoi confirmé après redémarrage, deux profils relus à l'identique")
 
 
-func _lot5_strike(target: Enemy, slot: int, lethal: bool) -> bool:
+func _lot5_strike(target: Enemy, slot: int, lethal: bool, facing: int = 1) -> bool:
 	var h := arena.hero_for_slot(slot)
 	h.use_device_input = false
-	h.global_position = target.global_position + Vector2(-24, 0)
+	var ready := await wait_until(func() -> bool: return h.state == Hero.State.NORMAL, 3.0)
+	if not ready or not is_instance_valid(target) or not target.is_alive():
+		check(false, "Gains V4 : attaquant J%d disponible et cible vivante avant la frappe" % slot)
+		return false
+	h.global_position = target.global_position - Vector2(24 * facing, 0)
 	h.velocity = Vector2.ZERO
-	h.facing = 1
+	h.facing = facing
 	if lethal:
 		target.health.hp = 1
 	var before: int = target.health.hp
@@ -3650,6 +3661,9 @@ func _lot5_strike(target: Enemy, slot: int, lethal: bool) -> bool:
 		client_intent({"attack_pressed": true})
 	var hit := await wait_until(func() -> bool:
 		return is_instance_valid(target) and target.health.hp < before and target.last_hero_hit_slot == slot, 3.0)
+	if is_instance_valid(target) and (not hit or target.is_alive() == lethal):
+		print("NET frappe J%d : PV %d → %d, dernier coup J%d, attaquant=%s, cible=%s" %
+			[slot, before, target.health.hp, target.last_hero_hit_slot, h.global_position, target.global_position])
 	check(hit and target.is_alive() != lethal, "Gains V4 : frappe J%d, létale %s" % [slot, lethal])
 	await wait_s(0.35)
 	return hit and is_instance_valid(target) and target.is_alive() != lethal
@@ -3890,6 +3904,8 @@ func _lot7_cross(id: StringName, expected: StringName = &"") -> bool:
 		# Sur la Descente, le relais observe les appuis autoritaires pour les sauts de précision.
 		_relay = HeroIntent.new()
 		guest_bot = _coop_refuge_bot(guest_hero(), id, _relay)
+		# Deux trajets simulés, plus la marge d'application des entrées en physique.
+		guest_bot.nav_input_delay = 2.0 * net.sim_latency_ms / 1000.0 + 0.1
 	else:
 		_coop_guest_door(id)
 	return await _coop_wait_crossing(target, "" if target == SectorDefs.START else entry, visit, guest_bot)

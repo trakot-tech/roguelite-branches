@@ -521,6 +521,8 @@ func _go_to(goal: Vector2, delta: float) -> void:
 ## (nav_misses) ; raté trois fois, il est écarté et le chemin recalculé.
 
 var debug_nav: bool = false
+## Délai de retour d'une commande pour le pilote ENet qui observe la simulation hôte.
+var nav_input_delay: float = 0.0
 
 
 ## Vrai pendant l'exécution d'un mouvement planifié sur terrain généré (saut en cours, élan lancé).
@@ -598,7 +600,7 @@ func _go_to_terrain(sim: ReachSim, goal: Vector2, delta: float) -> void:
 		return
 	var dx: float = start.x - pos.x
 	if absf(dx) > 2.0:
-		_out.move = signf(dx) * (1.0 if absf(dx) > 12.0 else 0.3)
+		_out.move = _nav_align_input(dx)
 	elif absf(hero.velocity.x) > 12.0:
 		_out.move = 0.0
 	else:
@@ -637,10 +639,16 @@ func _step_runup(sim: ReachSim, delta: float) -> void:
 	# Se placer deux cellules en deçà (l'élan n'est simulé que si elles existent).
 	var back: float = rel + 15.0
 	if absf(back) > 2.0:
-		_out.move = -signf(back) * dir * (1.0 if absf(back) > 12.0 else 0.3)
+		_out.move = _nav_align_input(-back * dir)
 	elif absf(hero.velocity.x) < 12.0:
 		_runup["running"] = true
 		_out.move = dir
+
+
+func _nav_align_input(distance: float) -> float:
+	if nav_input_delay > 0.0:
+		return clampf(distance / maxf(12.0, hero.data.run_speed * nav_input_delay * 2.0), -1.0, 1.0)
+	return signf(distance) * (1.0 if absf(distance) > 12.0 else 0.3)
 
 
 func _spot_under(sim: ReachSim, p: Vector2) -> Vector2i:
@@ -668,7 +676,9 @@ func _exec_edge(sim: ReachSim, delta: float) -> void:
 	_edge_stall += delta
 	var start: Vector2 = sim.spots.get(_edge_from, hero.global_position)
 	var dropped: bool = e["kind"] != &"fall" or hero.global_position.y > start.y + 2.0
-	if _edge_frame > 3 and ((hero.is_on_floor() and dropped) or _edge_stall > 3.0):
+	# Avec le relais ENet, les premiers pas du robot précèdent l'application du saut chez l'hôte.
+	var can_have_landed: bool = _edge_stall >= nav_input_delay and _edge_frame > 3
+	if (can_have_landed and hero.is_on_floor() and dropped) or _edge_stall > 3.0:
 		var real := _spot_under(sim, hero.global_position)
 		_edge = {}
 		var target_run: int = sim.runs.get(e["to"], -1)
