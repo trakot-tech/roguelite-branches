@@ -14,11 +14,22 @@ const FACTS: Dictionary = {
 	&"musculaire": {"title": "Cœur musculaire", "consequence": &"effondrements"},
 	&"nerveux": {"title": "Cœur nerveux", "consequence": &"chocs"},
 	&"blinde": {"title": "Cœur blindé", "consequence": &"fragilite"},
+	&"corrosif": {"title": "Cœur corrosif", "consequence": &"fuites"},
+	&"immunitaire": {"title": "Cœur immunitaire", "consequence": &"riposte"},
 }
+## Cœur corrosif : flaques d'acide laissées au pied des décharges.
+const ACID: StringName = &"acide"
+const ACID_HEIGHT: float = 8.0
+const ACID_LIFE: float = 3.0
+const ACID_ARM: float = 0.6
+## Cœur immunitaire : une décharge de plus toutes les 2 séries, 2 au plus.
+const IMMUNE_MAX_EXTRA: int = 2
 ## Cœur blindé : part des dégâts qui traverse l'armure hors des ouvertures.
 const ARMOR_PASS: float = 0.25
 
 var kind: StringName = &"musculaire"
+## Séries d'attaques terminées (renforts du cœur immunitaire).
+var series: int = 0
 var hostility: StringName = OrganicaHostility.DORMANCE
 
 
@@ -58,19 +69,69 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	return super(reduced, source)
 
 
-## Cœur nerveux : une troisième décharge, de l'autre côté de la première.
+## Décharges en plus des 2 de base : 1 pour le cœur nerveux ; pour le cœur
+## immunitaire, 1 de plus toutes les 2 séries terminées, 2 au plus.
+func extra_columns() -> int:
+	match kind:
+		&"nerveux":
+			return 1
+		&"immunitaire":
+			return mini(IMMUNE_MAX_EXTRA, series / 2)
+	return 0
+
+
+## Les décharges en plus s'alignent de l'autre côté de la première, loin du cœur.
 ## Le contrôle de fuite de l'Esprit refuse l'attaque si aucun refuge ne reste.
 func _zones_for(spec: AttackSpec) -> Array[Rect2]:
 	var zones: Array[Rect2] = super(spec)
-	if kind != &"nerveux" or spec != shoots or zones.is_empty() or not is_instance_valid(target):
+	var extra: int = extra_columns()
+	if extra == 0 or spec != shoots or zones.is_empty() or not is_instance_valid(target):
 		return zones
 	var min_x: float = EDGE_MARGIN + SHOOT_WIDTH / 2.0
 	var first: float = clampf(target.global_position.x, min_x, room_width - min_x)
-	var third: float = first + (-SHOOT_SPACING if first < global_position.x else SHOOT_SPACING)
-	if third >= min_x and third <= room_width - min_x:
-		var left: float = third - SHOOT_WIDTH / 2.0
+	var away: float = -1.0 if first < global_position.x else 1.0
+	for index: int in range(1, extra + 1):
+		var center: float = first + away * SHOOT_SPACING * index
+		if center < min_x or center > room_width - min_x:
+			break
+		var left: float = center - SHOOT_WIDTH / 2.0
 		_append_ground_band(zones, left, left + SHOOT_WIDTH, SHOOT_HEIGHT)
 	return zones
+
+
+func _on_attack_finished() -> void:
+	series += 1
+	super()
+
+
+## Cœur corrosif : à la fin des décharges, une flaque d'acide reste au pied de
+## chaque colonne. Elle ne blesse qu'après un court délai, jamais sous un héros.
+func _enter_recovery() -> void:
+	var finished: AttackSpec = current
+	var drops: Array[Rect2] = []
+	if kind == &"corrosif" and finished == shoots:
+		for zone: Rect2 in _zones:
+			drops.append(Rect2(zone.position.x, zone.end.y - ACID_HEIGHT, zone.size.x, ACID_HEIGHT))
+	super()
+	for drop: Rect2 in drops:
+		lay_acid(drop)
+
+
+func lay_acid(area: Rect2) -> Hazard:
+	for hero: Hero in alive_heroes():
+		if hero._body_rect().intersects(area):
+			return null
+	# Le cœur ne se blesse pas avec son propre acide.
+	var own := Rect2(global_position - Vector2(body_size.x / 2.0, body_size.y), body_size)
+	if own.intersects(area):
+		return null
+	var parent := get_parent()
+	if parent == null:
+		return null
+	var puddle := Hazard.new()
+	puddle.setup(area, true, ACID, ACID_LIFE, ACID_ARM)
+	parent.add_child(puddle)
+	return puddle
 
 
 func boss_title() -> String:
