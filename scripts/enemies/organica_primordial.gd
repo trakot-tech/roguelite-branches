@@ -3,12 +3,12 @@ extends OrganicaHeart
 ## Cœur primordial (lot 10, 1re tranche) : le dernier cœur d'Organica se réveille.
 ## Il hérite des pouvoirs de tous les cœurs détruits, et le pouvoir du dernier cœur
 ## (le « dominant ») est renforcé. Le combat a 3 phases, chacune annoncée par une pause :
-## phase 1, le pouvoir dominant seul ; phase 2 (sous 66 % des PV), la moitié des pouvoirs
-## hérités ; phase 3 (sous 33 %), tous. Les attaques restent celles des cœurs : annoncées,
+## phase 1, le pouvoir dominant seul ; phase 2 (sous 70 % des PV, comme le cahier), la moitié des pouvoirs
+## hérités ; phase 3 (sous 35 %), tous. Les attaques restent celles des cœurs : annoncées,
 ## avec un refuge (le contrôle de fuite de l'Esprit refuse une attaque sans refuge).
 
 const HP_FACTOR: float = 1.5
-const TIER_AT: Array[float] = [0.66, 0.33]
+const TIER_AT: Array[float] = [0.70, 0.35]
 const TIER_CUES: Array[String] = [
 	"Le dernier cœur se gonfle de tout ce que tu as détruit.",
 	"Les pouvoirs des cœurs morts reviennent dans ses battements.",

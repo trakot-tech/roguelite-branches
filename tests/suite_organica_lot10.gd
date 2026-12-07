@@ -51,13 +51,13 @@ func _test_fight(t: Node) -> void:
 	var phase_one: bool = boss.tier == 1 and boss.has_trait(&"blinde") and not boss.has_trait(&"nerveux")
 	var changes: Array[int] = []
 	boss.tier_changed.connect(func(new_tier: int) -> void: changes.append(new_tier))
-	# Sous 66 % : la moitié des pouvoirs hérités (2 sur 3), dans l'ordre de destruction.
+	# Sous 70 % : la moitié des pouvoirs hérités (2 sur 3), dans l'ordre de destruction.
 	boss.health.hp = int(boss.health.max_hp * 0.6)
 	var to_two: bool = boss.check_tier()
 	var phase_two: bool = boss.tier == 2 and boss.has_trait(&"nerveux") and boss.has_trait(&"corrosif") \
 		and not boss.has_trait(&"symbiotique")
 	t.check(phase_one and to_two and phase_two and not boss.check_tier(),
-		"BOS-01 · phase 2 sous 66 %% : la moitié des pouvoirs hérités s'ajoute, une seule fois")
+		"BOS-01 · phase 2 sous 70 %% : la moitié des pouvoirs hérités s'ajoute, une seule fois")
 	# Chute brutale sous 33 % : on passe quand même par chaque phase, une à la fois.
 	boss.health.hp = 10
 	boss.tier = 1
@@ -68,7 +68,7 @@ func _test_fight(t: Node) -> void:
 	t.check(changes == [2, 3] and boss.has_trait(&"symbiotique") and not boss.check_tier(),
 		"BOS-01 · jamais de phase sautée, et rien après la phase 3 (%s)" % [changes])
 	t.check(Hud.boss_label_text(boss, boss.boss_title()) == "Cœur primordial  —  phase 3/3"
-		and Hud.boss_bar_marks(boss).size() == 2 and Hud.boss_bar_marks(boss)[0] == 0.66 and boss.tier_cue() != "",
+		and Hud.boss_bar_marks(boss).size() == 2 and Hud.boss_bar_marks(boss)[0] == 0.70 and boss.tier_cue() != "",
 		"BOS-01 · le bandeau du boss montre la phase sur 3 et les seuils sur la barre")
 	t.check(boss.current == null and boss._phase_pose_until > boss._clock,
 		"BOS-01 · chaque changement de phase arrête l'attaque et laisse une pause visible")
