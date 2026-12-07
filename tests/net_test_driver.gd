@@ -3147,6 +3147,10 @@ func _host_coop_biomes_lot3() -> void:
 ## Isole la validation des voyages du temps passé à parcourir les salles intermédiaires.
 ## Les portes suivent le maintien normal et les victoires passent par les dégâts et signaux du jeu.
 func _coop_travel_fixture_door(gate_id: StringName) -> bool:
+	# Sous forte latence, la porte s'ouvre parfois quelques images après la dernière victoire.
+	await wait_until(func() -> bool:
+		var waiting := arena.gate_by_id(gate_id)
+		return is_instance_valid(waiting) and waiting.is_open and waiting.visible, 5.0)
 	var gate := arena.gate_by_id(gate_id)
 	if not is_instance_valid(gate) or not gate.is_open or not gate.visible:
 		check(false, "Voyages V4 : porte ouverte %s" % gate_id)
