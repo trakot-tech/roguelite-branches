@@ -136,6 +136,39 @@ func final_room() -> int:
 	return int(last.get("room", -1))
 
 
+## Pouvoirs du Cœur primordial (récit H-11) : le dernier cœur détruit domine, les autres
+## sont hérités dans l'ordre de destruction, sans doublon. Vide tant qu'un cœur reste debout.
+## Un cœur mutant apporte ses 2 propriétés empruntées.
+func primordial_powers() -> Dictionary:
+	var room: int = final_room()
+	if room == -1:
+		return {}
+	var order: Array[int] = []
+	for receipt: Dictionary in _applied:
+		order.append(int(receipt.get("room", -1)))
+	if _terrain.pending_room != -1:
+		order.append(_terrain.pending_room)
+	var dominant: Array[StringName] = _heart_powers(room)
+	var inherited: Array[StringName] = []
+	for room_id: int in order:
+		if room_id == room:
+			continue
+		for power: StringName in _heart_powers(room_id):
+			if not dominant.has(power) and not inherited.has(power):
+				inherited.append(power)
+	return {"room": room, "dominant": dominant, "inherited": inherited}
+
+
+func _heart_powers(room_id: int) -> Array[StringName]:
+	var heart: StringName = _terrain.state["destroyed"].get(room_id, &"")
+	var powers: Array[StringName] = []
+	if heart == &"mutant":
+		powers = OrganicaHeart.mutant_traits(_seed)
+	elif OrganicaHeart.MUTANT_POOL.has(heart):
+		powers.append(heart)
+	return powers
+
+
 ## Écrit le reçu, le cœur, les liens, le terrain et les appuis dans le même seuil.
 ## Sur le Web, attendre la confirmation de web_recovery_status avant d’annoncer la reprise.
 ## Sur échec d'écriture, l'annonce reste en attente et la tentative est rejouable.

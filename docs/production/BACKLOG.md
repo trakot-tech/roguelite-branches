@@ -106,6 +106,7 @@ Preuve : `tests/suite_organica_lot10.gd` ; run CI 47809865478 vert (9 782 ok, r�
 
 ### H-11 : Cœur primordial, arène et fin A (lot 10, tranches suivantes)
 Critères d'acceptation :
+- [x] les pouvoirs du Cœur primordial viennent des cœurs détruits pendant la partie (`OrganicaState.primordial_powers`)
 - [ ] la salle du dernier cœur se transforme en arène, sans coincer un héros
 - [ ] la chute du Cœur ouvre la sortie A, une seule fois
 Estimation : L · Statut : à faire · Revue croisée : oui (boucle de jeu, sauvegardes)
@@ -141,3 +142,15 @@ Critères d'acceptation :
 - [ ] robots Linux et Web sur les sorties A, B et C ; temps, mémoire et images par seconde mesurés
 - [ ] accord du joueur avant d'ouvrir Organica au public
 Estimation : L · Statut : à faire
+
+## Hors épopée
+### H-17 : test réseau instable « porte ouverte puits_soins » (deux Faucheuses)
+Le scénario échoue de temps en temps (« premier invité coupé avant confirmation », graine 12345), sans lien avec Organica :
+vu le 07/12 aux runs 47776407393 et 47818064955, puis passé à la relance.
+Critères d'acceptation :
+- [ ] cause trouvée et corrigée, ou attente bornée et documentée
+  Piste du 07/12 : l'hôte attend 5 s que la porte du marchand s'ouvre après les deux combats, et elle reste fermée.
+  La porte s'ouvre quand la salle est vidée : un ennemi est peut-être encore compté.
+  Le test écrit maintenant l'état de la salle (ligne « NET diag porte ») au prochain échec.
+- [ ] 10 passages de suite sans échec
+Estimation : M · Statut : à faire · Revue croisée : oui (réseau)

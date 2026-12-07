@@ -6,6 +6,7 @@ const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 
 func run(t: Node) -> void:
 	_test_configure(t)
+	_test_powers_from_run(t)
 	await _test_fight(t)
 
 
@@ -97,3 +98,39 @@ func _list(values: Array) -> Array[StringName]:
 	var result: Array[StringName] = []
 	result.assign(values)
 	return result
+
+
+## H-11 : les pouvoirs viennent des cœurs détruits pendant l'expédition.
+func _test_powers_from_run(t: Node) -> void:
+	for run_seed: int in [51803, 7, 42]:
+		var expedition := OrganicaState.begin(run_seed)
+		if expedition == null:
+			t.check(false, "H-11 · préparation de la graine %d" % run_seed)
+			continue
+		var plan: Dictionary = expedition.to_dict()["plan"]
+		var hearts: Array[int] = []
+		for room_id: int in range(plan["rooms"].size()):
+			if plan["rooms"][room_id]["heart"] != &"":
+				hearts.append(room_id)
+		var dir := "user://organica_lot10_%d_%d" % [run_seed, Time.get_ticks_usec()]
+		var early: bool = expedition.primordial_powers().is_empty()
+		for index: int in range(hearts.size()):
+			if expedition.announce_contraction(hearts[index]).is_empty():
+				break
+			if index + 1 < hearts.size():
+				expedition.commit_contraction(dir, {0: {"room": hearts[index], "feet": OrganicaTerrain.ENTRY_FEET}})
+		var powers: Dictionary = expedition.primordial_powers()
+		var dominant: Array = powers.get("dominant", [])
+		var inherited: Array = powers.get("inherited", [])
+		var boss := OrganicaPrimordial.new()
+		var typed_dominant: Array[StringName] = []
+		typed_dominant.assign(dominant)
+		var typed_inherited: Array[StringName] = []
+		typed_inherited.assign(inherited)
+		var usable: bool = boss.configure_primordial(typed_dominant, typed_inherited, expedition.hostility())
+		boss.free()
+		t.check(early and powers.get("room", -1) == hearts.back() and not dominant.is_empty()
+			and inherited.size() <= 5 and usable,
+			"H-11 · graine %d : le dernier cœur domine, les autres sont hérités (%s + %s)" % [run_seed, dominant, inherited])
+		SaveStore.clear(dir.path_join(OrganicaState.FILE))
+		DirAccess.remove_absolute(dir)

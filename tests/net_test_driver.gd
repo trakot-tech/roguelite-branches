@@ -3154,6 +3154,7 @@ func _coop_travel_fixture_door(gate_id: StringName) -> bool:
 	var gate := arena.gate_by_id(gate_id)
 	if not is_instance_valid(gate) or not gate.is_open or not gate.visible:
 		check(false, "Voyages V4 : porte ouverte %s" % gate_id)
+		_print_closed_gate(gate)
 		return false
 	var visit: int = arena.sector_version
 	var destination: StringName = gate.data["to"]
@@ -3161,6 +3162,17 @@ func _coop_travel_fixture_door(gate_id: StringName) -> bool:
 	_coop_travel_place(RunGraph.gate_foot(gate.data))
 	arena._process_gates(SectorGate.HOLD_TIME)
 	return await _coop_wait_crossing(destination, entry, visit)
+
+
+## H-17 : échec rare sous latence. Note l'état de la salle pour trouver la cause au prochain échec.
+func _print_closed_gate(gate: SectorGate) -> void:
+	var alive: Array[String] = []
+	for node: Node in arena.actors.get_children():
+		if is_instance_valid(node) and node is Enemy and not (node as Enemy).health.is_dead():
+			alive.append("%s %s" % [node.get_class(), node.name])
+	print("NET diag porte : existe=%s ouverte=%s visible=%s restants=%d résolue=%s rencontre=%s vivants=%s" % [
+		is_instance_valid(gate), is_instance_valid(gate) and gate.is_open, is_instance_valid(gate) and gate.visible,
+		arena._remaining, arena._resolved, arena.encounter, alive])
 
 
 func _coop_travel_place(foot: Vector2) -> void:
