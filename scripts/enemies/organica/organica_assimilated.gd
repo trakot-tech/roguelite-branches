@@ -8,6 +8,8 @@ const LEARNED_PASS: float = 0.5
 
 var claw := AttackSpec.make(&"assimile_griffe", &"melee", 0.4, 0.1, 0.5, 9)
 var learned: Array[StringName] = []
+## Toutes les techniques qui l'ont déjà touché (déclencheur de mutation de l'espèce).
+var seen: Array[StringName] = []
 
 
 func _setup_species() -> void:
@@ -49,8 +51,15 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	return applied
 
 
+## Déclencheur « technique » : chaque technique jamais vue qui le touche compte,
+## même s'il ne peut pas encore la retenir (Originel).
 func learn(ability: StringName) -> void:
-	if memory_size() == 0 or ability == &"":
+	if ability == &"":
+		return
+	if not seen.has(ability):
+		seen.append(ability)
+		act()
+	if memory_size() == 0:
 		return
 	learned.erase(ability)
 	learned.append(ability)

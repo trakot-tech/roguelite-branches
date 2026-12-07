@@ -86,7 +86,8 @@ func combo_left() -> int:
 
 func _active_process(_delta: float) -> void:
 	if current == strike:
-		hit_heroes_in(front_rect(STRIKE_SIZE))
+		if hit_heroes_in(front_rect(STRIKE_SIZE)) > 0:
+			act()
 
 
 func telegraph_rects() -> Array[Rect2]:

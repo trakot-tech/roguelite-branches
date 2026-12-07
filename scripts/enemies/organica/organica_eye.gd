@@ -50,6 +50,7 @@ func alert_allies() -> int:
 			continue
 		other.target = target
 		alerted += 1
+	act()
 	return alerted
 
 

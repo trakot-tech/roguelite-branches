@@ -73,6 +73,7 @@ func weave() -> int:
 		links.append(other)
 		other.damage_mult *= BOOST
 		woven += 1
+		act()
 	return links.size()
 
 

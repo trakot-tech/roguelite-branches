@@ -65,6 +65,14 @@ func telegraph_rects() -> Array[Rect2]:
 	return []
 
 
+## Déclencheur « survie » : encaisser un coup et rester en vie.
+func receive_hit(info: DamageInfo, source: Node) -> bool:
+	var applied: bool = super(info, source)
+	if applied and is_alive():
+		act()
+	return applied
+
+
 func _die() -> void:
 	var first_death: bool = phase != Phase.DEAD
 	super()

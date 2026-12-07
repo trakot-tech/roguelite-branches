@@ -36,12 +36,16 @@ func armored() -> bool:
 		and phase != Phase.STAGGER and phase != Phase.DEAD
 
 
+## Déclencheur « protection » : encaisser un coup et tenir debout.
 func receive_hit(info: DamageInfo, source: Node) -> bool:
-	if not armored() or info == null:
-		return super(info, source)
-	var reduced: DamageInfo = info.copy()
-	reduced.amount = maxi(1, int(floor(info.amount * ARMOR_PASS)))
-	return super(reduced, source)
+	var hit: DamageInfo = info
+	if armored() and info != null:
+		hit = info.copy()
+		hit.amount = maxi(1, int(floor(info.amount * ARMOR_PASS)))
+	var applied: bool = super(hit, source)
+	if applied and is_alive():
+		act()
+	return applied
 
 
 func slam_rects() -> Array[Rect2]:

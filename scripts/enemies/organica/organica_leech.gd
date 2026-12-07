@@ -68,6 +68,7 @@ func drain(dealt: int) -> int:
 	var before: int = health.hp
 	health.hp = mini(health.max_hp, health.hp + maxi(1, roundi(dealt * DRAIN_SHARE)))
 	drained += dealt
+	act()
 	return health.hp - before
 
 

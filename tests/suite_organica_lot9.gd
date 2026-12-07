@@ -17,6 +17,7 @@ func run(t: Node) -> void:
 	await _test_brooder(t)
 	await _test_weaver(t)
 	await _test_devourer(t)
+	await _test_triggers(t)
 
 
 func _spawn(world: Node2D, beast: OrganicaBeast, x: float) -> void:
@@ -215,7 +216,17 @@ func _test_maw(t: Node) -> void:
 		"MOB-01 · la Gueule mord au contact ; mutée, sa langue attrape à 90 px")
 	lead.start_attack(lead.bite)
 	t.check(near.current == near.bite and near.phase == Enemy.Phase.WINDUP and far.current == null,
-		"MOB-01 · en Abomination, les Gueules proches mordent ensemble, pas les lointaines")
+		"MOB-01 · en Abomination, les Gueules proches mordent ensemble, pas les lointaines (%s)" % [far.current != null])
+	var chain := OrganicaMaw.new()
+	chain.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, chain, 700.0)
+	await t._frames(1)
+	near.current = null
+	near.phase = Enemy.Phase.IDLE
+	lead.current = null
+	lead.phase = Enemy.Phase.IDLE
+	t.check(lead.echo_bite() == 1 and near.current == near.bite and chain.current == null,
+		"MOB-02 · l'écho ne se propage pas de Gueule en Gueule")
 	await t._cleanup(world)
 
 
@@ -318,9 +329,10 @@ func _test_devourer(t: Node) -> void:
 	t.check(world.get_tree().get_nodes_in_group(&"organica_corpses").size() == 2,
 		"MOB-01 · chaque monstre d'Organica laisse un cadavre")
 	eater.health.hp = 20
+	var strength: float = eater.damage_mult
 	var healed: int = eater.eat_nearby()
 	var expected: int = roundi(eater.health.max_hp * 0.25)
-	t.check(healed == expected and eater.meals == 1 and is_equal_approx(eater.damage_mult, 1.1),
+	t.check(healed == expected and eater.meals == 1 and is_equal_approx(eater.damage_mult, strength * 1.1),
 		"MOB-01 · le Dévoreur muté mange le cadavre proche : +25 %% de PV et +10 %% de dégâts (%d sur %d)" % [healed, expected])
 	await t._frames(1)
 	t.check(eater.eat_nearby() == -1 and eater.meals == 1,
@@ -362,3 +374,52 @@ func _test_population(t: Node) -> void:
 	t.check(made.is_empty() and OrganicaPopulation.create(&"inconnu", 0, OrganicaHostility.DORMANCE) == null
 		and OrganicaPopulation.create(&"oeil", 9, OrganicaHostility.DORMANCE) == null,
 		"MOB-01 · chaque espèce se crée, réglée sur son stade (%s)" % [made])
+
+
+## Chaque espèce compte les actions de son propre déclencheur, et seulement elles.
+func _test_triggers(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var made: Dictionary = {}
+	var x: float = 100.0
+	for kind: StringName in OrganicaBestiary.SPECIES:
+		var beast: OrganicaBeast = OrganicaPopulation.create(kind, OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE, 40)
+		_spawn(world, beast, x)
+		made[kind] = beast
+		x += 40.0
+	var hero: Hero = t._spawn_hero(world, SABREUR, 60.0)
+	await t._frames(2)
+	var heard: Array[int] = []
+	(made[&"parasite"] as OrganicaBeast).acted.connect(func(id: int, amount: int) -> void: heard.append(id * 10 + amount))
+	var idle: bool = true
+	for kind: StringName in made:
+		idle = idle and (made[kind] as OrganicaBeast).actions == 0
+	(made[&"parasite"] as OrganicaBeast).receive_hit(DamageInfo.make(3, &"coup"), null)
+	var eye := made[&"oeil"] as OrganicaEye
+	eye.target = hero
+	eye.alert_allies()
+	(made[&"gardien"] as OrganicaBeast).receive_hit(DamageInfo.make(3, &"coup"), null)
+	(made[&"sangsue"] as OrganicaLeech).drain(4)
+	(made[&"sangsue"] as OrganicaLeech).drain(0)
+	var copycat := made[&"assimile"] as OrganicaAssimilated
+	for ability: StringName in [&"coup", &"sort", &"coup"]:
+		copycat.health.invulnerable_time = 0.0
+		copycat.receive_hit(DamageInfo.make(2, ability), null)
+	(made[&"genitrice"] as OrganicaBrooder).lay_egg()
+	(made[&"tisseur"] as OrganicaWeaver).weave()
+	var corpse := OrganicaCorpse.new()
+	corpse.position = (made[&"devoreur"] as OrganicaBeast).position
+	world.add_child(corpse)
+	(made[&"devoreur"] as OrganicaDevourer).eat_nearby()
+	var counts: Dictionary = {}
+	for kind: StringName in made:
+		counts[kind] = (made[kind] as OrganicaBeast).actions
+	t.check(idle and counts[&"parasite"] == 1 and counts[&"oeil"] == 1 and counts[&"gardien"] == 1
+		and counts[&"sangsue"] == 1 and counts[&"assimile"] == 2 and counts[&"genitrice"] == 1
+		and counts[&"tisseur"] == 1 and counts[&"devoreur"] == 1,
+		"MOB-01 · chaque espèce compte son déclencheur (%s)" % [counts])
+	t.check(heard == [401], "MOB-01 · le signal donne l'identifiant du monstre et le nombre d'actions (%s)" % [heard])
+	var dead := made[&"parasite"] as OrganicaBeast
+	dead._die()
+	dead.act()
+	t.check(dead.actions == 1, "MOB-02 · un monstre mort ne compte plus rien")
+	await t._cleanup(world)

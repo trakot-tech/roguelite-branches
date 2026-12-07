@@ -70,6 +70,7 @@ func lay_egg() -> OrganicaCrawler:
 	parent.add_child(child)
 	_brood.append(child)
 	laid += 1
+	act()
 	return child
 
 

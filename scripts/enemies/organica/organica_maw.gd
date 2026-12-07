@@ -11,6 +11,9 @@ const LINK_RANGE: float = 240.0
 
 var bite := AttackSpec.make(&"gueule_morsure", &"melee", 0.45, 0.1, 0.6, 10)
 var tongue := AttackSpec.make(&"gueule_langue", &"volley", 0.7, 0.15, 0.7, 5)
+## Vrai pendant une morsure entraînée par une autre Gueule : elle ne relance pas
+## l'écho, sinon la morsure se propagerait de proche en proche dans toute la salle.
+var _echoed: bool = false
 
 
 func _setup_species() -> void:
@@ -44,8 +47,9 @@ func tongue_rect() -> Rect2:
 
 
 func _on_windup_start(spec: AttackSpec) -> void:
-	if spec == bite and stage >= OrganicaBestiary.ABOMINATION:
+	if spec == bite and stage >= OrganicaBestiary.ABOMINATION and not _echoed:
 		echo_bite()
+	_echoed = false
 
 
 ## Bouches liées : les autres Gueules proches et prêtes mordent en même temps.
@@ -58,6 +62,7 @@ func echo_bite() -> int:
 			continue
 		if other.global_position.distance_to(global_position) > LINK_RANGE:
 			continue
+		other._echoed = true
 		other.start_attack(other.bite)
 		joined += 1
 	return joined
@@ -65,7 +70,8 @@ func echo_bite() -> int:
 
 func _active_process(_delta: float) -> void:
 	if current == bite:
-		hit_heroes_in(front_rect(Vector2(24, 16)))
+		if hit_heroes_in(front_rect(Vector2(24, 16))) > 0:
+			act()
 	elif current == tongue:
 		var zone: Rect2 = tongue_rect()
 		for node: Node in get_tree().get_nodes_in_group(&"heroes"):
@@ -73,7 +79,8 @@ func _active_process(_delta: float) -> void:
 			if hero == null or hero.is_dead() or not hero._body_rect().intersects(zone):
 				continue
 			hero.velocity.x = -facing * PULL
-		hit_heroes_in(zone)
+		if hit_heroes_in(zone) > 0:
+			act()
 
 
 func telegraph_rects() -> Array[Rect2]:

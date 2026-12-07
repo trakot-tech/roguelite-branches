@@ -53,6 +53,7 @@ func eat_nearby() -> int:
 	if best == null or not best.consume():
 		return -1
 	meals += 1
+	act()
 	if stage >= OrganicaBestiary.MUTE and meals <= MEAL_BOOST_MAX:
 		damage_mult *= MEAL_BOOST
 	var before: int = health.hp

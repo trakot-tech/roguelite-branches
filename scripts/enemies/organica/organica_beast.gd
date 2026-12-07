@@ -9,6 +9,11 @@ const STAGE_HP: Array[float] = [1.0, 1.25, 1.5]
 var monster_id: int = -1
 var stage: int = OrganicaBestiary.ORIGINEL
 var hostility: StringName = OrganicaHostility.DORMANCE
+## Actions du déclencheur de l'espèce faites pendant ce combat. La salle les transmet
+## au registre des monstres (OrganicaBestiary.record), qui décide de la mutation.
+var actions: int = 0
+
+signal acted(id: int, amount: int)
 
 
 ## À appeler avant add_child. Refuse un stade ou un niveau inconnu.
@@ -45,5 +50,30 @@ func _die() -> void:
 			parent.add_child.call_deferred(corpse)
 
 
+## Le monstre vient de faire une action de son déclencheur.
+func act(amount: int = 1) -> void:
+	if amount <= 0 or not is_alive():
+		return
+	actions += amount
+	acted.emit(monster_id, amount)
+
+
 func leaves_corpse() -> bool:
 	return true
+
+
+## Signe du stade, commun aux 10 espèces : 2 pics d'os quand il est Muté ;
+## 4 pics et un contour violet en Abomination. On lit le danger d'un coup d'œil.
+func _draw_variant() -> void:
+	super()
+	if stage == OrganicaBestiary.ORIGINEL or phase == Phase.DEAD:
+		return
+	var half: float = body_size.x / 2.0
+	var top: float = -body_size.y
+	var spikes: int = 2 if stage == OrganicaBestiary.MUTE else 4
+	for index: int in range(spikes):
+		var x: float = -half + body_size.x * (index + 1) / float(spikes + 1)
+		draw_colored_polygon(PackedVector2Array([Vector2(x - 2.0, top), Vector2(x + 2.0, top),
+			Vector2(x, top - 4.0 - stage * 2.0)]), Color("#e6d9bd"))
+	if stage == OrganicaBestiary.ABOMINATION:
+		draw_rect(Rect2(-half - 1.0, top - 1.0, body_size.x + 2.0, body_size.y + 2.0), Color("#9272d1"), false, 1.0)
