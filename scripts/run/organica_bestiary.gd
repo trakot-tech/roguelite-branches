@@ -77,6 +77,14 @@ func stage(id: int) -> int:
 	return int(_monsters[id]["stage"]) if _monsters.has(id) else -1
 
 
+func species(id: int) -> StringName:
+	return _monsters[id]["species"] if _monsters.has(id) else &""
+
+
+func events(id: int) -> int:
+	return int(_monsters[id]["events"]) if _monsters.has(id) else -1
+
+
 func fate(id: int) -> StringName:
 	return _monsters[id]["fate"] if _monsters.has(id) else &""
 
@@ -146,6 +154,19 @@ func devour(eater: int, corpse: int, hostility: StringName) -> bool:
 	return true
 
 
+## Un cadavre a été mangé en combat (le repas est compté à part, par l'action du Dévoreur).
+func mark_eaten(id: int) -> bool:
+	if not _monsters.has(id) or _monsters[id]["fate"] != DEAD:
+		return false
+	_monsters[id]["fate"] = EATEN
+	return true
+
+
+## Les numéros des monstres, sans copier tout le registre.
+func ids() -> Array:
+	return _monsters.keys()
+
+
 func to_dict() -> Dictionary:
 	return {"next": _next_id, "monsters": _monsters.duplicate(true)}
 
@@ -156,8 +177,9 @@ static func from_dict(data: Variant, room_count: int) -> OrganicaBestiary:
 		return null
 	var next: Variant = data.get("next", 1)
 	var monsters: Variant = data.get("monsters", {})
-	if not next is int or not monsters is Dictionary or monsters.size() > MAX_MONSTERS:
+	if not next is int or next < 1 or not monsters is Dictionary or monsters.size() > MAX_MONSTERS:
 		return null
+	var per_room: Dictionary = {}
 	var result := OrganicaBestiary.new()
 	for key: Variant in monsters:
 		var entry: Variant = monsters[key]
@@ -179,6 +201,14 @@ static func from_dict(data: Variant, room_count: int) -> OrganicaBestiary:
 			return null
 		if not saved_fate is StringName or not FATES.has(saved_fate):
 			return null
+		# Mêmes règles que le tirage : 4 monstres au plus par salle, une seule
+		# Génitrice, un seul Tisseur et un seul Dévoreur par salle.
+		var here: Array = per_room.get(room_id, [])
+		if here.size() >= OrganicaPopulation.ROOM_MAX \
+				or (OrganicaPopulation.ONE_PER_ROOM.has(species) and here.has(species)):
+			return null
+		here.append(species)
+		per_room[room_id] = here
 		result._monsters[key] = {"species": species, "room": room_id, "events": events,
 			"stage": saved_stage, "fate": saved_fate}
 	result._next_id = next

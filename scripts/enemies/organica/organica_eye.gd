@@ -4,6 +4,8 @@ extends OrganicaBeast
 ## Muté : rayon horizontal annoncé. Abomination : rayon plus long.
 
 const ALERT_RANGE: float = 200.0
+## Portée de vue donnée aux monstres alertés.
+const ALERTED_RANGE: float = 320.0
 const RAY_HEIGHT: float = 10.0
 const RAY_LENGTH: Array[float] = [0.0, 200.0, 300.0]
 
@@ -49,8 +51,14 @@ func alert_allies() -> int:
 		if other.global_position.distance_to(global_position) > ALERT_RANGE:
 			continue
 		other.target = target
+		# Ce qui fait attaquer une bête, c'est sa portée de vue : l'alerte l'élargit,
+		# comme quand elle est touchée de loin (Beast.receive_hit).
+		var beast := other as Beast
+		if beast != null:
+			beast.detect_range = maxf(beast.detect_range, ALERTED_RANGE)
 		alerted += 1
-	act()
+	if alerted > 0:
+		act()
 	return alerted
 
 

@@ -11,6 +11,8 @@ const MEAL_BOOST_MAX: int = 3
 
 var bite := AttackSpec.make(&"devoreur_morsure", &"melee", 0.45, 0.1, 0.6, 9)
 var meals: int = 0
+const LOOK_EVERY: float = 0.2
+var _look_wait: float = 0.0
 
 
 func _setup_species() -> void:
@@ -35,7 +37,9 @@ func _pick_attack(d: Vector2) -> AttackSpec:
 
 
 func _think(delta: float) -> void:
-	if current == null and is_alive():
+	_look_wait -= delta
+	if current == null and is_alive() and _look_wait <= 0.0:
+		_look_wait = LOOK_EVERY
 		eat_nearby()
 	super(delta)
 
@@ -50,7 +54,7 @@ func eat_nearby() -> int:
 		var gap: float = corpse.global_position.distance_to(global_position)
 		if gap <= EAT_RANGE and (best == null or gap < best.global_position.distance_to(global_position)):
 			best = corpse
-	if best == null or not best.consume():
+	if best == null or not best.consume(monster_id):
 		return -1
 	meals += 1
 	act()

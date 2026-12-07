@@ -19,6 +19,7 @@ func run(t: Node) -> void:
 	await _test_devourer(t)
 	await _test_triggers(t)
 	await _test_servants(t)
+	await _test_review_fixes(t)
 
 
 func _spawn(world: Node2D, beast: OrganicaBeast, x: float) -> void:
@@ -462,4 +463,68 @@ func _test_servants(t: Node) -> void:
 	t.check(Servant.take_corpse(Vector2(610, 320), 30.0).is_empty(),
 		"H-6 · un cadavre mangé ne peut plus être relevé")
 	Servant.clear_corpses()
+	await t._cleanup(world)
+
+
+## Défauts trouvés par la relecture du 07/12 : chacun a son test.
+func _test_review_fixes(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	# Génitrice : un petit mort puis supprimé de la scène ne bloque plus la ponte.
+	var mother := OrganicaBrooder.new()
+	mother.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, mother, 200.0)
+	await t._frames(2)
+	var baby: OrganicaCrawler = mother.lay_egg()
+	t.check(baby != null and not baby.leaves_corpse(), "Relecture · les petits de la Génitrice ne laissent pas de cadavre")
+	baby._die()
+	baby.queue_free()
+	await t._frames(2)
+	t.check(mother.brood_alive() == 0 and mother.lay_egg() != null,
+		"Relecture · la Génitrice repond après la disparition de son petit")
+	# Tisseur : un monstre relié supprimé de la scène ne casse ni les liens ni le dessin.
+	var weaver := OrganicaWeaver.new()
+	weaver.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, weaver, 500.0)
+	var linked := OrganicaGuardian.new()
+	linked.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, linked, 530.0)
+	await t._frames(2)
+	weaver.weave()
+	var had_link: bool = weaver.links.size() == 1
+	linked.queue_free()
+	await t._frames(2)
+	weaver.queue_redraw()
+	await t._frames(1)
+	weaver.weave()
+	t.check(had_link and weaver.links.size() <= 1, "Relecture · le Tisseur survit à la disparition d'un monstre relié")
+	# Œil : l'alerte élargit vraiment la vue du monstre alerté.
+	var eye := OrganicaEye.new()
+	eye.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, eye, 800.0)
+	var sleeper := OrganicaGuardian.new()
+	sleeper.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, sleeper, 900.0)
+	var hero: Hero = t._spawn_hero(world, SABREUR, 760.0)
+	await t._frames(2)
+	var before: float = sleeper.detect_range
+	eye.target = hero
+	var alone_eye := OrganicaEye.new()
+	alone_eye.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, alone_eye, 3000.0)
+	await t._frames(1)
+	alone_eye.target = hero
+	alone_eye.alert_allies()
+	t.check(eye.alert_allies() >= 1 and sleeper.detect_range >= OrganicaEye.ALERTED_RANGE and before < OrganicaEye.ALERTED_RANGE
+		and alone_eye.actions == 0, "Relecture · l'alerte de l'Œil élargit la vue ; un Œil seul ne mute pas pour rien")
+	# Gueule : une Gueule étourdie n'est pas forcée à mordre.
+	var lead := OrganicaMaw.new()
+	lead.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, lead, 1400.0)
+	var dazed := OrganicaMaw.new()
+	dazed.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, dazed, 1460.0)
+	await t._frames(2)
+	dazed.phase = Enemy.Phase.STAGGER
+	t.check(lead.echo_bite() == 0 and dazed.phase == Enemy.Phase.STAGGER,
+		"Relecture · l'écho de la Gueule ne réveille pas une Gueule étourdie")
 	await t._cleanup(world)

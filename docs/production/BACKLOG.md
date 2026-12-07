@@ -39,17 +39,29 @@ Preuve : `suite_organica_lot9.gd` ; run CI 47783549599 vert (9 757 ok, réseau t
 ### H-4 : Les monstres apparaissent dans les salles
 En tant que joueur, je veux rencontrer les monstres tirés pour chaque salle, pour vraiment combattre dans Organica.
 Critères d'acceptation :
-- [ ] chaque salle crée ses monstres depuis le registre, au bon stade et à la bonne hostilité
-- [ ] un monstre tué reste mort quand on revient dans la salle
-- [ ] les signaux « acted » des monstres arrivent au registre (`OrganicaBestiary.record`)
-- [ ] aucune régression des tests existants
-Estimation : L · Statut : à faire · Revue croisée : oui (boucle de jeu, `test_arena.gd`)
+- [x] chaque salle crée ses monstres depuis le registre, au bon stade et à la bonne hostilité (`OrganicaRoomSpawner`)
+- [x] un monstre tué reste mort quand on revient dans la salle
+- [x] les signaux « acted » des monstres arrivent au registre (`OrganicaBestiary.record`)
+- [ ] aucune régression des tests existants (CI à venir)
+Estimation : M · Statut : en revue
+Preuve : `tests/suite_organica_h4.gd`.
+
+### H-9 : Brancher les monstres dans la vraie boucle de jeu
+En tant que joueur, je veux que les salles d'Organica soient jouables avec leurs monstres.
+Critères d'acceptation :
+- [ ] entrer dans une salle d'Organica appelle `OrganicaRoomSpawner.spawn_room`
+- [ ] les monstres disparaissent quand on quitte la salle, sans fuite de mémoire
+- [ ] la partie à 2 n'est pas cassée (en attendant H-5, l'invité reste dans l'ancienne salle d'attente si besoin)
+- [ ] les petits nés en combat (division du rampant, ponte de la Génitrice) comptent dans les monstres de la salle :
+      la salle ne se termine pas avant leur mort (relecture du 07/12)
+Estimation : L · Statut : à faire · Revue croisée : oui (boucle de jeu, `test_arena.gd`) ; à faire après la relecture ChatGPT du 11/12
 
 ### H-5 : Organica à deux joueurs (lot 5)
 En tant que joueurs en coop, nous voulons voir les mêmes monstres et les mêmes mutations, pour jouer ensemble.
 Critères d'acceptation :
 - [ ] l'invité voit les monstres, leur stade et leurs attaques annoncées comme l'hôte
 - [ ] une partie à 2 traverse deux salles sans écart, même avec 150 ms et 5 % de pertes
+- [ ] l'invité sait créer chaque espèce (`net_type()` renvoie le nom de l'espèce : à brancher dans la fabrique réseau)
 Estimation : L · Statut : à faire · Revue croisée : oui (réseau)
 
 ### H-6 : Serviteurs de la Faucheuse dans Organica

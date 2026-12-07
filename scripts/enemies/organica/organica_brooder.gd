@@ -44,10 +44,12 @@ func _think(delta: float) -> void:
 	super(delta)
 
 
+## Les petits morts sont supprimés de la scène 0,5 s après leur mort : on vérifie
+## qu'un élément existe encore avant de s'en servir (boucles sans type exprès).
 func brood_alive() -> int:
 	var alive: int = 0
-	for child: OrganicaCrawler in _brood:
-		if is_instance_valid(child) and child.is_alive():
+	for child in _brood:
+		if is_instance_valid(child) and (child as OrganicaCrawler).is_alive():
 			alive += 1
 	return alive
 
@@ -58,14 +60,16 @@ func lay_egg() -> OrganicaCrawler:
 	if parent == null or not is_alive() or brood_alive() >= BROOD_MAX[stage]:
 		return null
 	var kept: Array[OrganicaCrawler] = []
-	for child: OrganicaCrawler in _brood:
-		if is_instance_valid(child) and child.is_alive():
-			kept.append(child)
+	for old in _brood:
+		if is_instance_valid(old) and (old as OrganicaCrawler).is_alive():
+			kept.append(old as OrganicaCrawler)
 	_brood = kept
 	var child := OrganicaCrawler.new()
 	var child_stage: int = OrganicaBestiary.MUTE if stage >= OrganicaBestiary.ABOMINATION else OrganicaBestiary.ORIGINEL
 	child.configure(child_stage, hostility)
 	child.can_split = false
+	# Les petits ne laissent pas de cadavre : sinon un Dévoreur voisin se soignerait sans fin.
+	child.corpse_on_death = false
 	child.position = position + Vector2(-facing * (body_size.x / 2.0 + 6.0), 0)
 	parent.add_child(child)
 	_brood.append(child)

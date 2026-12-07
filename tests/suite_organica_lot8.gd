@@ -68,14 +68,24 @@ func _test_save(t: Node) -> void:
 	var old_save := expedition.to_dict()
 	old_save.erase("monsters")
 	var legacy := OrganicaState.from_dict(old_save)
-	t.check(legacy != null and legacy.bestiary.count() == 0, "MOB-01 · une ancienne sauvegarde sans monstres reste lisible")
-	var bug := expedition.bestiary.spawn(&"parasite", 1)
-	expedition.bestiary.record(bug, 4, I)
+	t.check(legacy != null and legacy.bestiary.count() == expedition.bestiary.count() and legacy.bestiary.count() > 0,
+		"MOB-01 · une ancienne sauvegarde sans monstres est repeuplée avec le même tirage")
+	# Un cœur détruit fait monter l'hostilité, pour qu'un monstre puisse muter.
+	var plan: Dictionary = expedition.to_dict()["plan"]
+	for room_id: int in range(plan["rooms"].size()):
+		if plan["rooms"][room_id]["heart"] != &"":
+			expedition.announce_contraction(room_id)
+			break
+	# Le monstre ajouté va dans la salle d'entrée, vide : les règles par salle restent respectées.
+	var bug := expedition.bestiary.spawn(&"parasite", int(plan["entry"]))
+	expedition.bestiary.record(bug, 4, expedition.hostility())
 	expedition.bestiary.kill(bug)
+	var kept: int = expedition.bestiary.stage(bug)
 	var saved := expedition.to_dict()
 	var restored := OrganicaState.from_dict(saved)
-	t.check(restored != null and restored.to_dict() == saved and restored.bestiary.stage(bug) == OrganicaBestiary.MUTE
-		and restored.bestiary.fate(bug) == OrganicaBestiary.DEAD, "MOB-01 · les monstres et leurs mutations persistent")
+	t.check(restored != null and restored.to_dict() == saved and restored.bestiary.stage(bug) == kept
+		and restored.bestiary.events(bug) == 4 and restored.bestiary.fate(bug) == OrganicaBestiary.DEAD,
+		"MOB-01 · les monstres et leurs mutations persistent (stade %d)" % kept)
 	var forged := saved.duplicate(true)
 	forged["monsters"]["monsters"][bug]["stage"] = OrganicaBestiary.ABOMINATION
 	t.check(OrganicaState.from_dict(forged) == null, "MOB-01 · refus d'un stade plus haut que mérité")
@@ -85,3 +95,22 @@ func _test_save(t: Node) -> void:
 	forged = saved.duplicate(true)
 	forged["monsters"]["next"] = bug
 	t.check(OrganicaState.from_dict(forged) == null, "MOB-01 · refus d'un identifiant déjà réservé")
+	forged = saved.duplicate(true)
+	forged["monsters"]["next"] = 0
+	forged["monsters"]["monsters"] = {}
+	t.check(OrganicaState.from_dict(forged) == null, "MOB-02 · refus d'un compteur de monstres à zéro")
+	# Mêmes règles que le tirage : pas 2 Génitrices dans une salle.
+	forged = saved.duplicate(true)
+	var extra: int = int(forged["monsters"]["next"])
+	forged["monsters"]["next"] = extra + 2
+	for offset: int in range(2):
+		forged["monsters"]["monsters"][extra + offset] = {"species": &"genitrice", "room": int(plan["entry"]), "events": 0,
+			"stage": OrganicaBestiary.ORIGINEL, "fate": OrganicaBestiary.ALIVE}
+	t.check(OrganicaState.from_dict(forged) == null, "MOB-02 · refus de 2 Génitrices dans la même salle")
+	# Un stade plus haut que ce que permet l'hostilité est refusé (même si les actions le méritent).
+	forged = saved.duplicate(true)
+	forged["monsters"]["monsters"][bug]["events"] = 6
+	if expedition.hostility() == OrganicaHostility.AGRESSION or expedition.hostility() == OrganicaHostility.AGONIE:
+		forged["monsters"]["monsters"][bug]["events"] = 0
+	forged["monsters"]["monsters"][bug]["stage"] = OrganicaBestiary.ABOMINATION
+	t.check(OrganicaState.from_dict(forged) == null, "MOB-02 · refus d'un stade au-dessus de l'hostilité")

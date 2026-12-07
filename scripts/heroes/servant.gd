@@ -112,6 +112,10 @@ static func register_corpse(e: Enemy) -> void:
 		# alors les deux listes partagent un jeton pour qu'il ne serve qu'une fois.
 		corpses.back()["stage"] = (e as OrganicaBeast).stage
 		corpses.back()["token"] = e.get_instance_id()
+		var beast := e as OrganicaBeast
+		if beast.registry != null and beast.monster_id >= 0:
+			corpses.back()["registry"] = beast.registry
+			corpses.back()["monster_id"] = beast.monster_id
 
 
 ## Dégâts de référence de l'original : moyenne de ses attaques (AttackSpec) × son multiplicateur.
@@ -144,6 +148,8 @@ static func take_corpse(at: Vector2, reach: float) -> Dictionary:
 		return {}
 	var c: Dictionary = corpses[best]
 	corpses.remove_at(best)
+	if c.has("registry"):
+		(c["registry"] as OrganicaBestiary).raise_servant(int(c["monster_id"]))
 	if c.has("token"):
 		OrganicaCorpse.claim(c.get("parent") as Node if is_instance_valid(c.get("parent")) else null, int(c["token"]))
 	return c

@@ -26,20 +26,30 @@ static func begin(run_seed: int) -> OrganicaState:
 	var entry: int = result._terrain.state["plan"]["entry"]
 	if not result.set_safe_position(0, entry, OrganicaTerrain.ENTRY_FEET):
 		return null
-	# Les monstres de chaque salle sont tirés une fois pour toute l'expédition.
-	var rooms: Array = result._terrain.state["plan"]["rooms"]
-	var population: Array = OrganicaPopulation.plan(run_seed, rooms, entry)
+	result.bestiary = populate(run_seed)
+	if result.bestiary == null:
+		return null
+	return result
+
+
+## Les monstres de chaque salle, tirés une fois pour toute l'expédition. Le tirage part
+## du plan d'origine de la graine (avant toute destruction de cœur) : il donne toujours
+## le même résultat, ce qui permet aussi de repeupler une ancienne sauvegarde.
+static func populate(run_seed: int) -> OrganicaBestiary:
+	var layout: Dictionary = OrganicaLayout.generate(run_seed)
+	var population: Array = OrganicaPopulation.plan(run_seed, layout["rooms"], layout["entry"])
+	var book := OrganicaBestiary.new()
 	for room_id: int in range(population.size()):
 		for kind: StringName in population[room_id]:
-			if result.bestiary.spawn(kind, room_id) < 0:
+			if book.spawn(kind, room_id) < 0:
 				return null
-	return result
+	return book
 
 
 ## Identifiants des monstres d'une salle, dans l'ordre d'apparition.
 func monsters_in(room_id: int) -> Array[int]:
 	var found: Array[int] = []
-	for id: int in bestiary.to_dict()["monsters"]:
+	for id: int in bestiary.ids():
 		if bestiary.room(id) == room_id:
 			found.append(id)
 	found.sort()
@@ -286,9 +296,17 @@ static func from_dict(data: Dictionary) -> OrganicaState:
 		return null
 	result._applied.assign(applied.duplicate(true))
 	result._memory = memory.duplicate(true)
-	var monsters: OrganicaBestiary = OrganicaBestiary.from_dict(data.get("monsters", {}), plan["rooms"].size())
+	# Ancienne sauvegarde sans monstres : on refait le même tirage à partir de la graine,
+	# sinon toutes les salles resteraient vides jusqu'à la fin de l'expédition.
+	var monsters: OrganicaBestiary = OrganicaBestiary.from_dict(data["monsters"], plan["rooms"].size()) \
+			if data.has("monsters") else populate(run_seed)
 	if monsters == null:
 		return null
+	# Un stade ne peut pas dépasser ce que permet l'hostilité actuelle (elle ne fait que monter).
+	var cap: int = OrganicaBestiary.stage_cap(result.hostility())
+	for id: Variant in monsters.ids():
+		if monsters.stage(int(id)) > cap:
+			return null
 	result.bestiary = monsters
 	return result
 

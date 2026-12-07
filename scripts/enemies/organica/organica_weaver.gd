@@ -52,9 +52,10 @@ func _think(delta: float) -> void:
 
 ## Relâche les liens perdus, puis relie les monstres les plus proches. Renvoie le nombre de liens.
 func weave() -> int:
-	for other: Enemy in links.duplicate():
-		if not is_instance_valid(other) or not other.is_alive() \
-				or other.global_position.distance_to(global_position) > LINK_RANGE * 1.5:
+	# Un monstre relié peut avoir été supprimé de la scène : boucle sans type exprès.
+	for other in links.duplicate():
+		if not is_instance_valid(other) or not (other as Enemy).is_alive() \
+				or (other as Enemy).global_position.distance_to(global_position) > LINK_RANGE * 1.5:
 			_cut(other)
 	if not is_alive():
 		return 0
@@ -77,14 +78,14 @@ func weave() -> int:
 	return links.size()
 
 
-func _cut(other: Enemy) -> void:
+func _cut(other) -> void:
 	links.erase(other)
 	if is_instance_valid(other):
 		other.damage_mult /= BOOST
 
 
 func cut_all() -> void:
-	for other: Enemy in links.duplicate():
+	for other in links.duplicate():
 		_cut(other)
 
 
@@ -111,6 +112,6 @@ func telegraph_rects() -> Array[Rect2]:
 func _draw_species(col: Color) -> void:
 	var center := Vector2(0, -body_size.y / 2.0)
 	draw_circle(center, body_size.x / 2.0, col)
-	for other: Enemy in links:
+	for other in links:
 		if is_instance_valid(other):
-			draw_line(center, to_local(other.global_position) + Vector2(0, -6), Color("#c3b5f5", 0.7), 1.0)
+			draw_line(center, to_local((other as Enemy).global_position) + Vector2(0, -6), Color("#c3b5f5", 0.7), 1.0)

@@ -103,8 +103,12 @@ static func create(kind: StringName, stage: int, hostility: StringName, id: int 
 		beast = OrganicaWeaver.new()
 	elif kind == &"devoreur":
 		beast = OrganicaDevourer.new()
-	if beast == null or not beast.configure(stage, hostility, id):
+	if beast == null:
 		return null
+	if not beast.configure(stage, hostility, id):
+		beast.free()
+		return null
+	beast.kind = kind
 	return beast
 
 

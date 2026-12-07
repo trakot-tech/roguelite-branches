@@ -93,7 +93,8 @@ func split() -> Array[OrganicaCrawler]:
 		child.can_split = false
 		child.max_hp = 12
 		child.body_size = Vector2(10, 7)
-		child.position = global_position + Vector2(-10.0 + 20.0 * index, 0)
+		child.position = position + Vector2(-10.0 + 20.0 * index, 0)
+		child.corpse_on_death = false
 		parent.add_child.call_deferred(child)
 		born.append(child)
 	return born

@@ -7,6 +7,12 @@ extends Beast
 const STAGE_HP: Array[float] = [1.0, 1.25, 1.5]
 
 var monster_id: int = -1
+## Clé de l'espèce dans le registre (OrganicaBestiary.SPECIES), posée par OrganicaPopulation.create.
+var kind: StringName = &""
+## Faux pour les petits (division, ponte) : pas de cadavre à manger ni à relever.
+var corpse_on_death: bool = true
+## Registre de l'expédition (posé par OrganicaRoomSpawner) : le cadavre lui dit s'il est relevé ou mangé.
+var registry: OrganicaBestiary
 var stage: int = OrganicaBestiary.ORIGINEL
 var hostility: StringName = OrganicaHostility.DORMANCE
 ## Actions du déclencheur de l'espèce faites pendant ce combat. La salle les transmet
@@ -47,6 +53,7 @@ func _die() -> void:
 			corpse.stage = stage
 			corpse.monster_id = monster_id
 			corpse.token = get_instance_id()
+			corpse.registry = registry
 			corpse.position = position
 			parent.add_child.call_deferred(corpse)
 
@@ -60,7 +67,7 @@ func act(amount: int = 1) -> void:
 
 
 func leaves_corpse() -> bool:
-	return true
+	return corpse_on_death
 
 
 ## Signe du stade, commun aux 10 espèces : 2 pics d'os quand il est Muté ;

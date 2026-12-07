@@ -58,7 +58,9 @@ func echo_bite() -> int:
 	var joined: int = 0
 	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var other := node as OrganicaMaw
-		if other == null or other == self or not other.is_alive() or other.current != null:
+		# Seulement une Gueule au repos et prête : jamais une Gueule étourdie par le joueur.
+		if other == null or other == self or not other.is_alive() or other.current != null \
+				or other.phase != Enemy.Phase.IDLE or other._rest > 0.0:
 			continue
 		if other.global_position.distance_to(global_position) > LINK_RANGE:
 			continue

@@ -10,6 +10,7 @@ var stage: int = OrganicaBestiary.ORIGINEL
 var monster_id: int = -1
 ## Jeton partagé avec la liste des cadavres relevables par la Faucheuse (Servant.corpses).
 var token: int = 0
+var registry: OrganicaBestiary
 var eaten: bool = false
 var _left: float = LIFE
 
@@ -33,10 +34,13 @@ func age(delta: float) -> bool:
 
 
 ## Le cadavre est mangé : il disparaît. Faux s'il l'avait déjà été.
-func consume() -> bool:
+func consume(_eater_id: int = -1) -> bool:
 	if eaten or is_queued_for_deletion():
 		return false
 	eaten = true
+	# Le repas du Dévoreur est déjà compté par son action (act) : ici, seulement le devenir du corps.
+	if registry != null and monster_id >= 0:
+		registry.mark_eaten(monster_id)
 	remove_from_group(&"organica_corpses")
 	queue_free()
 	if token != 0:
