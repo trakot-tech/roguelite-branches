@@ -63,7 +63,7 @@ Critères d'acceptation :
 - [ ] une partie à 2 traverse deux salles sans écart, même avec 150 ms et 5 % de pertes
 - [x] l'invité sait créer chaque espèce et le cœur, et reçoit le stade (registre réseau `NetSync.ENTITY_REGISTRY`)
 Estimation : L · Statut : en cours · Revue croisée : oui (réseau)
-Preuve : `_test_network` de `suite_organica_lot9.gd` (CI à venir).
+Preuve : `_test_network` de `suite_organica_lot9.gd` ; run CI 47803356951 vert (9 775 ok, réseau tout passe).
 
 ### H-6 : Serviteurs de la Faucheuse dans Organica
 En tant que joueur Faucheuse, je veux relever un cadavre de monstre muté, pour retourner la région contre elle-même.
@@ -88,3 +88,55 @@ Critères d'acceptation :
 - [ ] fonctions de plus de 80 lignes découpées quand on y retouche (au fil de l'eau)
 Estimation : S · Statut : en cours
 Preuve : `verifier.py --tout` ne signale plus aucun rapport sans « Non vérifié ».
+
+## Épopée E-2 : Organica, les boss et la fin
+But : finir Organica par un vrai combat final et des sorties, comme prévu dans `docs/v4/ORGANICA_PLAN.md` (lots 10 à 13).
+
+### H-10 : Cœur primordial, combat de base (lot 10, 1re tranche)
+En tant que joueur, je veux que le dernier cœur se réveille en Cœur primordial, pour que tous mes choix pèsent dans le combat final.
+Critères d'acceptation :
+- [x] il hérite des pouvoirs de tous les cœurs détruits ; le dernier cœur domine (son pouvoir est plus fort)
+- [x] 3 phases, chacune annoncée ; chaque phase ajoute des pouvoirs hérités, jamais tous d'un coup
+- [x] chaque attaque reste annoncée et évitable (reprend les attaques et le contrôle de refuge des cœurs)
+- [x] PV et dégâts dans les bornes d'équilibrage (1 260 PV en Agonie)
+- [ ] le texte de chaque phase s'affiche à l'écran (avec le branchement, H-11)
+Estimation : L · Statut : en revue
+Preuve : `tests/suite_organica_lot10.gd` (CI à venir).
+
+### H-11 : Cœur primordial, arène et fin A (lot 10, tranches suivantes)
+Critères d'acceptation :
+- [ ] la salle du dernier cœur se transforme en arène, sans coincer un héros
+- [ ] la chute du Cœur ouvre la sortie A, une seule fois
+Estimation : L · Statut : à faire · Revue croisée : oui (boucle de jeu, sauvegardes)
+
+### H-12 : Ver secret, traque et combats (lots 11 et 12)
+Critères d'acceptation :
+- [ ] présent une fois sur deux, silencieux avant son premier coup volontaire
+- [ ] 2, 3 ou 4 combats selon le nombre de cœurs ; ses blessures et ses matériaux survivent à ses retraites
+Estimation : L (plusieurs tranches) · Statut : à faire
+
+### H-13 : Triangulaire et sorties B et C (lot 13)
+Critères d'acceptation :
+- [ ] combat à trois avec absorption interruptible (fenêtre proposée : 3 s)
+- [ ] chaque ordre de chute mène à la bonne sortie, jamais deux fins
+Estimation : L · Statut : à faire · Revue croisée : oui
+
+## Épopée E-3 : Organica, finition et coop de bout en bout
+But : lots 14 à 18 du plan : reliques, coop complète, Chambre des Jumeaux, visuels et sons, recette finale.
+
+### H-14 : Reliques d'Organica et journal (lot 14)
+Critères d'acceptation :
+- [ ] 15 reliques, certaines vivantes à 3 stades ; aucune boucle de soin ou de recharge
+Estimation : L · Statut : à faire
+
+### H-15 : Coop de bout en bout et Chambre des Jumeaux (lots 15 et 16)
+Critères d'acceptation :
+- [ ] une partie à 2 va du seuil d'Organica à une sortie, même avec une coupure
+- [ ] la Chambre des Jumeaux n'exige jamais une classe précise et ne bloque jamais un joueur seul
+Estimation : L · Statut : à faire · Revue croisée : oui (réseau)
+
+### H-16 : Recette finale et ouverture au public (lots 17 et 18)
+Critères d'acceptation :
+- [ ] robots Linux et Web sur les sorties A, B et C ; temps, mémoire et images par seconde mesurés
+- [ ] accord du joueur avant d'ouvrir Organica au public
+Estimation : L · Statut : à faire

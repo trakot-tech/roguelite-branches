@@ -110,7 +110,7 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	if armor_open() or info == null:
 		return super(info, source)
 	var reduced: DamageInfo = info.copy()
-	reduced.amount = maxi(1, int(floor(info.amount * ARMOR_PASS)))
+	reduced.amount = maxi(1, int(floor(info.amount * armor_pass())))
 	return super(reduced, source)
 
 
@@ -122,7 +122,7 @@ func extra_columns() -> int:
 		extra += 1
 	if has_trait(&"immunitaire"):
 		extra += series / 2
-	return mini(IMMUNE_MAX_EXTRA, extra)
+	return mini(extra_cap(), extra)
 
 
 ## Les décharges en plus s'alignent de l'autre côté de la première, loin du cœur.
@@ -163,7 +163,7 @@ func mend_linked() -> int:
 			continue
 		if other.health.hp >= other.health.max_hp:
 			continue
-		other.health.hp = mini(other.health.max_hp, other.health.hp + maxi(1, roundi(other.health.max_hp * LINK_MEND)))
+		other.health.hp = mini(other.health.max_hp, other.health.hp + maxi(1, roundi(other.health.max_hp * mend_share())))
 		mended += 1
 	return mended
 
@@ -193,9 +193,26 @@ func lay_acid(area: Rect2) -> Hazard:
 	if parent == null:
 		return null
 	var puddle := Hazard.new()
-	puddle.setup(area, true, ACID, ACID_LIFE, ACID_ARM)
+	puddle.setup(area, true, ACID, acid_life(), ACID_ARM)
 	parent.add_child(puddle)
 	return puddle
+
+
+## Réglages des pouvoirs. Le Cœur primordial les renforce pour son pouvoir dominant.
+func armor_pass() -> float:
+	return ARMOR_PASS
+
+
+func extra_cap() -> int:
+	return IMMUNE_MAX_EXTRA
+
+
+func mend_share() -> float:
+	return LINK_MEND
+
+
+func acid_life() -> float:
+	return ACID_LIFE
 
 
 func boss_title() -> String:

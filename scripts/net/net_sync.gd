@@ -1246,6 +1246,7 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"tisseur": "res://scripts/enemies/organica/organica_weaver.gd",
 	&"devoreur": "res://scripts/enemies/organica/organica_devourer.gd",
 	&"organica_heart": "res://scripts/enemies/organica_heart.gd",
+	&"organica_primordial": "res://scripts/enemies/organica_primordial.gd",
 }
 
 
