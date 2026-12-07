@@ -5,6 +5,7 @@ const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 
 
 func run(t: Node) -> void:
+	_test_population(t)
 	await _test_crawler(t)
 	await _test_split(t)
 	await _test_eye(t)
@@ -329,3 +330,35 @@ func _test_devourer(t: Node) -> void:
 	t.check(corpse.age(1.0) and not corpse.age(OrganicaCorpse.LIFE) and not eater.leaves_corpse(),
 		"MOB-02 · un cadavre disparaît après 8 s ; le Dévoreur n'en laisse pas")
 	await t._cleanup(world)
+
+
+func _test_population(t: Node) -> void:
+	var broken: Array[String] = []
+	for run_seed: int in range(1, 81):
+		var layout: Dictionary = OrganicaLayout.generate(run_seed)
+		var population: Array = OrganicaPopulation.plan(run_seed, layout["rooms"], layout["entry"])
+		var problems := OrganicaPopulation.validate(population, layout["rooms"], layout["entry"])
+		if not problems.is_empty():
+			broken.append("%d : %s" % [run_seed, ", ".join(problems)])
+	t.check(broken.is_empty(), "MOB-01 · 80 expéditions : salles bien peuplées, 10 espèces chacune (%s)" % [broken.slice(0, 3)])
+	var layout: Dictionary = OrganicaLayout.generate(51803)
+	t.check(OrganicaPopulation.plan(51803, layout["rooms"], 0) == OrganicaPopulation.plan(51803, layout["rooms"], 0)
+		and OrganicaLayout.generate(51803) == layout, "MOB-01 · même graine, mêmes monstres ; le plan des salles ne change pas")
+	var expedition := OrganicaState.begin(51803)
+	var total: int = 0
+	var counted: bool = expedition != null
+	if counted:
+		for room_id: int in range(layout["rooms"].size()):
+			total += expedition.monsters_in(room_id).size()
+		counted = expedition.monsters_in(layout["entry"]).is_empty() and total == expedition.bestiary.count()
+	t.check(counted and total > 0, "MOB-01 · l'expédition enregistre ses monstres, salle d'entrée vide (%d)" % total)
+	var made: Array[String] = []
+	for kind: StringName in OrganicaBestiary.SPECIES:
+		var beast: OrganicaBeast = OrganicaPopulation.create(kind, OrganicaBestiary.MUTE, OrganicaHostility.IRRITATION, 7)
+		if beast == null or beast.monster_id != 7 or beast.stage != OrganicaBestiary.MUTE:
+			made.append(String(kind))
+		if beast != null:
+			beast.free()
+	t.check(made.is_empty() and OrganicaPopulation.create(&"inconnu", 0, OrganicaHostility.DORMANCE) == null
+		and OrganicaPopulation.create(&"oeil", 9, OrganicaHostility.DORMANCE) == null,
+		"MOB-01 · chaque espèce se crée, réglée sur son stade (%s)" % [made])

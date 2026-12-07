@@ -26,7 +26,24 @@ static func begin(run_seed: int) -> OrganicaState:
 	var entry: int = result._terrain.state["plan"]["entry"]
 	if not result.set_safe_position(0, entry, OrganicaTerrain.ENTRY_FEET):
 		return null
+	# Les monstres de chaque salle sont tirés une fois pour toute l'expédition.
+	var rooms: Array = result._terrain.state["plan"]["rooms"]
+	var population: Array = OrganicaPopulation.plan(run_seed, rooms, entry)
+	for room_id: int in range(population.size()):
+		for kind: StringName in population[room_id]:
+			if result.bestiary.spawn(kind, room_id) < 0:
+				return null
 	return result
+
+
+## Identifiants des monstres d'une salle, dans l'ordre d'apparition.
+func monsters_in(room_id: int) -> Array[int]:
+	var found: Array[int] = []
+	for id: int in bestiary.to_dict()["monsters"]:
+		if bestiary.room(id) == room_id:
+			found.append(id)
+	found.sort()
+	return found
 
 
 func room_definition(room_id: int) -> Dictionary:
