@@ -20,6 +20,7 @@ func run(t: Node) -> void:
 	await _test_triggers(t)
 	await _test_servants(t)
 	await _test_review_fixes(t)
+	await _test_network(t)
 
 
 func _spawn(world: Node2D, beast: OrganicaBeast, x: float) -> void:
@@ -527,4 +528,35 @@ func _test_review_fixes(t: Node) -> void:
 	dazed.phase = Enemy.Phase.STAGGER
 	t.check(lead.echo_bite() == 0 and dazed.phase == Enemy.Phase.STAGGER,
 		"Relecture · l'écho de la Gueule ne réveille pas une Gueule étourdie")
+	await t._cleanup(world)
+
+
+## H-5 (début) : l'invité sait créer chaque espèce et reçoit son stade.
+func _test_network(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var missing: Array[String] = []
+	var x: float = 100.0
+	for kind: StringName in OrganicaBestiary.SPECIES:
+		var beast: OrganicaBeast = OrganicaPopulation.create(kind, OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+		_spawn(world, beast, x)
+		x += 50.0
+		var type: StringName = beast.net_type()
+		if not NetSync.ENTITY_REGISTRY.has(type) or not ResourceLoader.exists(String(NetSync.ENTITY_REGISTRY[type])):
+			missing.append(String(type))
+			continue
+		# L'invité crée le monstre depuis le registre réseau, puis applique l'état reçu de l'hôte.
+		var copy := load(String(NetSync.ENTITY_REGISTRY[type])).new() as OrganicaBeast
+		copy.position = Vector2(x, 200)
+		world.add_child(copy)
+		copy.set_physics_process(false)
+		var state: Dictionary = beast.net_state()
+		copy.apply_net_state(state)
+		if copy.stage != OrganicaBestiary.ABOMINATION:
+			missing.append("%s (stade)" % type)
+		state["sg"] = 9
+		copy.apply_net_state(state)
+		if copy.stage != OrganicaBestiary.ABOMINATION:
+			missing.append("%s (stade faux accepté)" % type)
+	t.check(missing.is_empty() and NetSync.ENTITY_REGISTRY.has(&"organica_heart"),
+		"H-5 · l'invité sait créer les 10 espèces et le cœur, et reçoit le stade (%s)" % [missing])
 	await t._cleanup(world)

@@ -58,6 +58,21 @@ func _die() -> void:
 			parent.add_child.call_deferred(corpse)
 
 
+## Partie à 2 : l'invité reçoit le stade (pour le dessin et les règles qui en dépendent).
+## Les dégâts sont calculés chez l'hôte : l'invité n'a pas besoin des facteurs d'hostilité.
+func net_state() -> Dictionary:
+	var s := super()
+	s["sg"] = stage
+	return s
+
+
+func apply_net_state(s: Dictionary) -> void:
+	var received: Variant = s.get("sg", stage)
+	if received is int and received >= OrganicaBestiary.ORIGINEL and received <= OrganicaBestiary.ABOMINATION:
+		stage = received
+	super(s)
+
+
 ## Le monstre vient de faire une action de son déclencheur.
 func act(amount: int = 1) -> void:
 	if amount <= 0 or not is_alive():

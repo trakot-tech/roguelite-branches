@@ -1234,6 +1234,18 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"imprint": "res://scripts/world/imprint.gd",
 	&"heal_source": "res://scripts/world/heal_source.gd",
 	&"npc": "res://scripts/npc/npc_actor.gd",
+	# Organica (récit H-5) : les 10 espèces et les cœurs.
+	&"rampant": "res://scripts/enemies/organica/organica_crawler.gd",
+	&"oeil": "res://scripts/enemies/organica/organica_eye.gd",
+	&"gardien": "res://scripts/enemies/organica/organica_guardian.gd",
+	&"sangsue": "res://scripts/enemies/organica/organica_leech.gd",
+	&"anticorps": "res://scripts/enemies/organica/organica_antibody.gd",
+	&"gueule": "res://scripts/enemies/organica/organica_maw.gd",
+	&"assimile": "res://scripts/enemies/organica/organica_assimilated.gd",
+	&"genitrice": "res://scripts/enemies/organica/organica_brooder.gd",
+	&"tisseur": "res://scripts/enemies/organica/organica_weaver.gd",
+	&"devoreur": "res://scripts/enemies/organica/organica_devourer.gd",
+	&"organica_heart": "res://scripts/enemies/organica_heart.gd",
 }
 
 

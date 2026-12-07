@@ -42,9 +42,9 @@ Critères d'acceptation :
 - [x] chaque salle crée ses monstres depuis le registre, au bon stade et à la bonne hostilité (`OrganicaRoomSpawner`)
 - [x] un monstre tué reste mort quand on revient dans la salle
 - [x] les signaux « acted » des monstres arrivent au registre (`OrganicaBestiary.record`)
-- [ ] aucune régression des tests existants (CI à venir)
-Estimation : M · Statut : en revue
-Preuve : `tests/suite_organica_h4.gd`.
+- [x] aucune régression des tests existants
+Estimation : M · Statut : fait
+Preuve : `tests/suite_organica_h4.gd` ; run CI 47795547641 vert (9 774 ok, réseau tout passe). Relecture ChatGPT prévue le 11/12.
 
 ### H-9 : Brancher les monstres dans la vraie boucle de jeu
 En tant que joueur, je veux que les salles d'Organica soient jouables avec leurs monstres.
@@ -61,8 +61,9 @@ En tant que joueurs en coop, nous voulons voir les mêmes monstres et les mêmes
 Critères d'acceptation :
 - [ ] l'invité voit les monstres, leur stade et leurs attaques annoncées comme l'hôte
 - [ ] une partie à 2 traverse deux salles sans écart, même avec 150 ms et 5 % de pertes
-- [ ] l'invité sait créer chaque espèce (`net_type()` renvoie le nom de l'espèce : à brancher dans la fabrique réseau)
-Estimation : L · Statut : à faire · Revue croisée : oui (réseau)
+- [x] l'invité sait créer chaque espèce et le cœur, et reçoit le stade (registre réseau `NetSync.ENTITY_REGISTRY`)
+Estimation : L · Statut : en cours · Revue croisée : oui (réseau)
+Preuve : `_test_network` de `suite_organica_lot9.gd` (CI à venir).
 
 ### H-6 : Serviteurs de la Faucheuse dans Organica
 En tant que joueur Faucheuse, je veux relever un cadavre de monstre muté, pour retourner la région contre elle-même.
@@ -71,7 +72,7 @@ Critères d'acceptation :
 - [x] un cadavre dévoré ne peut plus être relevé, et l'inverse
 - [ ] le serviteur montre sa mutation à l'écran (avec les vrais dessins, H-7)
 Estimation : M · Statut : en revue · Revue croisée : oui (touche `servant.gd`, utilisé par la Faucheuse dans tout le jeu)
-Preuve : test `_test_servants` de `suite_organica_lot9.gd` (CI à venir).
+Preuve : test `_test_servants` de `suite_organica_lot9.gd` ; run CI 47795547641 vert.
 
 ### H-7 : Vrais dessins des 10 espèces
 En tant que joueur, je veux reconnaître chaque espèce et son stade d'un coup d'œil.
