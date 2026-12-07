@@ -18,6 +18,7 @@ func run(t: Node) -> void:
 	await _test_weaver(t)
 	await _test_devourer(t)
 	await _test_triggers(t)
+	await _test_servants(t)
 
 
 func _spawn(world: Node2D, beast: OrganicaBeast, x: float) -> void:
@@ -422,4 +423,43 @@ func _test_triggers(t: Node) -> void:
 	dead._die()
 	dead.act()
 	t.check(dead.actions == 1, "MOB-02 · un monstre mort ne compte plus rien")
+	await t._cleanup(world)
+
+
+## H-6 : un cadavre d'Organica ne sert qu'une fois, relevé par la Faucheuse ou mangé par un Dévoreur.
+func _test_servants(t: Node) -> void:
+	Servant.clear_corpses()
+	var world: Node2D = t._make_world()
+	var eater := OrganicaDevourer.new()
+	eater.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, eater, 600.0)
+	var raised := OrganicaCrawler.new()
+	raised.configure(OrganicaBestiary.MUTE, OrganicaHostility.IRRITATION)
+	_spawn(world, raised, 200.0)
+	var eaten := OrganicaCrawler.new()
+	eaten.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, eaten, 610.0)
+	await t._frames(2)
+	for victim: OrganicaCrawler in [raised, eaten]:
+		victim._die()
+		Servant.register_corpse(victim)
+	await t._frames(2)
+	# La Faucheuse relève le rampant muté : le serviteur garde son stade, le cadavre disparaît.
+	var taken: Dictionary = Servant.take_corpse(Vector2(200, 320), 30.0)
+	var servant := Servant.new()
+	if not taken.is_empty():
+		servant.configure(taken, 1)
+	await t._frames(1)
+	var left: int = 0
+	for node: Node in world.get_tree().get_nodes_in_group(&"organica_corpses"):
+		if (node as Node2D).global_position.x < 400.0:
+			left += 1
+	t.check(int(taken.get("stage", -1)) == OrganicaBestiary.MUTE and servant.organica_stage == OrganicaBestiary.MUTE
+		and left == 0, "H-6 · le serviteur garde la mutation, et le cadavre relevé ne peut plus être mangé")
+	servant.free()
+	# Le Dévoreur mange l'autre : la Faucheuse ne peut plus le relever.
+	t.check(eater.eat_nearby() > -1, "H-6 · le Dévoreur mange le cadavre proche")
+	t.check(Servant.take_corpse(Vector2(610, 320), 30.0).is_empty(),
+		"H-6 · un cadavre mangé ne peut plus être relevé")
+	Servant.clear_corpses()
 	await t._cleanup(world)

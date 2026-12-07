@@ -46,6 +46,7 @@ func _die() -> void:
 			corpse.species = species
 			corpse.stage = stage
 			corpse.monster_id = monster_id
+			corpse.token = get_instance_id()
 			corpse.position = position
 			parent.add_child.call_deferred(corpse)
 

@@ -7,3 +7,8 @@ Dans l’essai autonome, `OrganicaTerrain.build(graine)` prépare les salles. À
 Le validateur vérifie les galeries avant leur installation. ReachSim contrôle l’appui, la place du corps et l’accès à chaque sortie depuis les positions du duo, avec les paramètres des trois héros. Le passage se fait par la marche et convient donc à toutes leurs voies. Le jeu public n’appelle pas cet essai.
 
 La suite GEN-02/03 couvre cinq graines, les seuils dans les deux sens, le changement de terrain, un héros près de la paroi et un autre dans une salle distante. Elle force aussi le rejet d’une galerie bouchée. Les vérifications locales sont statiques. Claude exécutera la suite Godot sur GitHub.
+
+## Non vérifié
+Ajouté par Claude le 07/12 (récit H-8). Depuis ce rapport, la suite GEN-02/03 passe sur GitHub Actions
+(run du 07/12, 9 716 tests sans réseau verts). Reste non vérifié : le ressenti du resserrement en vraie partie
+(Organica n'est pas encore jouable), et le comportement avec un héros qui saute pile au moment de la contraction.
