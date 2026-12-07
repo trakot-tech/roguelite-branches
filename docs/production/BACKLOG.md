@@ -128,15 +128,18 @@ Critères d'acceptation :
 - [x] règles : chaque ordre de chute mène à la bonne sortie, jamais deux fins
 - [ ] le combat à trois dans le jeu (les deux boss se ciblent aussi), et les vraies sorties A, B et C
 Estimation : L · Statut : en cours · Revue croisée : oui
-Preuve : `tests/suite_organica_lot13.gd` (CI à venir).
+Preuve : `tests/suite_organica_lot13.gd` ; run CI 47883108855 vert (9 826 ok, réseau tout passe).
 
 ## Épopée E-3 : Organica, finition et coop de bout en bout
 But : lots 14 à 18 du plan : reliques, coop complète, Chambre des Jumeaux, visuels et sons, recette finale.
 
 ### H-14 : Reliques d'Organica et journal (lot 14)
 Critères d'acceptation :
-- [ ] 15 reliques, certaines vivantes à 3 stades ; aucune boucle de soin ou de recharge
-Estimation : L · Statut : à faire
+- [x] règles : 15 reliques, dont 6 vivantes à 3 stades ; plafonds ; évolution limitée par rencontre (`OrganicaRelics`)
+- [x] règles : parasitaires acceptées par le joueur ; trophées donnés par une issue de boss ; journal permanent
+- [ ] les reliques dans le jeu : butin, effets réels sur les héros, affichage au Refuge
+Estimation : L · Statut : en cours
+Preuve : `tests/suite_organica_lot14.gd` (CI à venir).
 
 ### H-15 : Coop de bout en bout et Chambre des Jumeaux (lots 15 et 16)
 Critères d'acceptation :
