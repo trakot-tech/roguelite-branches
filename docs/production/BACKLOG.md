@@ -116,10 +116,11 @@ Critères d'acceptation :
 - [x] règles : présent une fois sur deux, réveillé seulement par un coup volontaire (`OrganicaWorm`)
 - [x] règles : 2, 3 ou 4 combats selon le nombre de cœurs ; PV, blessures et matériaux gardés entre les combats
 - [x] règles : vaincu avant le Cœur primordial, il fuit et ouvre la brèche B, sans retour
-- [ ] le Ver en combat (attaques annoncées, parties visibles), sa traque entre les salles, sa cachette
+- [x] le Ver en combat : morsure, balayage et éruption annoncés ; partie touchée selon la position du coup ; parties détruites qui affaiblissent ses attaques ; retraite au seuil (`OrganicaWormBoss`)
+- [ ] sa traque entre les salles, sa cachette, son réveil par un vrai coup dans le jeu
 - [ ] aucun signe de sa présence tant qu'il dort (ni son, ni image, ni effet sur les monstres)
 Estimation : L (plusieurs tranches) · Statut : en cours
-Preuve : `tests/suite_organica_lot11.gd` (CI à venir).
+Preuve : `tests/suite_organica_lot11.gd` ; run CI 47854936960 vert (9 802 ok, réseau tout passe). Combat : `tests/suite_organica_worm_boss.gd` (CI à venir).
 
 ### H-13 : Triangulaire et sorties B et C (lot 13)
 Critères d'acceptation :
