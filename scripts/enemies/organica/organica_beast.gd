@@ -28,3 +28,22 @@ func _ready() -> void:
 	max_hp = maxi(1, roundi(max_hp * factors.x * STAGE_HP[stage]))
 	super()
 	damage_mult *= factors.y
+
+
+## À la mort, laisse un cadavre (une seule fois) que les Dévoreurs peuvent manger.
+func _die() -> void:
+	var first_death: bool = phase != Phase.DEAD
+	super()
+	if first_death and leaves_corpse():
+		var parent := get_parent()
+		if parent != null:
+			var corpse := OrganicaCorpse.new()
+			corpse.species = species
+			corpse.stage = stage
+			corpse.monster_id = monster_id
+			corpse.position = position
+			parent.add_child.call_deferred(corpse)
+
+
+func leaves_corpse() -> bool:
+	return true

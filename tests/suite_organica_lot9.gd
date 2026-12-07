@@ -12,6 +12,10 @@ func run(t: Node) -> void:
 	await _test_leech(t)
 	await _test_antibody(t)
 	await _test_maw(t)
+	await _test_assimilated(t)
+	await _test_brooder(t)
+	await _test_weaver(t)
+	await _test_devourer(t)
 
 
 func _spawn(world: Node2D, beast: OrganicaBeast, x: float) -> void:
@@ -211,4 +215,117 @@ func _test_maw(t: Node) -> void:
 	lead.start_attack(lead.bite)
 	t.check(near.current == near.bite and near.phase == Enemy.Phase.WINDUP and far.current == null,
 		"MOB-01 · en Abomination, les Gueules proches mordent ensemble, pas les lointaines")
+	await t._cleanup(world)
+
+
+func _test_assimilated(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var plain := OrganicaAssimilated.new()
+	plain.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, plain, 200.0)
+	var smart := OrganicaAssimilated.new()
+	smart.configure(OrganicaBestiary.MUTE, OrganicaHostility.IRRITATION)
+	_spawn(world, smart, 300.0)
+	var genius := OrganicaAssimilated.new()
+	genius.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, genius, 400.0)
+	await t._frames(2)
+	var losses: Array[int] = []
+	for ability: StringName in [&"coup", &"coup", &"sort", &"coup"]:
+		smart.health.invulnerable_time = 0.0
+		var before: int = smart.health.hp
+		smart.receive_hit(DamageInfo.make(10, ability), null)
+		losses.append(before - smart.health.hp)
+	t.check(losses == [10, 5, 10, 10] and smart.learned == [&"coup"] and plain.memory_size() == 0,
+		"MOB-01 · l'Assimilé muté retient la dernière technique, pas les anciennes (%s)" % [losses])
+	genius.learn(&"a")
+	genius.learn(&"b")
+	genius.learn(&"c")
+	genius.learn(&"b")
+	t.check(genius.learned == [&"c", &"b"], "MOB-01 · l'Assimilé en Abomination retient 2 techniques (%s)" % [genius.learned])
+	await t._cleanup(world)
+
+
+func _test_brooder(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var plain := OrganicaBrooder.new()
+	plain.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, plain, 200.0)
+	var queen := OrganicaBrooder.new()
+	queen.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, queen, 400.0)
+	await t._frames(2)
+	var first: OrganicaCrawler = plain.lay_egg()
+	t.check(first != null and plain.lay_egg() == null and first.stage == OrganicaBestiary.ORIGINEL and not first.can_split,
+		"MOB-01 · la Génitrice Originelle garde 1 petit vivant au plus")
+	first._die()
+	t.check(plain.lay_egg() != null and plain.laid == 2, "MOB-01 · elle repond quand son petit meurt")
+	var brood: Array[OrganicaCrawler] = []
+	for _try: int in range(5):
+		var child: OrganicaCrawler = queen.lay_egg()
+		if child != null:
+			brood.append(child)
+	t.check(brood.size() == 3 and brood[0].stage == OrganicaBestiary.MUTE,
+		"MOB-01 · en Abomination : 3 petits au plus, nés Mutés")
+	queen._die()
+	t.check(queen.lay_egg() == null, "MOB-02 · une Génitrice morte ne pond plus")
+	await t._cleanup(world)
+
+
+func _test_weaver(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var weaver := OrganicaWeaver.new()
+	weaver.configure(OrganicaBestiary.MUTE, OrganicaHostility.IRRITATION)
+	_spawn(world, weaver, 300.0)
+	var friends: Array[OrganicaCrawler] = []
+	for x: float in [330.0, 360.0, 390.0]:
+		var friend := OrganicaCrawler.new()
+		friend.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+		_spawn(world, friend, x)
+		friends.append(friend)
+	await t._frames(2)
+	var linked: int = weaver.weave()
+	t.check(linked == 2 and is_equal_approx(friends[0].damage_mult, 1.2) and is_equal_approx(friends[2].damage_mult, 1.0),
+		"MOB-01 · le Tisseur muté relie les 2 monstres les plus proches (+20 %% de dégâts)")
+	t.check(weaver.weave() == 2 and is_equal_approx(friends[0].damage_mult, 1.2),
+		"MOB-02 · relier à nouveau ne cumule pas le bonus")
+	friends[0]._die()
+	weaver.weave()
+	t.check(weaver.links.size() == 2 and is_equal_approx(friends[2].damage_mult, 1.2),
+		"MOB-01 · un lien perdu est remplacé par le monstre suivant")
+	weaver._die()
+	t.check(weaver.links.is_empty() and is_equal_approx(friends[1].damage_mult, 1.0)
+		and is_equal_approx(friends[2].damage_mult, 1.0), "MOB-01 · tuer le Tisseur coupe tous les liens")
+	await t._cleanup(world)
+
+
+func _test_devourer(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var eater := OrganicaDevourer.new()
+	eater.configure(OrganicaBestiary.MUTE, OrganicaHostility.IRRITATION)
+	_spawn(world, eater, 300.0)
+	var near := OrganicaCrawler.new()
+	near.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, near, 320.0)
+	var far := OrganicaCrawler.new()
+	far.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, far, 500.0)
+	await t._frames(2)
+	near._die()
+	far._die()
+	await t._frames(2)
+	t.check(world.get_tree().get_nodes_in_group(&"organica_corpses").size() == 2,
+		"MOB-01 · chaque monstre d'Organica laisse un cadavre")
+	eater.health.hp = 20
+	var healed: int = eater.eat_nearby()
+	var expected: int = roundi(eater.health.max_hp * 0.25)
+	t.check(healed == expected and eater.meals == 1 and is_equal_approx(eater.damage_mult, 1.1),
+		"MOB-01 · le Dévoreur muté mange le cadavre proche : +25 %% de PV et +10 %% de dégâts (%d sur %d)" % [healed, expected])
+	await t._frames(1)
+	t.check(eater.eat_nearby() == -1 and eater.meals == 1,
+		"MOB-02 · un cadavre ne se mange qu'une fois, et pas de loin")
+	var corpse := OrganicaCorpse.new()
+	world.add_child(corpse)
+	t.check(corpse.age(1.0) and not corpse.age(OrganicaCorpse.LIFE) and not eater.leaves_corpse(),
+		"MOB-02 · un cadavre disparaît après 8 s ; le Dévoreur n'en laisse pas")
 	await t._cleanup(world)
