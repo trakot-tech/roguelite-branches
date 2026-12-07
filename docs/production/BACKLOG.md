@@ -139,13 +139,15 @@ Critères d'acceptation :
 - [x] règles : parasitaires acceptées par le joueur ; trophées donnés par une issue de boss ; journal permanent
 - [ ] les reliques dans le jeu : butin, effets réels sur les héros, affichage au Refuge
 Estimation : L · Statut : en cours
-Preuve : `tests/suite_organica_lot14.gd` (CI à venir).
+Preuve : `tests/suite_organica_lot14.gd` ; run CI 47894413499 vert (9 840 ok, réseau tout passe).
 
 ### H-15 : Coop de bout en bout et Chambre des Jumeaux (lots 15 et 16)
 Critères d'acceptation :
 - [ ] une partie à 2 va du seuil d'Organica à une sortie, même avec une coupure
-- [ ] la Chambre des Jumeaux n'exige jamais une classe précise et ne bloque jamais un joueur seul
-Estimation : L · Statut : à faire · Revue croisée : oui (réseau)
+- [x] règles de la Chambre des Jumeaux : 30 % des parties à 2, jamais en solo, 3 à 5 salles, épreuves distinctes, Frères à battre dans les 5 s, sortie de secours si un joueur part (`OrganicaTwins`)
+- [ ] la Chambre des Jumeaux dans le jeu : n'exige jamais une classe précise et ne bloque jamais un joueur seul
+Estimation : L · Statut : en cours · Revue croisée : oui (réseau)
+Preuve : `tests/suite_organica_lot16.gd` (CI à venir).
 
 ### H-16 : Recette finale et ouverture au public (lots 17 et 18)
 Critères d'acceptation :
