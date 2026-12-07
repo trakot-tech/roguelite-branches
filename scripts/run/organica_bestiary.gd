@@ -1,0 +1,190 @@
+class_name OrganicaBestiary
+extends RefCounted
+## Monstres d'Organica (lot 8) : identité, stade de mutation et devenir du corps.
+## Un monstre mute selon ses propres actions (déclencheur de son espèce), mais
+## l'hostilité de la région plafonne son stade. Une mutation n'est jamais perdue.
+## Un corps ne sert qu'une fois : relevé par la Faucheuse ou dévoré, jamais les deux.
+
+const ORIGINEL: int = 0
+const MUTE: int = 1
+const ABOMINATION: int = 2
+const STAGE_NAMES: Array[String] = ["Originel", "Muté", "Abomination"]
+
+## Nombre d'actions de son déclencheur pour passer Muté, puis Abomination.
+const MUTATE_AT: int = 3
+const ABOMINATION_AT: int = 6
+const MAX_EVENTS: int = 999
+const MAX_MONSTERS: int = 256
+
+const ALIVE: StringName = &"vivant"
+const DEAD: StringName = &"mort"
+const SERVANT: StringName = &"serviteur"
+const EATEN: StringName = &"devore"
+const FATES: Array[StringName] = [ALIVE, DEAD, SERVANT, EATEN]
+
+## Les 10 espèces du cahier et leur déclencheur individuel (proposition P).
+const SPECIES: Dictionary = {
+	&"parasite": {"title": "Parasite rampant", "trigger": &"survie"},
+	&"oeil": {"title": "Œil sentinelle", "trigger": &"detection"},
+	&"gardien": {"title": "Gardien de chair", "trigger": &"protection"},
+	&"sangsue": {"title": "Sangsue abyssale", "trigger": &"vie_drainee"},
+	&"anticorps": {"title": "Anticorps", "trigger": &"combat"},
+	&"gueule": {"title": "Gueule murale", "trigger": &"proie"},
+	&"assimile": {"title": "Assimilé", "trigger": &"technique"},
+	&"genitrice": {"title": "Génitrice", "trigger": &"eclosion"},
+	&"tisseur": {"title": "Tisseur nerveux", "trigger": &"connexion"},
+	&"devoreur": {"title": "Dévoreur cellulaire", "trigger": &"corps"},
+}
+
+var _monsters: Dictionary = {}
+var _next_id: int = 1
+
+
+## Stade le plus haut permis par l'hostilité : Originel en Dormance, Muté en
+## Irritation, Abomination à partir de l'Agression.
+static func stage_cap(hostility: StringName) -> int:
+	if hostility == OrganicaHostility.IRRITATION:
+		return MUTE
+	if hostility == OrganicaHostility.AGRESSION or hostility == OrganicaHostility.AGONIE:
+		return ABOMINATION
+	return ORIGINEL
+
+
+## Stade mérité par les actions seules, sans tenir compte de l'hostilité.
+static func earned_stage(events: int) -> int:
+	if events >= ABOMINATION_AT:
+		return ABOMINATION
+	if events >= MUTATE_AT:
+		return MUTE
+	return ORIGINEL
+
+
+## Ajoute un monstre vivant. Renvoie son identifiant, ou -1 si refusé.
+func spawn(species: StringName, room_id: int) -> int:
+	if not SPECIES.has(species) or room_id < 0 or _monsters.size() >= MAX_MONSTERS:
+		return -1
+	var id: int = _next_id
+	_next_id += 1
+	_monsters[id] = {"species": species, "room": room_id, "events": 0, "stage": ORIGINEL, "fate": ALIVE}
+	return id
+
+
+func has(id: int) -> bool:
+	return _monsters.has(id)
+
+
+func stage(id: int) -> int:
+	return int(_monsters[id]["stage"]) if _monsters.has(id) else -1
+
+
+func fate(id: int) -> StringName:
+	return _monsters[id]["fate"] if _monsters.has(id) else &""
+
+
+func room(id: int) -> int:
+	return int(_monsters[id]["room"]) if _monsters.has(id) else -1
+
+
+func count() -> int:
+	return _monsters.size()
+
+
+## Compte des actions du déclencheur de l'espèce, puis applique la mutation
+## permise. Renvoie le stade obtenu, ou -1 si le monstre n'agit plus.
+func record(id: int, amount: int, hostility: StringName) -> int:
+	if not _monsters.has(id) or amount < 0:
+		return -1
+	var monster: Dictionary = _monsters[id]
+	if monster["fate"] != ALIVE:
+		return -1
+	monster["events"] = mini(MAX_EVENTS, int(monster["events"]) + amount)
+	_mutate(monster, hostility)
+	return int(monster["stage"])
+
+
+## Quand l'hostilité monte, chaque monstre vivant atteint le stade qu'il a déjà mérité.
+## Renvoie le nombre de monstres qui ont muté.
+func refresh(hostility: StringName) -> int:
+	var changed: int = 0
+	for id: int in _monsters:
+		var monster: Dictionary = _monsters[id]
+		if monster["fate"] != ALIVE:
+			continue
+		var before: int = monster["stage"]
+		_mutate(monster, hostility)
+		if monster["stage"] != before:
+			changed += 1
+	return changed
+
+
+func kill(id: int) -> bool:
+	if not _monsters.has(id) or _monsters[id]["fate"] != ALIVE:
+		return false
+	_monsters[id]["fate"] = DEAD
+	return true
+
+
+## La Faucheuse relève un corps. Le serviteur garde le stade de mutation du monstre.
+## Renvoie ce stade, ou -1 si le corps n'est pas disponible.
+func raise_servant(id: int) -> int:
+	if not _monsters.has(id) or _monsters[id]["fate"] != DEAD:
+		return -1
+	_monsters[id]["fate"] = SERVANT
+	return int(_monsters[id]["stage"])
+
+
+## Un Dévoreur mange un corps : le corps disparaît, et le Dévoreur compte une action.
+func devour(eater: int, corpse: int, hostility: StringName) -> bool:
+	if eater == corpse or not _monsters.has(eater) or not _monsters.has(corpse):
+		return false
+	if _monsters[eater]["species"] != &"devoreur" or _monsters[eater]["fate"] != ALIVE:
+		return false
+	if _monsters[corpse]["fate"] != DEAD:
+		return false
+	_monsters[corpse]["fate"] = EATEN
+	record(eater, 1, hostility)
+	return true
+
+
+func to_dict() -> Dictionary:
+	return {"next": _next_id, "monsters": _monsters.duplicate(true)}
+
+
+## Relit une liste sauvegardée ; null si elle est invalide ou hors limites.
+static func from_dict(data: Variant, room_count: int) -> OrganicaBestiary:
+	if not data is Dictionary:
+		return null
+	var next: Variant = data.get("next", 1)
+	var monsters: Variant = data.get("monsters", {})
+	if not next is int or not monsters is Dictionary or monsters.size() > MAX_MONSTERS:
+		return null
+	var result := OrganicaBestiary.new()
+	for key: Variant in monsters:
+		var entry: Variant = monsters[key]
+		if not key is int or key < 1 or key >= next or not entry is Dictionary or entry.size() != 5:
+			return null
+		var species: Variant = entry.get("species", null)
+		var room_id: Variant = entry.get("room", null)
+		var events: Variant = entry.get("events", null)
+		var saved_stage: Variant = entry.get("stage", null)
+		var saved_fate: Variant = entry.get("fate", null)
+		if not species is StringName or not SPECIES.has(species):
+			return null
+		if not room_id is int or room_id < 0 or room_id >= room_count:
+			return null
+		if not events is int or events < 0 or events > MAX_EVENTS:
+			return null
+		# Un stade ne peut pas dépasser ce que les actions ont mérité.
+		if not saved_stage is int or saved_stage < ORIGINEL or saved_stage > earned_stage(events):
+			return null
+		if not saved_fate is StringName or not FATES.has(saved_fate):
+			return null
+		result._monsters[key] = {"species": species, "room": room_id, "events": events,
+			"stage": saved_stage, "fate": saved_fate}
+	result._next_id = next
+	return result
+
+
+func _mutate(monster: Dictionary, hostility: StringName) -> void:
+	var allowed: int = mini(earned_stage(int(monster["events"])), stage_cap(hostility))
+	monster["stage"] = maxi(int(monster["stage"]), allowed)

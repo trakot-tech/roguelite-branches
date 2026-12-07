@@ -14,6 +14,8 @@ var _terrain := OrganicaTerrain.new()
 var _applied: Array[Dictionary] = []
 var _positions: Dictionary = {}
 var _memory: Dictionary = {}
+## Monstres de l'expédition (lot 8). Absent des anciennes sauvegardes : liste vide.
+var bestiary := OrganicaBestiary.new()
 
 
 static func begin(run_seed: int) -> OrganicaState:
@@ -44,7 +46,11 @@ func set_safe_position(slot: int, room_id: int, feet: Vector2) -> bool:
 
 
 func announce_contraction(room_id: int) -> String:
-	return _terrain.announce_contraction(room_id)
+	var text: String = _terrain.announce_contraction(room_id)
+	if not text.is_empty():
+		# L'hostilité vient peut-être de monter : les monstres atteignent le stade mérité.
+		bestiary.refresh(hostility())
+	return text
 
 
 ## Nombre de cœurs du plan (3 à 5), détruits ou non.
@@ -205,6 +211,7 @@ func to_dict() -> Dictionary:
 		"variants": rooms, "destroyed": _terrain.state["destroyed"].duplicate(),
 		"applied": _applied.duplicate(true), "pending": _terrain.pending_room,
 		"positions": _positions.duplicate(true), "memory": _memory.duplicate(true),
+		"monsters": bestiary.to_dict(),
 	}
 
 
@@ -262,6 +269,10 @@ static func from_dict(data: Dictionary) -> OrganicaState:
 		return null
 	result._applied.assign(applied.duplicate(true))
 	result._memory = memory.duplicate(true)
+	var monsters: OrganicaBestiary = OrganicaBestiary.from_dict(data.get("monsters", {}), plan["rooms"].size())
+	if monsters == null:
+		return null
+	result.bestiary = monsters
 	return result
 
 

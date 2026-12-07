@@ -1,0 +1,87 @@
+extends RefCounted
+## Lot 8 d'Organica : mutations des monstres et serviteurs (MOB-01, NEC-01).
+
+const D := OrganicaHostility.DORMANCE
+const I := OrganicaHostility.IRRITATION
+const A := OrganicaHostility.AGRESSION
+
+
+func run(t: Node) -> void:
+	_test_rules(t)
+	_test_bodies(t)
+	_test_save(t)
+
+
+func _test_rules(t: Node) -> void:
+	var book := OrganicaBestiary.new()
+	t.check(OrganicaBestiary.SPECIES.size() == 10, "MOB-01 · dix espèces")
+	t.check(book.spawn(&"inconnu", 0) == -1 and book.spawn(&"parasite", -1) == -1,
+		"MOB-01 · refus d'une espèce ou d'une salle inconnue")
+	var bug := book.spawn(&"parasite", 0)
+	# En Dormance, les actions comptent mais le monstre reste Originel.
+	var calm: int = book.record(bug, 7, D)
+	# L'hostilité monte : il atteint le stade déjà mérité, un cran à la fois.
+	var first: int = book.refresh(I)
+	var mid: int = book.stage(bug)
+	book.refresh(A)
+	t.check(calm == OrganicaBestiary.ORIGINEL and first == 1 and mid == OrganicaBestiary.MUTE
+		and book.stage(bug) == OrganicaBestiary.ABOMINATION,
+		"MOB-01 · l'hostilité plafonne le stade, puis libère ce qui est mérité")
+	var eye := book.spawn(&"oeil", 1)
+	var steps: Array[int] = []
+	for _event: int in range(7):
+		steps.append(book.record(eye, 1, A))
+	t.check(steps == [0, 0, 1, 1, 1, 2, 2], "MOB-01 · Muté après 3 actions, Abomination après 6 (%s)" % [steps])
+	book.refresh(D)
+	t.check(book.stage(eye) == OrganicaBestiary.ABOMINATION, "MOB-01 · une mutation n'est jamais perdue")
+
+
+func _test_bodies(t: Node) -> void:
+	var book := OrganicaBestiary.new()
+	var guard := book.spawn(&"gardien", 2)
+	book.record(guard, 4, I)
+	t.check(book.raise_servant(guard) == -1, "NEC-01 · on ne relève pas un monstre vivant")
+	t.check(book.kill(guard) and not book.kill(guard) and book.record(guard, 1, I) == -1,
+		"NEC-01 · un monstre ne meurt qu'une fois et n'agit plus après")
+	var kept: int = book.raise_servant(guard)
+	t.check(kept == OrganicaBestiary.MUTE and book.fate(guard) == OrganicaBestiary.SERVANT,
+		"NEC-01 · le serviteur garde la mutation du monstre")
+	t.check(book.raise_servant(guard) == -1, "NEC-01 · un corps n'est relevé qu'une fois")
+	var eater := book.spawn(&"devoreur", 2)
+	var leech := book.spawn(&"sangsue", 2)
+	book.kill(leech)
+	t.check(not book.devour(eater, guard, I), "NEC-01 · un serviteur ne peut pas être dévoré")
+	t.check(book.devour(eater, leech, I) and book.fate(leech) == OrganicaBestiary.EATEN
+		and book.raise_servant(leech) == -1 and not book.devour(eater, leech, I),
+		"NEC-01 · un corps dévoré ne peut plus être relevé ni redévoré")
+	var other := book.spawn(&"parasite", 2)
+	book.kill(other)
+	t.check(not book.devour(leech, other, I) and not book.devour(other, other, I),
+		"MOB-01 · seul un Dévoreur vivant mange les corps")
+
+
+func _test_save(t: Node) -> void:
+	var expedition := OrganicaState.begin(51803)
+	if expedition == null:
+		t.check(false, "MOB-01 · préparation de l'expédition")
+		return
+	var old_save := expedition.to_dict()
+	old_save.erase("monsters")
+	var legacy := OrganicaState.from_dict(old_save)
+	t.check(legacy != null and legacy.bestiary.count() == 0, "MOB-01 · une ancienne sauvegarde sans monstres reste lisible")
+	var bug := expedition.bestiary.spawn(&"parasite", 1)
+	expedition.bestiary.record(bug, 4, I)
+	expedition.bestiary.kill(bug)
+	var saved := expedition.to_dict()
+	var restored := OrganicaState.from_dict(saved)
+	t.check(restored != null and restored.to_dict() == saved and restored.bestiary.stage(bug) == OrganicaBestiary.MUTE
+		and restored.bestiary.fate(bug) == OrganicaBestiary.DEAD, "MOB-01 · les monstres et leurs mutations persistent")
+	var forged := saved.duplicate(true)
+	forged["monsters"]["monsters"][bug]["stage"] = OrganicaBestiary.ABOMINATION
+	t.check(OrganicaState.from_dict(forged) == null, "MOB-01 · refus d'un stade plus haut que mérité")
+	forged = saved.duplicate(true)
+	forged["monsters"]["monsters"][bug]["room"] = 999
+	t.check(OrganicaState.from_dict(forged) == null, "MOB-01 · refus d'un monstre hors des salles")
+	forged = saved.duplicate(true)
+	forged["monsters"]["next"] = bug
+	t.check(OrganicaState.from_dict(forged) == null, "MOB-01 · refus d'un identifiant déjà réservé")
