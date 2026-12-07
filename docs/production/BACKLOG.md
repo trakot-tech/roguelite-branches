@@ -120,13 +120,15 @@ Critères d'acceptation :
 - [ ] sa traque entre les salles, sa cachette, son réveil par un vrai coup dans le jeu
 - [ ] aucun signe de sa présence tant qu'il dort (ni son, ni image, ni effet sur les monstres)
 Estimation : L (plusieurs tranches) · Statut : en cours
-Preuve : `tests/suite_organica_lot11.gd` ; run CI 47854936960 vert (9 802 ok, réseau tout passe). Combat : `tests/suite_organica_worm_boss.gd` (CI à venir).
+Preuve : `tests/suite_organica_lot11.gd` ; run CI 47854936960 vert (9 802 ok, réseau tout passe). Combat : `tests/suite_organica_worm_boss.gd` ; run CI 47870427845 vert (9 812 ok, réseau tout passe).
 
 ### H-13 : Triangulaire et sorties B et C (lot 13)
 Critères d'acceptation :
-- [ ] combat à trois avec absorption interruptible (fenêtre proposée : 3 s)
-- [ ] chaque ordre de chute mène à la bonne sortie, jamais deux fins
-Estimation : L · Statut : à faire · Revue croisée : oui
+- [x] règles : combat à trois avec absorption interruptible (fenêtre proposée : 3 s) (`OrganicaShowdown`)
+- [x] règles : chaque ordre de chute mène à la bonne sortie, jamais deux fins
+- [ ] le combat à trois dans le jeu (les deux boss se ciblent aussi), et les vraies sorties A, B et C
+Estimation : L · Statut : en cours · Revue croisée : oui
+Preuve : `tests/suite_organica_lot13.gd` (CI à venir).
 
 ## Épopée E-3 : Organica, finition et coop de bout en bout
 But : lots 14 à 18 du plan : reliques, coop complète, Chambre des Jumeaux, visuels et sons, recette finale.
