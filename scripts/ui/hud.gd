@@ -297,7 +297,7 @@ func _process(delta: float) -> void:
 	_boss_label.visible = boss != null
 	if boss != null:
 		var title: String = boss.boss_title() if boss.has_method("boss_title") else "Boss provisoire"
-		_boss_label.text = "%s%s" % [title, "  —  phase 2" if int(boss.get("boss_phase")) == 2 else ""]
+		_boss_label.text = boss_label_text(boss, title)
 		_boss_bar.queue_redraw()
 	_set_icon_text(_loadout, _loadout_text() if is_instance_valid(hero) and hero.data != null else "")
 	_update_mastery(delta)
@@ -516,6 +516,22 @@ func _revive_text() -> String:
 	return ""
 
 
+## Nom du boss et sa phase. Un boss peut donner son propre texte avec phase_label().
+static func boss_label_text(boss: Enemy, title: String) -> String:
+	if boss.has_method("phase_label"):
+		var own: String = boss.phase_label()
+		return title if own.is_empty() else "%s  —  %s" % [title, own]
+	return "%s%s" % [title, "  —  phase 2" if int(boss.get("boss_phase")) == 2 else ""]
+
+
+## Traits sur la barre de vie aux seuils de phase (mi-vie par défaut).
+static func boss_bar_marks(boss: Enemy) -> Array[float]:
+	var marks: Array[float] = [0.5]
+	if boss.has_method("phase_marks"):
+		marks.assign(boss.phase_marks())
+	return marks
+
+
 func _draw_boss_bar() -> void:
 	var boss := _boss()
 	if boss == null:
@@ -523,7 +539,8 @@ func _draw_boss_bar() -> void:
 	var ratio: float = float(boss.health.hp) / float(boss.health.max_hp)
 	_boss_bar.draw_rect(Rect2(0, 0, BOSS_BAR_WIDTH, 6), Color(0, 0, 0, 0.75))
 	_boss_bar.draw_rect(Rect2(1, 1, (BOSS_BAR_WIDTH - 2.0) * ratio, 4), Color(0.75, 0.3, 0.8))
-	_boss_bar.draw_rect(Rect2(BOSS_BAR_WIDTH / 2.0, 0, 1, 6), Color(1, 1, 1, 0.6))
+	for mark: float in boss_bar_marks(boss):
+		_boss_bar.draw_rect(Rect2(BOSS_BAR_WIDTH * mark, 0, 1, 6), Color(1, 1, 1, 0.6))
 
 
 func _cd_text(cd: Cooldown) -> String:

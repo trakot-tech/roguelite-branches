@@ -106,6 +106,16 @@ func _on_attack_finished() -> void:
 	check_tier()
 
 
+## Texte du bandeau de vie (hud.gd) : la phase sur 3.
+func phase_label() -> String:
+	return "phase %d/3" % tier
+
+
+## Seuils de phase dessinés sur la barre de vie.
+func phase_marks() -> Array[float]:
+	return TIER_AT.duplicate()
+
+
 func tier_cue() -> String:
 	return TIER_CUES[clampi(tier, 1, 3) - 1]
 

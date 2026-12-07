@@ -66,6 +66,9 @@ func _test_fight(t: Node) -> void:
 	boss.check_tier()
 	t.check(changes == [2, 3] and boss.has_trait(&"symbiotique") and not boss.check_tier(),
 		"BOS-01 · jamais de phase sautée, et rien après la phase 3 (%s)" % [changes])
+	t.check(Hud.boss_label_text(boss, boss.boss_title()) == "Cœur primordial  —  phase 3/3"
+		and Hud.boss_bar_marks(boss).size() == 2 and Hud.boss_bar_marks(boss)[0] == 0.66 and boss.tier_cue() != "",
+		"BOS-01 · le bandeau du boss montre la phase sur 3 et les seuils sur la barre")
 	t.check(boss.current == null and boss._phase_pose_until > boss._clock,
 		"BOS-01 · chaque changement de phase arrête l'attaque et laisse une pause visible")
 	# Pouvoir dominant renforcé : l'armure du cœur blindé laisse passer 15 % au lieu de 25 %.

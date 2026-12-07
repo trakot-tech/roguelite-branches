@@ -99,9 +99,10 @@ Critères d'acceptation :
 - [x] 3 phases, chacune annoncée ; chaque phase ajoute des pouvoirs hérités, jamais tous d'un coup
 - [x] chaque attaque reste annoncée et évitable (reprend les attaques et le contrôle de refuge des cœurs)
 - [x] PV et dégâts dans les bornes d'équilibrage (1 260 PV en Agonie)
-- [ ] le texte de chaque phase s'affiche à l'écran (avec le branchement, H-11)
+- [x] la phase (1/3, 2/3, 3/3) s'affiche à côté du nom du boss, avec ses seuils sur la barre de vie
+- [ ] la phrase de chaque phase s'affiche en bandeau (avec le branchement, H-11)
 Estimation : L · Statut : en revue
-Preuve : `tests/suite_organica_lot10.gd` (CI à venir).
+Preuve : `tests/suite_organica_lot10.gd` ; run CI 47809865478 vert (9 782 ok, réseau tout passe). Relecture ChatGPT prévue le 11/12.
 
 ### H-11 : Cœur primordial, arène et fin A (lot 10, tranches suivantes)
 Critères d'acceptation :
