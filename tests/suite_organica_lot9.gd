@@ -1,5 +1,5 @@
 extends RefCounted
-## Lot 9 d'Organica, 1re paire : Parasite rampant et Œil sentinelle (MOB-01, MOB-02).
+## Lot 9 d'Organica : espèces en combat (MOB-01, MOB-02).
 
 const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 
@@ -8,6 +8,8 @@ func run(t: Node) -> void:
 	await _test_crawler(t)
 	await _test_split(t)
 	await _test_eye(t)
+	await _test_guardian(t)
+	await _test_leech(t)
 
 
 func _spawn(world: Node2D, beast: OrganicaBeast, x: float) -> void:
@@ -98,4 +100,59 @@ func _test_eye(t: Node) -> void:
 	var beam: Rect2 = angry.ray_rect()
 	t.check(beam.size.x == 300.0 and beam.end.x == 300.0 and beam.size.y == OrganicaEye.RAY_HEIGHT,
 		"MOB-02 · le rayon est étroit et part de l'Œil vers le héros")
+	await t._cleanup(world)
+
+
+func _test_guardian(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var guard := OrganicaGuardian.new()
+	guard.configure(OrganicaBestiary.MUTE, OrganicaHostility.IRRITATION)
+	_spawn(world, guard, 300.0)
+	var brute := OrganicaGuardian.new()
+	brute.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, brute, 300.0)
+	var plain := OrganicaGuardian.new()
+	plain.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, plain, 300.0)
+	await t._frames(2)
+	guard.phase = Enemy.Phase.IDLE
+	var before: int = guard.health.hp
+	guard.receive_hit(DamageInfo.make(20, &"test"), null)
+	var closed: int = before - guard.health.hp
+	guard.health.invulnerable_time = 0.0
+	guard.phase = Enemy.Phase.RECOVERY
+	before = guard.health.hp
+	guard.receive_hit(DamageInfo.make(20, &"test"), null)
+	var opened: int = before - guard.health.hp
+	t.check(closed == 10 and opened == 20 and not plain.armored(),
+		"MOB-02 · le Gardien muté encaisse moitié moins, sauf après son coup (%d, %d)" % [closed, opened])
+	brute.facing = 1
+	var zones: Array[Rect2] = brute.slam_rects()
+	t.check(plain.slam_rects().size() == 1 and zones.size() == 2
+		and is_equal_approx(zones[0].get_center().x - 300.0, 300.0 - zones[1].get_center().x),
+		"MOB-01 · le Gardien en Abomination frappe aussi derrière lui")
+	await t._cleanup(world)
+
+
+func _test_leech(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var plain := OrganicaLeech.new()
+	plain.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, plain, 300.0)
+	var mutated := OrganicaLeech.new()
+	mutated.configure(OrganicaBestiary.MUTE, OrganicaHostility.IRRITATION)
+	_spawn(world, mutated, 300.0)
+	var worst := OrganicaLeech.new()
+	worst.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, worst, 300.0)
+	await t._frames(2)
+	t.check(plain._pick_attack(Vector2(10, 0)) == plain.bite and plain._pick_attack(Vector2(100, 0)) == null
+		and mutated._pick_attack(Vector2(100, 0)) == mutated.beam and worst._pick_attack(Vector2(40, 0)) == worst.pool,
+		"MOB-01 · morsure, puis drain à distance (Muté), puis drain de zone (Abomination)")
+	plain.health.hp = 10
+	var healed: int = plain.drain(10)
+	t.check(healed == 5 and plain.health.hp == 15 and plain.drained == 10 and plain.drain(0) == 0,
+		"MOB-01 · la Sangsue se soigne de la moitié des dégâts infligés")
+	plain.health.hp = plain.health.max_hp - 1
+	t.check(plain.drain(20) == 1, "MOB-02 · le soin ne dépasse jamais les PV maximum")
 	await t._cleanup(world)
