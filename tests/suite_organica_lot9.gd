@@ -10,6 +10,8 @@ func run(t: Node) -> void:
 	await _test_eye(t)
 	await _test_guardian(t)
 	await _test_leech(t)
+	await _test_antibody(t)
+	await _test_maw(t)
 
 
 func _spawn(world: Node2D, beast: OrganicaBeast, x: float) -> void:
@@ -155,4 +157,58 @@ func _test_leech(t: Node) -> void:
 		"MOB-01 · la Sangsue se soigne de la moitié des dégâts infligés")
 	plain.health.hp = plain.health.max_hp - 1
 	t.check(plain.drain(20) == 1, "MOB-02 · le soin ne dépasse jamais les PV maximum")
+	await t._cleanup(world)
+
+
+func _test_antibody(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var plain := OrganicaAntibody.new()
+	plain.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, plain, 200.0)
+	var guard := OrganicaAntibody.new()
+	guard.configure(OrganicaBestiary.MUTE, OrganicaHostility.IRRITATION)
+	_spawn(world, guard, 300.0)
+	var fury := OrganicaAntibody.new()
+	fury.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, fury, 400.0)
+	await t._frames(2)
+	var full: int = guard.health.hp
+	var blocked: bool = not guard.receive_hit(DamageInfo.make(10, &"test"), null) and guard.health.hp == full
+	var landed: bool = guard.receive_hit(DamageInfo.make(10, &"test"), null) and guard.health.hp < full
+	guard.tick_shield(OrganicaAntibody.SHIELD_RELOAD + 0.1)
+	t.check(not plain.shield_up and blocked and landed and guard.shield_up,
+		"MOB-01 · l'Anticorps muté bloque un coup, puis son bouclier revient après 4 s")
+	fury.start_attack(fury.strike)
+	var first: int = fury.combo_left()
+	fury.phase = Enemy.Phase.IDLE
+	fury._on_attack_finished()
+	var again: bool = fury.phase == Enemy.Phase.WINDUP and fury.combo_left() == 1
+	fury.phase = Enemy.Phase.IDLE
+	fury._on_attack_finished()
+	t.check(first == 2 and again and fury.phase == Enemy.Phase.IDLE and fury.combo_left() == 0,
+		"MOB-01 · l'Anticorps en Abomination enchaîne 2 frappes annoncées, pas plus")
+	await t._cleanup(world)
+
+
+func _test_maw(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var plain := OrganicaMaw.new()
+	plain.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, plain, 100.0)
+	var lead := OrganicaMaw.new()
+	lead.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, lead, 400.0)
+	var near := OrganicaMaw.new()
+	near.configure(OrganicaBestiary.ABOMINATION, OrganicaHostility.AGRESSION)
+	_spawn(world, near, 500.0)
+	var far := OrganicaMaw.new()
+	far.configure(OrganicaBestiary.MUTE, OrganicaHostility.IRRITATION)
+	_spawn(world, far, 400.0 + OrganicaMaw.LINK_RANGE + 40.0)
+	await t._frames(2)
+	t.check(plain.move_speed == 0.0 and plain._pick_attack(Vector2(60, 0)) == null
+		and far._pick_attack(Vector2(60, 0)) == far.tongue and far._pick_attack(Vector2(10, 0)) == far.bite,
+		"MOB-01 · la Gueule mord au contact ; mutée, sa langue attrape à 90 px")
+	lead.start_attack(lead.bite)
+	t.check(near.current == near.bite and near.phase == Enemy.Phase.WINDUP and far.current == null,
+		"MOB-01 · en Abomination, les Gueules proches mordent ensemble, pas les lointaines")
 	await t._cleanup(world)
