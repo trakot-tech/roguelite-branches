@@ -49,6 +49,11 @@ static func populate(run_seed: int) -> OrganicaBestiary:
 	return book
 
 
+## Salle d'entrée de l'expédition.
+func entry_room() -> int:
+	return int(_terrain.state["plan"]["entry"])
+
+
 ## Identifiants des monstres d'une salle, dans l'ordre d'apparition.
 func monsters_in(room_id: int) -> Array[int]:
 	var found: Array[int] = []

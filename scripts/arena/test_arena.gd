@@ -204,6 +204,12 @@ var conflict: ConflictState
 var biome_run: bool = false
 ## Parcours des salles des Puits, réservé à la refonte solo.
 var biome_rooms_enabled: bool = false
+## H-9 (essai, solo) : les salles d'Organica sont jouables depuis la salle d'attente.
+## Faux par défaut : rien ne change pour le jeu public tant que ce n'est pas validé.
+var organica_rooms: bool = false
+## Expédition d'Organica en cours (salles, monstres, cœurs). Recréée depuis la graine si besoin.
+var organica: OrganicaState
+var _organica_seed: int = 0
 var experimental_biomes: bool = false
 const ROOM_CHEST_GOLD: int = 15
 const ROOM_POST: StringName = &"biome_spawn_post"
@@ -973,8 +979,12 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 					_layout_has_altar(), _layout_has_merchant())
 				if not room.is_empty():
 					run["puits_descent"] = descent
+			elif _organica_room_id(id) >= 0:
+				room = _organica_room(id)
 			else:
 				room = BiomeLayout.regional_room_def(id, regional_plan)
+				if id == BiomeLayout.ORGANICA_WAITING and not room.is_empty():
+					room = _with_organica_door(room)
 		if room.is_empty():
 			hud.banner = "Terrain des Puits indisponible." if run.get("biome", "") == String(BiomeLayout.PUITS) else "Salle du biome indisponible."
 			return
@@ -1362,12 +1372,15 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_spawn_phenomenon(id)
 	if biome_run and id == SectorDefs.START and not _is_remote_view():
 		_spawn_npcs(id, def)
+	var organica_room: int = _organica_room_id(id)
+	if organica_room >= 0 and organica != null and not _is_remote_view():
+		OrganicaRoomSpawner.spawn_room(organica, organica_room, actors)
 	if not biome_run:  # PNJ, relevé d'ambre et filet : quêtes de l'ancien monde (communautés)
 		_spawn_npcs(id, def)
 		_spawn_amber(id, def)
 		_spawn_mist_marker(id, def)
 	_sync_mist_veil()
-	var keep_expedition: bool = id == BiomeLayout.ORGANICA_WAITING \
+	var keep_expedition: bool = id == BiomeLayout.ORGANICA_WAITING or _organica_room_id(id) >= 0 \
 		or (coop_biomes_active and (_coop_gate_in_progress or _restoring) and id != SectorDefs.START)
 	_place_team(def["entries"][entry], keep_expedition)
 	camera.reset_smoothing()
@@ -2321,7 +2334,11 @@ func _take_gate(gate: SectorGate) -> void:
 	var biome: StringName = gate.data.get("biome", &"")
 	if encounter == SectorDefs.START and biome != &"" and not gate.is_open:
 		return
-	var organica_exit: bool = destination == BiomeLayout.ORGANICA_WAITING
+	# La sortie d'essai d'une salle d'Organica ramène à la salle d'attente.
+	var organica_return: bool = destination == &"sortie" and _organica_room_id(encounter) >= 0
+	if organica_return:
+		destination = BiomeLayout.ORGANICA_WAITING
+	var organica_exit: bool = destination == BiomeLayout.ORGANICA_WAITING and not organica_return
 	if organica_exit and (encounter != BiomeLayout.FINAL_ROOM or not WorldGraph.extended_enabled(run)
 			or not _final_confirmed(run) or _final_delay >= 0.0 or is_instance_valid(hud.report_panel)
 			or gate.hold < 1.0):
@@ -2432,6 +2449,53 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 	if started > 0:
 		sector_travel_measured.emit(destination, entry, true, (Time.get_ticks_usec() - started) / 1000.0)
 	return true
+
+
+## Salles d'Organica jouables : essai solo, parcours étendu seulement.
+func organica_rooms_on() -> bool:
+	return organica_rooms and _solo_biome_rooms() and WorldGraph.extended_enabled(run) \
+		and run.get("biome", "") == String(WorldGraph.ORGANICA_ID)
+
+
+## Numéro de salle d'Organica d'un secteur (« organica_3 » -> 3), ou -1.
+func _organica_room_id(id: StringName) -> int:
+	var text := String(id)
+	if not text.begins_with("organica_"):
+		return -1
+	var tail := text.trim_prefix("organica_")
+	return int(tail) if tail.is_valid_int() else -1
+
+
+## L'expédition d'Organica de cette partie : même graine pour la même expédition.
+func organica_state() -> OrganicaState:
+	var wanted: int = hash([world.world_seed, int(run.get("expedition", 0)), "organica"])
+	if organica == null or _organica_seed != wanted:
+		organica = OrganicaState.begin(wanted)
+		_organica_seed = wanted
+	return organica
+
+
+func _organica_room(id: StringName) -> Dictionary:
+	if not organica_rooms_on():
+		return {}
+	var state := organica_state()
+	return state.room_definition(_organica_room_id(id)).duplicate() if state != null else {}
+
+
+## La salle d'attente reçoit une porte vers l'entrée d'Organica (essai solo seulement).
+func _with_organica_door(def: Dictionary) -> Dictionary:
+	if not organica_rooms_on():
+		return def
+	var state := organica_state()
+	if state == null:
+		return def
+	var entry_room: int = state.entry_room()
+	var feet := Vector2(304, 280)
+	def["gates"].append({"id": &"organica_entree", "rect": Rect2(feet - Vector2(20, 60), Vector2(40, 60)),
+		"to": StringName("organica_%d" % entry_room), "entry": "arrival", "label": "Organica →",
+		"requires_clear": false, "shortcut_locked": false, "closed_label": ""})
+	def["room_terrain"]["c"] = SiteDug.identity_checksum(def["terrain"], def)
+	return def
 
 
 func _solo_biome_rooms() -> bool:

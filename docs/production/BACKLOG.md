@@ -55,6 +55,15 @@ Critères d'acceptation :
 - [ ] les petits nés en combat (division du rampant, ponte de la Génitrice) comptent dans les monstres de la salle :
       la salle ne se termine pas avant leur mort (relecture du 07/12)
 Estimation : L · Statut : à faire · Revue croisée : oui (boucle de jeu, `test_arena.gd`) ; à faire après la relecture ChatGPT du 11/12
+Plan (08/12, après lecture de `test_arena.gd`) :
+1. En passant la sortie vers Organica (solo seulement), créer l'expédition (`OrganicaState.begin`, graine tirée du monde) et la garder avec la partie.
+2. Remplacer la salle d'attente par la salle d'entrée d'Organica (`OrganicaState.room_definition`) : même format que les salles des biomes, donc chargeable par `_load_sector`.
+3. Les portes d'une salle mènent aux salles reliées (`chart()` / liens du plan) ; chaque passage enregistre la position sûre.
+4. À l'entrée d'une salle : `OrganicaRoomSpawner.spawn_room` (avec le répit de 1 s). À la sortie : les monstres sont retirés, leurs blessures sont gardées (BUG-07).
+5. Sauvegarde et reprise : `OrganicaState.save` avec la partie ; une reprise remet le joueur dans sa dernière salle sûre.
+6. À deux : l'invité garde la salle d'attente jusqu'à H-5 (aucun changement réseau dans cette étape).
+Preuves attendues : un robot solo entre dans Organica, traverse 3 salles peuplées, en revient, sauvegarde et reprend ; toutes les parties à 2 simulées passent toujours.
+Durée estimée : 6 à 10 h de travail, en 3 envois testés séparément (étapes 1-2, puis 3-4, puis 5-6).
 
 ### H-5 : Organica à deux joueurs (lot 5)
 En tant que joueurs en coop, nous voulons voir les mêmes monstres et les mêmes mutations, pour jouer ensemble.
@@ -179,3 +188,4 @@ Estimation : M · Statut : à faire · Revue croisée : oui (réseau)
 - H-4, H-12 et H-14 restent « en cours » : pas encore branchés dans le vrai jeu.
 - Preuve 08/12 : run 48034163229 (f3c4b27), 9 878 tests hors ligne OK + réseau OK : relecture ChatGPT, places des monstres (20 expéditions), choix 4, 5 et 6.
 - Mesure 08/12 (run 48042799360) : sur 258 salles peuplées (20 expéditions), 156 ont un monstre à moins de 96 px d'une entrée. Il est à 48 px ou plus dans 153 de ces salles, à moins de 48 px dans 3. À traiter avec H-9 : un court répit à l'entrée (monstres inactifs environ 1 s), à valider en jeu.
+- Preuve 08/12 : run 48078125103 (répit d'entrée), 9 879 tests hors ligne OK + réseau OK.
