@@ -36,8 +36,14 @@ const SPECIES: Dictionary = {
 	&"devoreur": {"title": "Dévoreur cellulaire", "trigger": &"corps"},
 }
 
+## Unité des blessures : la part de vie perdue est comptée en millièmes.
+const WOUND_SCALE: int = 1000
+
 var _monsters: Dictionary = {}
 var _next_id: int = 1
+## Blessures des monstres vivants (BUG-07) : numéro -> part de vie perdue, en millièmes (1 à 999).
+## En part plutôt qu'en PV : le monstre garde la même blessure s'il mute entre deux visites.
+var _wounds: Dictionary = {}
 
 
 ## Stade le plus haut permis par l'hostilité : Originel en Dormance, Muté en
@@ -129,7 +135,26 @@ func kill(id: int) -> bool:
 	if not _monsters.has(id) or _monsters[id]["fate"] != ALIVE:
 		return false
 	_monsters[id]["fate"] = DEAD
+	_wounds.erase(id)
 	return true
+
+
+## Garde la blessure d'un monstre vivant qui quitte le jeu (on sort de sa salle).
+## Un monstre en pleine forme n'a pas de blessure ; un monstre vivant garde toujours 1 PV.
+func set_wound(id: int, hp: int, max_hp: int) -> void:
+	if not _monsters.has(id) or _monsters[id]["fate"] != ALIVE or max_hp <= 0:
+		return
+	var lost: int = clampi(roundi(float(max_hp - hp) * WOUND_SCALE / max_hp), 0, WOUND_SCALE - 1)
+	if lost == 0:
+		_wounds.erase(id)
+	else:
+		_wounds[id] = lost
+
+
+## PV d'un monstre qui revient en jeu, d'après sa blessure gardée (au moins 1).
+func wounded_hp(id: int, max_hp: int) -> int:
+	var lost: int = int(_wounds.get(id, 0))
+	return maxi(1, max_hp - roundi(float(max_hp) * lost / WOUND_SCALE))
 
 
 ## La Faucheuse relève un corps. Le serviteur garde le stade de mutation du monstre.
@@ -168,7 +193,7 @@ func ids() -> Array:
 
 
 func to_dict() -> Dictionary:
-	return {"next": _next_id, "monsters": _monsters.duplicate(true)}
+	return {"next": _next_id, "monsters": _monsters.duplicate(true), "wounds": _wounds.duplicate()}
 
 
 ## Relit une liste sauvegardée ; null si elle est invalide ou hors limites.
@@ -212,6 +237,16 @@ static func from_dict(data: Variant, room_count: int) -> OrganicaBestiary:
 		result._monsters[key] = {"species": species, "room": room_id, "events": events,
 			"stage": saved_stage, "fate": saved_fate}
 	result._next_id = next
+	# Blessures : absentes des anciennes sauvegardes. Seulement des monstres vivants, entre 1 et 999.
+	var wounds: Variant = data.get("wounds", {})
+	if not wounds is Dictionary:
+		return null
+	for key: Variant in wounds:
+		var lost: Variant = wounds[key]
+		if not key is int or not result._monsters.has(key) or result._monsters[key]["fate"] != ALIVE \
+				or not lost is int or lost < 1 or lost >= WOUND_SCALE:
+			return null
+		result._wounds[key] = lost
 	return result
 
 

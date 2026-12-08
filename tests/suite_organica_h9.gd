@@ -13,6 +13,7 @@ func run(t: Node) -> void:
 	var warning_before := SaveStore.last_warning
 	var dir := "user://test_organica_h9_%d" % Time.get_ticks_usec()
 	await _walk(t, dir)
+	_test_wounds(t)
 	for filename: String in DirAccess.get_files_at(dir):
 		DirAccess.remove_absolute(dir.path_join(filename))
 	DirAccess.remove_absolute(dir)
@@ -113,10 +114,24 @@ func _walk(t: Node, dir: String) -> void:
 		and arena.hero.health.hp == hp_before,
 		"H-9 · salle %d : ses %d monstres apparaissent avec le répit, le héros garde ses PV (%d sur %d)"
 		% [room_id, expected, first.size(), expected])
+	await _come_back(t, arena, state, first, entry_id, target_id, expected)
+	await t._cleanup(arena)
+
+
+## On tue un monstre, on en blesse un autre, on sort puis on revient dans la salle.
+func _come_back(t: Node, arena: TestArena, state: OrganicaState, first: Array[OrganicaBeast],
+		entry_id: StringName, target_id: StringName, expected: int) -> void:
 	# Un monstre tué reste mort ; en revenant, pas de double.
 	var victim_id: int = first[0].monster_id if not first.is_empty() else -1
 	if not first.is_empty():
 		first[0]._die()
+	# Un autre est blessé de moitié : il doit revenir avec sa blessure (BUG-07).
+	var hurt_id: int = -1
+	var hurt_hp: int = 0
+	if first.size() >= 2:
+		hurt_id = first[1].monster_id
+		hurt_hp = maxi(1, floori(first[1].health.max_hp / 2.0))
+		first[1].health.hp = hurt_hp
 	var back := arena.gate_by_id(entry_id)
 	if is_instance_valid(back):
 		arena._take_gate(back)
@@ -133,4 +148,40 @@ func _walk(t: Node, dir: String) -> void:
 	t.check(left_alone and second.size() == expected - 1 and no_victim,
 		"H-9 · on ressort puis on revient : le mort reste mort, aucun monstre en double (%d sur %d)"
 		% [second.size(), expected - 1])
-	await t._cleanup(arena)
+	if hurt_id >= 0:
+		var back_hp: int = -1
+		for beast: OrganicaBeast in second:
+			if beast.monster_id == hurt_id:
+				back_hp = beast.health.hp
+		t.check(back_hp == hurt_hp and state.bestiary.to_dict()["wounds"].has(hurt_id),
+			"H-9 · BUG-07 : le monstre blessé revient avec ses blessures (%d PV, attendu %d)" % [back_hp, hurt_hp])
+
+
+## BUG-07 : la blessure est gardée en part de vie, sauvegardée, et une sauvegarde truquée est refusée.
+func _test_wounds(t: Node) -> void:
+	var book := OrganicaBestiary.new()
+	var a: int = book.spawn(&"anticorps", 0)
+	var b: int = book.spawn(&"parasite", 0)
+	book.set_wound(a, 30, 120)
+	book.set_wound(b, 0, 50)
+	var kept: bool = book.wounded_hp(a, 120) == 30 and book.wounded_hp(a, 240) == 60
+	var never_dead: bool = book.wounded_hp(b, 50) >= 1
+	var saved := book.to_dict()
+	var back := OrganicaBestiary.from_dict(saved, 1)
+	t.check(kept and never_dead and back != null and back.wounded_hp(a, 120) == 30,
+		"H-9 · BUG-07 : blessure gardée en part de vie (même part après une mutation), sauvegardée, jamais mortelle")
+	book.set_wound(a, 120, 120)
+	book.kill(b)
+	t.check(not book.to_dict()["wounds"].has(a) and not book.to_dict()["wounds"].has(b),
+		"H-9 · BUG-07 : un monstre soigné ou tué n'a plus de blessure gardée")
+	var old := saved.duplicate(true)
+	old.erase("wounds")
+	var dead := saved.duplicate(true)
+	dead["monsters"][b]["fate"] = OrganicaBestiary.DEAD
+	var too_much := saved.duplicate(true)
+	too_much["wounds"][a] = OrganicaBestiary.WOUND_SCALE
+	var stranger := saved.duplicate(true)
+	stranger["wounds"][99] = 10
+	t.check(OrganicaBestiary.from_dict(old, 1) != null and OrganicaBestiary.from_dict(dead, 1) == null
+		and OrganicaBestiary.from_dict(too_much, 1) == null and OrganicaBestiary.from_dict(stranger, 1) == null,
+		"H-9 · BUG-07 : ancienne sauvegarde sans blessures acceptée ; blessure d'un mort, mortelle ou inconnue refusée")

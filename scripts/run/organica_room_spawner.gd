@@ -44,6 +44,11 @@ static func spawn_room(state: OrganicaState, room_id: int, parent: Node) -> Arra
 		beast.defeated.connect(func(_enemy: Enemy) -> void:
 			state.bestiary.kill(id))
 		parent.add_child(beast)
+		# BUG-07 : il revient avec ses blessures, et les garde quand on quitte la salle.
+		beast.health.hp = state.bestiary.wounded_hp(id, beast.health.max_hp)
+		beast.tree_exiting.connect(func() -> void:
+			if beast.is_alive():
+				state.bestiary.set_wound(id, beast.health.hp, beast.health.max_hp))
 		state.live[id] = weakref(beast)
 		created.append(beast)
 	return created
