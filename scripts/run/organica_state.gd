@@ -54,6 +54,33 @@ func run_seed() -> int:
 	return _seed
 
 
+## Cœur encore debout dans cette salle (son type), ou vide s'il n'y en a pas ou s'il est détruit.
+func standing_heart(room_id: int) -> StringName:
+	var rooms: Array = _terrain.state["plan"]["rooms"]
+	if not _valid_index(room_id, rooms.size()) or _terrain.state["destroyed"].has(room_id):
+		return &""
+	return rooms[room_id].get("heart", &"")
+
+
+## Salle dont le cœur est détruit mais dont la contraction n'est pas encore faite (-1 sinon).
+func pending_contraction() -> int:
+	return _terrain.pending_room
+
+
+## Fait la contraction annoncée, sans écrire de fichier : la partie la garde dans son point
+## de reprise (H-18). Mêmes contrôles que commit_contraction ; rien ne change si elle échoue.
+func apply_pending(positions: Dictionary) -> bool:
+	var checked := _checked_positions(positions)
+	if checked.is_empty() or _terrain.pending_room == -1:
+		return false
+	var waiting := _terrain.pending_room
+	if not _terrain.apply_contraction(checked.values()):
+		return false
+	_positions = checked
+	_applied.append({"room": waiting, "variant": int(room_definition(waiting)["room_terrain"]["passage"])})
+	return true
+
+
 ## Salle d'entrée de l'expédition.
 func entry_room() -> int:
 	return int(_terrain.state["plan"]["entry"])

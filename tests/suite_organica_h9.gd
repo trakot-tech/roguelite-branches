@@ -14,8 +14,9 @@ func run(t: Node) -> void:
 	var dir := "user://test_organica_h9_%d" % Time.get_ticks_usec()
 	await _walk(t, dir)
 	await _three_rooms(t, dir.path_join("trois"))
+	await _hearts(t, dir.path_join("coeurs"))
 	_test_wounds(t)
-	for sub: String in [dir.path_join("trois"), dir]:
+	for sub: String in [dir.path_join("trois"), dir.path_join("coeurs"), dir]:
 		for filename: String in DirAccess.get_files_at(sub):
 			DirAccess.remove_absolute(sub.path_join(filename))
 		DirAccess.remove_absolute(sub)
@@ -272,3 +273,54 @@ func _next_gate(arena: TestArena, visits: Dictionary) -> SectorGate:
 			fewest = count
 			best = gate
 	return best
+
+
+## H-18 : un cœur debout apparaît dans sa salle. Sa chute annonce la contraction ; elle se fait
+## au passage de la porte suivante (la salle du cœur change), puis le cœur ne revient plus.
+func _hearts(t: Node, dir: String) -> void:
+	var arena: TestArena = await _reach_waiting(t, dir)
+	arena.organica_rooms = true
+	var state: OrganicaState = arena.organica_state()
+	var heart_room: int = -1
+	for room_id: int in range(64):
+		if state.room_definition(room_id).is_empty():
+			break
+		if state.standing_heart(room_id) != &"":
+			heart_room = room_id
+			break
+	var heart_id := StringName("organica_%d" % heart_room)
+	arena.load_sector(heart_id, "arrival")
+	await t._frames(2)
+	var heart: OrganicaHeart = _heart(arena)
+	t.check(heart_room >= 0 and arena.encounter == heart_id and heart != null
+		and heart.kind == state.standing_heart(heart_room),
+		"H-18 · le cœur de la salle %d apparaît (%s)" % [heart_room, heart.kind if heart != null else &"aucun"])
+	if heart == null:
+		await t._cleanup(arena)
+		return
+	var passage_before: int = state.room_definition(heart_room)["room_terrain"]["passage"]
+	heart._die()
+	t.check(state.pending_contraction() == heart_room and state.destroyed_count() == 1
+		and arena.hud.banner.contains("contracte"),
+		"H-18 · sa chute annonce la contraction (bandeau : « %s »)" % arena.hud.banner)
+	var door: SectorGate = _next_gate(arena, {heart_room: 1})
+	if door != null:
+		arena._take_gate(door)
+		await t._frames(2)
+	var passage_after: int = state.room_definition(heart_room)["room_terrain"]["passage"]
+	t.check(door != null and state.pending_contraction() == -1 and passage_after != passage_before
+		and arena._organica_room_id(arena.encounter) >= 0,
+		"H-18 · au passage de la porte, Organica se contracte : la salle du cœur change (variante %d -> %d)"
+		% [passage_before, passage_after])
+	arena.load_sector(heart_id, "arrival")
+	await t._frames(2)
+	t.check(_heart(arena) == null and state.standing_heart(heart_room) == &"",
+		"H-18 · en revenant, le cœur détruit n'est plus là")
+	await t._cleanup(arena)
+
+
+func _heart(arena: TestArena) -> OrganicaHeart:
+	for node: Node in arena.actors.get_children():
+		if node is OrganicaHeart and not node.is_queued_for_deletion():
+			return node
+	return null

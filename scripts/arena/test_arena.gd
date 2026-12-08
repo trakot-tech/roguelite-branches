@@ -1377,6 +1377,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	var organica_room: int = _organica_room_id(id)
 	if organica_room >= 0 and organica != null and not _is_remote_view():
 		OrganicaRoomSpawner.spawn_room(organica, organica_room, actors)
+		_spawn_organica_heart(organica_room, def)
 	if not biome_run:  # PNJ, relevé d'ambre et filet : quêtes de l'ancien monde (communautés)
 		_spawn_npcs(id, def)
 		_spawn_amber(id, def)
@@ -2341,6 +2342,8 @@ func _take_gate(gate: SectorGate) -> void:
 	if organica_return:
 		destination = BiomeLayout.ORGANICA_WAITING
 	var organica_exit: bool = destination == BiomeLayout.ORGANICA_WAITING and not organica_return
+	if organica_rooms_on() and _organica_room_id(destination) >= 0:
+		_organica_contract(destination, gate.data["entry"])
 	if organica_exit and (encounter != BiomeLayout.FINAL_ROOM or not WorldGraph.extended_enabled(run)
 			or not _final_confirmed(run) or _final_delay >= 0.0 or is_instance_valid(hud.report_panel)
 			or gate.hold < 1.0):
@@ -2520,6 +2523,48 @@ func _organica_room(id: StringName) -> Dictionary:
 		return {}
 	var state := organica_state()
 	return state.room_definition(_organica_room_id(id)).duplicate() if state != null else {}
+
+
+## H-18 : le cœur encore debout de cette salle apparaît. Il revient à pleine vie si on part
+## sans le détruire. Sa chute annonce la contraction, faite au prochain passage de porte.
+func _spawn_organica_heart(room_id: int, def: Dictionary) -> OrganicaHeart:
+	var kind: StringName = organica.standing_heart(room_id)
+	if kind == &"" or organica.pending_contraction() != -1:
+		return null
+	var heart := OrganicaHeart.new()
+	var borrowed: Array[StringName] = []
+	if kind == &"mutant":
+		borrowed = OrganicaHeart.mutant_traits(organica.run_seed())
+	if not heart.configure(kind, organica.hostility(), borrowed):
+		heart.free()
+		return null
+	var spots: Array[Vector2] = OrganicaRoomSpawner.standing_spots(def, 1)
+	if spots.is_empty():
+		heart.free()
+		return null
+	heart.position = spots[0]
+	heart.defeated.connect(func(_enemy: Enemy) -> void:
+		var text: String = organica.announce_contraction(room_id)
+		if not text.is_empty():
+			hud.banner = text)
+	actors.add_child(heart)
+	return heart
+
+
+## H-18 : la contraction annoncée se fait au passage d'une porte, quand le héros n'est
+## dans aucune salle : il arrive à l'entrée de la salle suivante, déjà transformée.
+## Si elle est impossible (arrivée pas sûre), elle reste en attente pour la porte suivante.
+func _organica_contract(destination: StringName, entry: String) -> void:
+	if organica == null or organica.pending_contraction() == -1:
+		return
+	var room_id: int = _organica_room_id(destination)
+	if room_id < 0:
+		return
+	var feet: Variant = organica.room_definition(room_id).get("entries", {}).get(entry, null)
+	if not feet is Vector2:
+		return
+	if not organica.apply_pending({0: {"room": room_id, "feet": feet}}):
+		save_log.append("contraction d'Organica reportée : arrivée pas sûre dans la salle %d" % room_id)
 
 
 ## La salle d'attente reçoit une porte vers l'entrée d'Organica (essai solo seulement).

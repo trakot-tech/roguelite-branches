@@ -73,6 +73,16 @@ Preuves 08/12 (`tests/suite_organica_h9.gd`) :
 - run 48134836277 : 9 894 ok, réseau tout passe. En quittant une salle, ses monstres sont libérés de la mémoire.
 Reste : les petits nés en combat (aujourd'hui ils disparaissent si on quitte la salle ; à trancher quand une salle d'Organica pourra se terminer), relecture ChatGPT.
 
+### H-18 : Les cœurs d'Organica dans le vrai jeu
+En tant que joueur, je veux trouver et détruire les cœurs dans leurs salles, pour qu'Organica se transforme et devienne plus hostile.
+Critères d'acceptation :
+- [ ] un cœur encore debout apparaît dans sa salle (même type, force selon l'hostilité)
+- [ ] sa chute annonce la contraction (bandeau) ; l'hostilité monte
+- [ ] la contraction se fait au passage de la porte suivante : la salle du cœur change, une valve s'inverse
+- [ ] un cœur détruit ne revient jamais ; la reprise garde les cœurs détruits
+Estimation : M · Statut : en cours · Revue croisée : oui (boucle de jeu, sauvegardes)
+Décision [D] : un cœur quitté sans être détruit revient à pleine vie (comme un boss qu'on fuit).
+
 ### H-5 : Organica à deux joueurs (lot 5)
 En tant que joueurs en coop, nous voulons voir les mêmes monstres et les mêmes mutations, pour jouer ensemble.
 Critères d'acceptation :
@@ -185,6 +195,7 @@ Critères d'acceptation :
   08/12 : deux autres échecs passés à la relance (run 48086792570) : « Réanimation : J2 relève J1 » et
   « Anti-abus : 6 demandes de changement ». Cause probable : attentes fixes à l'horloge réelle alors que le jeu
   prend du retard sur une machine chargée. Corrigé : attente bornée jusqu'à l'événement (jusqu'à 2 à 3 s de plus).
+  1er passage vert après correction : run 48145718837.
   Autre test instable, même famille : « Latence : prediction quasi exacte » (vu le 07/12 aux runs 47776407393 et 47909184204 ; 25 corrections, écart max 15,6 px).
 - [ ] 10 passages de suite sans échec
 Estimation : M · Statut : à faire · Revue croisée : oui (réseau)
