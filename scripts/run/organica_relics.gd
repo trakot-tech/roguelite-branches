@@ -28,7 +28,7 @@ const PER_ENCOUNTER_SHARE: float = 0.25
 const CAPS: Dictionary = {
 	&"max_hp": 0.25, &"power": 0.20, &"cooldowns": -0.15, &"damage_taken": -0.15,
 	&"boss_damage": 0.30, &"lifesteal": 0.04, &"contact_damage": 6.0, &"acid_damage": 4.0,
-	&"knockback_taken": -0.40, &"healing": -0.20,
+	&"knockback_taken": -0.40,
 }
 
 ## stat : bonus par stade (une seule valeur si la relique n'évolue pas).
@@ -73,6 +73,8 @@ const CATALOG: Dictionary = {
 }
 ## L'Essence renforce les autres reliques d'Organica de 25 % (toujours sous les plafonds).
 const ESSENCE_BOOST: float = 1.25
+## Effets « oui ou non » : l'Essence ne les multiplie pas (1,25 voyance n'a pas de sens).
+const SWITCHES: Array[StringName] = [&"reveal_hidden", &"last_stand"]
 
 ## Reliques portées : id -> {"stage": int, "progress": int}.
 var carried: Dictionary = {}
@@ -146,20 +148,33 @@ static func _largest_budget(steps: Array) -> int:
 ## Bonus réunis de toutes les reliques portées, sous les plafonds.
 func bonuses() -> Dictionary:
 	var boost: float = ESSENCE_BOOST if carried.has(&"essence_primordiale") else 1.0
-	var total: Dictionary = {}
+	# Les avantages sont plafonnés seuls, puis les contreparties s'ajoutent en entier :
+	# un plafond ne doit jamais effacer le prix d'une relique parasitaire.
+	var gains: Dictionary = {}
+	var costs: Dictionary = {}
 	for id: StringName in carried:
 		var steps: Array = CATALOG[id]["bonuses"]
 		var values: Dictionary = steps[mini(stage(id), steps.size() - 1)]
 		for stat: StringName in values:
 			var value: float = float(values[stat])
-			# L'Essence renforce les avantages, jamais les contreparties.
-			if _is_advantage(stat, value):
+			if not _is_advantage(stat, value):
+				costs[stat] = float(costs.get(stat, 0.0)) + value
+				continue
+			# L'Essence renforce les avantages chiffrés, jamais les contreparties ni les effets oui/non.
+			if not SWITCHES.has(stat):
 				value *= boost
-			total[stat] = float(total.get(stat, 0.0)) + value
-	for stat: StringName in total:
-		if CAPS.has(stat):
+			gains[stat] = float(gains.get(stat, 0.0)) + value
+	var total: Dictionary = {}
+	for stat: StringName in gains:
+		var value: float = gains[stat]
+		if SWITCHES.has(stat):
+			value = 1.0
+		elif CAPS.has(stat):
 			var cap: float = CAPS[stat]
-			total[stat] = minf(total[stat], cap) if cap > 0.0 else maxf(total[stat], cap)
+			value = minf(value, cap) if cap > 0.0 else maxf(value, cap)
+		total[stat] = value
+	for stat: StringName in costs:
+		total[stat] = float(total.get(stat, 0.0)) + float(costs[stat])
 	return total
 
 

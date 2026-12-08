@@ -173,3 +173,6 @@ Estimation : M · Statut : à faire · Revue croisée : oui (réseau)
 - [x] Corrigés, avec tests : BUG-01, 02, 03, 04, 05, 06, 08, 09, 10, 11, 12, 13 (monstres), 14, 15, 16.
 - [ ] BUG-07 (les blessures des monstres sont oubliées quand on recharge la salle) : à faire avec H-9 (branchement des salles).
 - [ ] CDC-01 à CDC-07 : changements de conception, soumis à l'utilisateur.
+- [x] 2e message (résumé) : morts simultanées des deux boss (même sortie dans les deux ordres), Essence sur les effets oui/non, plafonds qui n'effacent plus une contrepartie, places sur 20 expéditions.
+- [ ] Résistance cumulée des Abominations : à mesurer en jeu une fois les salles branchées (H-9). Pas de défaut prouvé aujourd'hui.
+- H-4, H-12 et H-14 restent « en cours » : pas encore branchés dans le vrai jeu.

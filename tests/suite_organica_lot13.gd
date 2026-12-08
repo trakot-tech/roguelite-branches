@@ -30,15 +30,29 @@ func _test_alone(t: Node) -> void:
 func _test_boss_kills_boss(t: Node) -> void:
 	var fight := OrganicaShowdown.begin(_worm(OrganicaWorm.FIGHTING))
 	fight.fall(OrganicaShowdown.HEART, OrganicaShowdown.WORM)
+	fight.tick(0.0)
 	var after_worm_wins: bool = fight.hybrid == OrganicaShowdown.WORM_PRIMORDIAL and not fight.is_over()
 	t.check(after_worm_wins and fight.fall(OrganicaShowdown.WORM, OrganicaShowdown.PLAYERS) == OrganicaShowdown.EXIT_B,
 		"BOS-03 · le Ver tue le Cœur : Ver primordial, puis sortie B")
 	var other := OrganicaShowdown.begin(_worm(OrganicaWorm.FIGHTING))
 	other.fall(OrganicaShowdown.WORM, OrganicaShowdown.HEART)
+	other.tick(0.0)
 	t.check(other.hybrid == OrganicaShowdown.HEART_PARASITE
 		and other.fall(OrganicaShowdown.HEART, OrganicaShowdown.PLAYERS) == OrganicaShowdown.EXIT_A,
 		"BOS-03 · le Cœur tue le Ver : Cœur parasitaire, puis sortie A")
 	t.check(OrganicaShowdown.hybrid_scale() == Vector2(1.35, 1.20), "BOS-03 · absorption : +35 % de PV, +20 % de dégâts")
+	# Relecture du 08/12 : les deux boss s'entretuent au même moment. Le résultat ne dépend pas
+	# de l'ordre des annonces : sortie C, sans absorption, dans les deux ordres.
+	var results: Array[String] = []
+	for first: StringName in [OrganicaShowdown.HEART, OrganicaShowdown.WORM]:
+		var second: StringName = OrganicaShowdown.WORM if first == OrganicaShowdown.HEART else OrganicaShowdown.HEART
+		var both := OrganicaShowdown.begin(_worm(OrganicaWorm.FIGHTING))
+		both.fall(first, second)
+		both.fall(second, first)
+		both.tick(0.0)
+		results.append("%s/%s" % [both.exit, both.hybrid])
+	t.check(results[0] == results[1] and results[0] == "C/",
+		"BOS-03 · deux boss qui s'entretuent au même pas : sortie C dans les deux ordres (%s)" % [results])
 
 
 func _test_players_first(t: Node) -> void:

@@ -403,3 +403,5 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 - [D] 08/12 (Claude, relecture ChatGPT) : le budget d'une relique par rencontre vaut un quart de l'écart jusqu'au stade suivant (150, puis 300 pour la Fibre). Il est fixé au premier gain de la rencontre et il est sauvegardé (BUG-04, BUG-05).
 - [D] 08/12 (Claude, relecture ChatGPT) : un Tisseur compte une action seulement pour un monstre qu'il n'avait encore jamais relié (BUG-16). Le bonus +20 % ne se cumule pas entre Tisseurs (BUG-15).
 - [D] 08/12 (Claude, relecture ChatGPT) : les monstres n'agissent que sur ce qui est dans leur salle chargée, c'est-à-dire le même nœud parent (BUG-13).
+- [D] 08/12 (Claude, relecture ChatGPT) : quand les deux boss s'entretuent, l'absorption se fait à la fin du pas de simulation. Si les deux tombent dans le même pas, c'est la sortie C, quel que soit l'ordre des annonces.
+- [D] 08/12 (Claude, relecture ChatGPT) : les plafonds ne s'appliquent qu'aux avantages. Les contreparties des reliques parasitaires comptent toujours en entier. L'Essence ne multiplie pas les effets oui/non (voyance, Dernier Battement).

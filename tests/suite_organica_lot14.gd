@@ -79,6 +79,20 @@ func _test_review(t: Node) -> void:
 		and OrganicaRelics.from_dict(top_ok) != null and OrganicaRelics.from_dict(top_bad) == null
 		and OrganicaRelics.from_dict(overspent) == null,
 		"REL-01 · BUG-06 · refus des progrès impossibles, accepte un léger dépassement légitime")
+	# Équilibrage (relecture du 08/12) : l'Essence ne multiplie pas un effet oui/non,
+	# et un plafond n'efface jamais la contrepartie d'une relique parasitaire.
+	var seer := OrganicaRelics.new()
+	for id: StringName in [&"oeil_sentinelle", &"essence_primordiale"]:
+		seer.add(id)
+	var tough := OrganicaRelics.new()
+	tough.add(&"carapace_vivante")
+	tough.add(&"essence_primordiale")
+	tough.add(&"epine_parasitaire", true)
+	tough.carried[&"carapace_vivante"]["stage"] = OrganicaRelics.TRANSCENDED
+	# Carapace -10 % renforcée = -12,5 % (sous le plafond de -15 %), puis l'Épine ajoute +8 %.
+	var taken: float = tough.bonuses()[&"damage_taken"]
+	t.check(is_equal_approx(seer.bonuses()[&"reveal_hidden"], 1.0) and is_equal_approx(taken, -0.045),
+		"REL-02 · l'Essence laisse les effets oui/non à 1, la contrepartie de l'Épine compte en entier (%.3f)" % taken)
 
 
 func _test_evolution(t: Node) -> void:

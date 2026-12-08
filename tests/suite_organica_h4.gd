@@ -45,6 +45,23 @@ func _test_spawn(t: Node) -> void:
 	# BUG-09 : même avec plus de monstres que de places, chacun reçoit une place.
 	var crowded: Array[Vector2] = OrganicaRoomSpawner.standing_spots(room, 40)
 	t.check(crowded.size() == 40, "H-4 · BUG-09 · chaque monstre a une place même dans une salle trop petite (%d sur 40)" % crowded.size())
+	# Sur de vraies expéditions, chaque salle a assez de vraies places (sans partager) pour ses monstres.
+	var tight: Array[String] = []
+	for run_seed: int in range(1, 21):
+		var run := OrganicaState.begin(run_seed)
+		if run == null:
+			tight.append("graine %d illisible" % run_seed)
+			continue
+		for each_room: int in range(run.to_dict()["plan"]["rooms"].size()):
+			var wanted: int = run.monsters_in(each_room).size()
+			if wanted == 0:
+				continue
+			var spots: Array[Vector2] = OrganicaRoomSpawner.standing_spots(run.room_definition(each_room), wanted)
+			for i: int in range(spots.size()):
+				for j: int in range(i + 1, spots.size()):
+					if spots[i].distance_to(spots[j]) < OrganicaRoomSpawner.SPREAD:
+						tight.append("%d/%d" % [run_seed, each_room])
+	t.check(tight.is_empty(), "H-4 · 20 expéditions : chaque monstre a sa propre place (salles serrées : %s)" % [tight.slice(0, 5)])
 	await t._frames(2)
 	# Un monstre agit : le registre compte. Un monstre meurt : il reste mort.
 	var actor: OrganicaBeast = first[0]

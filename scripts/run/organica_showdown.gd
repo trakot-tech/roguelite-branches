@@ -3,7 +3,9 @@ extends RefCounted
 ## Combat final d'Organica et ses sorties (lot 13, 1re tranche, récit H-13) : les règles seules.
 ## Cahier V4 §6. Si le Ver est éveillé et encore actif quand le Cœur primordial arrive,
 ## le combat se joue à trois. Celui qui tombe en premier peut être absorbé par l'autre :
-## - tué par l'autre boss : absorption immédiate (Ver primordial ou Cœur parasitaire) ;
+## - tué par l'autre boss : absorption à la fin du pas de simulation (Ver primordial ou Cœur
+##   parasitaire). Si le tueur tombe lui aussi pendant ce même pas, il n'y a pas d'absorption :
+##   le résultat ne dépend jamais de l'ordre dans lequel les deux morts sont annoncées ;
 ## - tué par les joueurs : l'autre tente une absorption pendant 3 s, que les joueurs
 ##   peuvent interrompre en lui infligeant assez de dégâts.
 ## Sorties : A si le Cœur (ou Cœur parasitaire) tombe en dernier, B si c'est le Ver
@@ -37,6 +39,8 @@ var worm_up: bool = false
 var absorbing: StringName = &""
 var absorb_left: float = 0.0
 var interrupt_damage: int = 0
+## Vrai quand l'absorption vient d'un boss tué par l'autre : rien ne peut l'interrompre.
+var _instant: bool = false
 var hybrid: StringName = &""
 var exit: StringName = &""
 
@@ -67,11 +71,16 @@ func fall(who: StringName, killer: StringName) -> StringName:
 		if hybrid != &"":
 			pass  # pas de seconde absorption
 		elif killer == other:
-			_absorb(other)
+			# Absorption au prochain tick (même pas de simulation) : si l'autre tombe d'ici là,
+			# c'est une chute commune (sortie C), quel que soit l'ordre des annonces.
+			absorbing = other
+			absorb_left = 0.0
+			_instant = true
 		elif killer == PLAYERS:
 			absorbing = other
 			absorb_left = ABSORB_WINDOW
 			interrupt_damage = 0
+			_instant = false
 			absorption_started.emit(other)
 		return exit
 	# Plus aucun boss debout.
@@ -96,7 +105,7 @@ func fall_together() -> StringName:
 
 ## Dégâts des joueurs sur le boss qui absorbe. Renvoie vrai si l'absorption est interrompue.
 func hit_absorber(amount: int) -> bool:
-	if absorbing == &"" or amount <= 0:
+	if absorbing == &"" or amount <= 0 or _instant:
 		return false
 	interrupt_damage += amount
 	if interrupt_damage < INTERRUPT_DAMAGE:
