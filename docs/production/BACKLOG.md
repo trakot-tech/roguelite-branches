@@ -69,7 +69,8 @@ Preuves 08/12 (`tests/suite_organica_h9.gd`) :
 - run 48103359666 : 9 886 ok, réseau tout passe. Porte vers Organica, salle d'entrée, salle peuplée (2 monstres avec répit), le mort reste mort.
 - run 48111509378 : 9 890 ok, réseau tout passe. Blessures gardées (35 PV au retour, attendu 35).
 - run 48120116910 : 9 892 ok, réseau tout passe. Sauvegarde dans Organica, reprise à la salle d'attente avec la même vie et l'expédition gardée.
-Reste : traverser 3 salles peuplées, les petits nés en combat, mesure mémoire, relecture ChatGPT.
+- run 48127373156 : 9 893 ok, réseau tout passe. Un robot solo traverse 3 salles peuplées, tous les monstres à leur place.
+Reste : les petits nés en combat, mesure mémoire, relecture ChatGPT.
 
 ### H-5 : Organica à deux joueurs (lot 5)
 En tant que joueurs en coop, nous voulons voir les mêmes monstres et les mêmes mutations, pour jouer ensemble.

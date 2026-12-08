@@ -141,6 +141,12 @@ func _come_back(t: Node, arena: TestArena, state: OrganicaState, first: Array[Or
 		arena._take_gate(back)
 		await t._frames(2)
 	var left_alone: bool = arena.encounter == entry_id and _beasts(arena).is_empty()
+	# Mémoire : une fois sortis, les monstres de la salle sont vraiment libérés (aucun nœud gardé).
+	var freed: bool = true
+	for id: int in state.live:
+		freed = freed and (state.live[id] as WeakRef).get_ref() == null
+	t.check(freed and left_alone, "H-9 · en quittant la salle, ses monstres sont libérés de la mémoire (%d suivis)"
+		% state.live.size())
 	var again := arena.gate_by_id(target_id)
 	if is_instance_valid(again):
 		arena._take_gate(again)
