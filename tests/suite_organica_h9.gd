@@ -13,10 +13,12 @@ func run(t: Node) -> void:
 	var warning_before := SaveStore.last_warning
 	var dir := "user://test_organica_h9_%d" % Time.get_ticks_usec()
 	await _walk(t, dir)
+	await _three_rooms(t, dir.path_join("trois"))
 	_test_wounds(t)
-	for filename: String in DirAccess.get_files_at(dir):
-		DirAccess.remove_absolute(dir.path_join(filename))
-	DirAccess.remove_absolute(dir)
+	for sub: String in [dir.path_join("trois"), dir]:
+		for filename: String in DirAccess.get_files_at(sub):
+			DirAccess.remove_absolute(sub.path_join(filename))
+		DirAccess.remove_absolute(sub)
 	Sfx.played = sounds
 	Servant.corpses.assign(corpses)
 	SaveStore.last_error = error_before
@@ -207,3 +209,60 @@ func _test_wounds(t: Node) -> void:
 	t.check(OrganicaBestiary.from_dict(old, 1) != null and OrganicaBestiary.from_dict(dead, 1) == null
 		and OrganicaBestiary.from_dict(too_much, 1) == null and OrganicaBestiary.from_dict(stranger, 1) == null,
 		"H-9 · BUG-07 : ancienne sauvegarde sans blessures acceptée ; blessure d'un mort, mortelle ou inconnue refusée")
+
+
+## Preuve du plan : un robot solo traverse au moins 3 salles peuplées, de porte en porte.
+## Dans chaque salle peuplée, il trouve tous ses monstres vivants, puis il repart.
+func _three_rooms(t: Node, dir: String) -> void:
+	var arena: TestArena = await _reach_waiting(t, dir)
+	arena.organica_rooms = true
+	arena.load_sector(BiomeLayout.ORGANICA_WAITING, "arrival")
+	var door := arena.gate_by_id(&"organica_entree")
+	if not is_instance_valid(door):
+		t.check(false, "H-9 · trois salles : pas de porte vers Organica")
+		await t._cleanup(arena)
+		return
+	arena._take_gate(door)
+	await t._frames(2)
+	var state: OrganicaState = arena.organica
+	var seen: Dictionary = {}
+	var populated: int = 0
+	var all_present: bool = true
+	for step: int in range(16):
+		var here: int = arena._organica_room_id(arena.encounter)
+		if here < 0:
+			break
+		seen[here] = int(seen.get(here, 0)) + 1
+		if seen[here] == 1:
+			var alive: int = 0
+			for id: int in state.monsters_in(here):
+				if state.bestiary.fate(id) == OrganicaBestiary.ALIVE:
+					alive += 1
+			if alive > 0:
+				populated += 1
+				all_present = all_present and _beasts(arena).size() == alive
+		if populated >= 3:
+			break
+		var next: SectorGate = _next_gate(arena, seen)
+		if next == null:
+			break
+		arena._take_gate(next)
+		await t._frames(2)
+	t.check(populated >= 3 and all_present,
+		"H-9 · un robot solo traverse %d salles peuplées (3 attendues), tous les monstres à leur place" % populated)
+	await t._cleanup(arena)
+
+
+## La porte vers la salle la moins visitée (une salle jamais vue d'abord) : le robot ne tourne pas en rond.
+func _next_gate(arena: TestArena, visits: Dictionary) -> SectorGate:
+	var best: SectorGate = null
+	var fewest: int = 1 << 30
+	for gate: SectorGate in arena.gates:
+		var room_id: int = arena._organica_room_id(gate.data.get("to", &""))
+		if room_id < 0 or not gate.is_open:
+			continue
+		var count: int = int(visits.get(room_id, 0))
+		if count < fewest:
+			fewest = count
+			best = gate
+	return best

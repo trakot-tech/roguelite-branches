@@ -49,12 +49,12 @@ Preuve : `tests/suite_organica_h4.gd` ; run CI 47795547641 vert (9 774 ok, rése
 ### H-9 : Brancher les monstres dans la vraie boucle de jeu
 En tant que joueur, je veux que les salles d'Organica soient jouables avec leurs monstres.
 Critères d'acceptation :
-- [ ] entrer dans une salle d'Organica appelle `OrganicaRoomSpawner.spawn_room`
-- [ ] les monstres disparaissent quand on quitte la salle, sans fuite de mémoire
-- [ ] la partie à 2 n'est pas cassée (en attendant H-5, l'invité reste dans l'ancienne salle d'attente si besoin)
+- [x] entrer dans une salle d'Organica appelle `OrganicaRoomSpawner.spawn_room`
+- [~] les monstres disparaissent quand on quitte la salle (prouvé) ; fuite de mémoire pas encore mesurée
+- [x] la partie à 2 n'est pas cassée : l'essai ne marche qu'en solo (en attendant H-5, l'invité reste dans l'ancienne salle d'attente si besoin)
 - [ ] les petits nés en combat (division du rampant, ponte de la Génitrice) comptent dans les monstres de la salle :
       la salle ne se termine pas avant leur mort (relecture du 07/12)
-Estimation : L · Statut : à faire · Revue croisée : oui (boucle de jeu, `test_arena.gd`) ; à faire après la relecture ChatGPT du 11/12
+Estimation : L · Statut : en cours (étapes 1 à 5 faites, derrière l'interrupteur `organica_rooms`, coupé par défaut) · Revue croisée : oui (boucle de jeu, `test_arena.gd`) ; à faire après la relecture ChatGPT du 11/12
 Plan (08/12, après lecture de `test_arena.gd`) :
 1. En passant la sortie vers Organica (solo seulement), créer l'expédition (`OrganicaState.begin`, graine tirée du monde) et la garder avec la partie.
 2. Remplacer la salle d'attente par la salle d'entrée d'Organica (`OrganicaState.room_definition`) : même format que les salles des biomes, donc chargeable par `_load_sector`.
@@ -64,6 +64,12 @@ Plan (08/12, après lecture de `test_arena.gd`) :
 6. À deux : l'invité garde la salle d'attente jusqu'à H-5 (aucun changement réseau dans cette étape).
 Preuves attendues : un robot solo entre dans Organica, traverse 3 salles peuplées, en revient, sauvegarde et reprend ; toutes les parties à 2 simulées passent toujours.
 Durée estimée : 6 à 10 h de travail, en 3 envois testés séparément (étapes 1-2, puis 3-4, puis 5-6).
+Écart au plan [D] : une reprise repart de la salle d'attente, pas de la dernière salle sûre (voir journal du 08/12).
+Preuves 08/12 (`tests/suite_organica_h9.gd`) :
+- run 48103359666 : 9 886 ok, réseau tout passe. Porte vers Organica, salle d'entrée, salle peuplée (2 monstres avec répit), le mort reste mort.
+- run 48111509378 : 9 890 ok, réseau tout passe. Blessures gardées (35 PV au retour, attendu 35).
+- run 48120116910 : 9 892 ok, réseau tout passe. Sauvegarde dans Organica, reprise à la salle d'attente avec la même vie et l'expédition gardée.
+Reste : traverser 3 salles peuplées, les petits nés en combat, mesure mémoire, relecture ChatGPT.
 
 ### H-5 : Organica à deux joueurs (lot 5)
 En tant que joueurs en coop, nous voulons voir les mêmes monstres et les mêmes mutations, pour jouer ensemble.
@@ -180,7 +186,7 @@ Estimation : M · Statut : à faire · Revue croisée : oui (réseau)
 
 ### Relecture ChatGPT du 08/12 (statique, paquet relecture_organica.zip)
 - [x] Corrigés, avec tests : BUG-01, 02, 03, 04, 05, 06, 08, 09, 10, 11, 12, 13 (monstres), 14, 15, 16.
-- [ ] BUG-07 (les blessures des monstres sont oubliées quand on recharge la salle) : à faire avec H-9 (branchement des salles).
+- [x] BUG-07 (les blessures des monstres sont oubliées quand on recharge la salle) : corrigé le 08/12 avec H-9 (run 48111509378).
 - [x] CDC-04, 05, 06 (choisis par l'utilisateur le 08/12) : yeux du Ver, attaques prises par les boss hybrides, 3 phases du Cœur primordial. Ils restent à brancher dans le vrai combat (H-11, H-13).
 - [ ] CDC-01, 02, 03, 07 : pas retenus pour l'instant.
 - [x] 2e message (résumé) : morts simultanées des deux boss (même sortie dans les deux ordres), Essence sur les effets oui/non, plafonds qui n'effacent plus une contrepartie, places sur 20 expéditions.
