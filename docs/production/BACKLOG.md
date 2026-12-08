@@ -126,6 +126,7 @@ Preuve : `tests/suite_organica_lot11.gd` ; run CI 47854936960 vert (9 802 ok, r�
 Critères d'acceptation :
 - [x] règles : combat à trois avec absorption interruptible (fenêtre proposée : 3 s) (`OrganicaShowdown`)
 - [x] règles : chaque ordre de chute mène à la bonne sortie, jamais deux fins
+- [x] formes absorbées : Cœur parasitaire et Ver primordial (+35 % de PV max sans soin complet, +20 % de dégâts, une seule fois)
 - [ ] le combat à trois dans le jeu (les deux boss se ciblent aussi), et les vraies sorties A, B et C
 Estimation : L · Statut : en cours · Revue croisée : oui
 Preuve : `tests/suite_organica_lot13.gd` ; run CI 47883108855 vert (9 826 ok, réseau tout passe).
@@ -147,7 +148,7 @@ Critères d'acceptation :
 - [x] règles de la Chambre des Jumeaux : 30 % des parties à 2, jamais en solo, 3 à 5 salles, épreuves distinctes, Frères à battre dans les 5 s, sortie de secours si un joueur part (`OrganicaTwins`)
 - [ ] la Chambre des Jumeaux dans le jeu : n'exige jamais une classe précise et ne bloque jamais un joueur seul
 Estimation : L · Statut : en cours · Revue croisée : oui (réseau)
-Preuve : `tests/suite_organica_lot16.gd` (CI à venir).
+Preuve : `tests/suite_organica_lot16.gd` ; run CI 47909184204 vert après relance (9 846 ok, réseau tout passe).
 
 ### H-16 : Recette finale et ouverture au public (lots 17 et 18)
 Critères d'acceptation :
@@ -164,5 +165,6 @@ Critères d'acceptation :
   Piste du 07/12 : l'hôte attend 5 s que la porte du marchand s'ouvre après les deux combats, et elle reste fermée.
   La porte s'ouvre quand la salle est vidée : un ennemi est peut-être encore compté.
   Le test écrit maintenant l'état de la salle (ligne « NET diag porte ») au prochain échec.
+  Autre test instable, même famille : « Latence : prediction quasi exacte » (vu le 07/12 aux runs 47776407393 et 47909184204 ; 25 corrections, écart max 15,6 px).
 - [ ] 10 passages de suite sans échec
 Estimation : M · Statut : à faire · Revue croisée : oui (réseau)

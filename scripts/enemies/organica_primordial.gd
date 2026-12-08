@@ -28,6 +28,8 @@ var dominant: Array[StringName] = []
 ## Pouvoirs des cœurs détruits, dans l'ordre de destruction, sans doublon ni dominant.
 var inherited: Array[StringName] = []
 var tier: int = 1
+## Vrai une fois devenu Cœur parasitaire (il a absorbé le Ver). Une seule fois.
+var parasite: bool = false
 
 
 ## À appeler avant l'ajout à la scène. Tous les pouvoirs viennent de MUTANT_POOL.
@@ -146,8 +148,17 @@ func consequence() -> StringName:
 	return &""
 
 
+## Le Cœur absorbe le Ver : il devient Cœur parasitaire. Renvoie faux s'il l'est déjà ou s'il est mort.
+func become_parasite() -> bool:
+	if parasite or health == null or health.is_dead():
+		return false
+	parasite = true
+	OrganicaShowdown.empower(self, [sweep, shoots])
+	return true
+
+
 func boss_title() -> String:
-	return "Cœur primordial"
+	return "Cœur parasitaire" if parasite else "Cœur primordial"
 
 
 func net_type() -> StringName:
@@ -157,6 +168,8 @@ func net_type() -> StringName:
 func net_state() -> Dictionary:
 	var state := super()
 	state["tr"] = tier
+	if parasite:
+		state["px"] = true
 	return state
 
 
@@ -166,6 +179,8 @@ func apply_net_state(state: Dictionary) -> void:
 	if received is int and received >= 1 and received <= 3 and received != tier:
 		tier = received
 		_refresh_traits()
+	# L'invité voit la forme parasitaire ; les dégâts restent calculés chez l'hôte.
+	parasite = state.get("px", false) == true
 
 
 func _draw_simple_body() -> float:

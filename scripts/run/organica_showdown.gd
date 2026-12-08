@@ -123,6 +123,17 @@ static func hybrid_scale() -> Vector2:
 	return Vector2(HYBRID_HP, HYBRID_DAMAGE)
 
 
+## Renforce un boss qui vient d'absorber l'autre : +35 % de PV max (les PV gagnés
+## s'ajoutent à ses PV actuels, ce n'est pas un soin complet) et +20 % de dégâts.
+static func empower(boss: Enemy, attacks: Array) -> void:
+	var added: int = int(round(boss.health.max_hp * (HYBRID_HP - 1.0)))
+	boss.health.max_hp += added
+	boss.health.hp = mini(boss.health.max_hp, boss.health.hp + added)
+	for spec: Variant in attacks:
+		if spec is AttackSpec:
+			spec.damage = int(round(spec.damage * HYBRID_DAMAGE))
+
+
 func _absorb(survivor: StringName) -> void:
 	if hybrid != &"":
 		return

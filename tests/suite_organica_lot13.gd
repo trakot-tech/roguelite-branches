@@ -7,6 +7,7 @@ func run(t: Node) -> void:
 	_test_boss_kills_boss(t)
 	_test_players_first(t)
 	_test_together(t)
+	await _test_hybrids(t)
 
 
 func _worm(state: StringName) -> OrganicaWorm:
@@ -80,3 +81,51 @@ func _test_together(t: Node) -> void:
 	fight.fall_together()
 	t.check(exits.size() == 1 and exits[0] == OrganicaShowdown.EXIT_C and fight.hybrid == &"",
 		"BOS-04 · chute simultanée : sortie C, une seule fois")
+
+
+func _list(values: Array) -> Array[StringName]:
+	var result: Array[StringName] = []
+	result.assign(values)
+	return result
+
+
+## Les deux formes absorbées : plus de PV (sans soin complet), plus de dégâts, une seule fois.
+func _test_hybrids(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var heart := OrganicaPrimordial.new()
+	heart.configure_primordial(_list([&"blinde"]), _list([]), OrganicaHostility.AGONIE)
+	heart.position = Vector2(200, 320)
+	world.add_child(heart)
+	heart.set_physics_process(false)
+	var worm_state := OrganicaWorm.new()
+	worm_state.state = OrganicaWorm.FIGHTING
+	var worm := OrganicaWormBoss.new()
+	worm.configure_worm(worm_state)
+	worm.position = Vector2(440, 320)
+	world.add_child(worm)
+	worm.set_physics_process(false)
+	await t._frames(2)
+	heart.health.hp = 1000
+	var heart_max: int = heart.health.max_hp
+	var sweep_before: int = heart.sweep.damage
+	var first: bool = heart.become_parasite()
+	t.check(first and not heart.become_parasite() and heart.boss_title() == "Cœur parasitaire"
+		and heart.health.max_hp == int(round(heart_max * 1.35))
+		and heart.health.hp == mini(heart.health.max_hp, 1000 + heart.health.max_hp - heart_max)
+		and heart.sweep.damage == int(round(sweep_before * 1.2)) and heart.net_state().get("px", false) == true,
+		"BOS-03 · Cœur parasitaire : +35 %% de PV max (sans soin complet), +20 %% de dégâts, une seule fois")
+	worm.health.hp = 900
+	worm_state.hp = 900
+	var bite_before: int = worm.bite.damage
+	t.check(worm.become_primordial() and not worm.become_primordial() and worm.boss_title() == "Ver primordial"
+		and worm.bite.damage == int(round(bite_before * 1.2)) and worm.health.max_hp > OrganicaWorm.MAX_HP,
+		"BOS-03 · Ver primordial : plus fort, une seule fois")
+	# Combat final : sa mort termine le combat, sans fuite.
+	var outcomes: Array[StringName] = []
+	worm.fight_over.connect(func(outcome: StringName) -> void: outcomes.append(outcome))
+	worm.health.hp = 5
+	worm.health.invulnerable_time = 0.0
+	worm.phase = Enemy.Phase.IDLE
+	worm.receive_hit(DamageInfo.make(50, &"test"), null)
+	t.check(outcomes.size() == 1 and outcomes[0] == &"mort", "BOS-03 · le Ver primordial vaincu meurt (pas de fuite) (%s)" % [outcomes])
+	await t._cleanup(world)

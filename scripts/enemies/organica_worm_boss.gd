@@ -25,6 +25,9 @@ var bite := AttackSpec.make(&"ver_morsure", &"melee", 0.8, 0.12, 0.7, BASE_BITE)
 var worm: OrganicaWorm
 var primordial_summoned: bool = false
 var last_part: StringName = &""
+## Vrai une fois devenu Ver primordial (il a absorbé le Cœur). C'est alors le combat final :
+## ses PV ne suivent plus l'état d'expédition, et sa mort termine le combat.
+var primordial: bool = false
 
 
 func _init() -> void:
@@ -125,7 +128,22 @@ func _zones_for(spec: AttackSpec) -> Array[Rect2]:
 	return zones
 
 
+## Le Ver absorbe le Cœur : il devient Ver primordial. Renvoie faux s'il l'est déjà ou n'est pas en combat.
+func become_primordial() -> bool:
+	if primordial or worm == null or worm.state != OrganicaWorm.FIGHTING or health.is_dead():
+		return false
+	primordial = true
+	primordial_summoned = true
+	OrganicaShowdown.empower(self, [bite, sweep, shoots])
+	return true
+
+
 func receive_hit(info: DamageInfo, source: Node) -> bool:
+	if primordial:
+		var applied_final: bool = super(info, source)
+		if applied_final and health.is_dead():
+			_end_fight(&"mort")
+		return applied_final
 	if worm == null or info == null or worm.state != OrganicaWorm.FIGHTING:
 		return false
 	var hit := info
@@ -168,7 +186,7 @@ func attack_by_id(id: StringName) -> AttackSpec:
 
 
 func boss_title() -> String:
-	return "Ver originel"
+	return "Ver primordial" if primordial else "Ver originel"
 
 
 func net_type() -> StringName:
