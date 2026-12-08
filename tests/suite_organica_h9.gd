@@ -97,7 +97,9 @@ func _walk(t: Node, dir: String) -> void:
 	if target == null:
 		await t._cleanup(arena)
 		return
-	var room_id: int = arena._organica_room_id(target.data["to"])
+	# La porte disparaît avec la salle : on garde sa destination avant de la franchir.
+	var target_id: StringName = target.data["to"]
+	var room_id: int = arena._organica_room_id(target_id)
 	arena.hero.health.hp = arena.hero.health.max_hp - 10
 	var hp_before: int = arena.hero.health.hp
 	arena._take_gate(target)
@@ -107,7 +109,7 @@ func _walk(t: Node, dir: String) -> void:
 	var waiting: bool = true
 	for beast: OrganicaBeast in first:
 		waiting = waiting and beast.grace > 0.0
-	t.check(arena.encounter == target.data["to"] and first.size() == expected and waiting
+	t.check(arena.encounter == target_id and first.size() == expected and waiting
 		and arena.hero.health.hp == hp_before,
 		"H-9 · salle %d : ses %d monstres apparaissent avec le répit, le héros garde ses PV (%d sur %d)"
 		% [room_id, expected, first.size(), expected])
@@ -120,7 +122,7 @@ func _walk(t: Node, dir: String) -> void:
 		arena._take_gate(back)
 		await t._frames(2)
 	var left_alone: bool = arena.encounter == entry_id and _beasts(arena).is_empty()
-	var again := arena.gate_by_id(target.data["to"])
+	var again := arena.gate_by_id(target_id)
 	if is_instance_valid(again):
 		arena._take_gate(again)
 		await t._frames(2)
