@@ -5,6 +5,7 @@ extends RefCounted
 func run(t: Node) -> void:
 	await _test_spawn(t)
 	_test_placement(t)
+	await _test_grace(t)
 
 
 func _test_spawn(t: Node) -> void:
@@ -115,3 +116,26 @@ func _test_placement(t: Node) -> void:
 		% [tight.slice(0, 5), near_door.size(), near_door.slice(0, 8)])
 	print("  info places : %d salles peuplées, %d avec un monstre à moins de %d px d'une entrée, %d à moins de %d px"
 		% [rooms_seen, near_door.size(), roundi(OrganicaRoomSpawner.ENTRY_GAP), very_near, roundi(OrganicaRoomSpawner.ENTRY_GAP / 2.0)])
+
+
+## Répit à l'entrée : 1 s sans bouger ni attaquer ; un coup reçu le réveille.
+func _test_grace(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var bug := OrganicaCrawler.new()
+	bug.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	bug.position = Vector2(300, 320)
+	bug.grace = OrganicaRoomSpawner.ENTRY_GRACE
+	world.add_child(bug)
+	bug.set_physics_process(false)
+	var hero: Hero = t._spawn_hero(world, preload("res://data/heroes/sabreur.tres"), 312.0)
+	await t._frames(2)
+	var hp_before: int = hero.health.hp
+	for i: int in range(30):
+		bug.step(1.0 / 60.0)
+	var calm: bool = bug.phase == Enemy.Phase.IDLE and hero.health.hp == hp_before and bug.grace > 0.0
+	bug.health.invulnerable_time = 0.0
+	bug.receive_hit(DamageInfo.make(1, &"test"), null)
+	bug.step(1.0 / 60.0)
+	t.check(calm and is_zero_approx(bug.grace),
+		"H-4 · répit d'entrée : le monstre attend sans attaquer, et se réveille dès qu'on le frappe")
+	await t._cleanup(world)

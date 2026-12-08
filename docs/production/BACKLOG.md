@@ -178,3 +178,4 @@ Estimation : M · Statut : à faire · Revue croisée : oui (réseau)
 - [ ] Résistance cumulée des Abominations : à mesurer en jeu une fois les salles branchées (H-9). Pas de défaut prouvé aujourd'hui.
 - H-4, H-12 et H-14 restent « en cours » : pas encore branchés dans le vrai jeu.
 - Preuve 08/12 : run 48034163229 (f3c4b27), 9 878 tests hors ligne OK + réseau OK : relecture ChatGPT, places des monstres (20 expéditions), choix 4, 5 et 6.
+- Mesure 08/12 (run 48042799360) : sur 258 salles peuplées (20 expéditions), 156 ont un monstre à moins de 96 px d'une entrée. Il est à 48 px ou plus dans 153 de ces salles, à moins de 48 px dans 3. À traiter avec H-9 : un court répit à l'entrée (monstres inactifs environ 1 s), à valider en jeu.

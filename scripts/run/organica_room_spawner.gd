@@ -10,6 +10,9 @@ extends RefCounted
 const ENTRY_GAP: float = 96.0
 ## Distance minimale entre deux monstres.
 const SPREAD: float = 24.0
+## [D] Répit quand la salle apparaît : 1 s sans bouger ni attaquer. Les salles sont petites,
+## un monstre peut être à 48 px d'une entrée : le joueur a le temps de le voir (mesure du 08/12).
+const ENTRY_GRACE: float = 1.0
 
 
 ## Crée les monstres vivants de la salle dans `parent`. Renvoie les monstres créés.
@@ -34,6 +37,7 @@ static func spawn_room(state: OrganicaState, room_id: int, parent: Node) -> Arra
 		if beast == null:
 			continue
 		beast.position = spots[index]
+		beast.grace = ENTRY_GRACE
 		beast.registry = state.bestiary
 		beast.acted.connect(func(monster: int, amount: int) -> void:
 			state.bestiary.record(monster, amount, state.hostility()))

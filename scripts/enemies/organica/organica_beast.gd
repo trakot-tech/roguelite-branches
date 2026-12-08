@@ -18,6 +18,9 @@ var hostility: StringName = OrganicaHostility.DORMANCE
 ## Actions du déclencheur de l'espèce faites pendant ce combat. La salle les transmet
 ## au registre des monstres (OrganicaBestiary.record), qui décide de la mutation.
 var actions: int = 0
+## Répit à l'entrée d'une salle (secondes) : le monstre ne bouge pas et n'attaque pas.
+## Un coup reçu le réveille aussitôt. Réglé par OrganicaRoomSpawner.
+var grace: float = 0.0
 
 signal acted(id: int, amount: int)
 
@@ -80,6 +83,22 @@ func apply_net_state(s: Dictionary) -> void:
 
 
 ## Le monstre vient de faire une action de son déclencheur.
+## Pendant le répit, seul le temps passe (et la gravité) : aucune décision, aucune attaque.
+func step(delta: float) -> void:
+	if grace > 0.0 and phase != Phase.DEAD:
+		# Frappé pendant le répit : il se réveille.
+		if _flash > 0.0:
+			grace = 0.0
+		else:
+			grace -= delta
+			health.tick(delta)
+			velocity.x = 0.0
+			velocity.y = minf(velocity.y + GRAVITY * delta, MAX_FALL)
+			move_and_slide()
+			return
+	super(delta)
+
+
 func act(amount: int = 1) -> void:
 	if amount <= 0 or not is_alive():
 		return
