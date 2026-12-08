@@ -196,6 +196,9 @@ Critères d'acceptation :
   « Anti-abus : 6 demandes de changement ». Cause probable : attentes fixes à l'horloge réelle alors que le jeu
   prend du retard sur une machine chargée. Corrigé : attente bornée jusqu'à l'événement (jusqu'à 2 à 3 s de plus).
   1er passage vert après correction : run 48145718837.
+  08/12, cause trouvée (run 48171116340, « NET diag porte » : rencontre=puits_autel) : le test plaçait le fantassin
+  à côté de la porte de l'autel du Cachot ; en le frappant, les deux joueurs restaient dans cette porte et partaient
+  dans la salle de l'autel. Corrigé dans le test (fantassin 40 px plus à l'ouest). Le jeu n'est pas en cause.
   Autre test instable, même famille : « Latence : prediction quasi exacte » (vu le 07/12 aux runs 47776407393 et 47909184204 ; 25 corrections, écart max 15,6 px).
 - [ ] 10 passages de suite sans échec
 Estimation : M · Statut : à faire · Revue croisée : oui (réseau)

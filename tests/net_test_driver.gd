@@ -3676,7 +3676,9 @@ func _lot5_play_rewards() -> void:
 	var post: Vector2 = marked.get_meta(TestArena.ROOM_POST, marked.global_position)
 	marked.global_position = post
 	# Deux postes fixes et hors de portée l'un de l'autre. Le fantassin reste à l'est du pilier.
-	other.global_position = post + Vector2(130, 0)
+	# H-17 : à +130, l'attaquant se tenait à x = 474, dans la porte de l'autel (x 450 à 490) :
+	# les deux joueurs y restaient plus de 0,6 s et partaient dans la salle de l'autel (diag du 08/12).
+	other.global_position = post + Vector2(90, 0)
 	await get_tree().physics_frame
 	var host_gauge := host_hero().kit.soul_gauge()
 	var guest_gauge := guest_hero().kit.soul_gauge()
