@@ -210,6 +210,8 @@ var organica_rooms: bool = false
 ## Expédition d'Organica en cours (salles, monstres, cœurs). Recréée depuis la graine si besoin.
 var organica: OrganicaState
 var _organica_seed: int = 0
+## Champ du parcours où la reprise garde l'expédition d'Organica.
+const ORGANICA_FIELD: String = "organica"
 var experimental_biomes: bool = false
 const ROOM_CHEST_GOLD: int = 15
 const ROOM_POST: StringName = &"biome_spawn_post"
@@ -2470,9 +2472,47 @@ func _organica_room_id(id: StringName) -> int:
 func organica_state() -> OrganicaState:
 	var wanted: int = hash([world.world_seed, int(run.get("expedition", 0)), "organica"])
 	if organica == null or _organica_seed != wanted:
-		organica = OrganicaState.begin(wanted)
+		organica = null
+		# Reprise : l'expédition sauvegardée, si elle est valide et de cette partie.
+		var saved: Variant = run.get(ORGANICA_FIELD, null)
+		if saved is Dictionary:
+			var restored := OrganicaState.from_dict(saved)
+			if restored != null and restored.run_seed() == wanted:
+				organica = restored
+			else:
+				save_log.append("expédition d'Organica sauvegardée refusée : nouveau tirage")
+		if organica == null:
+			organica = OrganicaState.begin(wanted)
 		_organica_seed = wanted
 	return organica
+
+
+## Avant une sauvegarde : les monstres encore en jeu donnent leurs blessures au registre.
+func _keep_organica_wounds() -> void:
+	for id: int in organica.live:
+		var beast := (organica.live[id] as WeakRef).get_ref() as OrganicaBeast
+		if is_instance_valid(beast) and beast.is_alive():
+			organica.bestiary.set_wound(id, beast.health.hp, beast.health.max_hp)
+
+
+## Organica dans le point de reprise (H-9 étape 3). [D] Une reprise repart de la salle
+## d'attente : les salles d'Organica sont tirées au hasard, et la reprise ne sait vérifier
+## que des salles fixes. L'expédition (monstres tués, blessures) est gardée telle quelle.
+func _organica_recovery(snap: Dictionary) -> void:
+	if run.get("biome", "") != String(WorldGraph.ORGANICA_ID):
+		return
+	if organica != null:
+		_keep_organica_wounds()
+		snap["run"][ORGANICA_FIELD] = organica.to_dict()
+	if _organica_room_id(encounter) < 0:
+		return
+	snap["sector"] = BiomeLayout.ORGANICA_WAITING
+	snap["entry"] = "arrival"
+	# L'état des salles ne garde que la salle d'attente : la reprise ne connaît pas les autres.
+	var states: Dictionary = snap["run"].get(BiomeRoomState.FIELD, {})
+	for room: Variant in states.keys():
+		if String(room).begins_with("organica_"):
+			states.erase(room)
 
 
 func _organica_room(id: StringName) -> Dictionary:
@@ -3941,6 +3981,7 @@ func write_recovery(entry: String) -> void:
 		snap["guest_faucheuse_unlocked"] = net.guest_faucheuse_unlocked
 	if _room_entry != "":
 		snap["entry"] = _room_entry
+		_organica_recovery(snap)
 		var plan := BiomeLayout.regional_plan(StringName(run["biome"]), world.world_seed)
 		if coop_biomes_active:
 			snap["biome_layout"] = current_gen.duplicate(true)
@@ -3950,6 +3991,11 @@ func write_recovery(entry: String) -> void:
 			snap["biome_layout"] = BiomeLayout.checkpoint(world.world_seed, encounter, _room_entry,
 				sector_def(), run["puits_descent"], _room_returns(), _layout_has_secret(),
 				int(run.get("puits_layout_version", 0)))
+		elif run["biome"] == String(WorldGraph.ORGANICA_ID):
+			# Toujours la salle d'attente sans sa porte d'essai : c'est elle que la reprise vérifie.
+			var waiting := BiomeLayout.regional_room_def(BiomeLayout.ORGANICA_WAITING, plan)
+			snap["biome_layout"] = BiomeLayout.room_checkpoint(world.world_seed, BiomeLayout.ORGANICA_WAITING,
+				snap["entry"], waiting, plan)
 		else:
 			snap["biome_layout"] = BiomeLayout.room_checkpoint(world.world_seed, encounter, _room_entry, sector_def(), plan)
 	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap, coop_biomes_active)

@@ -49,6 +49,11 @@ static func populate(run_seed: int) -> OrganicaBestiary:
 	return book
 
 
+## Graine de l'expédition (pour vérifier qu'une reprise appartient bien à cette partie).
+func run_seed() -> int:
+	return _seed
+
+
 ## Salle d'entrée de l'expédition.
 func entry_room() -> int:
 	return int(_terrain.state["plan"]["entry"])

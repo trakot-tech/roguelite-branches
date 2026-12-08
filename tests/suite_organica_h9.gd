@@ -114,13 +114,15 @@ func _walk(t: Node, dir: String) -> void:
 		and arena.hero.health.hp == hp_before,
 		"H-9 · salle %d : ses %d monstres apparaissent avec le répit, le héros garde ses PV (%d sur %d)"
 		% [room_id, expected, first.size(), expected])
-	await _come_back(t, arena, state, first, entry_id, target_id, expected)
+	var marks: Array[int] = await _come_back(t, arena, state, first, entry_id, target_id, expected)
+	var hero_hp: int = arena.hero.health.hp
 	await t._cleanup(arena)
+	await _resume(t, dir, marks[0], marks[1], hero_hp)
 
 
 ## On tue un monstre, on en blesse un autre, on sort puis on revient dans la salle.
 func _come_back(t: Node, arena: TestArena, state: OrganicaState, first: Array[OrganicaBeast],
-		entry_id: StringName, target_id: StringName, expected: int) -> void:
+		entry_id: StringName, target_id: StringName, expected: int) -> Array[int]:
 	# Un monstre tué reste mort ; en revenant, pas de double.
 	var victim_id: int = first[0].monster_id if not first.is_empty() else -1
 	if not first.is_empty():
@@ -155,6 +157,26 @@ func _come_back(t: Node, arena: TestArena, state: OrganicaState, first: Array[Or
 				back_hp = beast.health.hp
 		t.check(back_hp == hurt_hp and state.bestiary.to_dict()["wounds"].has(hurt_id),
 			"H-9 · BUG-07 : le monstre blessé revient avec ses blessures (%d PV, attendu %d)" % [back_hp, hurt_hp])
+	return [victim_id, hurt_id]
+
+
+## Étape 3 : la partie a sauvegardé dans une salle d'Organica. On la reprend :
+## retour à la salle d'attente, mais l'expédition d'Organica est gardée telle quelle.
+func _resume(t: Node, dir: String, victim_id: int, hurt_id: int, hero_hp: int) -> void:
+	var arena := _open(t, dir, true)
+	var snap := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
+	t.check(snap.get("sector", &"") == BiomeLayout.ORGANICA_WAITING and arena.recovery_problem(snap).is_empty()
+		and arena.encounter == BiomeLayout.ORGANICA_WAITING and arena.expedition_live()
+		and arena.hero.health.hp == hero_hp,
+		"H-9 · reprise d'une sauvegarde faite dans Organica : retour à la salle d'attente, partie en cours, même vie (%d PV)"
+		% arena.hero.health.hp)
+	arena.organica_rooms = true
+	var state: OrganicaState = arena.organica_state()
+	t.check(arena.run.has(TestArena.ORGANICA_FIELD) and state != null
+		and (victim_id < 0 or state.bestiary.fate(victim_id) != OrganicaBestiary.ALIVE)
+		and (hurt_id < 0 or state.bestiary.to_dict()["wounds"].has(hurt_id)),
+		"H-9 · reprise : l'expédition d'Organica est gardée (le mort reste mort, le blessé garde ses blessures)")
+	await t._cleanup(arena)
 
 
 ## BUG-07 : la blessure est gardée en part de vie, sauvegardée, et une sauvegarde truquée est refusée.
