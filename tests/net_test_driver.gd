@@ -519,9 +519,11 @@ func _host_core() -> void:
 	host_hero().receive_hit(DamageInfo.make(500, &"t"), null)
 	await wait_s(0.2)
 	client_intent({"interact_held": true})
-	await wait_s(Hero.REVIVE_TIME + 0.6)
+	# H-17 : attente bornée plutôt que fixe. Sur une machine chargée, le jeu prend du retard
+	# sur l'horloge : la réanimation peut finir un peu après REVIVE_TIME.
+	var host_up: bool = await wait_until(func() -> bool: return not host_hero().is_dead(), Hero.REVIVE_TIME + 3.0)
 	client_intent({"interact_held": false})
-	check(not host_hero().is_dead(), "Reanimation : J2 releve J1 en maintenant interagir (entree reseau)")
+	check(host_up, "Reanimation : J2 releve J1 en maintenant interagir (entree reseau)")
 	await wait_s(1.2)
 
 	# Équipe entière à terre.
@@ -543,11 +545,13 @@ func _host_core() -> void:
 	# Abus : l'invité blessé envoie des changements en rafale → ni soin, ni changement trop rapide.
 	await wait_s(1.1)
 	guest_hero().receive_hit(DamageInfo.make(40, &"t"), null)
-	await wait_s(0.4)  # fin de l'état « touché » : le changement n'est permis qu'à l'état normal
+	# Fin de l'état « touché » : le changement n'est permis qu'à l'état normal (H-17 : attente bornée).
+	await wait_until(func() -> bool: return guest_hero().state == Hero.State.NORMAL, 2.0)
 	var hp_before: int = guest_hero().health.hp
 	for i: int in 6:
 		c_swap.rpc_id(net._guest_peer)
-	await wait_s(0.6)
+	await wait_until(func() -> bool: return guest_hero().data.hero_id == &"mage", 2.0)
+	await wait_s(0.6)  # un 2e changement serait arrivé pendant ce temps
 	check(guest_hero().health.hp == hp_before and guest_hero().data.hero_id == &"mage",
 		"Anti-abus : 6 demandes de changement en rafale -> 1 seul change, aucun soin (PV %d)" % guest_hero().health.hp)
 	# Valeurs corrompues envoyées par le vrai canal : NaN neutralisé par l'hôte.

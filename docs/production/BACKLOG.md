@@ -50,7 +50,7 @@ Preuve : `tests/suite_organica_h4.gd` ; run CI 47795547641 vert (9 774 ok, rése
 En tant que joueur, je veux que les salles d'Organica soient jouables avec leurs monstres.
 Critères d'acceptation :
 - [x] entrer dans une salle d'Organica appelle `OrganicaRoomSpawner.spawn_room`
-- [~] les monstres disparaissent quand on quitte la salle (prouvé) ; fuite de mémoire pas encore mesurée
+- [x] les monstres disparaissent quand on quitte la salle, et ils sont libérés de la mémoire (run 48134836277)
 - [x] la partie à 2 n'est pas cassée : l'essai ne marche qu'en solo (en attendant H-5, l'invité reste dans l'ancienne salle d'attente si besoin)
 - [ ] les petits nés en combat (division du rampant, ponte de la Génitrice) comptent dans les monstres de la salle :
       la salle ne se termine pas avant leur mort (relecture du 07/12)
@@ -70,7 +70,8 @@ Preuves 08/12 (`tests/suite_organica_h9.gd`) :
 - run 48111509378 : 9 890 ok, réseau tout passe. Blessures gardées (35 PV au retour, attendu 35).
 - run 48120116910 : 9 892 ok, réseau tout passe. Sauvegarde dans Organica, reprise à la salle d'attente avec la même vie et l'expédition gardée.
 - run 48127373156 : 9 893 ok, réseau tout passe. Un robot solo traverse 3 salles peuplées, tous les monstres à leur place.
-Reste : les petits nés en combat, mesure mémoire, relecture ChatGPT.
+- run 48134836277 : 9 894 ok, réseau tout passe. En quittant une salle, ses monstres sont libérés de la mémoire.
+Reste : les petits nés en combat (aujourd'hui ils disparaissent si on quitte la salle ; à trancher quand une salle d'Organica pourra se terminer), relecture ChatGPT.
 
 ### H-5 : Organica à deux joueurs (lot 5)
 En tant que joueurs en coop, nous voulons voir les mêmes monstres et les mêmes mutations, pour jouer ensemble.
@@ -181,6 +182,9 @@ Critères d'acceptation :
   Piste du 07/12 : l'hôte attend 5 s que la porte du marchand s'ouvre après les deux combats, et elle reste fermée.
   La porte s'ouvre quand la salle est vidée : un ennemi est peut-être encore compté.
   Le test écrit maintenant l'état de la salle (ligne « NET diag porte ») au prochain échec.
+  08/12 : deux autres échecs passés à la relance (run 48086792570) : « Réanimation : J2 relève J1 » et
+  « Anti-abus : 6 demandes de changement ». Cause probable : attentes fixes à l'horloge réelle alors que le jeu
+  prend du retard sur une machine chargée. Corrigé : attente bornée jusqu'à l'événement (jusqu'à 2 à 3 s de plus).
   Autre test instable, même famille : « Latence : prediction quasi exacte » (vu le 07/12 aux runs 47776407393 et 47909184204 ; 25 corrections, écart max 15,6 px).
 - [ ] 10 passages de suite sans échec
 Estimation : M · Statut : à faire · Revue croisée : oui (réseau)
