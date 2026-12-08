@@ -19,7 +19,7 @@ static func spawn_room(state: OrganicaState, room_id: int, parent: Node) -> Arra
 		return created
 	var alive: Array[int] = []
 	for id: int in state.monsters_in(room_id):
-		if state.bestiary.fate(id) == OrganicaBestiary.ALIVE:
+		if state.bestiary.fate(id) == OrganicaBestiary.ALIVE and not _present(state, id):
 			alive.append(id)
 	if alive.is_empty():
 		return created
@@ -40,8 +40,21 @@ static func spawn_room(state: OrganicaState, room_id: int, parent: Node) -> Arra
 		beast.defeated.connect(func(_enemy: Enemy) -> void:
 			state.bestiary.kill(id))
 		parent.add_child(beast)
+		state.live[id] = weakref(beast)
 		created.append(beast)
 	return created
+
+
+## Vrai si ce monstre est déjà en jeu (son nœud existe encore et n'est pas en train de partir).
+static func _present(state: OrganicaState, id: int) -> bool:
+	var ref: Variant = state.live.get(id)
+	if ref == null:
+		return false
+	var node: Object = (ref as WeakRef).get_ref()
+	if node == null or not is_instance_valid(node) or (node as Node).is_queued_for_deletion():
+		state.live.erase(id)
+		return false
+	return true
 
 
 ## Places debout de la salle, loin des entrées et écartées les unes des autres,
@@ -79,4 +92,17 @@ static func standing_spots(room: Dictionary, count: int) -> Array[Vector2]:
 			if free:
 				chosen.append(feet)
 				break
+	# Salle trop petite (BUG-09) : chaque monstre vivant doit quand même avoir sa place,
+	# sinon il resterait vivant dans le registre sans être dans la salle (porte bloquée).
+	# D'abord les places encore libres même trop proches d'un autre monstre, puis on partage.
+	for feet: Vector2 in candidates:
+		if chosen.size() >= count:
+			break
+		if not chosen.has(feet):
+			chosen.append(feet)
+	var placed: int = chosen.size()
+	var shared: int = 0
+	while chosen.size() < count:
+		chosen.append(chosen[shared % placed] + Vector2(8.0 * float(1 + floori(float(shared) / placed)), 0.0))
+		shared += 1
 	return chosen

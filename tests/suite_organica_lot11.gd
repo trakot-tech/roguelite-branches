@@ -8,6 +8,7 @@ func run(t: Node) -> void:
 	_test_fights(t)
 	_test_parts(t)
 	_test_save(t)
+	_test_review(t)
 
 
 func _test_presence(t: Node) -> void:
@@ -86,6 +87,53 @@ func _test_parts(t: Node) -> void:
 		"VER-04 · la mâchoire cède à ses propres PV, donne son matériau une fois, et blesse aussi le Ver")
 	worm.take_damage(30, &"machoire")
 	t.check(worm.materials.size() == 1, "VER-04 · pas de second matériau pour une partie déjà détruite")
+
+
+## Relecture ChatGPT du 08/12 (BUG-01, 02, 10).
+func _test_review(t: Node) -> void:
+	# BUG-10 : un coup énorme ne termine qu'un combat ; le Ver est bien affronté 2, 3 ou 4 fois.
+	for hearts: int in [3, 4, 5]:
+		var worm := _present_worm(hearts)
+		worm.wake(true)
+		var outcomes: Array[StringName] = []
+		while worm.engage():
+			outcomes.append(worm.take_damage(5000))
+		t.check(outcomes.size() == hearts - 1 and outcomes.back() == &"fuite",
+			"VER-02 · BUG-10 · %d cœurs : un coup énorme par combat donne quand même %d combats (%s)" % [hearts, hearts - 1, outcomes])
+	# BUG-01 et 02 : combinaisons impossibles refusées.
+	var base := _present_worm(4)
+	base.wake(true)
+	base.engage()
+	var good: Dictionary = base.to_dict()
+	var cases: Dictionary = {}
+	cases["éveillé à 0 PV"] = _with(good, {"state": OrganicaWorm.AWAKE, "hp": 0})
+	cases["mort à 1 500 PV"] = _with(good, {"state": OrganicaWorm.DEAD, "hp": 1500})
+	cases["enfui à 1 500 PV"] = _with(good, {"state": OrganicaWorm.FLED, "hp": 1500, "breach": true})
+	cases["en combat après tous ses combats"] = _with(good, {"fights": 3, "hp": 400})
+	cases["matériau sans partie détruite"] = _with(good, {"materials": [&"croc_ancestral"]})
+	var no_material: Dictionary = good.duplicate(true)
+	no_material["parts"][&"machoire"] = 0
+	no_material["hp"] = 1300
+	cases["partie détruite sans matériau"] = no_material
+	var hurt_sleeper: Dictionary = OrganicaWorm.create(2, 3).to_dict()
+	hurt_sleeper["parts"][&"yeux"] = 0
+	hurt_sleeper["materials"] = [&"oeil_origine"]
+	cases["endormi avec une partie détruite"] = hurt_sleeper
+	var refused: Array[String] = []
+	for label: String in cases:
+		if OrganicaWorm.from_dict(cases[label]) != null:
+			refused.append(label)
+	var fine: Dictionary = no_material.duplicate(true)
+	fine["materials"] = [&"croc_ancestral"]
+	t.check(refused.is_empty() and OrganicaWorm.from_dict(fine) != null,
+		"VER-02 · BUG-01/02 · sauvegardes incohérentes refusées, la bonne acceptée (acceptées à tort : %s)" % [refused])
+
+
+func _with(data: Dictionary, changes: Dictionary) -> Dictionary:
+	var result: Dictionary = data.duplicate(true)
+	for key: String in changes:
+		result[key] = changes[key]
+	return result
 
 
 func _test_save(t: Node) -> void:

@@ -97,14 +97,16 @@ func engage() -> bool:
 
 ## Dégâts pendant un combat, éventuellement sur une partie. Renvoie ce qui s'est passé :
 ## &"" (rien de spécial), &"retraite", &"fuite" ou &"mort".
+## Un coup ne descend jamais sous le seuil du combat en cours : même un énorme coup
+## ne termine qu'un combat, et le Ver est bien affronté 2, 3 ou 4 fois.
 func take_damage(amount: int, part: StringName = &"", primordial_summoned: bool = false) -> StringName:
 	if state != FIGHTING or amount <= 0:
 		return &""
-	if PARTS.has(part) and int(part_hp[part]) > 0:
-		part_hp[part] = maxi(0, int(part_hp[part]) - amount)
-		if int(part_hp[part]) == 0 and not materials.has(PARTS[part]["material"]):
-			materials.append(PARTS[part]["material"])
-	hp = maxi(0, hp - amount)
+	var lost: int = hp - maxi(retreat_hp(), hp - amount)
+	if lost <= 0:
+		return &""
+	hurt_part(part, lost)
+	hp -= lost
 	if hp > retreat_hp():
 		return &""
 	fights_done += 1
@@ -118,6 +120,24 @@ func take_damage(amount: int, part: StringName = &"", primordial_summoned: bool 
 	state = FLED
 	breach_open = true
 	return &"fuite"
+
+
+## Blesse une partie (jamais plus que ses PV). Sa destruction donne son matériau, une seule fois.
+func hurt_part(part: StringName, amount: int) -> void:
+	if not PARTS.has(part) or int(part_hp[part]) <= 0 or amount <= 0:
+		return
+	part_hp[part] = maxi(0, int(part_hp[part]) - amount)
+	if int(part_hp[part]) == 0 and not materials.has(PARTS[part]["material"]):
+		materials.append(PARTS[part]["material"])
+
+
+## Le Ver primordial (il a absorbé le Cœur) est vaincu : il meurt pour de bon.
+func die_as_primordial() -> bool:
+	if state != FIGHTING:
+		return false
+	state = DEAD
+	hp = 0
+	return true
 
 
 func part_broken(part: StringName) -> bool:
@@ -159,16 +179,45 @@ static func from_dict(data: Variant) -> OrganicaWorm:
 		if not material is StringName or worm.materials.has(material) or not _is_material(material):
 			return null
 		worm.materials.append(material)
-	# Cohérence : la brèche suit la fuite ; un Ver absent ou endormi n'a jamais été touché.
-	if breach != (saved_state == FLED):
-		return null
-	if (saved_state == ABSENT or saved_state == DORMANT) and (saved_hp != MAX_HP or fights != 0):
+	if not _coherent(saved_state, saved_hp, fights, hearts, breach, worm.part_hp, worm.materials):
 		return null
 	worm.state = saved_state
 	worm.hp = saved_hp
 	worm.fights_done = fights
 	worm.breach_open = breach
 	return worm
+
+
+## Règles qui lient l'état, les PV, les combats, les parties et les matériaux (BUG-01, BUG-02) :
+## - absent ou endormi : jamais touché (tous les PV, aucun combat, parties intactes) ;
+## - éveillé ou en combat : vivant, il reste au moins un combat, PV au-dessus du seuil du combat suivant ;
+## - enfui : 0 PV, tous les combats faits, brèche ouverte ; mort : 0 PV, brèche fermée ;
+## - une partie détruite a toujours donné son matériau, et un matériau vient toujours d'une partie détruite ;
+## - les parties n'ont pas perdu plus de PV que le Ver lui-même.
+static func _coherent(saved_state: StringName, saved_hp: int, fights: int, hearts: int, breach: bool,
+		parts: Dictionary, given: Array[StringName]) -> bool:
+	if breach != (saved_state == FLED):
+		return false
+	var total: int = RETREATS[hearts].size()
+	var part_loss: int = 0
+	for part: StringName in PARTS:
+		var broken: bool = int(parts[part]) == 0
+		if broken != given.has(PARTS[part]["material"]):
+			return false
+		part_loss += part_max_hp() - int(parts[part])
+	if part_loss > MAX_HP - saved_hp:
+		return false
+	match saved_state:
+		ABSENT, DORMANT:
+			return saved_hp == MAX_HP and fights == 0 and part_loss == 0
+		AWAKE, FIGHTING:
+			var next_floor: int = int(round(MAX_HP * float(RETREATS[hearts][mini(fights, total - 1)])))
+			return fights < total and saved_hp > next_floor
+		FLED:
+			return saved_hp == 0 and fights == total
+		DEAD:
+			return saved_hp == 0 and fights >= 1
+	return false
 
 
 static func _is_material(material: StringName) -> bool:

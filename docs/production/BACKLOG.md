@@ -168,3 +168,8 @@ Critères d'acceptation :
   Autre test instable, même famille : « Latence : prediction quasi exacte » (vu le 07/12 aux runs 47776407393 et 47909184204 ; 25 corrections, écart max 15,6 px).
 - [ ] 10 passages de suite sans échec
 Estimation : M · Statut : à faire · Revue croisée : oui (réseau)
+
+### Relecture ChatGPT du 08/12 (statique, paquet relecture_organica.zip)
+- [x] Corrigés, avec tests : BUG-01, 02, 03, 04, 05, 06, 08, 09, 10, 11, 12, 13 (monstres), 14, 15, 16.
+- [ ] BUG-07 (les blessures des monstres sont oubliées quand on recharge la salle) : à faire avec H-9 (branchement des salles).
+- [ ] CDC-01 à CDC-07 : changements de conception, soumis à l'utilisateur.

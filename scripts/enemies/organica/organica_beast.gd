@@ -22,6 +22,12 @@ var actions: int = 0
 signal acted(id: int, amount: int)
 
 
+## Deux nœuds sont dans la même salle chargée s'ils ont le même parent (BUG-13) :
+## un monstre n'agit jamais sur un monstre ou un cadavre d'une autre salle, même tout proche.
+static func same_room(a: Node, b: Node) -> bool:
+	return a != null and b != null and a.get_parent() == b.get_parent()
+
+
 ## À appeler avant add_child. Refuse un stade ou un niveau inconnu.
 func configure(new_stage: int, level: StringName, id: int = -1) -> bool:
 	if new_stage < OrganicaBestiary.ORIGINEL or new_stage > OrganicaBestiary.ABOMINATION:

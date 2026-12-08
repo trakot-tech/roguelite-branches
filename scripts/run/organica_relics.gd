@@ -19,8 +19,9 @@ const MUTATED: int = 1
 const TRANSCENDED: int = 2
 const STAGE_NAMES: Array[String] = ["Dormante", "Mutée", "Transcendée"]
 
-## Une rencontre ne peut faire avancer une relique que d'un quart du palier visé :
-## frapper longtemps un ennemi inoffensif ne la fait pas évoluer.
+## Une rencontre ne peut faire avancer une relique que d'un quart de l'écart jusqu'au stade
+## suivant : frapper longtemps un ennemi inoffensif ne la fait pas évoluer. Ce budget est
+## fixé au premier gain de la rencontre : il ne grandit pas si la relique mute en cours de route.
 const PER_ENCOUNTER_SHARE: float = 0.25
 
 ## Plafonds de tous les bonus d'Organica réunis (fractions signées).
@@ -75,7 +76,8 @@ const ESSENCE_BOOST: float = 1.25
 
 ## Reliques portées : id -> {"stage": int, "progress": int}.
 var carried: Dictionary = {}
-## Progrès déjà compté par rencontre, pour le plafond par rencontre : "relique|rencontre" -> int.
+## Budget de chaque rencontre : "relique|rencontre" -> {"used": int, "budget": int}.
+## Sauvegardé : quitter et reprendre une rencontre ne remet pas son budget à zéro.
 var _per_encounter: Dictionary = {}
 ## Le Dernier Battement a-t-il déjà servi dans cette région ?
 var last_stand_used: bool = false
@@ -113,16 +115,32 @@ func record(condition: StringName, amount: int, encounter: String) -> Array[Stri
 			continue
 		var goal: int = int(steps[int(held["stage"])])
 		var key: String = "%s|%s" % [id, encounter]
-		var room: int = maxi(1, int(ceil(goal * PER_ENCOUNTER_SHARE))) - int(_per_encounter.get(key, 0))
-		var gained: int = clampi(amount, 0, maxi(0, room))
+		if not _per_encounter.has(key):
+			_per_encounter[key] = {"used": 0, "budget": budget(steps, int(held["stage"]))}
+		var spent: Dictionary = _per_encounter[key]
+		var gained: int = clampi(amount, 0, maxi(0, int(spent["budget"]) - int(spent["used"])))
 		if gained == 0:
 			continue
-		_per_encounter[key] = int(_per_encounter.get(key, 0)) + gained
+		spent["used"] = int(spent["used"]) + gained
 		held["progress"] = int(held["progress"]) + gained
 		if int(held["progress"]) >= goal:
 			held["stage"] = int(held["stage"]) + 1
 			evolved.append(id)
 	return evolved
+
+
+## Budget d'une rencontre pour une relique au stade `from` : un quart de l'écart jusqu'au stade suivant.
+static func budget(steps: Array, from: int) -> int:
+	var previous: int = int(steps[from - 1]) if from > 0 else 0
+	return maxi(1, int(ceil((int(steps[from]) - previous) * PER_ENCOUNTER_SHARE)))
+
+
+## Le plus grand budget possible d'une relique (sert à vérifier une sauvegarde).
+static func _largest_budget(steps: Array) -> int:
+	var largest: int = 0
+	for index: int in range(steps.size()):
+		largest = maxi(largest, budget(steps, index))
+	return largest
 
 
 ## Bonus réunis de toutes les reliques portées, sous les plafonds.
@@ -175,11 +193,16 @@ static func discover(journal: Array, found: Array) -> Array[StringName]:
 
 
 func to_dict() -> Dictionary:
-	return {"carried": carried.duplicate(true), "last_stand": last_stand_used}
+	return {"carried": carried.duplicate(true), "last_stand": last_stand_used,
+		"encounters": _per_encounter.duplicate(true)}
 
 
 static func from_dict(data: Variant) -> OrganicaRelics:
 	if not data is Dictionary or not data.get("carried") is Dictionary or not data.get("last_stand") is bool:
+		return null
+	# Sauvegardes d'avant le 08/12 : pas de budgets enregistrés.
+	var encounters: Variant = data.get("encounters", {})
+	if not encounters is Dictionary:
 		return null
 	var bag := OrganicaRelics.new()
 	for id: Variant in data["carried"]:
@@ -191,8 +214,34 @@ static func from_dict(data: Variant) -> OrganicaRelics:
 		var steps: Array = CATALOG[id].get("steps", [])
 		if not saved_stage is int or saved_stage < 0 or saved_stage > steps.size():
 			return null
-		if not progress is int or progress < 0 or (saved_stage > 0 and progress < int(steps[saved_stage - 1])):
+		if not progress is int or not _possible_progress(steps, saved_stage, progress):
 			return null
 		bag.carried[id] = {"stage": saved_stage, "progress": progress}
+	for key: Variant in encounters:
+		var spent: Variant = encounters[key]
+		if not key is String or not spent is Dictionary or spent.size() != 2:
+			return null
+		var id := StringName(String(key).get_slice("|", 0))
+		var used: Variant = spent.get("used")
+		var limit: Variant = spent.get("budget")
+		if not String(key).contains("|") or not bag.carried.has(id) or not CATALOG[id].has("steps"):
+			return null
+		if not limit is int or limit < 1 or limit > _largest_budget(CATALOG[id]["steps"]):
+			return null
+		if not used is int or used < 0 or used > limit:
+			return null
+		bag._per_encounter[key] = {"used": used, "budget": limit}
 	bag.last_stand_used = data["last_stand"]
 	return bag
+
+
+## Progrès possible pour ce stade (BUG-06) : une relique qui n'évolue pas reste à 0 ;
+## sinon le progrès est entre le seuil atteint et le suivant. Au dernier stade, il peut
+## dépasser son seuil d'au plus un budget de rencontre (le gain qui l'a fait évoluer).
+static func _possible_progress(steps: Array, saved_stage: int, progress: int) -> bool:
+	if steps.is_empty():
+		return saved_stage == 0 and progress == 0
+	var low: int = int(steps[saved_stage - 1]) if saved_stage > 0 else 0
+	if saved_stage < steps.size():
+		return progress >= low and progress < int(steps[saved_stage])
+	return progress >= low and progress < low + _largest_budget(steps)

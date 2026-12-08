@@ -28,6 +28,8 @@ var last_part: StringName = &""
 ## Vrai une fois devenu Ver primordial (il a absorbé le Cœur). C'est alors le combat final :
 ## ses PV ne suivent plus l'état d'expédition, et sa mort termine le combat.
 var primordial: bool = false
+## Vrai pendant qu'un coup est transmis à l'état d'expédition : une mort du nœud attend son verdict.
+var _hit_pending: bool = false
 
 
 func _init() -> void:
@@ -72,7 +74,8 @@ func setup_team(hero_count: int) -> void:
 
 ## Les blessures gardées d'un combat à l'autre réduisent ses attaques.
 func _apply_wounds() -> void:
-	bite.damage = int(round(BASE_BITE * (JAW_CUT if _broken(&"machoire") else 1.0)))
+	var power: float = OrganicaShowdown.HYBRID_DAMAGE if primordial else 1.0
+	bite.damage = int(round(BASE_BITE * power * (JAW_CUT if _broken(&"machoire") else 1.0)))
 
 
 func _broken(part: StringName) -> bool:
@@ -139,13 +142,9 @@ func become_primordial() -> bool:
 
 
 func receive_hit(info: DamageInfo, source: Node) -> bool:
-	if primordial:
-		var applied_final: bool = super(info, source)
-		if applied_final and health.is_dead():
-			_end_fight(&"mort")
-		return applied_final
 	if worm == null or info == null or worm.state != OrganicaWorm.FIGHTING:
 		return false
+	# Ses blessures comptent toujours, même sous sa forme primordiale (BUG-11).
 	var hit := info
 	if _broken(&"carapace"):
 		hit = info.copy()
@@ -154,18 +153,38 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	if source is Node2D:
 		part = part_hit_from((source as Node2D).global_position)
 	var before: int = health.hp
+	# Avant le combat final, la barre s'arrête au seuil du combat : le nœud ne « meurt » pas
+	# (aucun effet de mort ne se déclenche pour une simple retraite).
+	health.floor_hp = 0 if primordial else worm.retreat_hp()
+	_hit_pending = true
 	var applied: bool = super(hit, source)
+	_hit_pending = false
 	var lost: int = before - health.hp
 	if not applied or lost <= 0:
 		return applied
 	last_part = part
+	if primordial:
+		# Combat final : plus de retraite ; ses PV sont ceux du nœud, sa mort est définitive.
+		worm.hurt_part(part, lost)
+		_apply_wounds()
+		if health.is_dead() and worm.die_as_primordial():
+			_end_fight(&"mort")
+		return applied
 	var outcome: StringName = worm.take_damage(lost, part, primordial_summoned)
-	# Le nœud suit l'état : ses PV ne remontent jamais.
+	# Le nœud suit l'état : ses PV ne remontent jamais, et ne tombent pas sous le seuil du combat.
 	health.hp = worm.hp
 	_apply_wounds()
 	if outcome != &"":
 		_end_fight(outcome)
 	return applied
+
+
+## Le nœud ne meurt que si l'état d'expédition le dit : un coup qui vide sa barre
+## pendant un combat intermédiaire le fait seulement se retirer (BUG-10).
+func _die() -> void:
+	if _hit_pending:
+		return
+	super()
 
 
 ## Fin du combat : le Ver se retire, fuit ou meurt. Rien ne reste actif derrière lui.
@@ -174,7 +193,9 @@ func _end_fight(outcome: StringName) -> void:
 	_zones.clear()
 	velocity = Vector2.ZERO
 	fight_over.emit(outcome)
-	if outcome != &"mort":
+	if outcome == &"mort":
+		super._die()
+	else:
 		set_physics_process(false)
 		visible = false
 

@@ -76,8 +76,8 @@ func _test_save(t: Node) -> void:
 		if plan["rooms"][room_id]["heart"] != &"":
 			expedition.announce_contraction(room_id)
 			break
-	# Le monstre ajouté va dans la salle d'entrée, vide : les règles par salle restent respectées.
-	var bug := expedition.bestiary.spawn(&"parasite", int(plan["entry"]))
+	# Un monstre du tirage d'origine (on n'en ajoute pas : un registre doit garder ce tirage).
+	var bug: int = int(expedition.bestiary.ids()[0])
 	expedition.bestiary.record(bug, 4, expedition.hostility())
 	expedition.bestiary.kill(bug)
 	var kept: int = expedition.bestiary.stage(bug)
@@ -114,3 +114,28 @@ func _test_save(t: Node) -> void:
 		forged["monsters"]["monsters"][bug]["events"] = 0
 	forged["monsters"]["monsters"][bug]["stage"] = OrganicaBestiary.ABOMINATION
 	t.check(OrganicaState.from_dict(forged) == null, "MOB-02 · refus d'un stade au-dessus de l'hostilité")
+	# BUG-03 (relecture du 08/12) : le registre doit rester celui du tirage de la graine.
+	var tampered: Array[String] = []
+	forged = saved.duplicate(true)
+	forged["monsters"] = {}
+	if OrganicaState.from_dict(forged) != null:
+		tampered.append("registre vide")
+	forged = saved.duplicate(true)
+	forged["monsters"]["monsters"].erase(bug)
+	if OrganicaState.from_dict(forged) != null:
+		tampered.append("monstre retiré")
+	forged = saved.duplicate(true)
+	var other: StringName = &"oeil" if forged["monsters"]["monsters"][bug]["species"] != &"oeil" else &"gardien"
+	forged["monsters"]["monsters"][bug]["species"] = other
+	forged["monsters"]["monsters"][bug]["events"] = 0
+	forged["monsters"]["monsters"][bug]["stage"] = OrganicaBestiary.ORIGINEL
+	if OrganicaState.from_dict(forged) != null:
+		tampered.append("espèce changée")
+	forged = saved.duplicate(true)
+	var next_id: int = int(forged["monsters"]["next"])
+	forged["monsters"]["next"] = next_id + 1
+	forged["monsters"]["monsters"][next_id] = {"species": &"parasite", "room": int(plan["entry"]), "events": 0,
+		"stage": OrganicaBestiary.ORIGINEL, "fate": OrganicaBestiary.ALIVE}
+	if OrganicaState.from_dict(forged) != null:
+		tampered.append("monstre ajouté dans l'entrée")
+	t.check(tampered.is_empty(), "MOB-02 · BUG-03 · registre trafiqué refusé (accepté à tort : %s)" % [tampered])

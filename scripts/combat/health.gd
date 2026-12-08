@@ -12,6 +12,9 @@ signal died
 
 var hp: int = 0
 var invulnerable_time: float = 0.0
+## Plancher des PV : un coup ne peut pas descendre plus bas (0 = aucun plancher).
+## Sert au Ver d'Organica : un combat intermédiaire s'arrête à son seuil, sans mort.
+var floor_hp: int = 0
 
 
 func _ready() -> void:
@@ -48,7 +51,7 @@ func grant_invulnerability(duration: float) -> void:
 func apply_damage(info: DamageInfo) -> bool:
 	if is_dead() or is_invulnerable() or info.amount <= 0:
 		return false
-	hp = maxi(hp - info.amount, 0)
+	hp = maxi(hp - info.amount, mini(floor_hp, hp))
 	damaged.emit(info, hp)
 	if hp == 0:
 		died.emit()

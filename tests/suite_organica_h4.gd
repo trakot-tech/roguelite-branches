@@ -37,6 +37,14 @@ func _test_spawn(t: Node) -> void:
 		for other: OrganicaBeast in first:
 			safe = safe and (other == beast or other.position.distance_to(beast.position) >= OrganicaRoomSpawner.SPREAD)
 	t.check(safe, "H-4 · aucun monstre près d'une entrée ni collé à un autre")
+	# BUG-08 (relecture du 08/12) : recharger la salle pendant que ses monstres sont là n'en crée pas d'autres.
+	var duplicate_world: Node2D = t._make_world()
+	t.check(OrganicaRoomSpawner.spawn_room(expedition, room_id, duplicate_world).is_empty(),
+		"H-4 · BUG-08 · une salle chargée deux fois ne double pas ses monstres")
+	await t._cleanup(duplicate_world)
+	# BUG-09 : même avec plus de monstres que de places, chacun reçoit une place.
+	var crowded: Array[Vector2] = OrganicaRoomSpawner.standing_spots(room, 40)
+	t.check(crowded.size() == 40, "H-4 · BUG-09 · chaque monstre a une place même dans une salle trop petite (%d sur 40)" % crowded.size())
 	await t._frames(2)
 	# Un monstre agit : le registre compte. Un monstre meurt : il reste mort.
 	var actor: OrganicaBeast = first[0]

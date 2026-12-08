@@ -97,7 +97,7 @@ func _test_hybrids(t: Node) -> void:
 	heart.position = Vector2(200, 320)
 	world.add_child(heart)
 	heart.set_physics_process(false)
-	var worm_state := OrganicaWorm.new()
+	var worm_state := OrganicaWorm.create(1, 3)
 	worm_state.state = OrganicaWorm.FIGHTING
 	var worm := OrganicaWormBoss.new()
 	worm.configure_worm(worm_state)
@@ -114,12 +114,23 @@ func _test_hybrids(t: Node) -> void:
 		and heart.health.hp == mini(heart.health.max_hp, 1000 + heart.health.max_hp - heart_max)
 		and heart.sweep.damage == int(round(sweep_before * 1.2)) and heart.net_state().get("px", false) == true,
 		"BOS-03 · Cœur parasitaire : +35 %% de PV max (sans soin complet), +20 %% de dégâts, une seule fois")
+	var max_once: int = heart.health.max_hp
+	OrganicaShowdown.empower(heart, [heart.sweep, heart.shoots])
+	t.check(heart.health.max_hp == max_once, "BOS-03 · BUG-12 · une absorption annoncée deux fois ne renforce qu'une fois")
 	worm.health.hp = 900
 	worm_state.hp = 900
 	var bite_before: int = worm.bite.damage
 	t.check(worm.become_primordial() and not worm.become_primordial() and worm.boss_title() == "Ver primordial"
 		and worm.bite.damage == int(round(bite_before * 1.2)) and worm.health.max_hp > OrganicaWorm.MAX_HP,
 		"BOS-03 · Ver primordial : plus fort, une seule fois")
+	# BUG-11 : sous sa forme primordiale, sa carapace détruite le rend toujours plus vulnérable.
+	worm_state.part_hp[&"carapace"] = 0
+	worm_state.materials.append(&"os_primordial")
+	worm.health.invulnerable_time = 0.0
+	var shell_before: int = worm.health.hp
+	worm.receive_hit(DamageInfo.make(100, &"test"), null)
+	t.check(shell_before - worm.health.hp == 120,
+		"BOS-03 · BUG-11 · Ver primordial : la carapace détruite compte encore (+20 %%, %d PV perdus)" % (shell_before - worm.health.hp))
 	# Combat final : sa mort termine le combat, sans fuite.
 	var outcomes: Array[StringName] = []
 	worm.fight_over.connect(func(outcome: StringName) -> void: outcomes.append(outcome))
@@ -128,4 +139,21 @@ func _test_hybrids(t: Node) -> void:
 	worm.phase = Enemy.Phase.IDLE
 	worm.receive_hit(DamageInfo.make(50, &"test"), null)
 	t.check(outcomes.size() == 1 and outcomes[0] == &"mort", "BOS-03 · le Ver primordial vaincu meurt (pas de fuite) (%s)" % [outcomes])
+	t.check(worm.phase == Enemy.Phase.DEAD and worm_state.state == OrganicaWorm.DEAD,
+		"BOS-03 · le Ver primordial vaincu est mort pour de bon, dans le combat et dans l'expédition")
+	# BUG-10 : un coup qui vide la barre du Ver pendant un combat intermédiaire le fait seulement se retirer.
+	var fresh := OrganicaWorm.create(1, 3)
+	fresh.state = OrganicaWorm.FIGHTING
+	var middle := OrganicaWormBoss.new()
+	middle.configure_worm(fresh)
+	middle.position = Vector2(440, 320)
+	world.add_child(middle)
+	middle.set_physics_process(false)
+	await t._frames(2)
+	var ends: Array[StringName] = []
+	middle.fight_over.connect(func(outcome: StringName) -> void: ends.append(outcome))
+	middle.receive_hit(DamageInfo.make(5000, &"test"), null)
+	t.check(ends.size() == 1 and ends[0] == &"retraite" and middle.phase != Enemy.Phase.DEAD
+		and fresh.hp == 750 and middle.health.hp == 750 and fresh.state == OrganicaWorm.AWAKE,
+		"VER-02 · BUG-10 · un coup énorme au 1er combat : retraite à 750 PV, le Ver ne meurt pas (%s, %d PV)" % [ends, fresh.hp])
 	await t._cleanup(world)

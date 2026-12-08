@@ -49,7 +49,7 @@ func eat_nearby() -> int:
 	var best: OrganicaCorpse = null
 	for node: Node in get_tree().get_nodes_in_group(&"organica_corpses"):
 		var corpse := node as OrganicaCorpse
-		if corpse == null or corpse.eaten or corpse.is_queued_for_deletion():
+		if corpse == null or corpse.eaten or corpse.is_queued_for_deletion() or not OrganicaBeast.same_room(self, corpse):
 			continue
 		var gap: float = corpse.global_position.distance_to(global_position)
 		if gap <= EAT_RANGE and (best == null or gap < best.global_position.distance_to(global_position)):

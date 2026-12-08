@@ -21,6 +21,7 @@ func run(t: Node) -> void:
 	await _test_servants(t)
 	await _test_review_fixes(t)
 	await _test_network(t)
+	await _test_review_0812(t)
 
 
 func _spawn(world: Node2D, beast: OrganicaBeast, x: float) -> void:
@@ -559,4 +560,60 @@ func _test_network(t: Node) -> void:
 			missing.append("%s (stade faux accepté)" % type)
 	t.check(missing.is_empty() and NetSync.ENTITY_REGISTRY.has(&"organica_heart"),
 		"H-5 · l'invité sait créer les 10 espèces et le cœur, et reçoit le stade (%s)" % [missing])
+	await t._cleanup(world)
+
+
+## Relecture ChatGPT du 08/12 (BUG-13, 15, 16).
+func _test_review_0812(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var first := OrganicaWeaver.new()
+	first.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, first, 300.0)
+	var second := OrganicaWeaver.new()
+	second.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, second, 360.0)
+	var friend := OrganicaCrawler.new()
+	friend.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, friend, 330.0)
+	await t._frames(2)
+	first.weave()
+	second.weave()
+	var both: float = friend.damage_mult
+	first._die()
+	var one_left: float = friend.damage_mult
+	second._die()
+	t.check(is_equal_approx(both, 1.2) and is_equal_approx(one_left, 1.2) and is_equal_approx(friend.damage_mult, 1.0),
+		"MOB-02 · BUG-15 · deux Tisseurs sur le même monstre : +20 %% seulement, retiré avec le dernier lien (%.2f, %.2f, %.2f)"
+		% [both, one_left, friend.damage_mult])
+	# BUG-16 : relier, perdre puis relier encore le même monstre ne compte qu'une fois.
+	var weaver := OrganicaWeaver.new()
+	weaver.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, weaver, 600.0)
+	var buddy := OrganicaCrawler.new()
+	buddy.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, buddy, 640.0)
+	await t._frames(2)
+	for round_trip: int in range(4):
+		weaver.weave()
+		buddy.global_position.x = 640.0 + OrganicaWeaver.LINK_RANGE * 2.0
+		weaver.weave()
+		buddy.global_position.x = 640.0
+	t.check(weaver.woven == 1, "MOB-02 · BUG-16 · va-et-vient du même monstre : une seule action comptée (%d)" % weaver.woven)
+	# BUG-13 : un Dévoreur ne mange pas un cadavre d'une autre salle, même au même endroit.
+	var eater := OrganicaDevourer.new()
+	eater.configure(OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE)
+	_spawn(world, eater, 900.0)
+	var other_room := Node2D.new()
+	world.add_child(other_room)
+	var corpse := OrganicaCorpse.new()
+	corpse.position = Vector2(900, 320)
+	other_room.add_child(corpse)
+	await t._frames(1)
+	var refused: bool = eater.eat_nearby() == -1
+	var here := OrganicaCorpse.new()
+	here.position = Vector2(905, 320)
+	world.add_child(here)
+	await t._frames(1)
+	t.check(refused and eater.eat_nearby() > -1,
+		"MOB-02 · BUG-13 · le Dévoreur ignore un cadavre d'une autre salle, mange celui de la sienne")
 	await t._cleanup(world)

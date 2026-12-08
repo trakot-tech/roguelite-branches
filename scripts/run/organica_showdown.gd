@@ -125,7 +125,11 @@ static func hybrid_scale() -> Vector2:
 
 ## Renforce un boss qui vient d'absorber l'autre : +35 % de PV max (les PV gagnés
 ## s'ajoutent à ses PV actuels, ce n'est pas un soin complet) et +20 % de dégâts.
+## Une seule fois par boss, même si l'absorption est annoncée deux fois (BUG-12).
 static func empower(boss: Enemy, attacks: Array) -> void:
+	if boss.has_meta(&"organica_absorbed"):
+		return
+	boss.set_meta(&"organica_absorbed", true)
 	var added: int = int(round(boss.health.max_hp * (HYBRID_HP - 1.0)))
 	boss.health.max_hp += added
 	boss.health.hp = mini(boss.health.max_hp, boss.health.hp + added)

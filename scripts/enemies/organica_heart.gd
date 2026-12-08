@@ -159,7 +159,7 @@ func mend_linked() -> int:
 		var other := node as Enemy
 		if not is_instance_valid(other) or other == self or other.health == null or other.health.is_dead():
 			continue
-		if other.global_position.distance_to(global_position) > LINK_RANGE:
+		if other.global_position.distance_to(global_position) > LINK_RANGE or not OrganicaBeast.same_room(self, other):
 			continue
 		if other.health.hp >= other.health.max_hp:
 			continue

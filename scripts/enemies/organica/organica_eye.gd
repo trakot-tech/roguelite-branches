@@ -48,7 +48,7 @@ func alert_allies() -> int:
 		var other := node as Enemy
 		if other == null or other == self or not other.is_alive():
 			continue
-		if other.global_position.distance_to(global_position) > ALERT_RANGE:
+		if other.global_position.distance_to(global_position) > ALERT_RANGE or not OrganicaBeast.same_room(self, other):
 			continue
 		other.target = target
 		# Ce qui fait attaquer une bête, c'est sa portée de vue : l'alerte l'élargit,

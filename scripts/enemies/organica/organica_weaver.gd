@@ -9,12 +9,17 @@ const LINK_RANGE: float = 180.0
 const BOOST: float = 1.2
 const LINK_MAX: Array[int] = [1, 2, 3]
 const WEAVE_EVERY: float = 0.5
+## Le bonus d'un monstre relié ne se cumule pas (BUG-15) : +20 % qu'il soit relié par un
+## ou deux Tisseurs. Le bonus part quand le dernier Tisseur qui le relie le lâche.
+const BOOST_META: StringName = &"organica_weavers"
 
 var zap := AttackSpec.make(&"tisseur_choc", &"melee", 0.5, 0.1, 0.6, 5)
 var links: Array[Enemy] = []
 var _weave_wait: float = 0.0
-## Liens créés (déclencheur de mutation de l'espèce).
+## Monstres différents déjà reliés (déclencheur de mutation de l'espèce). Relier deux fois
+## le même monstre ne compte qu'une fois (BUG-16) : pas de mutation par simple va-et-vient.
 var woven: int = 0
+var _counted: Dictionary = {}
 
 
 func _setup_species() -> void:
@@ -62,7 +67,8 @@ func weave() -> int:
 	var candidates: Array[Enemy] = []
 	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var other := node as Enemy
-		if other == null or other == self or other is OrganicaWeaver or links.has(other) or not other.is_alive():
+		if other == null or other == self or other is OrganicaWeaver or links.has(other) or not other.is_alive() \
+				or not OrganicaBeast.same_room(self, other):
 			continue
 		if other.global_position.distance_to(global_position) <= LINK_RANGE:
 			candidates.append(other)
@@ -72,16 +78,34 @@ func weave() -> int:
 		if links.size() >= LINK_MAX[stage]:
 			break
 		links.append(other)
-		other.damage_mult *= BOOST
-		woven += 1
-		act()
+		_boost(other, true)
+		var key: int = other.get_instance_id()
+		if not _counted.has(key):
+			_counted[key] = true
+			woven += 1
+			act()
 	return links.size()
+
+
+## Ajoute ou retire le lien de ce Tisseur sur un monstre (le bonus ne compte qu'une fois).
+func _boost(other: Enemy, on: bool) -> void:
+	var holders: Array = other.get_meta(BOOST_META, [])
+	var mine: int = get_instance_id()
+	if on and not holders.has(mine):
+		if holders.is_empty():
+			other.damage_mult *= BOOST
+		holders.append(mine)
+	elif not on and holders.has(mine):
+		holders.erase(mine)
+		if holders.is_empty():
+			other.damage_mult /= BOOST
+	other.set_meta(BOOST_META, holders)
 
 
 func _cut(other) -> void:
 	links.erase(other)
 	if is_instance_valid(other):
-		other.damage_mult /= BOOST
+		_boost(other as Enemy, false)
 
 
 func cut_all() -> void:

@@ -6,6 +6,7 @@ func run(t: Node) -> void:
 	_test_catalog(t)
 	_test_families(t)
 	_test_evolution(t)
+	_test_review(t)
 	_test_caps(t)
 	_test_last_stand(t)
 	_test_journal_and_save(t)
@@ -39,6 +40,45 @@ func _test_families(t: Node) -> void:
 	var values: Dictionary = bag.bonuses()
 	t.check(is_equal_approx(values.get(&"boss_damage", 0.0), 0.25) and is_equal_approx(values.get(&"healing", 0.0), -0.20),
 		"REL-01 · le Croc ancestral : +25 %% contre les boss, mais -20 %% de soins")
+
+
+## Relecture ChatGPT du 08/12 (BUG-04, 05, 06).
+func _test_review(t: Node) -> void:
+	# BUG-04 : sauvegarder puis reprendre la même rencontre ne rend pas son budget.
+	var bag := OrganicaRelics.new()
+	bag.add(&"fibre_musculaire")
+	bag.record(&"degats_infliges", 150, "boss_1")
+	var copy := OrganicaRelics.from_dict(bag.to_dict())
+	copy.record(&"degats_infliges", 150, "boss_1")
+	t.check(copy != null and int(copy.carried[&"fibre_musculaire"]["progress"]) == 150,
+		"REL-02 · BUG-04 · reprendre une rencontre ne remet pas son plafond à zéro")
+	# BUG-05 : une mutation en pleine rencontre n'agrandit pas son budget.
+	var near := OrganicaRelics.new()
+	near.add(&"fibre_musculaire")
+	near.carried[&"fibre_musculaire"]["progress"] = 590
+	near.record(&"degats_infliges", 10, "combat")
+	near.record(&"degats_infliges", 5000, "combat")
+	t.check(near.stage(&"fibre_musculaire") == OrganicaRelics.MUTATED
+		and int(near.carried[&"fibre_musculaire"]["progress"]) == 740,
+		"REL-02 · BUG-05 · budget fixé au début de la rencontre (%d, attendu 740)" % int(near.carried[&"fibre_musculaire"]["progress"]))
+	# BUG-06 : progrès impossibles pour le stade.
+	var forged := OrganicaRelics.new()
+	forged.add(&"fibre_musculaire")
+	forged.add(&"coeur_secondaire")
+	var dormant_rich: Dictionary = forged.to_dict()
+	dormant_rich["carried"][&"fibre_musculaire"]["progress"] = 999999
+	var static_progress: Dictionary = forged.to_dict()
+	static_progress["carried"][&"coeur_secondaire"]["progress"] = 5
+	var top_ok: Dictionary = forged.to_dict()
+	top_ok["carried"][&"fibre_musculaire"] = {"stage": OrganicaRelics.TRANSCENDED, "progress": 1850}
+	var top_bad: Dictionary = forged.to_dict()
+	top_bad["carried"][&"fibre_musculaire"] = {"stage": OrganicaRelics.TRANSCENDED, "progress": 999999}
+	var overspent: Dictionary = bag.to_dict()
+	overspent["encounters"]["fibre_musculaire|boss_1"]["used"] = 151
+	t.check(OrganicaRelics.from_dict(dormant_rich) == null and OrganicaRelics.from_dict(static_progress) == null
+		and OrganicaRelics.from_dict(top_ok) != null and OrganicaRelics.from_dict(top_bad) == null
+		and OrganicaRelics.from_dict(overspent) == null,
+		"REL-01 · BUG-06 · refus des progrès impossibles, accepte un léger dépassement légitime")
 
 
 func _test_evolution(t: Node) -> void:

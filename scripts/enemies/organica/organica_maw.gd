@@ -62,7 +62,7 @@ func echo_bite() -> int:
 		if other == null or other == self or not other.is_alive() or other.current != null \
 				or other.phase != Enemy.Phase.IDLE or other._rest > 0.0:
 			continue
-		if other.global_position.distance_to(global_position) > LINK_RANGE:
+		if other.global_position.distance_to(global_position) > LINK_RANGE or not OrganicaBeast.same_room(self, other):
 			continue
 		other._echoed = true
 		other.start_attack(other.bite)

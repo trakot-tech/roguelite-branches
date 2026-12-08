@@ -67,6 +67,9 @@ func _test_brothers(t: Node) -> void:
 	chamber.tick(2.0)
 	var same_twice: bool = not chamber.brother_falls(OrganicaTwins.RANGED)
 	var won: bool = chamber.brother_falls(OrganicaTwins.MELEE)
+	var claimed: int = chamber.claim_chests()
+	t.check(claimed == 2 and chamber.claim_chests() == 0 and chamber.reward_chests() == 2,
+		"JUM-02 · BUG-14 · les 2 coffres ne sont donnés qu'une fois")
 	t.check(too_slow and same_twice and won and chamber.defeated and chamber.reward_chests() == 2,
 		"COOP-03 · un frère tombé trop tôt se relève ; les deux dans les 5 s : victoire et 2 coffres")
 

@@ -16,6 +16,9 @@ var _positions: Dictionary = {}
 var _memory: Dictionary = {}
 ## Monstres de l'expédition (lot 8). Absent des anciennes sauvegardes : liste vide.
 var bestiary := OrganicaBestiary.new()
+## Monstres actuellement présents en jeu : numéro -> WeakRef du nœud. Jamais sauvegardé.
+## Empêche d'avoir deux fois le même monstre si une salle est chargée deux fois (BUG-08).
+var live: Dictionary = {}
 
 
 static func begin(run_seed: int) -> OrganicaState:
@@ -331,9 +334,12 @@ static func from_dict(data: Dictionary) -> OrganicaState:
 	result._memory = memory.duplicate(true)
 	# Ancienne sauvegarde sans monstres : on refait le même tirage à partir de la graine,
 	# sinon toutes les salles resteraient vides jusqu'à la fin de l'expédition.
+	# Une sauvegarde récente doit garder les monstres du tirage d'origine (BUG-03) : un registre
+	# vidé, une espèce changée ou un monstre déplacé ou ajouté est refusé.
+	var origin: OrganicaBestiary = populate(run_seed)
 	var monsters: OrganicaBestiary = OrganicaBestiary.from_dict(data["monsters"], plan["rooms"].size()) \
-			if data.has("monsters") else populate(run_seed)
-	if monsters == null:
+			if data.has("monsters") else origin
+	if monsters == null or not monsters.matches_origin(origin):
 		return null
 	# Un stade ne peut pas dépasser ce que permet l'hostilité actuelle (elle ne fait que monter).
 	var cap: int = OrganicaBestiary.stage_cap(result.hostility())

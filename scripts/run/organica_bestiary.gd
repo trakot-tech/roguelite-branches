@@ -215,6 +215,22 @@ static func from_dict(data: Variant, room_count: int) -> OrganicaBestiary:
 	return result
 
 
+## Vrai si ce registre vient bien du tirage d'origine `initial` (BUG-03) : mêmes numéros,
+## mêmes espèces, mêmes salles, aucun monstre ajouté ni retiré. Seuls le stade, les actions
+## et le devenir du corps peuvent avoir changé. (Pas encore de monstre créé en cours de route.)
+func matches_origin(initial: OrganicaBestiary) -> bool:
+	if initial == null or _next_id != initial._next_id or _monsters.size() != initial._monsters.size():
+		return false
+	for id: int in initial._monsters:
+		if not _monsters.has(id):
+			return false
+		var mine: Dictionary = _monsters[id]
+		var origin: Dictionary = initial._monsters[id]
+		if mine["species"] != origin["species"] or int(mine["room"]) != int(origin["room"]):
+			return false
+	return true
+
+
 func _mutate(monster: Dictionary, hostility: StringName) -> void:
 	var allowed: int = mini(earned_stage(int(monster["events"])), stage_cap(hostility))
 	monster["stage"] = maxi(int(monster["stage"]), allowed)

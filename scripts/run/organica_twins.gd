@@ -35,6 +35,8 @@ var fallen: StringName = &""
 var fallen_left: float = 0.0
 var defeated: bool = false
 var closed: bool = false
+## Vrai une fois les coffres donnés : il n'y en a jamais d'autres (BUG-14).
+var chests_given: bool = false
 
 
 ## Présente seulement à 2 joueurs, environ une partie sur trois.
@@ -115,5 +117,14 @@ func partner_lost() -> bool:
 
 
 ## Coffres en plus : butin ordinaire seulement (aucune relique d'Organica, aucun cœur).
+## Lecture seule : pour les donner, passer par claim_chests().
 func reward_chests() -> int:
 	return 2 if defeated else 0
+
+
+## Donne les coffres une seule fois. Renvoie leur nombre (0 s'ils sont déjà donnés ou pas mérités).
+func claim_chests() -> int:
+	if chests_given or not defeated:
+		return 0
+	chests_given = true
+	return 2
