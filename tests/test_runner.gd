@@ -321,6 +321,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_organica_lot14.gd")
 	print("--- Organica, lot 16 (Chambre des Jumeaux) ---")
 	await _suite("res://tests/suite_organica_lot16.gd")
+	await _suite("res://tests/suite_organica_choix0812.gd")
 
 
 # --- Aides ----------------------------------------------------------------

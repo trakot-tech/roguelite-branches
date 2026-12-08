@@ -154,16 +154,24 @@ func _on_attack_finished() -> void:
 ## Cœur symbiotique : soigne les autres monstres proches de 10 % de leurs PV.
 ## Renvoie le nombre de monstres soignés.
 func mend_linked() -> int:
+	return mend_around(self, mend_share())
+
+
+## Soigne de `share` les monstres proches de `healer`, dans sa salle. Sert aussi au Ver
+## primordial qui a absorbé un cœur symbiotique. Renvoie le nombre de monstres soignés.
+static func mend_around(healer: Enemy, share: float) -> int:
 	var mended: int = 0
-	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
+	if healer == null or not healer.is_inside_tree():
+		return 0
+	for node: Node in healer.get_tree().get_nodes_in_group(&"enemies"):
 		var other := node as Enemy
-		if not is_instance_valid(other) or other == self or other.health == null or other.health.is_dead():
+		if not is_instance_valid(other) or other == healer or other.health == null or other.health.is_dead():
 			continue
-		if other.global_position.distance_to(global_position) > LINK_RANGE or not OrganicaBeast.same_room(self, other):
+		if other.global_position.distance_to(healer.global_position) > LINK_RANGE or not OrganicaBeast.same_room(healer, other):
 			continue
 		if other.health.hp >= other.health.max_hp:
 			continue
-		other.health.hp = mini(other.health.max_hp, other.health.hp + maxi(1, roundi(other.health.max_hp * mend_share())))
+		other.health.hp = mini(other.health.max_hp, other.health.hp + maxi(1, roundi(other.health.max_hp * share)))
 		mended += 1
 	return mended
 

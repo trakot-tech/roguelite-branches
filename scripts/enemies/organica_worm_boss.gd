@@ -17,6 +17,13 @@ const BASE_ERUPTION: int = 11
 const JAW_CUT: float = 0.7
 const TAIL_CUT: float = 0.6
 const SHELL_BONUS: float = 1.2
+## [D] Yeux détruits : il vise où était sa cible 0,8 s plus tôt (choix de l'utilisateur du 08/12).
+## Il suffit de bouger pour éviter ses éruptions. Sa traque (pas encore en jeu) passera à 50 %.
+const EYES_LAG: float = 0.8
+const EYES_TRACKING: float = 0.5
+## [D] Pouvoirs pris au Cœur par le Ver primordial : armure plus faible que celle du Cœur blindé.
+const STOLEN_ARMOR_PASS: float = 0.5
+const STOLEN_SWEEP: float = 1.2
 
 ## Le combat s'arrête : &"retraite", &"fuite" ou &"mort".
 signal fight_over(outcome: StringName)
@@ -28,6 +35,10 @@ var last_part: StringName = &""
 ## Vrai une fois devenu Ver primordial (il a absorbé le Cœur). C'est alors le combat final :
 ## ses PV ne suivent plus l'état d'expédition, et sa mort termine le combat.
 var primordial: bool = false
+## Pouvoirs du Cœur pris par le Ver primordial (ceux qui étaient actifs quand il l'a absorbé).
+var stolen: Array[StringName] = []
+## Positions récentes de la cible : [temps, x], pour la visée sans yeux.
+var _seen: Array[Vector2] = []
 ## Vrai pendant qu'un coup est transmis à l'état d'expédition : une mort du nœud attend son verdict.
 var _hit_pending: bool = false
 
@@ -45,6 +56,8 @@ func _init() -> void:
 	shoots.id = &"ver_eruption"
 	sweep.damage = BASE_SWEEP
 	shoots.damage = BASE_ERUPTION
+	# Son acide (pris à un cœur corrosif) ne le blesse pas.
+	element_immunities.append(OrganicaHeart.ACID)
 
 
 ## À appeler avant l'ajout à la scène, avec un Ver éveillé et en combat.
@@ -86,8 +99,37 @@ func sweep_reach() -> float:
 	return SWEEP_REACH * (TAIL_CUT if _broken(&"queue") else 1.0)
 
 
+## Éruptions : 2 colonnes, 1 si les pointes sont cassées, +1 s'il a pris un cœur nerveux ou immunitaire.
 func eruption_columns() -> int:
-	return 1 if _broken(&"pointes") else 2
+	var columns: int = 1 if _broken(&"pointes") else 2
+	if stolen.has(&"nerveux") or stolen.has(&"immunitaire"):
+		columns += 1
+	return columns
+
+
+## Part de sa traque qui lui reste (1, ou 0,5 sans yeux). Servira quand la traque sera en jeu.
+func tracking() -> float:
+	return EYES_TRACKING if _broken(&"yeux") else 1.0
+
+
+## Où il vise : sur sa cible, ou là où elle était 0,8 s plus tôt s'il n'a plus d'yeux.
+func aim_x() -> float:
+	if not is_instance_valid(target):
+		return global_position.x
+	if not _broken(&"yeux"):
+		return target.global_position.x
+	for sample: Vector2 in _seen:
+		if sample.x >= _clock - EYES_LAG:
+			return sample.y
+	return target.global_position.x
+
+
+func _think(delta: float) -> void:
+	if is_instance_valid(target):
+		_seen.append(Vector2(_clock, target.global_position.x))
+		while _seen.size() > 1 and _seen[1].x <= _clock - EYES_LAG:
+			_seen.pop_front()
+	super(delta)
 
 
 ## Partie touchée selon la position de celui qui frappe.
@@ -125,20 +167,74 @@ func _zones_for(spec: AttackSpec) -> Array[Rect2]:
 		var right: float = minf(room_width - EDGE_MARGIN, global_position.x + sweep_reach())
 		_append_ground_band(zones, left, right, SWEEP_HEIGHT)
 		return zones
-	zones = super(spec)
-	if eruption_columns() == 1 and zones.size() > 1:
-		zones.resize(1)
+	if spec != shoots:
+		return super(spec)
+	return _eruption_zones()
+
+
+## Colonnes d'éruption : la première là où il vise, les autres espacées de chaque côté.
+func _eruption_zones() -> Array[Rect2]:
+	var zones: Array[Rect2] = []
+	var min_x: float = EDGE_MARGIN + SHOOT_WIDTH / 2.0
+	var max_x: float = room_width - min_x
+	var first: float = clampf(aim_x(), min_x, max_x)
+	# Comme l'Esprit : la deuxième colonne vers le Ver, puis on alterne de part et d'autre.
+	var toward: float = 1.0 if first < global_position.x else -1.0
+	var centers: Array[float] = [first]
+	var step: int = 1
+	while centers.size() < eruption_columns() and step <= 6:
+		var side: float = toward if step % 2 == 1 else -toward
+		var center: float = first + side * SHOOT_SPACING * ceili(step / 2.0)
+		if center >= min_x and center <= max_x:
+			centers.append(center)
+		step += 1
+	for center: float in centers:
+		var left: float = center - SHOOT_WIDTH / 2.0
+		_append_ground_band(zones, left, left + SHOOT_WIDTH, SHOOT_HEIGHT)
 	return zones
 
 
 ## Le Ver absorbe le Cœur : il devient Ver primordial. Renvoie faux s'il l'est déjà ou n'est pas en combat.
-func become_primordial() -> bool:
+## Il prend les pouvoirs actifs du Cœur (choix de l'utilisateur du 08/12) :
+## blindé = armure (la moitié des dégâts passe, sauf quand il récupère après une attaque) ;
+## corrosif = acide après ses éruptions ; nerveux ou immunitaire = une colonne de plus ;
+## musculaire = balayage +20 % ; symbiotique = soigne les monstres proches après chaque attaque.
+func become_primordial(heart_powers: Array[StringName] = []) -> bool:
 	if primordial or worm == null or worm.state != OrganicaWorm.FIGHTING or health.is_dead():
 		return false
 	primordial = true
 	primordial_summoned = true
+	for power: StringName in heart_powers:
+		if OrganicaHeart.MUTANT_POOL.has(power) and not stolen.has(power):
+			stolen.append(power)
+	if stolen.has(&"musculaire"):
+		sweep.damage = int(round(sweep.damage * STOLEN_SWEEP))
 	OrganicaShowdown.empower(self, [bite, sweep, shoots])
 	return true
+
+
+func _on_attack_finished() -> void:
+	super()
+	if stolen.has(&"symbiotique"):
+		OrganicaHeart.mend_around(self, OrganicaHeart.LINK_MEND)
+
+
+## Acide (pouvoir corrosif pris au Cœur) : une flaque au pied de chaque colonne d'éruption.
+func _enter_recovery() -> void:
+	var drops: Array[Rect2] = []
+	if stolen.has(&"corrosif") and current == shoots:
+		for zone: Rect2 in _zones:
+			drops.append(Rect2(zone.position.x, zone.end.y - OrganicaHeart.ACID_HEIGHT, zone.size.x, OrganicaHeart.ACID_HEIGHT))
+	super()
+	var parent := get_parent()
+	for drop: Rect2 in drops:
+		var safe: bool = parent != null
+		for hero: Hero in alive_heroes():
+			safe = safe and not hero._body_rect().intersects(drop)
+		if safe:
+			var puddle := Hazard.new()
+			puddle.setup(drop, true, OrganicaHeart.ACID, OrganicaHeart.ACID_LIFE, OrganicaHeart.ACID_ARM)
+			parent.add_child(puddle)
 
 
 func receive_hit(info: DamageInfo, source: Node) -> bool:
@@ -149,6 +245,10 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	if _broken(&"carapace"):
 		hit = info.copy()
 		hit.amount = int(round(info.amount * SHELL_BONUS))
+	# Armure prise à un cœur blindé : ouverte seulement pendant sa récupération.
+	if stolen.has(&"blinde") and phase != Phase.RECOVERY and phase != Phase.STAGGER:
+		hit = hit.copy()
+		hit.amount = maxi(1, int(floor(hit.amount * STOLEN_ARMOR_PASS)))
 	var part: StringName = &"carapace"
 	if source is Node2D:
 		part = part_hit_from((source as Node2D).global_position)

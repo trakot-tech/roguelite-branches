@@ -2,10 +2,14 @@ class_name OrganicaPrimordial
 extends OrganicaHeart
 ## Cœur primordial (lot 10, 1re tranche) : le dernier cœur d'Organica se réveille.
 ## Il hérite des pouvoirs de tous les cœurs détruits, et le pouvoir du dernier cœur
-## (le « dominant ») est renforcé. Le combat a 3 phases, chacune annoncée par une pause :
-## phase 1, le pouvoir dominant seul ; phase 2 (sous 70 % des PV, comme le cahier), la moitié des pouvoirs
-## hérités ; phase 3 (sous 35 %), tous. Les attaques restent celles des cœurs : annoncées,
-## avec un refuge (le contrôle de fuite de l'Esprit refuse une attaque sans refuge).
+## (le « dominant ») est renforcé. Le combat a 3 phases, chacune annoncée par une pause.
+## Les pouvoirs s'ajoutent et le comportement change (cahier §6, choix de l'utilisateur du 08/12) :
+## - phase 1, « Instinct de survie » : le pouvoir dominant seul ; le cœur reste sur place ;
+## - phase 2 (sous 70 % des PV), « Incarnation » : la moitié des pouvoirs hérités ; le cœur
+##   marche lentement vers sa cible ;
+## - phase 3 (sous 35 %), « Agonie du monde » : tous les pouvoirs ; le cœur s'arrête et l'arène
+##   attaque : une veine sort du sol sous la cible toutes les 3 s, annoncée 0,9 s avant.
+## Les attaques restent annoncées, avec un refuge (contrôle de fuite de l'Esprit).
 
 const HP_FACTOR: float = 1.5
 const TIER_AT: Array[float] = [0.70, 0.35]
@@ -20,6 +24,20 @@ const DOMINANT_EXTRA_CAP: int = 3
 const DOMINANT_MEND: float = 0.15
 const DOMINANT_ACID_LIFE: float = 4.5
 const DOMINANT_SWEEP: float = 1.2
+## [D] Phase 2 : vitesse de marche, et distance où il s'arrête près de sa cible.
+const CHASE_SPEED: float = 40.0
+const CHASE_STOP: float = 56.0
+## [D] Phase 3 : une veine toutes les 3 s, large comme une colonne. Elle blesse après 0,9 s
+## (le temps d'en sortir) et disparaît 0,7 s plus tard.
+const VEIN: StringName = &"veine"
+const VEIN_EVERY: float = 3.0
+const VEIN_WIDTH: float = 32.0
+const VEIN_HEIGHT: float = 10.0
+const VEIN_ARM: float = 0.9
+const VEIN_LIFE: float = 1.6
+## Cœur parasitaire : la morsure prise au Ver (mêmes dégâts de base et même portée).
+const STOLEN_BITE_REACH: float = 48.0
+const STOLEN_BITE_HEIGHT: float = 32.0
 
 signal tier_changed(tier: int)
 
@@ -30,6 +48,17 @@ var inherited: Array[StringName] = []
 var tier: int = 1
 ## Vrai une fois devenu Cœur parasitaire (il a absorbé le Ver). Une seule fois.
 var parasite: bool = false
+## Morsure prise au Ver par le Cœur parasitaire (null sinon). Plus faible si sa mâchoire était cassée.
+var stolen_bite: AttackSpec
+## Pointes du Ver intactes au moment de l'absorption : une décharge de plus.
+var stolen_spikes: bool = false
+var _vein_wait: float = VEIN_EVERY
+
+
+func _init() -> void:
+	super()
+	# Ses propres veines ne le blessent pas.
+	element_immunities.append(VEIN)
 
 
 ## À appeler avant l'ajout à la scène. Tous les pouvoirs viennent de MUTANT_POOL.
@@ -98,9 +127,59 @@ func check_tier() -> bool:
 	return true
 
 
+## Comportement de la phase : &"suspendu", &"mobile" ou &"arene".
+func behavior() -> StringName:
+	if tier >= 3:
+		return &"arene"
+	return &"mobile" if tier == 2 else &"suspendu"
+
+
 func _think(delta: float) -> void:
 	check_tier()
+	if behavior() == &"arene" and _clock >= _phase_pose_until:
+		_pulse_arena(delta)
 	super(delta)
+
+
+## Phase 2 : il marche vers sa cible quand il n'attaque pas. Sinon, il reste sur place.
+func _move_idle(delta: float) -> void:
+	if behavior() != &"mobile" or not is_instance_valid(target) or current != null:
+		super(delta)
+		return
+	var gap: float = target.global_position.x - global_position.x
+	var wanted: float = signf(gap) * CHASE_SPEED if absf(gap) > CHASE_STOP else 0.0
+	# Jamais contre les bords de l'arène.
+	if (wanted < 0.0 and global_position.x <= EDGE_MARGIN + body_size.x) \
+			or (wanted > 0.0 and global_position.x >= room_width - EDGE_MARGIN - body_size.x):
+		wanted = 0.0
+	velocity.x = move_toward(velocity.x, wanted, 300.0 * delta)
+
+
+## Phase 3 : l'arène frappe là où se tient la cible, à intervalle régulier.
+func _pulse_arena(delta: float) -> void:
+	_vein_wait -= delta
+	if _vein_wait > 0.0 or not is_instance_valid(target) or health.is_dead():
+		return
+	_vein_wait = VEIN_EVERY
+	raise_vein(target.global_position.x)
+
+
+## Fait sortir une veine du sol, centrée sur `x`. Renvoie le premier morceau créé, ou null.
+func raise_vein(x: float) -> Hazard:
+	var parent := get_parent()
+	if parent == null:
+		return null
+	var zones: Array[Rect2] = []
+	var left: float = clampf(x - VEIN_WIDTH / 2.0, EDGE_MARGIN, room_width - EDGE_MARGIN - VEIN_WIDTH)
+	_append_ground_band(zones, left, left + VEIN_WIDTH, VEIN_HEIGHT)
+	var first: Hazard = null
+	for zone: Rect2 in zones:
+		var vein := Hazard.new()
+		vein.setup(zone, true, VEIN, VEIN_LIFE, VEIN_ARM)
+		parent.add_child(vein)
+		if first == null:
+			first = vein
+	return first
 
 
 func _on_attack_finished() -> void:
@@ -149,12 +228,45 @@ func consequence() -> StringName:
 
 
 ## Le Cœur absorbe le Ver : il devient Cœur parasitaire. Renvoie faux s'il l'est déjà ou s'il est mort.
-func become_parasite() -> bool:
+## Il prend les attaques du Ver avec ses blessures (choix de l'utilisateur du 08/12) :
+## sa morsure (à 70 % si la mâchoire du Ver était cassée), et une décharge de plus si
+## les pointes du Ver étaient intactes.
+func become_parasite(eaten: OrganicaWorm = null) -> bool:
 	if parasite or health == null or health.is_dead():
 		return false
 	parasite = true
-	OrganicaShowdown.empower(self, [sweep, shoots])
+	var jaw: float = OrganicaWormBoss.JAW_CUT if eaten != null and eaten.part_broken(&"machoire") else 1.0
+	stolen_bite = AttackSpec.make(&"parasite_morsure", &"melee", 0.8, 0.12, 0.7,
+		int(round(OrganicaWormBoss.BASE_BITE * jaw)))
+	stolen_spikes = eaten == null or not eaten.part_broken(&"pointes")
+	OrganicaShowdown.empower(self, [sweep, shoots, stolen_bite])
 	return true
+
+
+func extra_columns() -> int:
+	return super() + (1 if parasite and stolen_spikes else 0)
+
+
+func choose_attack() -> AttackSpec:
+	if stolen_bite != null and is_instance_valid(target) and not target_elevated() \
+			and absf(target.global_position.x - global_position.x) <= STOLEN_BITE_REACH:
+		return stolen_bite
+	return super()
+
+
+func _zones_for(spec: AttackSpec) -> Array[Rect2]:
+	if spec != null and spec == stolen_bite:
+		var zones: Array[Rect2] = []
+		var front: float = global_position.x + facing * STOLEN_BITE_REACH
+		_append_ground_band(zones, minf(global_position.x, front), maxf(global_position.x, front), STOLEN_BITE_HEIGHT)
+		return zones
+	return super(spec)
+
+
+func attack_by_id(id: StringName) -> AttackSpec:
+	if stolen_bite != null and id == stolen_bite.id:
+		return stolen_bite
+	return super(id)
 
 
 func boss_title() -> String:
@@ -181,6 +293,9 @@ func apply_net_state(state: Dictionary) -> void:
 		_refresh_traits()
 	# L'invité voit la forme parasitaire ; les dégâts restent calculés chez l'hôte.
 	parasite = state.get("px", false) == true
+	if parasite and stolen_bite == null:
+		# Chez l'invité, seulement pour reconnaître et dessiner l'attaque annoncée.
+		stolen_bite = AttackSpec.make(&"parasite_morsure", &"melee", 0.8, 0.12, 0.7, OrganicaWormBoss.BASE_BITE)
 
 
 func _draw_simple_body() -> float:
