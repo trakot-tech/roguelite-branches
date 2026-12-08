@@ -58,29 +58,62 @@ static func _present(state: OrganicaState, id: int) -> bool:
 
 
 ## Places debout de la salle, loin des entrées et écartées les unes des autres,
-## réparties de gauche à droite. Renvoie moins de `count` places si la salle est trop petite.
+## réparties de gauche à droite. Renvoie toujours `count` places si la salle a au moins
+## un endroit où se tenir (BUG-09) : un monstre vivant doit toujours être dans la salle.
+## Si la salle est trop petite, on se rapproche d'abord des entrées (moitié de la distance,
+## puis sans limite), et seulement en dernier on serre les monstres les uns contre les autres.
 static func standing_spots(room: Dictionary, count: int) -> Array[Vector2]:
 	var chosen: Array[Vector2] = []
 	var sims: Array = room.get("reach", [])
 	if sims.is_empty() or count <= 0:
 		return chosen
 	var entries: Array = room.get("entries", {}).values()
-	var candidates: Array[Vector2] = []
+	var all_spots: Array[Vector2] = []
 	for spot: Variant in (sims[0] as ReachSim).spots.values():
-		var feet: Vector2 = spot
+		all_spots.append(spot)
+	all_spots.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x or (a.x == b.x and a.y < b.y))
+	if all_spots.is_empty():
+		return chosen
+	for gap: float in [ENTRY_GAP, ENTRY_GAP / 2.0, 0.0]:
+		if chosen.size() >= count:
+			break
+		_pick_spread(_away_from(all_spots, entries, gap), count, chosen)
+	# Dernier recours : des places libres même collées à un autre monstre, puis on partage.
+	for feet: Vector2 in all_spots:
+		if chosen.size() >= count:
+			break
+		if not chosen.has(feet):
+			chosen.append(feet)
+	var placed: int = chosen.size()
+	var shared: int = 0
+	while chosen.size() < count:
+		chosen.append(chosen[shared % placed] + Vector2(8.0 * float(1 + floori(float(shared) / placed)), 0.0))
+		shared += 1
+	return chosen
+
+
+## Les places à au moins `gap` de chaque entrée.
+static func _away_from(spots: Array[Vector2], entries: Array, gap: float) -> Array[Vector2]:
+	var kept: Array[Vector2] = []
+	for feet: Vector2 in spots:
 		var near_entry: bool = false
 		for entry: Variant in entries:
-			if (entry as Vector2).distance_to(feet) < ENTRY_GAP:
+			if (entry as Vector2).distance_to(feet) < gap:
 				near_entry = true
 				break
 		if not near_entry:
-			candidates.append(feet)
-	candidates.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x or (a.x == b.x and a.y < b.y))
+			kept.append(feet)
+	return kept
+
+
+## Ajoute à `chosen` des places régulièrement espacées dans `candidates` (triées de gauche
+## à droite), en sautant celles à moins de SPREAD d'une place déjà prise.
+static func _pick_spread(candidates: Array[Vector2], count: int, chosen: Array[Vector2]) -> void:
 	if candidates.is_empty():
-		return chosen
-	# Prend des places régulièrement espacées dans la liste triée, en sautant celles trop proches.
-	var step: float = float(candidates.size()) / float(count + 1)
-	for index: int in range(1, count + 1):
+		return
+	var wanted: int = count - chosen.size()
+	var step: float = float(candidates.size()) / float(wanted + 1)
+	for index: int in range(1, wanted + 1):
 		var start: int = clampi(roundi(step * index), 0, candidates.size() - 1)
 		for offset: int in range(candidates.size()):
 			var feet: Vector2 = candidates[(start + offset) % candidates.size()]
@@ -92,17 +125,3 @@ static func standing_spots(room: Dictionary, count: int) -> Array[Vector2]:
 			if free:
 				chosen.append(feet)
 				break
-	# Salle trop petite (BUG-09) : chaque monstre vivant doit quand même avoir sa place,
-	# sinon il resterait vivant dans le registre sans être dans la salle (porte bloquée).
-	# D'abord les places encore libres même trop proches d'un autre monstre, puis on partage.
-	for feet: Vector2 in candidates:
-		if chosen.size() >= count:
-			break
-		if not chosen.has(feet):
-			chosen.append(feet)
-	var placed: int = chosen.size()
-	var shared: int = 0
-	while chosen.size() < count:
-		chosen.append(chosen[shared % placed] + Vector2(8.0 * float(1 + floori(float(shared) / placed)), 0.0))
-		shared += 1
-	return chosen
