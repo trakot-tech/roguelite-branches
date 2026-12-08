@@ -304,12 +304,14 @@ func _hearts(t: Node, dir: String) -> void:
 		and arena.hud.banner.contains("contracte"),
 		"H-18 · sa chute annonce la contraction (bandeau : « %s »)" % arena.hud.banner)
 	var door: SectorGate = _next_gate(arena, {heart_room: 1})
-	var door_to: StringName = door.data.get("to", &"") if door != null else &"aucune"
+	# La porte disparaît avec la salle : on note ce qu'il faut avant de la franchir.
+	var took_door: bool = door != null
+	var door_to: StringName = door.data.get("to", &"") if took_door else &"aucune"
 	if door != null:
 		arena._take_gate(door)
 		await t._frames(2)
 	var passage_after: int = state.room_definition(heart_room)["room_terrain"]["passage"]
-	t.check(door != null and state.pending_contraction() == -1 and passage_after != passage_before
+	t.check(took_door and state.pending_contraction() == -1 and passage_after != passage_before
 		and arena._organica_room_id(arena.encounter) >= 0,
 		"H-18 · au passage de la porte, Organica se contracte : la salle du cœur change (variante %d -> %d ; porte vers %s, salle actuelle %s, contraction en attente %d)"
 		% [passage_before, passage_after, door_to, arena.encounter, state.pending_contraction()])
