@@ -319,6 +319,16 @@ func _hearts(t: Node, dir: String) -> void:
 	await t._frames(2)
 	t.check(_heart(arena) == null and state.standing_heart(heart_room) == &"",
 		"H-18 · en revenant, le cœur détruit n'est plus là")
+	var passage: int = passage_after
+	await t._cleanup(arena)
+	# Reprise : la partie a sauvegardé au passage de la porte, après la contraction.
+	arena = _open(t, dir, true)
+	arena.organica_rooms = true
+	var resumed: OrganicaState = arena.organica_state()
+	t.check(resumed != null and resumed.standing_heart(heart_room) == &"" and resumed.destroyed_count() == 1
+		and resumed.pending_contraction() == -1
+		and resumed.room_definition(heart_room)["room_terrain"]["passage"] == passage,
+		"H-18 · reprise : le cœur reste détruit et la salle garde sa nouvelle forme")
 	await t._cleanup(arena)
 
 

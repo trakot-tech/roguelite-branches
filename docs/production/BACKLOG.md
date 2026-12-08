@@ -76,12 +76,13 @@ Reste : les petits nés en combat (aujourd'hui ils disparaissent si on quitte la
 ### H-18 : Les cœurs d'Organica dans le vrai jeu
 En tant que joueur, je veux trouver et détruire les cœurs dans leurs salles, pour qu'Organica se transforme et devienne plus hostile.
 Critères d'acceptation :
-- [ ] un cœur encore debout apparaît dans sa salle (même type, force selon l'hostilité)
-- [ ] sa chute annonce la contraction (bandeau) ; l'hostilité monte
-- [ ] la contraction se fait au passage de la porte suivante : la salle du cœur change, une valve s'inverse
-- [ ] un cœur détruit ne revient jamais ; la reprise garde les cœurs détruits
+- [x] un cœur encore debout apparaît dans sa salle (même type, force selon l'hostilité)
+- [x] sa chute annonce la contraction (bandeau) ; l'hostilité monte
+- [x] la contraction se fait au passage de la porte suivante : la salle du cœur change, une valve s'inverse
+- [~] un cœur détruit ne revient jamais (prouvé) ; reprise avec un cœur détruit : pas encore testée
 Estimation : M · Statut : en cours · Revue croisée : oui (boucle de jeu, sauvegardes)
-Décision [D] : un cœur quitté sans être détruit revient à pleine vie (comme un boss qu'on fuit).
+Décision [D] : un cœur quitté sans être détruit revient à pleine vie (comme un boss qu'on fuit). Question posée à l'utilisateur le 08/12.
+Preuve : `_hearts` de `tests/suite_organica_h9.gd` ; runs 48171116340 et 48178341588 (9 898 ok).
 
 ### H-5 : Organica à deux joueurs (lot 5)
 En tant que joueurs en coop, nous voulons voir les mêmes monstres et les mêmes mutations, pour jouer ensemble.
@@ -199,6 +200,7 @@ Critères d'acceptation :
   08/12, cause trouvée (run 48171116340, « NET diag porte » : rencontre=puits_autel) : le test plaçait le fantassin
   à côté de la porte de l'autel du Cachot ; en le frappant, les deux joueurs restaient dans cette porte et partaient
   dans la salle de l'autel. Corrigé dans le test (fantassin 40 px plus à l'ouest). Le jeu n'est pas en cause.
+  1er passage vert après correction : run 48178341588.
   Autre test instable, même famille : « Latence : prediction quasi exacte » (vu le 07/12 aux runs 47776407393 et 47909184204 ; 25 corrections, écart max 15,6 px).
 - [ ] 10 passages de suite sans échec
 Estimation : M · Statut : à faire · Revue croisée : oui (réseau)
