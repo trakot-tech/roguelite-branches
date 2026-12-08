@@ -177,3 +177,4 @@ Estimation : M · Statut : à faire · Revue croisée : oui (réseau)
 - [x] 2e message (résumé) : morts simultanées des deux boss (même sortie dans les deux ordres), Essence sur les effets oui/non, plafonds qui n'effacent plus une contrepartie, places sur 20 expéditions.
 - [ ] Résistance cumulée des Abominations : à mesurer en jeu une fois les salles branchées (H-9). Pas de défaut prouvé aujourd'hui.
 - H-4, H-12 et H-14 restent « en cours » : pas encore branchés dans le vrai jeu.
+- Preuve 08/12 : run 48034163229 (f3c4b27), 9 878 tests hors ligne OK + réseau OK : relecture ChatGPT, places des monstres (20 expéditions), choix 4, 5 et 6.

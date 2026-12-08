@@ -82,6 +82,8 @@ func _test_placement(t: Node) -> void:
 	# Sur de vraies expéditions, chaque salle a assez de vraies places (sans partager) pour ses monstres.
 	var tight: Array[String] = []
 	var near_door: Array[String] = []
+	var rooms_seen: int = 0
+	var very_near: int = 0
 	for run_seed: int in range(1, 21):
 		var run := OrganicaState.begin(run_seed)
 		if run == null:
@@ -99,13 +101,17 @@ func _test_placement(t: Node) -> void:
 					crammed = crammed or spots[i].distance_to(spots[j]) < OrganicaRoomSpawner.SPREAD
 			if crammed:
 				tight.append("%d/%d (%d monstres)" % [run_seed, each_room, wanted])
-			# Pour information : salles où il a fallu se rapprocher d'une entrée.
+			# Pour information : distance du monstre le plus proche d'une entrée, dans chaque salle.
+			var nearest: float = INF
 			for feet: Vector2 in spots:
-				var close: bool = false
 				for entry: Variant in definition["entries"].values():
-					close = close or (entry as Vector2).distance_to(feet) < OrganicaRoomSpawner.ENTRY_GAP
-				if close:
-					near_door.append("%d/%d" % [run_seed, each_room])
-					break
+					nearest = minf(nearest, (entry as Vector2).distance_to(feet))
+			if nearest < OrganicaRoomSpawner.ENTRY_GAP:
+				near_door.append("%d/%d:%dpx" % [run_seed, each_room, roundi(nearest)])
+			rooms_seen += 1
+			if nearest < OrganicaRoomSpawner.ENTRY_GAP / 2.0:
+				very_near += 1
 	t.check(tight.is_empty(), "H-4 · BUG-09 · 20 expéditions : chaque monstre a sa propre place (salles serrées : %s ; près d'une entrée : %d salles, ex. %s)"
-		% [tight.slice(0, 5), near_door.size(), near_door.slice(0, 5)])
+		% [tight.slice(0, 5), near_door.size(), near_door.slice(0, 8)])
+	print("  info places : %d salles peuplées, %d avec un monstre à moins de %d px d'une entrée, %d à moins de %d px"
+		% [rooms_seen, near_door.size(), roundi(OrganicaRoomSpawner.ENTRY_GAP), very_near, roundi(OrganicaRoomSpawner.ENTRY_GAP / 2.0)])
