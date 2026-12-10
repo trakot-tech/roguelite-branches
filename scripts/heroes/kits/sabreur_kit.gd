@@ -65,6 +65,13 @@ const PILOT_COMBO: Array[Dictionary] = [
 	{"damage": 10, "size": Vector2(32, 18), "lock": 13.0 / 60.0, "knockback": 40.0},
 	{"damage": 16, "size": Vector2(38, 24), "lock": 18.0 / 60.0, "knockback": 160.0},
 ]
+## [D] 10/12 (Conseil) : essai séparé « pilot_windup », coupé par défaut. Le coup léger touche après une
+## courte préparation (2/2/3/4 images selon le rang dans le combo) au lieu de l'image de l'appui. La durée
+## totale du coup ne change pas. Interrompu avant l'impact (esquive, garde, coup reçu) : pas de dégâts.
+static var pilot_windup: bool = false
+const WINDUP_TICKS: Array[int] = [2, 2, 3, 4]
+## Coup léger en préparation : {"t": secondes restantes, "center": décalage, "size", "info"}, ou vide.
+var _pending_strike: Dictionary = {}
 ## H3 (2e lourd de CTT) : 12 images de préparation au lieu de 10 pour H2.
 const PILOT_H3_WINDUP: float = 12.0 / 60.0
 
@@ -101,6 +108,7 @@ func clear_links(hero: Hero = null) -> void:
 	_dash_exit_window = 0.0
 	_pilot_ct_window = 0.0
 	_pilot_h3 = false
+	_pending_strike = {}
 
 
 func open_dash_exit() -> void:
@@ -177,7 +185,12 @@ func primary(hero: Hero) -> bool:
 	var info := DamageInfo.from_player(hero.player_slot, hit["damage"], &"sabreur_slash", Vector2(hero.facing * float(hit["knockback"]), -20.0))
 	if grounded and not dash_exit and step == combo.size() - 1:
 		info.tag = &"finisher"  # coup final du combo (lu par Lame rémanente)
-	if not hero.predicting and not hero.replaying:
+	var delayed: bool = pilot_windup and grounded and not dash_exit
+	if delayed:
+		# Rang dans le combo : le dernier coup prend la préparation la plus longue.
+		var rank: int = WINDUP_TICKS.size() - 1 if step == combo.size() - 1 else mini(step, WINDUP_TICKS.size() - 2)
+		_pending_strike = {"t": float(WINDUP_TICKS[rank]) / 60.0, "center": center, "size": size, "info": info}
+	elif not hero.predicting and not hero.replaying:
 		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 	var pose: StringName = &"dash_exit" if dash_exit else _vertical_pose(vertical)
 	if grounded:
@@ -401,12 +414,31 @@ func zone(hero: Hero) -> bool:
 	return true
 
 
-func tick(_hero: Hero, delta: float) -> void:
+func tick(hero: Hero, delta: float) -> void:
+	_tick_pending_strike(hero, delta)
 	if _fx.is_empty():
 		return
 	for fx: Dictionary in _fx:
 		fx["t"] = float(fx["t"]) - delta
 	_fx = _fx.filter(func(fx: Dictionary) -> bool: return float(fx["t"]) > 0.0)
+
+
+## Essai pilot_windup : le coup en préparation touche quand son temps est écoulé, à la position actuelle.
+## Le héros doit être encore dans son coup (verrouillé) : une esquive, une garde ou un coup reçu l'ont effacé.
+func _tick_pending_strike(hero: Hero, delta: float) -> void:
+	if _pending_strike.is_empty():
+		return
+	if hero.state != Hero.State.LOCKED:
+		_pending_strike = {}
+		return
+	_pending_strike["t"] = float(_pending_strike["t"]) - delta
+	if float(_pending_strike["t"]) > 0.0001:
+		return
+	var strike: Dictionary = _pending_strike
+	_pending_strike = {}
+	if not hero.predicting:
+		Combat.hit_rect(hero, hero.global_position + strike["center"], strike["size"], strike["info"],
+			Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 
 
 func draw(hero: Hero) -> void:

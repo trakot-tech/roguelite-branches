@@ -39,6 +39,38 @@ func run(t: Node) -> void:
 	t.check(_amounts(paused) == [8, 9, 8],
 		"B02-06 · après une pause, le combo repart du 1er coup %s" % [_amounts(paused)])
 	SabreurKit.pilot_p04 = before
+	await _test_windup(t)
+
+
+## [D] 10/12 (Conseil) : essai séparé pilot_windup — préparation courte avant l'impact du coup léger.
+func _test_windup(t: Node) -> void:
+	var before: bool = SabreurKit.pilot_windup
+	SabreurKit.pilot_windup = false
+	var quick: Array = await _play(t, "C")
+	SabreurKit.pilot_windup = true
+	var slow: Array = await _play(t, "C")
+	var cccc: Array = await _play(t, "CCC")
+	t.check(quick.size() == 1 and slow.size() == 1 and int(slow[0][0]) - int(quick[0][0]) == 2,
+		"Préparation : le 1er coup touche 2 images plus tard (%s contre %s)" % [slow, quick])
+	t.check(_amounts(cccc) == [8, 9, 16],
+		"Préparation : les dégâts du combo ne changent pas %s" % [_amounts(cccc)])
+	# Esquive pendant la préparation : pas de dégâts.
+	var world: Node2D = t._make_world()
+	var hero: Hero = t._spawn_hero(world, SABREUR)
+	var dummy: TrainingDummy = t._spawn_dummy(world, hero.position.x + 34.0)
+	await t._frames(5)
+	hero.facing = 1
+	var hits: Array = []
+	dummy.health.damaged.connect(func(info: DamageInfo, _hp: int) -> void: hits.append(info.amount))
+	await t.get_tree().physics_frame
+	hero.intent.attack_pressed = true
+	await t.get_tree().physics_frame
+	hero.intent.dodge_pressed = true
+	await t._frames(20)
+	t.check(hits.is_empty() and hero.dodge_cd.remaining > 0.0,
+		"Préparation : une esquive avant l'impact annule le coup, sans dégâts")
+	await t._cleanup(world)
+	SabreurKit.pilot_windup = before
 
 
 ## Joue une séquence et renvoie les touches : [image, dégâts, attaque, étiquette].
