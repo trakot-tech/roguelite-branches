@@ -2491,7 +2491,15 @@ func organica_state() -> OrganicaState:
 
 
 ## Avant une sauvegarde : les monstres encore en jeu donnent leurs blessures au registre.
+## Cœur d'Organica en jeu (WeakRef) et sa salle, pour garder sa blessure à la sauvegarde.
+var _organica_heart_ref: WeakRef = null
+var _organica_heart_room: int = -1
+
+
 func _keep_organica_wounds() -> void:
+	var heart := _organica_heart_ref.get_ref() as OrganicaHeart if _organica_heart_ref != null else null
+	if is_instance_valid(heart) and heart.is_alive():
+		organica.set_heart_wound(_organica_heart_room, heart.health.hp, heart.health.max_hp)
 	for id: int in organica.live:
 		var beast := (organica.live[id] as WeakRef).get_ref() as OrganicaBeast
 		if is_instance_valid(beast) and beast.is_alive():
@@ -2548,6 +2556,15 @@ func _spawn_organica_heart(room_id: int, def: Dictionary) -> OrganicaHeart:
 		if not text.is_empty():
 			hud.banner = text)
 	actors.add_child(heart)
+	# [D] 10/12 : il revient avec ses blessures (moitié guérie à chaque sortie), et les garde en partant.
+	heart.health.hp = organica.heart_hp(room_id, heart.health.max_hp)
+	if heart.health.hp < heart.health.max_hp:
+		hud.banner = "Le cœur porte encore ses blessures, à moitié refermées."
+	_organica_heart_ref = weakref(heart)
+	_organica_heart_room = room_id
+	heart.tree_exiting.connect(func() -> void:
+		if heart.is_alive():
+			organica.set_heart_wound(room_id, heart.health.hp, heart.health.max_hp))
 	return heart
 
 
@@ -2941,7 +2958,7 @@ func _restore_room_rewards(def: Dictionary, state: Dictionary) -> void:
 		_show_branch_altar(state["altar"])
 	if def.has("chest") and not state.get("chest_taken", false):
 		var chest := RewardPedestal.new()
-		chest.setup(NetSync.HOST_SLOT, &"coffre", &"")
+		chest.setup(RewardPedestal.FREE_SLOT if coop_biomes_active else NetSync.HOST_SLOT, &"coffre", &"")
 		chest.position = def["chest"]
 		actors.add_child(chest)
 		chest.taken.connect(_on_room_chest_taken)
@@ -2956,7 +2973,7 @@ func _on_room_chest_taken(slot: int, _kind: StringName, _id: StringName, _destro
 		BiomeRoomState.add_coop_gold(run, slot, ROOM_CHEST_GOLD)
 	else:
 		run["biome_gold"] = int(run.get("biome_gold", 0)) + ROOM_CHEST_GOLD
-	hud.banner = "Coffre de la réserve · +%d or d’expédition" % ROOM_CHEST_GOLD
+	hud.banner = ("J%d · " % slot if coop_biomes_active else "") + "Coffre de la réserve · +%d or d’expédition" % ROOM_CHEST_GOLD
 
 
 func _on_room_block_broken(block: Breakable) -> void:
@@ -4545,6 +4562,29 @@ func accept_guest_roster(roster: Dictionary) -> void:
 	)
 
 
+## P04 · G01 (essai, coupé par défaut) : après un retour vivant, chaque clan présent confie la
+## prochaine expédition à un nouveau membre. Ce n'est pas une chute : aucune tombe, rien dans la
+## liste des disparus. La progression reste celle du profil et de la classe. Une reprise ne passe
+## jamais par ici (pas de nouvelle graine). Après une chute, la relève normale suffit : pas de 2e rotation.
+## La Faucheuse n'est pas un clan : ce lot ne la touche pas.
+var p04_fresh_rotation: bool = false
+
+
+func _rotate_living_members(sentences: Array[String]) -> void:
+	for h: Hero in present_heroes():
+		var clan: StringName = h.data.hero_id
+		if h.member.is_empty() or not ClanMember.CLANS.has(clan):
+			continue
+		var next: Dictionary = world.living_member(ClanMember.successor(h.member))
+		if h.player_slot == NetSync.HOST_SLOT:
+			profile.members[clan] = next["seed"]
+		else:
+			guest_members[clan] = next["seed"]
+			_remember_guest_successor(h.member, next)
+		sentences.append("%s passe le relais à %s." % [ClanMember.label(h.member), ClanMember.label(next)])
+		_assign_member(h)
+
+
 func _remember_guest_successor(previous: Dictionary, living: Dictionary) -> void:
 	if previous["seed"] == living["seed"]:
 		return
@@ -4611,6 +4651,8 @@ func _close_clan_expedition(reason: String) -> String:
 		for h: Hero in present_heroes():
 			if not h.member.is_empty():
 				sentences.append(ClanMember.label(h.member) + (" revient après la victoire de palier." if reason == "fin_contenu" else " revient au refuge."))
+	if p04_fresh_rotation and reason != "echec":
+		_rotate_living_members(sentences)
 	_fallen_this_run.clear()
 	_latest_fallen_name = "" if world.fallen_members.is_empty() else String(world.fallen_members[-1].get("name", ""))
 	return "\n".join(sentences)

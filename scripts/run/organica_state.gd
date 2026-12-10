@@ -19,6 +19,9 @@ var bestiary := OrganicaBestiary.new()
 ## Monstres actuellement présents en jeu : numéro -> WeakRef du nœud. Jamais sauvegardé.
 ## Empêche d'avoir deux fois le même monstre si une salle est chargée deux fois (BUG-08).
 var live: Dictionary = {}
+## Blessures des cœurs encore debout : salle -> part de vie perdue, en millièmes (1 à 999).
+## [D] 10/12 (Conseil) : un cœur quitté garde ses blessures ; s'il a été frappé pendant la visite, il en guérit la moitié.
+var _heart_wounds: Dictionary = {}
 
 
 static func begin(run_seed: int) -> OrganicaState:
@@ -118,6 +121,26 @@ func announce_contraction(room_id: int) -> String:
 		# L'hostilité vient peut-être de monter : les monstres atteignent le stade mérité.
 		bestiary.refresh(hostility())
 	return text
+
+
+## Garde la blessure d'un cœur encore debout quand on quitte sa salle. [D] 10/12 (Conseil) : il en
+## guérit la moitié seulement s'il a été frappé pendant cette visite (hp plus bas qu'à l'entrée) ;
+## une visite sans coup ne change rien.
+func set_heart_wound(room_id: int, hp: int, max_hp: int) -> void:
+	if standing_heart(room_id) == &"" or max_hp <= 0 or hp >= heart_hp(room_id, max_hp):
+		return
+	var lost: int = clampi(roundi(float(max_hp - hp) * OrganicaBestiary.WOUND_SCALE / max_hp), 0,
+		OrganicaBestiary.WOUND_SCALE - 1) / 2
+	if lost == 0:
+		_heart_wounds.erase(room_id)
+	else:
+		_heart_wounds[room_id] = lost
+
+
+## PV d'un cœur qui revient en jeu, d'après sa blessure gardée (au moins 1).
+func heart_hp(room_id: int, max_hp: int) -> int:
+	var lost: int = int(_heart_wounds.get(room_id, 0)) if standing_heart(room_id) != &"" else 0
+	return maxi(1, max_hp - roundi(float(max_hp) * lost / OrganicaBestiary.WOUND_SCALE))
 
 
 ## Nombre de cœurs du plan (3 à 5), détruits ou non.
@@ -311,8 +334,16 @@ func to_dict() -> Dictionary:
 		"variants": rooms, "destroyed": _terrain.state["destroyed"].duplicate(),
 		"applied": _applied.duplicate(true), "pending": _terrain.pending_room,
 		"positions": _positions.duplicate(true), "memory": _memory.duplicate(true),
-		"monsters": bestiary.to_dict(),
+		"monsters": bestiary.to_dict(), "heart_wounds": _standing_wounds(),
 	}
+
+
+func _standing_wounds() -> Dictionary:
+	var kept: Dictionary = {}
+	for room_id: int in _heart_wounds:
+		if standing_heart(room_id) != &"":
+			kept[room_id] = _heart_wounds[room_id]
+	return kept
 
 
 static func from_dict(data: Dictionary) -> OrganicaState:
@@ -384,6 +415,16 @@ static func from_dict(data: Dictionary) -> OrganicaState:
 		if monsters.stage(int(id)) > cap:
 			return null
 	result.bestiary = monsters
+	# Blessures des cœurs : absentes des anciennes sauvegardes. Seulement des cœurs debout, entre 1 et 999.
+	var wounds: Variant = data.get("heart_wounds", {})
+	if not wounds is Dictionary:
+		return null
+	for key: Variant in wounds:
+		var lost: Variant = wounds[key]
+		if not key is int or result.standing_heart(key) == &"" or not lost is int \
+				or lost < 1 or lost >= OrganicaBestiary.WOUND_SCALE:
+			return null
+		result._heart_wounds[key] = lost
 	return result
 
 

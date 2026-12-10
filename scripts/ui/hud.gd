@@ -574,7 +574,7 @@ func _loadout_text() -> String:
 func _reward_text() -> String:
 	for node: Node in get_tree().get_nodes_in_group(&"pedestals"):
 		var p := node as RewardPedestal
-		if p == null or p.owner_slot != hero.player_slot or not p.is_on_it(hero):
+		if p == null or (p.owner_slot != hero.player_slot and p.owner_slot != RewardPedestal.FREE_SLOT) or not p.is_on_it(hero):
 			continue
 		if p.offer_kind == &"coffre":
 			return "%s\n%s" % [p.offer_name(), InputHints.hold(&"interact", "ouvrir")]

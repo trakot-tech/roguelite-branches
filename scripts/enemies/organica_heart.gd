@@ -254,7 +254,36 @@ func _draw_simple_body() -> float:
 	draw_circle(center + Vector2(-6, -6), radius * 0.3, Color("#d26b70"))
 	if boss_phase == 2 and phase == Phase.RECOVERY:
 		draw_circle(center, radius * 0.45, Color("#e6d9bd"))
+	_draw_scars(center, radius)
 	return center.y - radius
+
+
+## [D] 10/12 (Conseil) : la blessure se voit. Une fissure par palier franchi (75, 50, 25 % de vie).
+static func scar_tier(hp: int, max_hp: int) -> int:
+	if max_hp <= 0:
+		return 0
+	var tier: int = 0
+	for limit: float in [0.75, 0.5, 0.25]:
+		if hp <= int(max_hp * limit):
+			tier += 1
+	return tier
+
+
+const SCARS: Array = [
+	[Vector2(-0.6, -0.5), Vector2(-0.1, 0.0), Vector2(-0.3, 0.5)],
+	[Vector2(0.5, -0.6), Vector2(0.15, -0.1), Vector2(0.55, 0.3)],
+	[Vector2(-0.2, 0.7), Vector2(0.2, 0.25), Vector2(0.05, -0.35)],
+]
+
+
+func _draw_scars(center: Vector2, radius: float) -> void:
+	if phase == Phase.DEAD:
+		return
+	for index: int in scar_tier(health.hp, health.max_hp):
+		var line := PackedVector2Array()
+		for point: Vector2 in SCARS[index]:
+			line.append(center + point * radius)
+		draw_polyline(line, Color("#1a0a10"), 2.0)
 
 
 func attack_by_id(id: StringName) -> AttackSpec:
