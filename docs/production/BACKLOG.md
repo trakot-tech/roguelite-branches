@@ -79,7 +79,7 @@ Critères d'acceptation :
 - [x] un cœur encore debout apparaît dans sa salle (même type, force selon l'hostilité)
 - [x] sa chute annonce la contraction (bandeau) ; l'hostilité monte
 - [x] la contraction se fait au passage de la porte suivante : la salle du cœur change, une valve s'inverse
-- [~] un cœur détruit ne revient jamais (prouvé) ; reprise avec un cœur détruit : pas encore testée
+- [x] un cœur détruit ne revient jamais ; la reprise garde le cœur détruit et la nouvelle forme de la salle (run 48185441752)
 Estimation : M · Statut : en cours · Revue croisée : oui (boucle de jeu, sauvegardes)
 Décision [D] : un cœur quitté sans être détruit revient à pleine vie (comme un boss qu'on fuit). Question posée à l'utilisateur le 08/12.
 Preuve : `_hearts` de `tests/suite_organica_h9.gd` ; runs 48171116340 et 48178341588 (9 898 ok).
@@ -201,6 +201,7 @@ Critères d'acceptation :
   à côté de la porte de l'autel du Cachot ; en le frappant, les deux joueurs restaient dans cette porte et partaient
   dans la salle de l'autel. Corrigé dans le test (fantassin 40 px plus à l'ouest). Le jeu n'est pas en cause.
   1er passage vert après correction : run 48178341588.
+  Nouveau test instable vu le 09/12 (run 48185441752) : « PNJ (J8) : l'hôte reçoit le drapeau de conversation… » (sans lien avec Organica, à étudier).
   Autre test instable, même famille : « Latence : prediction quasi exacte » (vu le 07/12 aux runs 47776407393 et 47909184204 ; 25 corrections, écart max 15,6 px).
 - [ ] 10 passages de suite sans échec
 Estimation : M · Statut : à faire · Revue croisée : oui (réseau)

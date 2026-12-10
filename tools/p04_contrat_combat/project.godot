@@ -1,0 +1,6 @@
+; Isolated project. No dependency on the main game. Never import project.godot into checkout.
+config_version=5
+[application]
+config/name="RB Combat Contract Sandbox"
+[rendering]
+renderer/rendering_method="gl_compatibility"
