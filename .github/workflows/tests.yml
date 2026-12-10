@@ -15,7 +15,7 @@ env:
 
 jobs:
   suites:
-    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    if: github.repository == 'trakot-tech/roguelite-branches-dev' || (github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/qa/chatgpt-validation-20261210')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -57,7 +57,7 @@ jobs:
 
 
   trames:
-    if: github.repository == 'trakot-tech/roguelite-branches-dev'
+    if: github.repository == 'trakot-tech/roguelite-branches-dev' || (github.repository == 'trakot-tech/roguelite-branches' && github.ref == 'refs/heads/qa/chatgpt-validation-20261210')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
