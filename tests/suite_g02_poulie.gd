@@ -71,12 +71,13 @@ func _place(arena: TestArena, slot: int, post: int) -> void:
 ## Règle les deux postes (gauche : 2 crans, droite : 3 crans). Retourne les réponses non vides.
 func _regler(arena: TestArena, slot_gauche: int, slot_droit: int) -> Array[String]:
 	var refus: Array[String] = []
+	# Un seul héros peut tenir les deux postes : on le place devant chaque poste juste avant de le tourner.
 	_place(arena, slot_gauche, 0)
-	_place(arena, slot_droit, 1)
 	for i: int in 2:
 		var r := arena.poulie_request(slot_gauche, 0, arena.sector_version)
 		if r != "":
 			refus.append(r)
+	_place(arena, slot_droit, 1)
 	for i: int in 3:
 		var r := arena.poulie_request(slot_droit, 1, arena.sector_version)
 		if r != "":

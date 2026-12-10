@@ -62,6 +62,8 @@ static func melee_busy_on(hero: Hero, except: Enemy, include_recovery: bool = tr
 		var rects: Array = e.telegraph_rects()  # certaines espèces renvoient une liste non typée
 		if e.target == hero or (not rects.is_empty() and (rects[0] as Rect2).grow(4.0).intersects(body)):
 			n += 1
+		elif is_pilot(e) and e.target != null and _side_by_side(e.target, hero):
+			n += 1  # B05 : deux héros côte à côte comptent comme une seule cible (la zone peut tourner vers l'autre)
 	return n
 
 
@@ -85,6 +87,15 @@ static func may_start_melee(attacker: Grunt, hero: Hero) -> bool:
 	# Le coup portera après la préparation : aucune autre menace ne doit tomber au même moment.
 	var hit_at: float = attacker.lunge.windup
 	return not other_threat_hits(hero, hit_at - STACK_MARGIN, hit_at + attacker.lunge.active + STACK_MARGIN, attacker)
+
+
+## P04 · B05 : deux héros assez proches pour qu'un coup destiné à l'un puisse toucher l'autre.
+const SIDE_BY_SIDE: Vector2 = Vector2(40.0, 24.0)
+
+
+static func _side_by_side(a: Hero, b: Hero) -> bool:
+	var d: Vector2 = a.global_position - b.global_position
+	return absf(d.x) <= SIDE_BY_SIDE.x and absf(d.y) <= SIDE_BY_SIDE.y
 
 
 ## P04 · B05 : bête suivant le tour de rôle (interrupteur allumé, espèce de la liste).

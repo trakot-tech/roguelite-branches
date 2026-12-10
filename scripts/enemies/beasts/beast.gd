@@ -220,10 +220,11 @@ func _combat(delta: float, d: Vector2) -> void:
 		# Pas son tour (héros déjà menacé, ou une bête attend depuis plus longtemps) : elle reste en file,
 		# à distance, même hors de portée (sinon elle avancerait et reculerait sans fin).
 		if pressure_wait > 0.0 and not EnemyTactics.turn_free(self):
+			pressure_wait += delta
 			_approach(delta, d, maxf(EnemyTactics.WAIT_DISTANCE, _preferred_distance()))
 			return
 		if spec != null and not EnemyTactics.may_start_beast(self, spec):
-			pressure_wait = maxf(pressure_wait, delta)  # coup pas encore annoncé : rien n'est annulé, elle s'arrête
+			pressure_wait += delta  # coup pas encore annoncé : rien n'est annulé, elle s'arrête
 			velocity.x = 0.0
 			return
 	if spec != null:
@@ -234,16 +235,14 @@ func _combat(delta: float, d: Vector2) -> void:
 	_approach(delta, d, _preferred_distance())
 
 
-## P04 · B05 : le temps d'attente compte à chaque image de combat tant que la bête est en file ;
-## il repart de 0 si elle change de héros ou sort du combat (aucune image comptée entre-temps).
-func _pressure_count(delta: float) -> void:
+## P04 · B05 : le temps d'attente ne compte que les images où la bête est bloquée par le tour de rôle
+## (pas celles où elle se place seule). Il repart de 0 si elle change de héros ou sort du combat.
+func _pressure_count(_delta: float) -> void:
 	var now: int = Engine.get_physics_frames()
 	if target != _pressure_target or now - _pressure_frame > 2:
 		pressure_wait = 0.0
 	_pressure_target = target
 	_pressure_frame = now
-	if pressure_wait > 0.0:
-		pressure_wait += delta
 
 
 func _pick_attack(_d: Vector2) -> AttackSpec:
