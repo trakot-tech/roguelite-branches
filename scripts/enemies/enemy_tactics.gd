@@ -29,6 +29,12 @@ const GUARD_RANGE: float = 70.0
 ## Écart minimal entre deux menaces qui frappent le même héros (lisibilité, esquive possible) [T].
 const STACK_MARGIN: float = 0.35
 
+## P04 · B05 (essai, coupé par défaut) : les bêtes pilotes (rat géant, loup, sanglier) suivent le même
+## tour de rôle que les grunts. Jamais les mini-chefs (le Patriarche a sa propre espèce) ni les boss.
+## Une bête refusée n'annule rien : elle n'a pas encore annoncé son coup, elle se tient à distance.
+static var pressure_pilot: bool = false
+const PILOT_SPECIES: Array[StringName] = [&"rat_geant", &"loup", &"sanglier"]
+
 const BIT_ALERT: int = 1
 const BIT_GUARD: int = 2
 const BIT_WAIT: int = 4
@@ -46,14 +52,15 @@ static func melee_busy_on(hero: Hero, except: Enemy, include_recovery: bool = tr
 		return 0
 	var body := _hero_rect(hero)
 	for node: Node in hero.get_tree().get_nodes_in_group(&"enemies"):
-		var e := node as Grunt
-		if e == null or e == except or not e.is_alive():
+		var e := node as Enemy
+		if e == null or e == except or not e.is_alive() or not (e is Grunt or is_pilot(e)):
 			continue
 		var busy: bool = e.phase == Enemy.Phase.WINDUP or e.phase == Enemy.Phase.ACTIVE \
 			or (include_recovery and e.phase == Enemy.Phase.RECOVERY)
 		if not busy:
 			continue
-		if e.target == hero or e.telegraph_rects()[0].grow(4.0).intersects(body):
+		var rects: Array[Rect2] = e.telegraph_rects()
+		if e.target == hero or (not rects.is_empty() and rects[0].grow(4.0).intersects(body)):
 			n += 1
 	return n
 
@@ -63,7 +70,7 @@ static func melee_busy_on(hero: Hero, except: Enemy, include_recovery: bool = tr
 static func other_threat_hits(hero: Hero, from_t: float, to_t: float, except: Node) -> bool:
 	var body := _hero_rect(hero).grow(6.0)
 	for node: Node in hero.get_tree().get_nodes_in_group(Combat.THREAT_GROUP):
-		if node == except or node is Grunt or not node.has_method("get_threats"):
+		if node == except or node is Grunt or is_pilot(node) or not node.has_method("get_threats"):
 			continue
 		for th: Dictionary in node.get_threats():
 			var t: float = float(th.get("time_to_hit", 99.0))
@@ -78,6 +85,37 @@ static func may_start_melee(attacker: Grunt, hero: Hero) -> bool:
 	# Le coup portera après la préparation : aucune autre menace ne doit tomber au même moment.
 	var hit_at: float = attacker.lunge.windup
 	return not other_threat_hits(hero, hit_at - STACK_MARGIN, hit_at + attacker.lunge.active + STACK_MARGIN, attacker)
+
+
+## P04 · B05 : bête suivant le tour de rôle (interrupteur allumé, espèce de la liste).
+static func is_pilot(node: Object) -> bool:
+	return pressure_pilot and node is Beast and PILOT_SPECIES.has((node as Beast).species)
+
+
+## P04 · B05 : la bête pilote peut-elle annoncer ce coup ? Mêmes règles que le grunt, plus :
+## celle qui attend depuis le plus longtemps le même héros passe en premier.
+static func may_start_beast(attacker: Beast, spec: AttackSpec) -> bool:
+	var hero := attacker.target
+	if hero == null:
+		return true
+	if not turn_free(attacker):
+		return false
+	return not other_threat_hits(hero, spec.windup - STACK_MARGIN, spec.windup + spec.active + STACK_MARGIN, attacker)
+
+
+## P04 · B05 : le héros visé est libre et aucune bête pilote n'attend ce héros depuis plus longtemps.
+static func turn_free(attacker: Beast) -> bool:
+	var hero := attacker.target
+	if hero == null:
+		return true
+	if melee_busy_on(hero, attacker) >= MAX_MELEE_PER_HERO:
+		return false
+	for node: Node in attacker.get_tree().get_nodes_in_group(&"enemies"):
+		var b := node as Beast
+		if b != null and b != attacker and b.is_alive() and is_pilot(b) and b.target == hero \
+				and b.pressure_wait > attacker.pressure_wait:
+			return false
+	return true
 
 
 ## Héros sous la menace d'un coup de mêlée imminent (le lanceur attend son tour).

@@ -35,6 +35,9 @@ const WATER_PURIFY: int = 6
 const THIRST_LEVEL: int = 15
 const HISTORY_MAX: int = 12
 
+## P04 · G02 : registre de mémoire du monde (ancres confirmées) et entrées écartées gardées telles quelles.
+var world_memory: Dictionary = {}
+var world_memory_rejected: Dictionary = {}
 var factions: Dictionary = {
 	PUITS: {"water": 70, "strength": 12},
 	CRETES: {"water": 18, "strength": 12},
@@ -384,7 +387,22 @@ func living_member(member: Dictionary) -> Dictionary:
 	return member
 
 
+## P04 · G02 : fusion monotone du registre (l'état ne baisse jamais).
+func memory_merge(other: Dictionary) -> void:
+	WorldMemory.merge(world_memory, other)
+
+
 func to_dict() -> Dictionary:
+	var out := _to_dict_base()
+	# Clés ajoutées seulement si elles servent : sans reçu, la sauvegarde reste identique à l'ancienne.
+	if not world_memory.is_empty():
+		out[WorldMemory.KEY] = WorldMemory.export(world_memory)
+	if not world_memory_rejected.is_empty():
+		out[WorldMemory.QUARANTINE_KEY] = world_memory_rejected.duplicate(true)
+	return out
+
+
+func _to_dict_base() -> Dictionary:
 	return {"factions": factions.duplicate(true), "relations": relations.duplicate(true), "tension": tension,
 		"last_attacker": last_attacker, "history": history.duplicate(true),
 		"expeditions_started": expeditions_started, "conflicts_resolved": conflicts_resolved,
@@ -462,6 +480,10 @@ static func from_dict(d: Dictionary) -> WorldState:
 			valid.append(TechniqueDefs.AMBER)
 	w.techniques_unlocked = valid
 	w.mist_progress = MistMystery.sanitize(d.get("mist_progress", 0))
+	# P04 · G02 : clé absente = registre vide ; entrée invalide écartée (quarantaine), jamais réparée.
+	var parsed: Dictionary = WorldMemory.parse(d.get(WorldMemory.KEY), d.get(WorldMemory.QUARANTINE_KEY))
+	w.world_memory = parsed["anchors"]
+	w.world_memory_rejected = parsed["rejected"]
 	return w
 
 

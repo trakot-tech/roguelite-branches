@@ -10,6 +10,10 @@ const DRIVER := preload("res://tests/p04_combat_driver.gd")
 func run(t: Node) -> void:
 	var before: bool = SabreurKit.pilot_p04
 	SabreurKit.pilot_p04 = false
+	var poses: Array = [1, 2, 3, 0].map(func(s: int) -> StringName: return HeroArt._combo_anim(s, true, 3))
+	var native_poses: Array = [1, 2, 0].map(func(s: int) -> StringName: return HeroArt._combo_anim(s, false, 3))
+	t.check(poses == [&"attack_1", &"attack_2", &"attack_1", &"attack_3"] and native_poses == [&"attack_1", &"attack_2", &"attack_3"],
+		"B02 · poses du combo : en essai, le 4e coup montre la pose du coup final (avant : celle du 1er) %s" % [poses])
 	var native: Array = await _play(t, "CCCC")
 	t.check(_amounts(native) == [8, 9, 16, 8] and _finishers(native) == 1,
 		"B02 · interrupteur coupé : le combo actuel reste en 3 coups (8, 9, 16) %s" % [_amounts(native)])

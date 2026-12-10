@@ -2691,15 +2691,25 @@ func _host_pnj() -> void:
 	var gx: float = gh.global_position.x
 	var hx: float = host_hero().global_position.x
 	var talking_seen: bool = false
+	var talking_frames: int = 0
+	var first_move: int = -1  # P04 · G06 : première image où l'invité bouge (diagnostic de l'échec rare)
 	for i: int in 40:
 		host_hero().intent.move = 1.0
 		if i == 10:
 			gh.velocity.x = 180.0  # poussée forcée : l'immobilisation est appliquée par la simulation de l'hôte
 		talking_seen = talking_seen or gh.intent.talking
+		talking_frames += 1 if gh.intent.talking else 0
 		await get_tree().physics_frame
+		if first_move < 0 and absf(gh.global_position.x - gx) >= 1.0:
+			first_move = i
 	host_hero().intent.move = 0.0
-	check(talking_seen and absf(gh.global_position.x - gx) < 1.0 and host_hero().global_position.x > hx + 5.0,
-		"%s : l'hote recoit le drapeau de conversation et immobilise le heros de l'invite (meme pousse) pendant qu'il se deplace" % label)
+	# Trois contrôles séparés (seuils inchangés) : le journal dit lequel casse quand l'échec rare revient.
+	check(talking_seen, "%s : l'hote recoit le drapeau de conversation de l'invite (%d images sur 40)" % [label, talking_frames])
+	check(absf(gh.global_position.x - gx) < 1.0,
+		"%s : l'hote immobilise le heros de l'invite, meme pousse (ecart %.2f px, 1re image en mouvement %d, drapeau %d/40)"
+		% [label, absf(gh.global_position.x - gx), first_move, talking_frames])
+	check(host_hero().global_position.x > hx + 5.0,
+		"%s : pendant ce temps l'hote se deplace (%.1f px)" % [label, host_hero().global_position.x - hx])
 	c_talk.rpc_id(net._guest_peer, "jump")
 	v = await report_until(func(view: Dictionary) -> bool:
 		var talk: Dictionary = view.get("talk", {})

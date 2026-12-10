@@ -1093,6 +1093,9 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	_retenue_art = null
 	imprint = null
 	amber_marker = null
+	poulie = null
+	if not _poulie_crossing:
+		_poulie_pending = {}  # visite quittée sans passer par un seuil : le reçu non écrit est perdu
 	branch_altar = null
 	biome_merchant = null
 	_weapon_altar_taken = id == BiomeLayout.ALTAR and room_state.get(BiomeRoomState.ALTAR_TAKEN, false)
@@ -1204,6 +1207,8 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_add_retenue_art()
 	if SectorDecor.SECTOR_PLACE.has(id):
 		level.add_child(DecorDresser.build(id, def, map_identity()))
+	if id == BiomeLayout.CRETES_RAMPARTS:
+		_attach_poulie_for_room(def)
 	if id == &"a1":
 		var point := AmberMarker.placement(id, def)
 		if NpcPlacer.valid(point):
@@ -2420,8 +2425,10 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 	if not starts_rooms and destination != BiomeLayout.ORGANICA_WAITING and _room_returns():
 		_remember_room_offers()
 	var previous_version := sector_version
+	_poulie_crossing = true
 	load_sector(destination, entry)
 	if sector_version == previous_version and (starts_rooms or destination == BiomeLayout.ENTRY or _room_entry != ""):
+		_poulie_crossing = false
 		if starts_rooms:
 			run.erase("puits_layout_version")
 			if coop_biomes_active:
@@ -2451,6 +2458,8 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 		hud.banner = "Consultez la carte du monde dans la pause pour choisir la suite."
 	# Entrée validée d'un secteur d'expédition = point de reprise technique cohérent.
 	write_recovery(entry)
+	_poulie_pending = {}  # le seuil est passé : écrit (et confirmé) ou perdu, jamais gardé pour le suivant
+	_poulie_crossing = false
 	if started > 0:
 		sector_travel_measured.emit(destination, entry, true, (Time.get_ticks_usec() - started) / 1000.0)
 	return true
@@ -4060,7 +4069,19 @@ func write_recovery(entry: String) -> void:
 				snap["entry"], waiting, plan)
 		else:
 			snap["biome_layout"] = BiomeLayout.room_checkpoint(world.world_seed, encounter, _room_entry, sector_def(), plan)
+	# P04 · G02 : le reçu en attente est écrit avec le seuil, dans la même opération, puis confirmé seulement si elle réussit.
+	var candidate: WorldState = null
+	if p04_world_memory and _poulie_crossing and not _poulie_pending.is_empty():
+		candidate = WorldState.from_dict(world.to_dict())
+		candidate.memory_merge({WorldMemory.ANCHOR_POULIE: _poulie_pending})
+		snap["world"] = candidate.to_dict()
 	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap, coop_biomes_active)
+	_poulie_web_candidate = null  # une nouvelle écriture remplace (« superseded ») toute attente précédente
+	if candidate != null and ok:
+		if OS.has_feature("web") and save_dir.begins_with("user://"):
+			_poulie_web_candidate = candidate
+		else:
+			world.memory_merge(candidate.world_memory)
 	if not ok:
 		save_log.append("échec écriture reprise : " + SaveStore.last_error)
 		_note_save_problem("POINT DE REPRISE NON ENREGISTRÉ (%s)" % SaveStore.last_error)
@@ -4080,8 +4101,11 @@ func _check_web_recovery() -> void:
 		return
 	if status == "confirmed":
 		save_log.append("reprise écrite : %s" % _web_recovery_sector)
+		if _poulie_web_candidate != null:
+			world.memory_merge(_poulie_web_candidate.world_memory)
 	elif status != "superseded":
 		_note_save_problem("POINT DE REPRISE NON CONFIRMÉ PAR LE NAVIGATEUR")
+	_poulie_web_candidate = null  # confirmé (fusionné ci-dessus) ou échoué (reçu perdu)
 	_web_recovery_sector = &""
 
 
@@ -4183,7 +4207,9 @@ func _world_from_recovery(snap: Dictionary) -> WorldState:
 		merged["amber_progress"] = resumed.amber_progress | world.amber_progress
 		merged["mist_progress"] = resumed.mist_progress | world.mist_progress
 		merged["fallen_members"].append_array(world.fallen_members)
-		return WorldState.from_dict(merged)
+		var rebuilt := WorldState.from_dict(merged)
+		rebuilt.memory_merge(world.world_memory)  # P04 · G02 : le registre ne baisse jamais
+		return rebuilt
 	return resumed
 
 
@@ -4569,6 +4595,64 @@ func accept_guest_roster(roster: Dictionary) -> void:
 ## La Faucheuse n'est pas un clan : ce lot ne la touche pas.
 var p04_fresh_rotation: bool = false
 
+## P04 · G02 (essai, coupé par défaut) : poulie des Crêtes (2 postes de contrepoids) et reçu écrit au
+## seuil, dans la même opération que la sauvegarde native. Résultat décoratif : aucune collision
+## changée, aucune récompense, pas de rejeu. Coupé = jeu strictement inchangé.
+var p04_world_memory: bool = false
+var poulie: PoulieCretes = null
+## Reçu résolu mais pas encore écrit (mémoire seulement, perdu si l'écriture échoue : contrat P04 A.3).
+var _poulie_pending: Dictionary = {}
+## Vrai entre le départ d'un changement de secteur et l'écriture du seuil qui suit.
+var _poulie_crossing: bool = false
+## Web : écriture du seuil acceptée mais pas encore confirmée par le navigateur ; fusionnée au monde seulement sur « confirmed ».
+var _poulie_web_candidate: WorldState = null
+
+
+## Pose les deux postes (hôte, invité ou solo : seul l'hôte les active).
+func _attach_poulie(left: Vector2, right: Vector2) -> PoulieCretes:
+	var node := PoulieCretes.new()
+	node.setup(left, right, world.world_memory.has(WorldMemory.ANCHOR_POULIE))
+	node.authoritative = not _is_remote_view()
+	node.heroes_source = present_heroes
+	var visit: int = sector_version  # lue une seule fois, à la pose : la liaison garde cette visite
+	node.post_used.connect(func(slot: int, post: int) -> void: poulie_request(slot, post, visit))
+	level.add_child(node)
+	poulie = node
+	return node
+
+
+## Place les postes dans la salle à partir de l'entrée ; sans emplacement valide, aucune poulie.
+func _attach_poulie_for_room(def: Dictionary) -> void:
+	if not p04_world_memory:
+		return
+	var entries: Dictionary = def.get("entries", {})
+	if entries.is_empty() or not entries.values()[0] is Vector2:
+		return
+	var foot: Vector2 = entries.values()[0]
+	var left := NpcPlacer.find_spot(def, foot.x + 180.0, foot.y, foot.x + 90.0, foot.x + 260.0, [], 48.0, 28.0, false)
+	var right := NpcPlacer.find_spot(def, foot.x + 330.0, foot.y, foot.x + 270.0, foot.x + 420.0, [], 48.0, 28.0, false)
+	if NpcPlacer.valid(left) and NpcPlacer.valid(right):
+		_attach_poulie(left, right)
+
+
+## Demande d'un joueur (l'invité n'envoie que sa demande ; l'hôte décide seul). "" = acceptée, sinon la raison du refus.
+## Un seul changement par visite : une fois réglée, toute autre demande est refusée.
+func poulie_request(slot: int, post: int, visit: int) -> String:
+	if not p04_world_memory or poulie == null or _is_remote_view():
+		return "inactif"
+	if visit != sector_version:
+		return "visite"
+	if poulie.solved:
+		return "deja_regle"
+	var h := hero_for_slot(slot)
+	if h == null or h.absent or h.is_dead():
+		return "heros"
+	if post < 0 or post > 1 or poulie.post_in_reach(h) != post:
+		return "portee"
+	if poulie.turn(post) and _poulie_pending.is_empty():
+		_poulie_pending = WorldMemory.receipt_entry(int(run.get("expedition", 0)), sector_version)
+	return ""
+
 
 func _rotate_living_members(sentences: Array[String]) -> void:
 	for h: Hero in present_heroes():
@@ -4870,6 +4954,8 @@ func meta() -> Dictionary:
 		data["altar"] = branch_altar.position
 	if not _altar_reply.is_empty():
 		data["altar_reply"] = _altar_reply.duplicate()
+	if poulie != null:
+		data["poulie"] = {"c": poulie.crans.duplicate(), "s": poulie.solved, "ok": poulie.confirmed}
 	return data
 
 
@@ -5046,6 +5132,8 @@ func _apply_meta_now(m: Dictionary) -> void:
 		_show_mist_marker(m["piquet"])
 	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("altar") is Vector2:
 		_show_branch_altar(m["altar"])
+	if int(m.get("sv", -1)) == _client_sector_version and not _client_loading and m.get("poulie") is Dictionary and poulie != null:
+		poulie.show_state(m["poulie"])
 	hud.banner = m.get("b", "")
 	if _save_alert != "":
 		hud.banner += ("\n" if hud.banner != "" else "") + _save_alert
