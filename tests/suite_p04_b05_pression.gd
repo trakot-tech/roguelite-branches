@@ -141,5 +141,5 @@ func _body(h: Hero) -> Rect2:
 
 
 func _covers(e: Enemy, h: Hero) -> bool:
-	var rects: Array[Rect2] = e.telegraph_rects()
-	return not rects.is_empty() and rects[0].grow(4.0).intersects(_body(h))
+	var rects: Array = e.telegraph_rects()
+	return not rects.is_empty() and (rects[0] as Rect2).grow(4.0).intersects(_body(h))

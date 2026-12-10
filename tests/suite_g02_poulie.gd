@@ -315,7 +315,7 @@ func _repli_decoratif() -> void:
 	t.check(poulie.confirmed and poulie.solved and poulie.crans == [2, 2],
 		"G02 cas 6 · état 2 : contrepoids affichés réglés avec le repère gravé")
 	t.check(_signature(arena) == base, "G02 cas 6 · solides, plateformes, corps de collision et grille identiques à la salle de base")
-	t.check(poulie.get_children().is_empty() and not poulie is CollisionObject2D, "G02 cas 6 · aucun tablier ni collision ajoutés")
+	t.check(poulie.get_children().is_empty() and not poulie.is_class("CollisionObject2D"), "G02 cas 6 · aucun tablier ni collision ajoutés")
 	_place(arena, NetSync.HOST_SLOT, 0)
 	t.check(arena.poulie_request(NetSync.HOST_SLOT, 0, arena.sector_version) == "deja_regle" and arena._poulie_pending.is_empty(),
 		"G02 cas 6 · pas de rejeu : aucune nouvelle demande acceptée, aucun nouveau recu")

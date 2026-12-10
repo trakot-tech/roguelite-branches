@@ -179,6 +179,14 @@ static func node(hero: StringName, id: StringName) -> Dictionary:
 	return {}
 
 
+## Voie active du héros, si elle est bien une voie de SA classe ; sinon &"" (aucune voie).
+static func active_path_of(hero: Hero) -> StringName:
+	var path := StringName(str(hero.progress_summary.get("path", "")))
+	if hero.data == null or not PATHS.has(path) or PATHS[path].get("hero", &"") != hero.data.hero_id:
+		return &""
+	return path
+
+
 static func paths_of(hero: StringName) -> Array[StringName]:
 	var out: Array[StringName] = []
 	for k: StringName in PATHS:

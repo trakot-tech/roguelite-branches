@@ -11,9 +11,11 @@ const LIMIT: int = 600
 const DUMMY_OFFSET: float = 34.0
 
 
-static func play(t: Node, data: HeroData, sequence: String) -> Dictionary:
+static func play(t: Node, data: HeroData, sequence: String, setup: Callable = Callable()) -> Dictionary:
 	var world: Node2D = t._make_world()
 	var hero: Hero = t._spawn_hero(world, data)
+	if setup.is_valid():
+		setup.call(hero)
 	var dummy: TrainingDummy = t._spawn_dummy(world, hero.position.x + DUMMY_OFFSET)
 	await t._frames(5)
 	hero.facing = 1

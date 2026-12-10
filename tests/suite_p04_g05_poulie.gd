@@ -23,7 +23,7 @@ func _postes_accessibles() -> void:
 	for seed_value: int in [12345, 777, 2026]:
 		var plan := BiomeLayout.regional_plan(BiomeLayout.CRETES, seed_value)
 		var def: Dictionary = BiomeLayout.regional_room_def(BiomeLayout.CRETES_RAMPARTS, plan) if not plan.is_empty() else {}
-		if def.is_empty() or not def.get("terrain") is TerrainGrid or not def.get("spawns") is Dictionary:
+		if def.is_empty() or not def.get("terrain") is TerrainGrid or not def.get("entries") is Dictionary:
 			t.check(false, "G05 · graine %d : la salle cretes_remparts se construit avec sa grille" % seed_value)
 			continue
 		var arena: TestArena = ARENA_SCENE.instantiate()
@@ -37,15 +37,23 @@ func _postes_accessibles() -> void:
 		if arena.poulie == null:
 			t.check(true, "G05 · graine %d : aucune place pour les postes, pas de poulie (repli sûr)" % seed_value)
 		else:
-			var v := SectorValidator.new(def["terrain"], def["spawns"])
-			v.run()
-			var reach: Array[bool] = []
+			# Même simulateur de déplacement que le validateur de secteurs, sur la grille de la vraie salle.
+			var sim := ReachSim.new(def["terrain"])
+			sim.run_speed = 130.0
+			sim.build()
+			var entry_foot: Vector2 = (def["entries"] as Dictionary).values()[0]
+			var reach: Dictionary = sim.reachable(sim.nearest_spot(entry_foot))
+			var posts: Array[bool] = []
 			for spot: Vector2 in arena.poulie.spots:
-				reach.append(v.reachable_set.has(v.sim.nearest_spot(spot)))
-			t.check(v.reachable_set.has(v.exit_key),
-				"G05 · graine %d : la sortie reste atteignable sans régler la poulie" % seed_value)
-			t.check(reach == [true, true],
-				"G05 · graine %d : les deux postes sont atteignables depuis l'entrée %s" % [seed_value, reach])
+				posts.append(reach.has(sim.nearest_spot(spot)))
+			var gates: Array[bool] = []
+			for g: Dictionary in def.get("gates", []):
+				var r: Rect2 = g["rect"]
+				gates.append(reach.has(sim.nearest_spot(Vector2(r.get_center().x, r.end.y))))
+			t.check(not gates.is_empty() and not gates.has(false),
+				"G05 · graine %d : toutes les portes restent atteignables sans régler la poulie %s" % [seed_value, gates])
+			t.check(posts == [true, true],
+				"G05 · graine %d : les deux postes sont atteignables depuis l'entrée %s" % [seed_value, posts])
 		arena.queue_free()
 		await t.get_tree().process_frame
 

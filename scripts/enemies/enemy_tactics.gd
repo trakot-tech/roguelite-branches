@@ -59,8 +59,8 @@ static func melee_busy_on(hero: Hero, except: Enemy, include_recovery: bool = tr
 			or (include_recovery and e.phase == Enemy.Phase.RECOVERY)
 		if not busy:
 			continue
-		var rects: Array[Rect2] = e.telegraph_rects()
-		if e.target == hero or (not rects.is_empty() and rects[0].grow(4.0).intersects(body)):
+		var rects: Array = e.telegraph_rects()  # certaines espèces renvoient une liste non typée
+		if e.target == hero or (not rects.is_empty() and (rects[0] as Rect2).grow(4.0).intersects(body)):
 			n += 1
 	return n
 

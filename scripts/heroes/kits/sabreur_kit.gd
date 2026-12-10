@@ -69,6 +69,11 @@ const PILOT_COMBO: Array[Dictionary] = [
 ## courte préparation (2/2/3/4 images selon le rang dans le combo) au lieu de l'image de l'appui. La durée
 ## totale du coup ne change pas. Interrompu avant l'impact (esquive, garde, coup reçu) : pas de dégâts.
 static var pilot_windup: bool = false
+## P04 · B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC devient le finisseur F4,
+## mais seulement si une voie du Sabreur est active. F4 = la lourde du jeu, préparée en 12 images, qui clôt
+## le combo. Sans voie, T reste une lourde libre. Aucun nouvel effet, aucun nouveau dégât.
+static var pilot_b04: bool = false
+const PILOT_F4_WINDUP: float = 12.0 / 60.0
 const WINDUP_TICKS: Array[int] = [2, 2, 3, 4]
 ## Coup léger en préparation : {"t": secondes restantes, "center": décalage, "size", "info"}, ou vide.
 var _pending_strike: Dictionary = {}
@@ -96,6 +101,7 @@ var _dash_exit_window: float = 0.0
 ## Essai P04 : temps restant pour enchaîner H3 après H2 (préfixe « CT »), et vrai si la lourde en cours est H3.
 var _pilot_ct_window: float = 0.0
 var _pilot_h3: bool = false
+var _pilot_f4: bool = false
 
 
 func clear_links(hero: Hero = null) -> void:
@@ -108,6 +114,7 @@ func clear_links(hero: Hero = null) -> void:
 	_dash_exit_window = 0.0
 	_pilot_ct_window = 0.0
 	_pilot_h3 = false
+	_pilot_f4 = false
 	_pending_strike = {}
 
 
@@ -127,6 +134,8 @@ func link_state() -> Dictionary:
 	if _pilot_ct_window > 0.0 or _pilot_h3:
 		state["ct"] = _pilot_ct_window
 		state["h3"] = _pilot_h3
+	if _pilot_f4:
+		state["f4"] = true
 	return _store_pose(state)
 
 
@@ -143,6 +152,7 @@ func restore_links(state: Dictionary) -> void:
 	var h3: Variant = state.get("h3", false)
 	_pilot_ct_window = ct if ct is float else 0.0
 	_pilot_h3 = h3 if h3 is bool else false
+	_pilot_f4 = state.get("f4", false) == true
 	_restore_pose(state, ATTACK_POSES)
 
 
@@ -298,6 +308,8 @@ func heavy(hero: Hero) -> bool:
 		return _riposte(hero)
 	var link: bool = hero.combo_window_open()
 	var h3: bool = pilot_p04 and _pilot_ct_window > 0.0
+	var f4: bool = pilot_p04 and pilot_b04 and link and hero.combo_step == 3 and _return_window <= 0.0 \
+		and ProgressDefs.active_path_of(hero) != &""
 	if pilot_p04:
 		# Essai P04 : seul C→T (H2) ouvre le retour lié et H3 ; après CC ou CCC, T est une lourde libre.
 		link = link and hero.combo_step == 1 and _return_window <= 0.0
@@ -308,6 +320,7 @@ func heavy(hero: Hero) -> bool:
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
 		_linked_heavy = link and not h3
 		_pilot_h3 = h3
+		_pilot_f4 = f4
 		_heavy_vertical = _held_vertical(hero)
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
@@ -333,7 +346,7 @@ func tick_act(hero: Hero, delta: float) -> void:
 			return
 		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 			Sfx.play(&"charged")
-		var windup: float = PILOT_H3_WINDUP if _pilot_h3 else HEAVY_WINDUP
+		var windup: float = PILOT_H3_WINDUP if _pilot_h3 else (PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP)
 		if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
 			_heavy_strike(hero, hero.act_time >= CHARGE_TIME)
 	elif hero.is_on_floor():
