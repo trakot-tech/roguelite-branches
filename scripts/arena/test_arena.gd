@@ -2584,6 +2584,7 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 			elif coop_biomes_active:
 				run["puits_descent"] = SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
 	var previous_sector: StringName = encounter
+	var departing_run: Dictionary = run  # un retour au Refuge remplace `run` : rien à reporter dans le nouveau
 	var departing_offers: Dictionary = {}
 	var organica_hall_return: bool = destination == BiomeLayout.ORGANICA_WAITING and _organica_room_id(previous_sector) >= 0
 	if not starts_rooms and (destination != BiomeLayout.ORGANICA_WAITING or organica_hall_return) and _room_returns():
@@ -2602,7 +2603,7 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 		if started > 0:
 			sector_travel_measured.emit(destination, entry, false, (Time.get_ticks_usec() - started) / 1000.0)
 		return false
-	if not departing_offers.is_empty() and sector_version != previous_version:
+	if not departing_offers.is_empty() and sector_version != previous_version and is_same(departing_run, run):
 		_commit_room_offers(previous_sector, departing_offers)
 	if opens_shortcut:
 		run[BiomeRoomState.SHORTCUT_FIELD] = true
