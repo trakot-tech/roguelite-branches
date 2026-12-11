@@ -47,6 +47,13 @@ func run(runner: Node) -> void:
 		"Mage · sans voie, avec une autre voie ou interrupteur coupé : tir lourd normal (%d images)" % flag_off)
 	t.check(f4 >= 12 and f4 <= 13,
 		"Mage · F4 avec une voie du Mage : le tir lourd part 12 images après l'appui (±1) (%d, normal : %d)" % [f4, flag_off])
+	# H3 : C, T lié, puis T pendant le retour = tir lourd préparé en 12 images (essai) ; 10 sans l'essai.
+	MageKit.pilot_p04 = false
+	var h3_off: int = await _ctt_delay()
+	MageKit.pilot_p04 = true
+	var h3_on: int = await _ctt_delay()
+	t.check(h3_off >= 0 and h3_off <= 11 and h3_on >= 12 and h3_on <= 13,
+		"Mage · CTT : le 2e tir lourd part 12 images après l'appui avec l'essai (%d), comme avant sans (%d)" % [h3_on, h3_off])
 	MageKit.pilot_p04 = p04
 	MageKit.pilot_b04 = b04
 
@@ -127,6 +134,29 @@ func _heavy_delay(path: StringName) -> int:
 	if heavy.is_empty() or t_frame[0] < 0:
 		return -1
 	return int(heavy[0][0]) - int(t_frame[0])
+
+
+## C, T, T (tapés dès que possible) : images entre le 2e appui sur T et le départ du 2e tir lourd ; -1 si aucun.
+func _ctt_delay() -> int:
+	var t_frame: Array = [-1]
+	var shots: Array = await _shots(func(h: Hero) -> void:
+		await _taps(h, 1)
+		for i: int in 2:
+			while h.state != Hero.State.NORMAL or h.act != Hero.Act.NONE:
+				await t.get_tree().physics_frame
+			t_frame[0] = Engine.get_physics_frames()
+			h.intent.heavy_pressed = true
+			h.intent.heavy_held = true
+			await t.get_tree().physics_frame
+			h.intent.heavy_pressed = false
+			h.intent.heavy_held = false
+			await t.get_tree().physics_frame
+		await t._frames(30))
+	print("MAGETRACE CTT p04=", MageKit.pilot_p04, " ", JSON.stringify(shots))
+	var heavy: Array = shots.filter(func(s: Array) -> bool: return s[2] == "mage_heavy")
+	if heavy.size() < 2 or t_frame[0] < 0:
+		return -1
+	return int(heavy[1][0]) - int(t_frame[0])
 
 
 func _radii(shots: Array) -> Array:

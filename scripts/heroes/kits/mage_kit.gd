@@ -106,6 +106,8 @@ var _pilot_new_press: bool = false
 var _pilot_since_shot: float = 0.0
 var _pilot_f4: bool = false
 var _pilot_shot_frame: int = -1
+## Vrai quand le retour ouvert vient d'un tir lourd lié (C→T) : un T de plus y devient H3 (essai P04).
+var _return_from_heavy: bool = false
 ## Voie du Mage reçue de l'hôte (chez l'invité, dont le héros n'a pas de résumé de progression).
 var _remote_path: StringName = &""
 var _net_hero: Hero
@@ -419,11 +421,13 @@ func heavy(hero: Hero) -> bool:
 		return _riposte(hero)
 	var linked: bool = _trait_window > 0.0
 	var f4: bool = pilot_p04 and pilot_b04 and linked and _pilot_combo == 3 and active_path(hero) != &""
+	# Essai P04 · H3 : T pendant le retour ouvert par un C→T lié = tir lourd du jeu (14) préparé en 12 images.
+	var h3: bool = pilot_p04 and not linked and _return_window > 0.0 and _return_from_heavy
 	clear_links()
 	if hero.is_on_floor():
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
 		_linked_heavy = linked
-		_pilot_f4 = f4
+		_pilot_f4 = f4 or h3
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -470,6 +474,7 @@ func _heavy_shot(hero: Hero, charged: bool) -> void:
 	var linked: bool = _linked_heavy
 	_pilot_f4 = false
 	_pilot_combo = 0
+	_return_from_heavy = linked
 	hero.cancel_act()
 	if linked:
 		_return_window = HEAVY_LOCK + LINK_WINDOW
