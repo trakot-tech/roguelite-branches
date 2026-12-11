@@ -143,7 +143,19 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 					e.set_meta(&"m06_side", signf(e.global_position.x - (e.target as Node2D).global_position.x))
 			last[id] = p
 			if e is Beast:
-				r["max_wait"] = maxi(r["max_wait"], int(round((e as Beast).pressure_wait * 60.0)))
+				var waited: int = int(round((e as Beast).pressure_wait * 60.0))
+				if waited == 140 and int(r.get("diag_wait", 0)) < 6:
+					# Relevé : de quoi est faite une longue attente (qui frappe, qui attend, qui traverse).
+					r["diag_wait"] = int(r.get("diag_wait", 0)) + 1
+					var others: Array[String] = []
+					for o: Enemy in enemies:
+						if is_instance_valid(o) and o != e and o is Beast:
+							var ob := o as Beast
+							others.append("%s ph=%d att=%.2f trav=%s dx=%.0f" % [ob.species, ob.phase, ob.pressure_wait, ob.pinch_crossing,
+								ob.global_position.x - (ob.target as Node2D).global_position.x if ob.target is Node2D else 0.0])
+					print("B05DIAG attente ", (e as Beast).species, " libre=%s trav=%s | %s" % [EnemyTactics.turn_free(e as Beast),
+						(e as Beast).pinch_crossing, " ; ".join(others)])
+				r["max_wait"] = maxi(r["max_wait"], waited)
 				_queue_metrics(e as Beast, heroes, enemies, r, wait_xs)
 				crossing_before[id] = (e as Beast).pinch_crossing
 	r["attackers"] = who.size()

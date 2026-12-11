@@ -765,7 +765,10 @@ func _start_arena(cfg: Dictionary) -> void:
 		return
 	var arena: TestArena = ARENA_SCENE.instantiate()
 	arena.net_config = cfg
-	arena.organica_rooms = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) and cfg.get("organica_trial", false)
+	# Relecture GPT de Floz (11/12) : l'essai solo (--dev) passe aussi la salle d'attente.
+	var organica_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
+	var organica_solo: bool = cfg.get("mode", "") == "solo" and cfg.get("dev", false) == true
+	arena.organica_rooms = cfg.get("organica_trial", false) == true and (organica_host or organica_solo)
 	arena.start_encounter = cfg.get("encounter", SectorDefs.START)
 	# J8 : routes générées sur demande (--generated) ; par défaut et dans les scénarios de test, on garde
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.

@@ -2410,7 +2410,11 @@ func _take_gate(gate: SectorGate) -> void:
 		return
 	# Relecture GPT de Bobby (11/12) : la contraction n'est faite qu'une fois le passage accepté
 	# (porte ouverte, équipe prête), plus quand une porte fermée refuse le joueur.
+	# Relecture GPT de Floz (11/12) : si le chargement refuse l'arrivée, la contraction est annulée.
+	var organica_before: Dictionary = {}
 	if organica_rooms_on() and _organica_room_id(destination) >= 0:
+		if organica != null:
+			organica_before = organica.to_dict()
 		_organica_contract(destination, gate.data["entry"])
 	var previous_reason: String = _arrival_reason
 	if destination == SectorDefs.START:
@@ -2429,6 +2433,8 @@ func _take_gate(gate: SectorGate) -> void:
 			run = previous
 	else:
 		travelled = _travel_to_sector(destination, gate.data["entry"], starts_rooms, opens_shortcut)
+	if not travelled and not organica_before.is_empty():
+		organica = OrganicaState.from_dict(organica_before)
 	if coop_biomes_active and not travelled:
 		_arrival_reason = previous_reason
 	_coop_gate_in_progress = false
@@ -2595,6 +2601,10 @@ func _spawn_organica_heart(room_id: int, def: Dictionary) -> OrganicaHeart:
 		heart.free()
 		return null
 	heart.position = spots[0]
+	# Relecture GPT de Floz (11/12) : les annonces du cœur suivent la vraie salle (512 px, voûte pleine
+	# jusqu'à 8 cases sous le haut) au lieu des réglages de l'Esprit (640 px, rayons partant du plafond).
+	heart.room_width = float(def.get("width", heart.room_width))
+	heart.ceiling_y = float(def.get("top", 0.0)) + 64.0
 	heart.defeated.connect(func(_enemy: Enemy) -> void:
 		var text: String = organica.announce_contraction(room_id)
 		if not text.is_empty():

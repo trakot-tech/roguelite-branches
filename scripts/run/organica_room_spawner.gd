@@ -44,7 +44,9 @@ static func spawn_room(state: OrganicaState, room_id: int, parent: Node) -> Arra
 		beast.defeated.connect(func(_enemy: Enemy) -> void:
 			state.bestiary.kill(id)
 			# Relecture GPT de Bobby (11/12) : dans les vraies salles aussi, le mort laisse un cadavre pour la Faucheuse.
-			Servant.register_corpse(beast))
+			# Relecture GPT de Floz : seulement les bêtes qui laissent un corps (pas le Dévoreur).
+			if beast.leaves_corpse():
+				Servant.register_corpse(beast))
 		parent.add_child(beast)
 		# BUG-07 : il revient avec ses blessures, et les garde quand on quitte la salle.
 		beast.health.hp = state.bestiary.wounded_hp(id, beast.health.max_hp)
