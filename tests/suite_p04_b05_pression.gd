@@ -11,7 +11,8 @@ const GRUNT_SCENE: PackedScene = preload("res://scenes/enemies/grunt.tscn")
 const FRAMES: int = 600
 const MIN_GAP: int = 21
 const MAX_WAIT: int = 150
-const BUSY := [Enemy.Phase.WINDUP, Enemy.Phase.ACTIVE, Enemy.Phase.RECOVERY]
+## [D] 11/12 Conseil : la récupération d'une bête pilote libère la file ; on mesure préparation + coup.
+const BUSY := [Enemy.Phase.WINDUP, Enemy.Phase.ACTIVE]
 
 var t: Node
 
@@ -141,5 +142,7 @@ func _body(h: Hero) -> Rect2:
 
 
 func _covers(e: Enemy, h: Hero) -> bool:
-	var rects: Array = e.telegraph_rects()
-	return not rects.is_empty() and (rects[0] as Rect2).grow(4.0).intersects(_body(h))
+	for r: Variant in e.telegraph_rects():
+		if r is Rect2 and (r as Rect2).grow(4.0).intersects(_body(h)):
+			return true
+	return false

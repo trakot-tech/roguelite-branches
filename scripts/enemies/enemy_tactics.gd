@@ -55,12 +55,12 @@ static func melee_busy_on(hero: Hero, except: Enemy, include_recovery: bool = tr
 		var e := node as Enemy
 		if e == null or e == except or not e.is_alive() or not (e is Grunt or is_pilot(e)):
 			continue
+		# [D] 11/12 Conseil : une bête pilote libère la file dès sa récupération (les grunts gardent la règle J7).
 		var busy: bool = e.phase == Enemy.Phase.WINDUP or e.phase == Enemy.Phase.ACTIVE \
-			or (include_recovery and e.phase == Enemy.Phase.RECOVERY)
+			or (include_recovery and e.phase == Enemy.Phase.RECOVERY and not is_pilot(e))
 		if not busy:
 			continue
-		var rects: Array = e.telegraph_rects()  # certaines espèces renvoient une liste non typée
-		if e.target == hero or (not rects.is_empty() and (rects[0] as Rect2).grow(4.0).intersects(body)):
+		if e.target == hero or _zone_covers(e, body):
 			n += 1
 		elif is_pilot(e) and e.target != null and _side_by_side(e.target, hero):
 			n += 1  # B05 : deux héros côte à côte comptent comme une seule cible (la zone peut tourner vers l'autre)
@@ -87,6 +87,15 @@ static func may_start_melee(attacker: Grunt, hero: Hero) -> bool:
 	# Le coup portera après la préparation : aucune autre menace ne doit tomber au même moment.
 	var hit_at: float = attacker.lunge.windup
 	return not other_threat_hits(hero, hit_at - STACK_MARGIN, hit_at + attacker.lunge.active + STACK_MARGIN, attacker)
+
+
+## Une des zones annoncées de l'ennemi couvre-t-elle ce corps ? (toutes les zones, pas seulement la première ;
+## certaines espèces renvoient une liste non typée)
+static func _zone_covers(e: Enemy, body: Rect2) -> bool:
+	for r: Variant in e.telegraph_rects():
+		if r is Rect2 and (r as Rect2).grow(4.0).intersects(body):
+			return true
+	return false
 
 
 ## P04 · B05 : deux héros assez proches pour qu'un coup destiné à l'un puisse toucher l'autre.

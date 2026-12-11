@@ -65,6 +65,10 @@ var _rest: float = 0.0
 ## P04 · B05 : temps (s) passé à attendre son tour avec un coup prêt ; remis à 0 dès qu'il attaque.
 var pressure_wait: float = 0.0
 var _pressure_target: Node = null
+## Temps passé immobile en file ; au-delà de PRESSURE_SHIFT, la bête recule de 24 px puis revient.
+var _pressure_still: float = 0.0
+var _pressure_back: bool = false
+const PRESSURE_SHIFT: float = 1.5
 var _pressure_frame: int = -1
 var _engaged: bool = false
 var _mended: bool = false
@@ -221,12 +225,13 @@ func _combat(delta: float, d: Vector2) -> void:
 		# à distance, même hors de portée (sinon elle avancerait et reculerait sans fin).
 		if pressure_wait > 0.0 and not EnemyTactics.turn_free(self):
 			pressure_wait += delta
-			_approach(delta, d, maxf(EnemyTactics.WAIT_DISTANCE, _preferred_distance()))
+			_approach(delta, d, _waiting_distance(delta))
 			return
 		if spec != null and not EnemyTactics.may_start_beast(self, spec):
-			pressure_wait += delta  # coup pas encore annoncé : rien n'est annulé, elle s'arrête
-			velocity.x = 0.0
+			pressure_wait += delta  # coup pas encore annoncé : rien n'est annulé
+			_approach(delta, d, _waiting_distance(delta))
 			return
+		_pressure_still = 0.0
 	if spec != null:
 		pressure_wait = 0.0
 		velocity.x = 0.0
@@ -243,6 +248,16 @@ func _pressure_count(_delta: float) -> void:
 		pressure_wait = 0.0
 	_pressure_target = target
 	_pressure_frame = now
+
+
+## [D] 11/12 Conseil : en file, la bête ne reste pas plantée. Après 90 images sans bouger, elle recule
+## de 24 px (ou revient) : elle bouge, mais sa préparation n'est jamais raccourcie ni annulée.
+func _waiting_distance(delta: float) -> float:
+	_pressure_still = _pressure_still + delta if absf(velocity.x) < 5.0 else 0.0
+	if _pressure_still >= PRESSURE_SHIFT:
+		_pressure_still = 0.0
+		_pressure_back = not _pressure_back
+	return maxf(EnemyTactics.WAIT_DISTANCE, _preferred_distance()) + (24.0 if _pressure_back else 0.0)
 
 
 func _pick_attack(_d: Vector2) -> AttackSpec:
