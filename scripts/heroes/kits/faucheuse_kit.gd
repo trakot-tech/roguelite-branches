@@ -29,6 +29,11 @@ const PILOT_COMBO: Array[Dictionary] = [
 ]
 ## H3 (2e Guillotine de CTT) : 12 images de préparation, coefficient 2,0 (dossier P04).
 const PILOT_H3_WINDUP: float = 12.0 / 60.0
+## P04 · B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC devient le finisseur F4,
+## seulement si une voie de la Faucheuse est active. F4 = la Guillotine du jeu, préparée en 12 images.
+## Sans voie, T reste une Guillotine libre. Aucun nouvel effet, aucun nouveau dégât.
+static var pilot_b04: bool = false
+const PILOT_F4_WINDUP: float = 12.0 / 60.0
 const PILOT_H3_PCT: float = 2.0
 const GROUND_MOVE_FACTOR: float = 0.25
 const AIR_HIT: Dictionary = {"pct": 1.15, "size": Vector2(51, 32), "lock": 0.22, "knockback": 60.0}
@@ -478,6 +483,7 @@ var _return_window: float = 0.0
 var _dash_exit_window: float = 0.0
 var _pilot_ct_window: float = 0.0
 var _pilot_h3: bool = false
+var _pilot_f4: bool = false
 
 
 func clear_links(hero: Hero = null) -> void:
@@ -488,6 +494,7 @@ func clear_links(hero: Hero = null) -> void:
 	_dash_exit_window = 0.0
 	_pilot_ct_window = 0.0
 	_pilot_h3 = false
+	_pilot_f4 = false
 
 
 func open_dash_exit() -> void:
@@ -501,12 +508,15 @@ func tick_links(_hero: Hero, delta: float) -> void:
 
 
 func link_state() -> Dictionary:
-	if not _linked_heavy and _return_window <= 0.0 and _dash_exit_window <= 0.0 and _pilot_ct_window <= 0.0 and not _pilot_h3:
+	if not _linked_heavy and _return_window <= 0.0 and _dash_exit_window <= 0.0 and _pilot_ct_window <= 0.0 and not _pilot_h3 \
+			and not _pilot_f4:
 		return _store_pose({})
 	var state := {"linked": _linked_heavy, "return": _return_window, "exit": _dash_exit_window}
 	if _pilot_ct_window > 0.0 or _pilot_h3:
 		state["ct"] = _pilot_ct_window
 		state["h3"] = _pilot_h3
+	if _pilot_f4:
+		state["f4"] = true
 	return _store_pose(state)
 
 
@@ -522,6 +532,7 @@ func restore_links(state: Dictionary) -> void:
 	var h3: Variant = state.get("h3", false)
 	_pilot_ct_window = ct if ct is float else 0.0
 	_pilot_h3 = h3 if h3 is bool else false
+	_pilot_f4 = state.get("f4", false) == true
 
 
 func primary(hero: Hero) -> bool:
@@ -618,6 +629,8 @@ func heavy(hero: Hero) -> bool:
 		return _riposte(hero)
 	var linked: bool = hero.combo_window_open()
 	var h3: bool = pilot_p04 and _pilot_ct_window > 0.0
+	var f4: bool = pilot_p04 and pilot_b04 and linked and hero.combo_step == 3 and _return_window <= 0.0 \
+		and ProgressDefs.active_path_of(hero) != &""
 	if pilot_p04:
 		# Essai P04 : seul C→T (H2) ouvre le retour lié et H3 ; après CC ou CCC, T est une Guillotine libre.
 		linked = linked and hero.combo_step == 1 and _return_window <= 0.0
@@ -628,6 +641,7 @@ func heavy(hero: Hero) -> bool:
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
 		_linked_heavy = linked and not h3
 		_pilot_h3 = h3
+		_pilot_f4 = f4
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -774,7 +788,7 @@ func tick_act(hero: Hero, delta: float) -> void:
 				return
 			if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 				Sfx.play(&"charged")
-			var windup: float = PILOT_H3_WINDUP if _pilot_h3 else HEAVY_WINDUP
+			var windup: float = PILOT_H3_WINDUP if _pilot_h3 else (PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP)
 			if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
 				_guillotine(hero, hero.act_time >= CHARGE_TIME)
 		Hero.Act.PLUNGE:
