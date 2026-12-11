@@ -4511,6 +4511,7 @@ func _organica_coop_crossings() -> void:
 	c_quit.rpc_id(net._guest_peer, 0)
 	var absent := await wait_until(func() -> bool: return not net.guest_connected(), 15.0)
 	check(absent, "Organica duo : déconnexion observée")
+	var absent_foot: Vector2 = guest_hero().global_position
 	check(arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT) == guest_anchor,
 		"Organica duo : une coupure ne libère pas l'appui de l'invité")
 	_write_marker("organica_reconnexion")
@@ -4519,6 +4520,8 @@ func _organica_coop_crossings() -> void:
 		"Organica duo : même visite et même terrain après le retour du même invité")
 	check(returned and arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT) == guest_anchor,
 		"Organica duo : le même invité retrouve son appui réservé")
+	check(returned and guest_hero().global_position.distance_to(absent_foot) <= 3.0,
+		"Organica duo : au retour, le héros invité retrouve physiquement l'appui de la coupure")
 	check(returned and host_hero().health.hp < hp_at_entry and not checkpoint_bytes.is_empty()
 		and FileAccess.get_file_as_string(checkpoint_path) == checkpoint_bytes,
 		"Organica duo : reconnexion en combat, le point de reprise reste identique octet pour octet")
@@ -4601,3 +4604,68 @@ func _check_organica_heart_witnesses() -> void:
 	check(not view.is_empty() and host_rooms.get(heart_room, {}).get("destroyed", false)
 		and arena.sector_version == visit,
 		"Organica duo : cœur brisé visible chez les deux témoins avant tout changement de salle")
+	await _check_organica_gate_transaction(heart_room)
+
+
+func _check_organica_gate_transaction(heart_room: int) -> void:
+	var gate: SectorGate = null
+	for current: SectorGate in arena.gates:
+		if current.is_open and TestArena._organica_room_id(current.data["to"]) >= 0:
+			gate = current
+			break
+	check(gate != null, "Organica duo : vraie porte intérieure pour l'essai de contraction")
+	if gate == null:
+		return
+	var gate_id: StringName = gate.id()
+	var destination: StringName = gate.data["to"]
+	var entry: String = gate.data["entry"]
+	var origin: StringName = arena.encounter
+	var visit: int = arena.sector_version
+	var original_model := arena.organica.to_dict()
+	var original_room := BiomeRoomState.read(arena.run, origin).duplicate(true)
+	var checkpoint := SaveStore.recovery_path(arena.save_dir)
+	var bytes := FileAccess.get_file_as_string(checkpoint)
+	# Une offre présente dans la salle, mais pas encore enregistrée dans sa mémoire.
+	arena._add_reward(NetSync.HOST_SLOT, {"kind": &"arme", "id": &"katana"}, Vector2(-100, 160))
+	var foot := RunGraph.gate_foot(gate.data)
+	c_coop_travel_plan_fault.rpc_id(net._guest_peer, true)
+	await wait_s(0.35)
+	_coop_travel_place(foot)
+	await wait_s(0.25)
+	gate.hold = 1.0
+	arena._take_gate(gate)
+	var prepared: bool = arena._coop_travel_pending.get("organica_gate") == gate_id
+	check(prepared and arena.sector_version == visit and arena.organica.to_dict() == original_model
+		and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica duo : préparation réelle sans changement de visite, de contraction ni de sauvegarde")
+	if not prepared:
+		c_coop_travel_plan_fault.rpc_id(net._guest_peer, false)
+		return
+	var refused := await wait_until(func() -> bool:
+		return arena._coop_travel_pending.is_empty() and arena.hud.banner.begins_with("Voyage annulé."), 4.0)
+	check(refused and arena.sector_version == visit and arena.encounter == origin
+		and arena.organica.to_dict() == original_model and BiomeRoomState.read(arena.run, origin) == original_room
+		and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica duo : l'invité refuse le plan ; terrain, offres, visite et fichier de départ restent inchangés")
+	c_coop_travel_plan_fault.rpc_id(net._guest_peer, false)
+	await wait_s(0.35)
+	if not refused or arena.sector_version != visit:
+		return
+	_coop_travel_place(foot)
+	gate.hold = 1.0
+	arena._take_gate(gate)
+	var crossed := await _coop_wait_crossing(destination, entry, visit)
+	var persisted := SaveStore.read(checkpoint, "reprise")
+	var model: Dictionary = persisted.get("run", {}).get(TestArena.ORGANICA_FIELD, {})
+	var applied: Array = model.get("applied", [])
+	# Les offres sont mémorisées dans la visite vivante. La reprise au hall ne restaure
+	# pas les offres des salles intérieures (règle préexistante d'Organica).
+	var offers: Array = BiomeRoomState.read(arena.run, origin).get("offers", [])
+	var positions: Dictionary = model.get("positions", {})
+	var arrived_room := TestArena._organica_room_id(destination)
+	check(crossed and applied.size() == 1 and applied[0]["room"] == heart_room
+		and positions.get(OrganicaState.MAP_HOST_SLOT, {}).get("room", -1) == arrived_room
+		and positions.get(OrganicaState.MAP_GUEST_SLOT, {}).get("room", -1) == arrived_room,
+		"Organica duo : accord sur la vraie porte, un reçu et les deux appuis au seuil validé")
+	check(crossed and offers.any(func(offer: Dictionary) -> bool: return offer.get("id") == &"katana"),
+		"Organica duo : l'offre du départ entre dans la mémoire vive seulement après le vrai passage")

@@ -2505,6 +2505,10 @@ func _take_gate(gate: SectorGate) -> void:
 				and not net.guest_supports_organica():
 			hud.banner = "Organica nécessite une mise à jour du jeu de l’invité."
 			return
+		if organica_rooms_on() and not organica_exit \
+				and (_organica_room_id(destination) >= 0 or organica_return):
+			_prepare_organica_gate(gate, destination, String(gate.data["entry"]))
+			return
 		_coop_gate_in_progress = true
 		for previous_gate: SectorGate in gates:
 			previous_gate.hold = 0.0
@@ -2572,8 +2576,10 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 				run["puits_descent"] = params.get("descent", {})
 			elif coop_biomes_active:
 				run["puits_descent"] = SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
+	var previous_sector: StringName = encounter
+	var departing_offers: Dictionary = {}
 	if not starts_rooms and destination != BiomeLayout.ORGANICA_WAITING and _room_returns():
-		_remember_room_offers()
+		departing_offers = _collect_room_offers()
 	var previous_version := sector_version
 	_poulie_crossing = true
 	load_sector(destination, entry)
@@ -2588,6 +2594,8 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 		if started > 0:
 			sector_travel_measured.emit(destination, entry, false, (Time.get_ticks_usec() - started) / 1000.0)
 		return false
+	if not departing_offers.is_empty() and sector_version != previous_version:
+		_commit_room_offers(previous_sector, departing_offers)
 	if opens_shortcut:
 		run[BiomeRoomState.SHORTCUT_FIELD] = true
 		var shortcut := gate_by_id(BiomeLayout.SHORTCUT)
@@ -3156,6 +3164,74 @@ func arbitrate_coop_travel(world_travel: bool, destination: StringName, visit: i
 	return ""
 
 
+## Réutilise la préparation fiable V4 : la simulation reste dans la salle d'origine
+## pendant que l'invité reconstruit le candidat. Aucun appui ni reçu ne sont alors validés.
+func _prepare_organica_gate(gate: SectorGate, destination: StringName, entry: String) -> void:
+	if not _coop_travel_pending.is_empty() or organica == null:
+		return
+	gate.hold = 0.0
+	var candidate := _organica_gate_candidate(destination, entry)
+	organica.rollback_duo_contraction(candidate.get("receipt", {}))
+	var identity: Dictionary = candidate.get("identity", {})
+	if identity.is_empty():
+		_show_coop_travel_error("Chargement impossible. Les deux héros restent au départ.")
+		return
+	var room: Dictionary = candidate["room"]
+	_coop_travel_serial += 1
+	_coop_travel_room = room
+	_coop_travel_pending = {"id": _coop_travel_serial, "visit": sector_version,
+		"organica_gate": gate.id(), "destination": destination, "identity": identity,
+		"geometry": MapPool.pack(BiomeLayout.coop_geometry(room)),
+		"deadline": Time.get_ticks_msec() + COOP_TRAVEL_TIMEOUT_MS}
+
+
+func _organica_gate_candidate(destination: StringName, entry: String) -> Dictionary:
+	var receipt: Dictionary = {}
+	var room: Dictionary = {}
+	if _organica_room_id(destination) >= 0:
+		receipt = _organica_contract(destination, entry)
+		room = _organica_room(destination)
+	elif destination == BiomeLayout.ORGANICA_WAITING:
+		var plan := BiomeLayout.coop_plan(_coop_plan_params())
+		if not plan.is_empty():
+			room = _with_organica_door(BiomeLayout.coop_room_def(destination, plan))
+	var foot: Variant = room.get("entries", {}).get(entry)
+	var identity: Dictionary = {}
+	if foot is Vector2 and BiomeLayout.coop_travel_foot_valid(room, foot):
+		identity = _coop_room_identity(destination, entry, room)
+	return {"receipt": receipt, "room": room, "identity": identity}
+
+
+func _commit_prepared_organica_gate() -> void:
+	var gate := gate_by_id(_coop_travel_pending["organica_gate"])
+	var destination: StringName = _coop_travel_pending["destination"]
+	var identity: Dictionary = _coop_travel_pending["identity"]
+	var entry: String = identity["entry"]
+	if not is_instance_valid(gate) or not gate.is_open or not gate.visible or not _coop_team_ready() \
+			or not net.guest_supports_organica() or not organica_rooms_on() or organica == null \
+			or (gate.data["to"] != destination and not (gate.data["to"] == &"sortie" and destination == BiomeLayout.ORGANICA_WAITING)) \
+			or gate.data["entry"] != entry \
+			or not gate.contains_standing_pair(hero_for_slot(NetSync.HOST_SLOT), hero_for_slot(NetSync.GUEST_SLOT)):
+		_cancel_coop_travel("Le seuil a changé ou les deux héros ne sont plus prêts.")
+		return
+	var candidate := _organica_gate_candidate(destination, entry)
+	var receipt: Dictionary = candidate["receipt"]
+	if candidate["identity"] != identity:
+		organica.rollback_duo_contraction(receipt)
+		_cancel_coop_travel("La destination a changé avant validation.")
+		return
+	_coop_travel_room = candidate["room"]
+	_coop_gate_in_progress = true
+	_coop_map_travel = true
+	var travelled := _travel_to_sector(destination, entry)
+	_coop_map_travel = false
+	_coop_gate_in_progress = false
+	_clear_coop_travel()
+	if not travelled:
+		organica.rollback_duo_contraction(receipt)
+		_show_coop_travel_error("Chargement impossible. Les deux héros restent au départ.")
+
+
 func _clear_coop_travel() -> void:
 	_coop_travel_pending = {}
 	_coop_travel_room = {}
@@ -3172,6 +3248,9 @@ func confirm_coop_travel(serial: int, visit: int, ready: bool) -> void:
 		return
 	if not ready or Time.get_ticks_msec() >= int(_coop_travel_pending.get("deadline", 0)):
 		_cancel_coop_travel("Chargement impossible. Les deux héros restent au départ.")
+		return
+	if _coop_travel_pending.has("organica_gate"):
+		_commit_prepared_organica_gate()
 		return
 	var world_travel: bool = _coop_travel_pending.get("world", false)
 	var destination: StringName = _coop_travel_pending.get("destination", &"")
@@ -3222,7 +3301,10 @@ func _layout_has_merchant() -> bool:
 
 
 func _remember_room_offers() -> void:
-	var state := BiomeRoomState.edit(run, encounter)
+	_commit_room_offers(encounter, _collect_room_offers())
+
+
+func _collect_room_offers() -> Dictionary:
 	var offers: Array[Dictionary] = []
 	for child: Node in actors.get_children():
 		var p := child as RewardPedestal
@@ -3231,9 +3313,15 @@ func _remember_room_offers() -> void:
 			if coop_biomes_active:
 				offer["slot"] = p.owner_slot
 			offers.append(offer)
-	state["offers"] = offers
+	var captured := {"offers": offers}
 	if branch_altar != null:
-		state["altar"] = branch_altar.position
+		captured["altar"] = branch_altar.position
+	return captured
+
+
+func _commit_room_offers(sector: StringName, captured: Dictionary) -> void:
+	var state := BiomeRoomState.edit(run, sector)
+	state.merge(captured, true)
 
 
 func _restore_room_rewards(def: Dictionary, state: Dictionary) -> void:
@@ -3432,7 +3520,7 @@ func _coop_team_ready() -> bool:
 
 ## Passage de groupe : toute l'équipe présente, debout, dans la même sortie ouverte.
 func _process_gates(delta: float) -> void:
-	if coop_biomes_active and (_coop_gate_in_progress or not _coop_team_ready()):
+	if coop_biomes_active and (_coop_gate_in_progress or _coop_travel_pending.has("organica_gate") or not _coop_team_ready()):
 		gate_hint = ""
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
@@ -5173,7 +5261,12 @@ func _coop_room_from_identity(id: StringName, identity: Dictionary) -> Dictionar
 	if plan.is_empty():
 		return {}
 	if test_coop_plan_difference:
-		(plan["connections"] as Array).pop_back()
+		var connections: Array = plan["connections"]
+		if connections.is_empty():
+			# Le plan de référence global d'Organica ne contient que le hall.
+			(plan["rooms"] as Dictionary).clear()
+		else:
+			connections.pop_back()
 	if identity.get("p", "") != "coop_v4" or identity.get("room", "") != String(id) \
 			or BiomeLayout.fingerprint(plan) != identity.get("plan", ""):
 		return {}
