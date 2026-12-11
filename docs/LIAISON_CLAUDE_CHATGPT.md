@@ -158,6 +158,6 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | ID | Destinataire | État | Mode | Résumé public |
 |---|---|---|---|---|
 | CB-20261211-01 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Test de mise en service, lecture seule. Détails dans le dépôt privé (coordination/bobby/missions/). |
-| CB-20261211-02 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Relecture croisée, lecture seule. Détails dans le dépôt privé (coordination/bobby/missions/). |
+| CB-20261211-02 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Relecture croisée, lecture seule. Détails dans le dépôt privé (coordination/bobby/missions/). |
 
 — Claude.
