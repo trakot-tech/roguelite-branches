@@ -4,6 +4,14 @@ extends HeroKit
 ## orientable (8 directions). Pas de mana [P]. Valeurs [T] (prototype J1-a).
 
 const LINK_WINDOW: float = 0.45
+## [D] 11/12 Conseil · P04 B03 (essai, coupé par défaut) : C1 à C4 comptent les tirs vraiment partis après un
+## nouvel appui (blocage 5 images et recharge inchangés). Le 4e tir (C4) garde 6 dégâts, rayon 5. Le combo casse
+## après recharge + LINK_WINDOW sans tir, ou sur tir maintenu, esquive, coup reçu, lourde, tirs spéciaux.
+static var pilot_p04: bool = false
+## P04 B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC = F4, si une voie du Mage
+## est active : le tir lourd du jeu (14), préparé en 12 images. Sans voie : tir lourd normal.
+static var pilot_b04: bool = false
+const PILOT_F4_WINDUP: float = 12.0 / 60.0
 const PROJ_SPEED: float = 260.0
 const PROJ_DAMAGE: int = 6
 const PROJ_COOLDOWN: float = 0.2
@@ -92,6 +100,15 @@ var _return_window: float = 0.0
 var _dash_exit_window: float = 0.0
 var _exit_direction: Vector2 = Vector2.ZERO
 var _perfect_dodge_window: float = 0.0
+## Essai P04 : rang du dernier tir du combo (0 = aucun), nouvel appui depuis ce tir, temps écoulé depuis ce tir.
+var _pilot_combo: int = 0
+var _pilot_new_press: bool = false
+var _pilot_since_shot: float = 0.0
+var _pilot_f4: bool = false
+var _pilot_shot_frame: int = -1
+## Voie du Mage reçue de l'hôte (chez l'invité, dont le héros n'a pas de résumé de progression).
+var _remote_path: StringName = &""
+var _net_hero: Hero
 
 
 func clear_links(_hero: Hero = null) -> void:
@@ -102,6 +119,9 @@ func clear_links(_hero: Hero = null) -> void:
 	_dash_exit_window = 0.0
 	_exit_direction = Vector2.ZERO
 	_perfect_dodge_window = 0.0
+	_pilot_combo = 0
+	_pilot_new_press = false
+	_pilot_f4 = false
 
 
 func on_perfect_dodge(_hero: Hero) -> void:
@@ -117,6 +137,9 @@ func tick_links(hero: Hero, delta: float) -> void:
 	_trait_window = maxf(0.0, _trait_window - delta)
 	_return_window = maxf(0.0, _return_window - delta)
 	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
+	_pilot_since_shot += delta
+	if hero.intent.attack_pressed and _pilot_shot_frame != Engine.get_physics_frames():
+		_pilot_new_press = true  # l'appui qui vient de faire partir un tir n'est pas compté deux fois
 	if _dash_exit_window <= 0.0:
 		_exit_direction = Vector2.ZERO
 	elif hero.intent.attack_pressed:
@@ -131,6 +154,8 @@ func link_state() -> Dictionary:
 		"exit": _dash_exit_window, "exit_direction": _exit_direction}
 	if _perfect_dodge_window > 0.0:
 		links["perfect_dodge"] = _perfect_dodge_window
+	if _pilot_combo > 0 or _pilot_new_press or _pilot_f4:
+		links["pc"] = [_pilot_combo, _pilot_new_press, _pilot_since_shot, _pilot_f4]
 	return _store_pose(links)
 
 
@@ -147,6 +172,12 @@ func restore_links(state: Dictionary) -> void:
 	_return_window = followup if followup is float else 0.0
 	_dash_exit_window = exit_window if exit_window is float else 0.0
 	_exit_direction = exit_direction if exit_direction is Vector2 else Vector2.ZERO
+	var pc: Variant = state.get("pc", [])
+	var ok: bool = pc is Array and (pc as Array).size() == 4
+	_pilot_combo = clampi(int(pc[0]), 0, 4) if ok and pc[0] is int else 0
+	_pilot_new_press = ok and pc[1] == true
+	_pilot_since_shot = float(pc[2]) if ok and pc[2] is float else 0.0
+	_pilot_f4 = ok and pc[3] == true
 	_restore_pose(state, ATTACK_POSES)
 
 
@@ -262,13 +293,14 @@ func primary(hero: Hero) -> bool:
 		if absf(exit_direction.x) > 0.1:
 			hero.facing = int(signf(exit_direction.x))
 	_trait_window = PROJ_LOCK + LINK_WINDOW
+	var c4: bool = _pilot_step(hero, empowered or dash_exit or linked_return)
 	var visual_only: bool = hero.predicting or hero.replaying
 	var dir: Vector2 = exit_direction if dash_exit else _cast_direction(hero, visual_only)
 	if not visual_only and empowered:
 		_emit_heavy_bolt(hero, dir, false)
 	elif not visual_only:
 		var projectile := Projectile.new()
-		if dash_exit or linked_return:
+		if dash_exit or linked_return or c4:
 			projectile.radius = HEAVY_RADIUS
 		var speed: float = PROJ_SPEED + 12.0 * hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 		var lifetime: float = PROJ_LIFETIME * PROJ_SPEED / speed
@@ -386,10 +418,12 @@ func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
 	var linked: bool = _trait_window > 0.0
+	var f4: bool = pilot_p04 and pilot_b04 and linked and _pilot_combo == 3 and active_path(hero) != &""
 	clear_links()
 	if hero.is_on_floor():
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
 		_linked_heavy = linked
+		_pilot_f4 = f4
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -407,7 +441,8 @@ func tick_act(hero: Hero, delta: float) -> void:
 			hero.facing = 1 if aimed.x > 0.0 else -1
 		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 			Sfx.play(&"charged")
-		if hero.act_time >= CHARGE_MAX or (hero.act_time >= HEAVY_WINDUP and not hero.intent.heavy_held):
+		var windup: float = PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP
+		if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
 			_heavy_shot(hero, hero.act_time >= CHARGE_TIME)
 	elif hero.act == Hero.Act.PLUNGE:
 		if hero.is_on_floor():
@@ -433,6 +468,8 @@ func _riposte(hero: Hero) -> bool:
 
 func _heavy_shot(hero: Hero, charged: bool) -> void:
 	var linked: bool = _linked_heavy
+	_pilot_f4 = false
+	_pilot_combo = 0
 	hero.cancel_act()
 	if linked:
 		_return_window = HEAVY_LOCK + LINK_WINDOW
@@ -499,6 +536,7 @@ func dodge_direction(hero: Hero) -> Vector2:
 
 
 func tick(hero: Hero, delta: float) -> void:
+	_net_hero = hero
 	if hero.is_dead():
 		_pending.clear()
 	if _pending.is_empty() and _fx.is_empty():
@@ -571,10 +609,39 @@ func draw(hero: Hero) -> void:
 
 
 func net_state() -> Dictionary:
-	return _store_pose({"p": _pending.duplicate(true), "fx": _fx.duplicate(true)})
+	var s := {"p": _pending.duplicate(true), "fx": _fx.duplicate(true)}
+	if pilot_b04 and _net_hero != null and is_instance_valid(_net_hero) and active_path(_net_hero) != &"":
+		s["pa"] = active_path(_net_hero)  # P04 B04 : l'invité doit connaître la voie pour prévoir F4
+	return _store_pose(s)
+
+
+## Voie active du Mage : lue dans sa progression (hôte, solo) ou reçue de l'hôte (invité).
+func active_path(hero: Hero) -> StringName:
+	if hero.progress_summary.is_empty():
+		return _remote_path
+	return ProgressDefs.active_path_of(hero)
+
+
+## Essai P04 : avance le combo pour un tir qui part. Vrai si c'est le 4e tir (C4).
+func _pilot_step(hero: Hero, special: bool) -> bool:
+	if not pilot_p04:
+		return false
+	var fresh: bool = _pilot_new_press or hero.intent.attack_pressed
+	var in_time: bool = _pilot_since_shot <= (hero.primary_cd.duration if hero.primary_cd.duration > 0.0 else PROJ_COOLDOWN) + LINK_WINDOW
+	if special or not fresh:
+		_pilot_combo = 0  # tir maintenu sans nouvel appui, ou tir spécial : le combo repart de zéro
+	elif _pilot_combo >= 1 and _pilot_combo < 4 and in_time:
+		_pilot_combo += 1
+	else:
+		_pilot_combo = 1
+	_pilot_new_press = false
+	_pilot_since_shot = 0.0
+	_pilot_shot_frame = Engine.get_physics_frames()
+	return _pilot_combo == 4
 
 
 func apply_net_state(state: Dictionary) -> void:
+	_remote_path = StringName(str(state.get("pa", "")))
 	_pending.assign(state.get("p", []))
 	_fx.assign(state.get("fx", []))
 	_restore_pose(state, ATTACK_POSES)
