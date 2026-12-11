@@ -111,6 +111,7 @@ var _guest_token: String = ""
 var _guest_coop_capable: bool = false
 var _guest_esprit_capable: bool = false
 var _guest_final_capable: bool = false
+var _guest_organica_capable: bool = false
 var guest_faucheuse_unlocked: bool = false
 var guest_techniques: Array[StringName] = []
 ## V2.5 : talents, voie et arme de l'invité (un résumé par héros, revalidé ici) ; récompenses en attente pour lui.
@@ -328,7 +329,7 @@ func _join_techniques() -> Array[StringName]:
 func _join_options() -> Dictionary:
 	if test_omit_coop_capability:
 		return {}
-	return {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true,
+	return {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
 		"faucheuse_unlocked": arena.profile != null and arena.profile.faucheuse_unlocked()}
 
 
@@ -389,6 +390,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		or (techniques is Dictionary and techniques.get("coop_v4", false) == true)
 	var esprit_capable: bool = options.get("boss_esprit", false) == true
 	var final_capable: bool = options.get("boss_veilleur", false) == true
+	# Relecture GPT de Floz (11/12) : capacité facultative, même protocole ; seules les salles d'Organica l'exigent.
+	var organica_capable: bool = options.get("organica", false) == true
 	var refusal: String = ""
 	if protocol != PROTOCOL:
 		refusal = "Version incompatible (jeu hôte : protocole %d, invité : %d). Mettez les deux jeux à la même version." % [PROTOCOL, protocol]
@@ -398,6 +401,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		refusal = "Cette expédition V4 inclut le nouveau combat de l’Esprit. Mettez le jeu de l’invité à jour."
 	elif arena.coop_biomes_active and arena.encounter == BiomeLayout.FINAL_ROOM and not final_capable:
 		refusal = "La Retenue nécessite une mise à jour du jeu de l’invité."
+	elif arena.coop_biomes_active and arena.in_organica_rooms() and not organica_capable:
+		refusal = "Organica nécessite une mise à jour du jeu de l’invité."
 	elif not is_valid_token(token):
 		refusal = "Jeton invalide"
 	elif _guest_peer != 0 and token != _guest_token:
@@ -417,6 +422,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	_guest_coop_capable = capable
 	_guest_esprit_capable = esprit_capable
 	_guest_final_capable = final_capable
+	_guest_organica_capable = organica_capable
 	guest_regional_loot = false
 	guest_techniques = PlayerProfile.network_techniques(techniques.get("techniques", []) if techniques is Dictionary else techniques)
 	_apply_guest_join_options(options, token == _guest_token)
@@ -485,6 +491,11 @@ func require_coop_biomes_guest() -> void:
 
 func guest_supports_final() -> bool:
 	return guest_connected() and _guest_final_capable
+
+
+## L'invité sait reconstruire les salles d'Organica (capacité annoncée à la connexion).
+func guest_supports_organica() -> bool:
+	return guest_connected() and _guest_organica_capable
 
 
 func _accept_guest(peer: int) -> void:

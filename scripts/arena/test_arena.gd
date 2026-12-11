@@ -2401,6 +2401,11 @@ func _take_gate(gate: SectorGate) -> void:
 			return
 		if not (starts_rooms or _room_entry != ""):
 			return
+		# Relecture GPT de Floz (11/12) : un invité d'une version sans Organica ne saurait pas bâtir la salle.
+		if (_organica_room_id(destination) >= 0 or destination == BiomeLayout.ORGANICA_WAITING) \
+				and not net.guest_supports_organica():
+			hud.banner = "Organica nécessite une mise à jour du jeu de l’invité."
+			return
 		_coop_gate_in_progress = true
 		for previous_gate: SectorGate in gates:
 			previous_gate.hold = 0.0
@@ -2512,6 +2517,11 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 func organica_rooms_on() -> bool:
 	return organica_rooms and (_solo_biome_rooms() or (coop_biomes_active and net.is_host())) and WorldGraph.extended_enabled(run) \
 		and run.get("biome", "") == String(WorldGraph.ORGANICA_ID)
+
+
+## Le groupe est dans Organica (salle d'attente ou salles) : un invité doit savoir les bâtir.
+func in_organica_rooms() -> bool:
+	return encounter == BiomeLayout.ORGANICA_WAITING or _organica_room_id(encounter) >= 0
 
 
 ## Numéro de salle d'Organica d'un secteur (« organica_3 » -> 3), ou -1.

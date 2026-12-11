@@ -29,6 +29,9 @@ func age(delta: float) -> bool:
 	_left -= delta
 	if _left <= 0.0 and not is_queued_for_deletion():
 		queue_free()
+		# Relecture GPT de Floz (11/12) : le corps disparu (8 s) ne reste pas relevable par la Faucheuse (10 s).
+		if token != 0:
+			Servant.forget_corpse(token)
 		return false
 	return true
 

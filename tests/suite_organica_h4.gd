@@ -59,6 +59,16 @@ func _test_spawn(t: Node) -> void:
 	var corpse: Array = Servant.corpses.filter(func(c: Dictionary) -> bool: return int(c.get("monster_id", -1)) == victim_id)
 	t.check(corpse.size() == 1 and int(corpse[0].get("stage", -1)) == expedition.bestiary.stage(victim_id),
 		"H-4 · un monstre tué dans une vraie salle laisse un seul cadavre relevable, avec son stade (%d)" % corpse.size())
+	# Relecture GPT de Floz (11/12) : le corps disparaît après 8 s ; la Faucheuse ne peut plus le relever.
+	await t._frames(1)
+	var body: OrganicaCorpse = null
+	for node: Node in t.get_tree().get_nodes_in_group(&"organica_corpses"):
+		if node is OrganicaCorpse and (node as OrganicaCorpse).monster_id == victim_id:
+			body = node as OrganicaCorpse
+	var gone: bool = body != null and not body.age(OrganicaCorpse.LIFE + 0.1)
+	var still_listed: bool = Servant.corpses.any(func(c: Dictionary) -> bool: return int(c.get("monster_id", -1)) == victim_id)
+	t.check(gone and not still_listed,
+		"H-4 · corps disparu après 8 s : plus relevable par la Faucheuse (corps trouvé %s, encore relevable %s)" % [body != null, still_listed])
 	Servant.clear_corpses()
 	t.check(expedition.bestiary.events(actor.monster_id) == before + 2
 		and expedition.bestiary.fate(victim_id) == OrganicaBestiary.DEAD,
