@@ -17,6 +17,8 @@ signal encounter_outcome(outcome: Dictionary)
 signal sector_entered(sector: StringName, entry: String)
 ## Mesure facultative après l'écriture du point de reprise.
 signal sector_travel_measured(destination: StringName, entry: String, ok: bool, milliseconds: float)
+## Réponse de préparation reçue et corrélée à la visite active.
+signal coop_travel_checked(serial: int, visit: int, ready: bool)
 
 const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 const MAGE: HeroData = preload("res://data/heroes/mage.tres")
@@ -125,6 +127,8 @@ var _coop_pending_room: Dictionary = {}
 var _coop_plan_blocked: bool = false
 var coop_client_fingerprint: String = ""
 var test_coop_plan_difference: bool = false
+var test_hold_organica_travel_reply: bool = false
+var test_refuse_organica_commit_load: bool = false
 ## Biome de départ jouable de la tranche et son boss (WorldGraph).
 const BIOME_START: StringName = &"biome_puits"
 ## Refonte : hausse de la corruption au premier nettoyage de chaque secteur de route.
@@ -1004,6 +1008,9 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			return
 		if _coop_map_travel and not BiomeLayout.coop_travel_foot_valid(target_def, arrival):
 			return
+		if _coop_map_travel and _coop_travel_pending.has("organica_gate") and test_refuse_organica_commit_load:
+			test_refuse_organica_commit_load = false
+			return  # recette : échec du chargeur après accord, avant toute modification de scène
 	# L'équipe quitte le carrefour (sortie, échec) avant la fin de la bataille : elle se termine sans elle.
 	if conflict_director != null:
 		conflict_director.resolve_offscreen()
@@ -2578,7 +2585,8 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 				run["puits_descent"] = SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
 	var previous_sector: StringName = encounter
 	var departing_offers: Dictionary = {}
-	if not starts_rooms and destination != BiomeLayout.ORGANICA_WAITING and _room_returns():
+	var organica_hall_return: bool = destination == BiomeLayout.ORGANICA_WAITING and _organica_room_id(previous_sector) >= 0
+	if not starts_rooms and (destination != BiomeLayout.ORGANICA_WAITING or organica_hall_return) and _room_returns():
 		departing_offers = _collect_room_offers()
 	var previous_version := sector_version
 	_poulie_crossing = true
@@ -3246,6 +3254,7 @@ func confirm_coop_travel(serial: int, visit: int, ready: bool) -> void:
 	if not net.is_host() or _coop_travel_pending.get("id", -1) != serial \
 			or _coop_travel_pending.get("visit", -1) != visit or sector_version != visit:
 		return
+	coop_travel_checked.emit(serial, visit, ready)
 	if not ready or Time.get_ticks_msec() >= int(_coop_travel_pending.get("deadline", 0)):
 		_cancel_coop_travel("Chargement impossible. Les deux héros restent au départ.")
 		return
@@ -5331,6 +5340,8 @@ func _client_check_coop_travel(preview: Dictionary) -> void:
 	if serial <= _coop_checked_travel:
 		return
 	_coop_checked_travel = serial
+	if test_hold_organica_travel_reply and preview.has("organica_gate"):
+		return  # recette : client qui disparaît avant de répondre
 	var identity: Dictionary = preview.get("identity", {})
 	var id := StringName(String(identity.get("room", "")))
 	var room := _coop_room_from_identity(id, identity)
