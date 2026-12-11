@@ -561,6 +561,13 @@ sleep 1.5
 run --join=127.0.0.1 --port=24779 --hero=mage --token=jeton-66_organica --net-test=relay_client --coop-biomes-trial --save-dir="$organica_save/invite" > "$OUT/66_reprise_invite.log" 2>&1 & C=$!
 wait "$H"; HC=$?; wait "$C"; CC=$?
 verdict "Organica reprise hôte" "$HC"; verdict "Organica reprise invité" "$CC"
+# Le dernier seuil du processus précédent est celui écrit au hall après la prise.
+run --host --bind=127.0.0.1 --port=24780 --hero=sabreur --net-test=organica_coop_consumed_resume --dev --organica-trial --coop-biomes-trial --resume --save-dir="$organica_save/hote" > "$OUT/66_prise_reprise_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24780 --hero=mage --token=jeton-66_organica --net-test=relay_client --coop-biomes-trial --save-dir="$organica_save/invite" > "$OUT/66_prise_reprise_invite.log" 2>&1 & C=$!
+wait "$H"; HP=$?; wait "$C"; CP=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT"/66_{reprise,prise_reprise}_hote.log
+verdict "Organica reprise après prise, hôte" "$HP"; verdict "Organica reprise après prise, invité" "$CP"
 
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"

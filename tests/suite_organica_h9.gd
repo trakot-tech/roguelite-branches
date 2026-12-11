@@ -117,6 +117,12 @@ func _walk(t: Node, dir: String) -> void:
 	# La porte disparaît avec la salle : on garde sa destination avant de la franchir.
 	var target_id: StringName = target.data["to"]
 	var room_id: int = arena._organica_room_id(target_id)
+	var target_entry: String = target.data["entry"]
+	_check_split_staging_locally(t, arena, state, int(state.entry_room()), room_id, target_entry)
+	var context := arena._room_context
+	var previous_visit := context.visit
+	var previous_terrain: TerrainGrid = context.definition["terrain"]
+	var old_gate: WeakRef = weakref(target)
 	arena.hero.health.hp = arena.hero.health.max_hp - 10
 	var hp_before: int = arena.hero.health.hp
 	arena._take_gate(target)
@@ -130,10 +136,39 @@ func _walk(t: Node, dir: String) -> void:
 		and arena.hero.health.hp == hp_before,
 		"H-9 · salle %d : ses %d monstres apparaissent avec le répit, le héros garde ses PV (%d sur %d)"
 		% [room_id, expected, first.size(), expected])
+	t.check(is_same(context, arena._room_context) and context.sector == target_id
+		and context.visit == previous_visit + 1 and context.visit == arena.sector_version
+		and context.entry == target_entry and context.entry == arena._room_entry
+		and context.definition.has("terrain") and not is_same(context.definition["terrain"], previous_terrain)
+		and is_instance_valid(context.terrain_skin) and context.terrain_skin.get_parent() == context.level
+		and context.level == arena.level and context.actors == arena.actors
+		and not first.is_empty() and first.all(func(beast: OrganicaBeast) -> bool: return beast.get_parent() == context.actors)
+		and is_same(context.gates, arena.gates) and not context.gates.is_empty() and old_gate.get_ref() == null,
+		"Organica : un contexte actif suit le terrain, les acteurs, les seuils et la visite après un vrai passage")
 	var marks: Array[int] = await _come_back(t, arena, state, first, entry_id, target_id, expected)
 	var hero_hp: int = arena.hero.health.hp
 	await t._cleanup(arena)
 	await _resume(t, dir, marks[0], marks[1], hero_hp)
+
+
+func _check_split_staging_locally(t: Node, arena: TestArena, state: OrganicaState, source_room: int,
+		destination_room: int, entry: String) -> void:
+	var fork := OrganicaState.from_dict(state.to_dict())
+	var foot: Vector2 = arena.sector_def()["entries"]["arrival"]
+	if fork == null or not fork.set_safe_position(OrganicaState.MAP_GUEST_SLOT, source_room, foot):
+		t.check(false, "Organica préparation : appui du joueur immobile disponible")
+		return
+	var before := fork.to_dict()
+	var source := arena._room_context
+	var staged := OrganicaSplitStaging.build(source, fork, source_room, destination_room, entry, OrganicaState.MAP_HOST_SLOT)
+	t.check(staged != null and fork.to_dict() == before and staged.retains_current_source(source, fork)
+		and staged.stationary_anchor == fork.safe_position(OrganicaState.MAP_GUEST_SLOT)
+		and staged.mover_anchor.get("room") == destination_room and staged.destination.level == null,
+		"Organica préparation : la projection déplace uniquement l’appui du voyageur, pas le contexte vivant")
+	var invalid := OrganicaSplitStaging.build(source, fork, source_room, destination_room, "seuil_inconnu", OrganicaState.MAP_HOST_SLOT)
+	var common := OrganicaSplitStaging.build(source, fork, source_room, -1, "arrival", OrganicaState.MAP_HOST_SLOT)
+	t.check(invalid == null and common == null and fork.to_dict() == before,
+		"Organica préparation : arrivée inconnue et seuil commun restent refusés sans effet")
 
 
 ## On tue un monstre, on en blesse un autre, on sort puis on revient dans la salle.
@@ -232,6 +267,22 @@ func _hall_offer_recovery(t: Node, dir: String) -> void:
 		foreign["run"][TestArena.ORGANICA_FIELD] = OrganicaState.begin(arena.organica.run_seed() + 1).to_dict()
 		t.check(not arena.recovery_problem(corrupt).is_empty() and not arena.recovery_problem(foreign).is_empty(),
 			"Organica solo : salle hors plan ou expédition d'une autre graine refusée")
+		var copied := snap.duplicate(true)
+		var foreign_run: Dictionary = snap["run"].duplicate(true)
+		foreign_run["expedition"] += 1
+		var foreign_seed: int = hash([snap["world"]["world_seed"], foreign_run["expedition"], "organica"])
+		TestArena._stamp_organica_room_stock(foreign_run, OrganicaState.begin(foreign_seed))
+		copied["run"][BiomeRoomState.FIELD] = foreign_run[BiomeRoomState.FIELD]
+		t.check(arena.recovery_problem(snap).is_empty() and not arena.recovery_problem(copied).is_empty(),
+			"Organica solo : copie du seul registre d'une autre expédition rejetée, même ID de salle")
+		var legacy := snap.duplicate(true)
+		legacy["run"].erase(TestArena.ORGANICA_STOCK_VERSION_FIELD)
+		for state: Dictionary in legacy["run"][BiomeRoomState.FIELD].values():
+			state.erase(TestArena.ORGANICA_STOCK_PIN_FIELD)
+		var legacy_ok := arena.recovery_problem(legacy).is_empty()
+		legacy["run"][TestArena.ORGANICA_STOCK_VERSION_FIELD] = 1
+		t.check(legacy_ok and not arena.recovery_problem(legacy).is_empty(),
+			"Organica solo : ancien format lisible, nouveau registre sans identité rejeté")
 	await t._cleanup(arena)
 	arena = _open(t, dir, true)
 	arena.organica_rooms = true  # fixture solo : même essai que lors de l’écriture

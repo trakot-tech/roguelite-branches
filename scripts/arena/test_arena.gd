@@ -98,9 +98,16 @@ const INTRO_TEXT: String = "Des contours pâles se densifient… certains appuis
 var net_config: Dictionary = {}
 ## V3 : partie lancée depuis « Essayer la Faucheuse » (config héros = faucheuse en mode développeur).
 var faucheuse_trial: bool = false
-var encounter: StringName = &""
+## Une seule salle active par arène. Les propriétés historiques restent des
+## accès à ce contexte pour ne changer ni NetSync, ni la reprise, ni le pilote.
+var _room_context := ArenaRoomContext.new()
+var encounter: StringName:
+	get: return _room_context.sector
+	set(value): _room_context.sector = value
 ## Incrémenté à chaque chargement de secteur (même secteur rejoué) : l'invité recharge alors.
-var sector_version: int = 0
+var sector_version: int:
+	get: return _room_context.visit
+	set(value): _room_context.visit = value
 ## J8 : routes A et B GÉNÉRÉES (terrain sculpté). Désactivé par défaut : les tests historiques
 ## gardent la géométrie J7 ; le menu l'active pour le jeu réel ; l'invité suit toujours l'hôte.
 var generated_routes: bool = false
@@ -153,9 +160,13 @@ var use_pool: bool = true
 ## Avertissement de reprise visible (carte introuvable, périmée) : affiché dans la bannière de reprise.
 var _resume_warning: String = ""
 ## Définition du secteur courant quand il est généré (sinon vide : définition statique).
-var _current_def: Dictionary = {}
+var _current_def: Dictionary:
+	get: return _room_context.definition
+	set(value): _room_context.definition = value
 ## Identité de génération du secteur courant {p, s, a, c, v} (instantanés, reprise).
-var current_gen: Dictionary = {}
+var current_gen: Dictionary:
+	get: return _room_context.generation
+	set(value): _room_context.generation = value
 ## Invité : identité reçue de l'hôte pour le secteur à charger ; grille reçue en repli.
 var _client_gen: Dictionary = {}
 var _client_grid: PackedByteArray = PackedByteArray()
@@ -181,7 +192,9 @@ var _forced_gen: Dictionary = {}
 ## Cache des secteurs générés de l'expédition {"id|graine": def} (un retour au même secteur, une
 ## défaite d'équipe rejouée : même géométrie, aucune nouvelle génération).
 var _gen_cache: Dictionary = {}
-var terrain_skin: TerrainSkin
+var terrain_skin: TerrainSkin:
+	get: return _room_context.terrain_skin
+	set(value): _room_context.terrain_skin = value
 var boss: BossDraft
 ## Chef de faction présent au repaire (J5-a), sinon null.
 var tier_boss: TierBoss
@@ -192,7 +205,9 @@ var loot_rng := RandomNumberGenerator.new()
 var heroes: Dictionary = {}
 var local_slot: int = 1
 var outcomes: Array[Dictionary] = []
-var gates: Array[SectorGate] = []
+var gates: Array[SectorGate]:
+	get: return _room_context.gates
+	set(value): _room_context.gates = value
 ## Sélection de porte facultative pour un pilote de recette.
 var smoke_gate_filter: Callable
 ## Expédition en cours : route choisie, secteurs traversés, trouvailles par joueur.
@@ -212,11 +227,16 @@ var biome_rooms_enabled: bool = false
 ## H-9 (essai, solo) : les salles d'Organica sont jouables depuis la salle d'attente.
 ## Faux par défaut : rien ne change pour le jeu public tant que ce n'est pas validé.
 var organica_rooms: bool = false
+## Préparation de séparation sans installation. Réservée au banc développeur.
+var organica_split_staging: bool = false
 ## Expédition d'Organica en cours (salles, monstres, cœurs). Recréée depuis la graine si besoin.
 var organica: OrganicaState
 var _organica_seed: int = 0
 ## Champ du parcours où la reprise garde l'expédition d'Organica.
 const ORGANICA_FIELD: String = "organica"
+## Version du rattachement du registre aux salles d'une expédition Organica.
+const ORGANICA_STOCK_VERSION_FIELD: String = "organica_stock_version"
+const ORGANICA_STOCK_PIN_FIELD: String = "organica_stock_pin"
 var experimental_biomes: bool = false
 const ROOM_CHEST_GOLD: int = 15
 const ROOM_POST: StringName = &"biome_spawn_post"
@@ -225,7 +245,9 @@ var _retenue_art: Sprite2D
 var _final_pending: bool = false
 var _final_web_write: bool = false
 var _final_delay: float = -1.0
-var _room_entry: String = ""
+var _room_entry: String:
+	get: return _room_context.entry
+	set(value): _room_context.entry = value
 ## Refonte : mini-boss facultatif du secteur en cours (null s'il n'y en a pas).
 var biome_miniboss: Beast = null
 var _secret_hint_pending: bool = false
@@ -262,8 +284,12 @@ var _web_recovery_sector: StringName = &""
 var recovered_from: Dictionary = {}
 
 @onready var hero: Hero = $Hero
-@onready var level: Node2D = $Level
-@onready var actors: Node2D = $Actors
+var level: Node2D:
+	get: return _room_context.level
+	set(value): _room_context.level = value
+var actors: Node2D:
+	get: return _room_context.actors
+	set(value): _room_context.actors = value
 @onready var camera: Camera2D = $Camera2D
 @onready var hud: Hud = $HUD
 @onready var net: NetSync = $NetSync
@@ -309,6 +335,8 @@ func session_note(text: String) -> void:
 
 
 func _ready() -> void:
+	_room_context.level = $Level
+	_room_context.actors = $Actors
 	Input.joy_connection_changed.connect(_on_joy_connection)
 	dev_mode = bool(net_config.get("dev", false))
 	add_child(Sfx.new())
@@ -2697,6 +2725,7 @@ func _organica_recovery(snap: Dictionary) -> void:
 	if organica != null:
 		_keep_organica_wounds()
 		snap["run"][ORGANICA_FIELD] = organica.to_dict()
+		_stamp_organica_room_stock(snap["run"], organica)
 	if _organica_room_id(encounter) < 0:
 		return
 	snap["sector"] = BiomeLayout.ORGANICA_WAITING
@@ -2871,7 +2900,7 @@ func _travel_world_map(destination: StringName) -> bool:
 	completed.append(run["biome"])
 	run["completed_biomes"] = completed
 	for key: String in ["biome_boss_defeated", BiomeRoomState.FIELD, BiomeRoomState.SHORTCUT_FIELD,
-			"rooms_visited", "room_rewards", "puits_descent", "puits_layout_version"]:
+			"rooms_visited", "room_rewards", "puits_descent", "puits_layout_version", ORGANICA_STOCK_VERSION_FIELD]:
 		run.erase(key)
 	if not _travel_to_sector(WorldGraph.room_start(destination), "arrival", true):
 		run = previous
@@ -3167,6 +3196,27 @@ func arbitrate_coop_travel(world_travel: bool, destination: StringName, visit: i
 		"destination": destination, "identity": identity, "geometry": geometry,
 		"deadline": Time.get_ticks_msec() + COOP_TRAVEL_TIMEOUT_MS}
 	return ""
+
+
+## Ne fait que préparer les données du seuil intérieur sous l'hôte. Les
+## applications de la visite et du réseau restent sur le chemin commun actuel.
+func preview_organica_split(gate: SectorGate, moving_slot: int) -> OrganicaSplitStaging:
+	if not dev_mode or not organica_split_staging or not organica_rooms_on() \
+			or not _coop_team_ready() or not net.guest_supports_organica() or not _coop_travel_pending.is_empty():
+		return null
+	if not is_instance_valid(gate) or not gates.has(gate) or not gate.visible or not gate.is_open \
+			or moving_slot not in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
+		return null
+	var stationary: int = NetSync.GUEST_SLOT if moving_slot == NetSync.HOST_SLOT else NetSync.HOST_SLOT
+	var mover := hero_for_slot(moving_slot)
+	var staying := hero_for_slot(stationary)
+	if not is_instance_valid(mover) or not is_instance_valid(staying) \
+			or mover.is_dead() or staying.is_dead() or not gate.contains(mover) or gate.contains(staying):
+		return null
+	var slot: int = OrganicaState.MAP_HOST_SLOT if moving_slot == NetSync.HOST_SLOT else OrganicaState.MAP_GUEST_SLOT
+	var target: StringName = gate.data["to"]
+	return OrganicaSplitStaging.build(_room_context, organica, _organica_room_id(encounter),
+		_organica_room_id(target), String(gate.data["entry"]), slot)
 
 
 ## Réutilise la préparation fiable V4 : la simulation reste dans la salle d'origine
@@ -4853,6 +4903,20 @@ static func _validated_saved_organica(saved_run: Dictionary, seed: int) -> Organ
 	return restored if restored != null and restored.run_seed() == hash([seed, expedition, "organica"]) else null
 
 
+## L'identité accompagne le registre : déplacer uniquement ses salles d'une
+## expédition à l'autre ne doit pas faire revivre des offres d'un ancien run.
+static func _organica_room_stock_pin(saved_run: Dictionary, state: OrganicaState) -> Dictionary:
+	return {"expedition": saved_run.get("expedition", 0), "seed": state.run_seed()}
+
+
+static func _stamp_organica_room_stock(saved_run: Dictionary, state: OrganicaState) -> void:
+	saved_run[ORGANICA_STOCK_VERSION_FIELD] = 1
+	var rooms: Dictionary = saved_run.get(BiomeRoomState.FIELD, {})
+	for key: String in rooms:
+		if _organica_room_id(StringName(key)) >= 0:
+			rooms[key][ORGANICA_STOCK_PIN_FIELD] = _organica_room_stock_pin(saved_run, state)
+
+
 static func _valid_recovery_room_states(saved_run: Dictionary, regional_rooms: Dictionary,
 		restored: OrganicaState) -> bool:
 	if restored == null:
@@ -4860,12 +4924,25 @@ static func _valid_recovery_room_states(saved_run: Dictionary, regional_rooms: D
 	var states: Variant = saved_run.get(BiomeRoomState.FIELD, {})
 	if not states is Dictionary:
 		return false
+	var version: Variant = saved_run.get(ORGANICA_STOCK_VERSION_FIELD, 0)
+	if not version is int or (saved_run.has(ORGANICA_STOCK_VERSION_FIELD) and version != 1):
+		return false
+	var expected := _organica_room_stock_pin(saved_run, restored)
 	var allowed := regional_rooms.duplicate()
 	for key: Variant in states:
 		if not key is String:
 			return false
 		var room_id := _organica_room_id(StringName(key))
 		if room_id >= 0 and key == "organica_%d" % room_id and not restored.room_definition(room_id).is_empty():
+			var stock: Variant = states[key]
+			if not stock is Dictionary:
+				return false
+			# Les sauvegardes d'avant le marquage restent lisibles ; dès la
+			# prochaine écriture, tout état intérieur porte son identité.
+			if version == 1 or stock.has(ORGANICA_STOCK_PIN_FIELD):
+				var pin: Variant = stock.get(ORGANICA_STOCK_PIN_FIELD)
+				if not pin is Dictionary or not pin.get("expedition") is int or not pin.get("seed") is int or pin != expected:
+					return false
 			allowed[StringName(key)] = &"organica"
 	return BiomeRoomState.valid(saved_run, allowed)
 
