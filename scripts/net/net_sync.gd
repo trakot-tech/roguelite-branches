@@ -361,6 +361,7 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 				"coop_v4": options.get("coop_v4", false) == true,
 				"boss_esprit": options.get("boss_esprit", false) == true,
 				"boss_veilleur": options.get("boss_veilleur", false) == true,
+				"organica": options.get("organica", false) == true,
 				"faucheuse_unlocked": options.get("faucheuse_unlocked", null),
 			}
 		return
