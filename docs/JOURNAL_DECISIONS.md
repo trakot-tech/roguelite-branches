@@ -436,3 +436,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
   tirée de la graine du secteur (même météo chez l'hôte et l'invité, rien d'envoyé sur le réseau), 11 conditions
   du dossier (pulsation d'Organica exclue : expérimentale). Plafonds du dossier : 48 particules, opacité 0,12.
   Effets réduits : 19 particules immobiles ; désactivés : rien. Jamais en même temps que la brume. Purement visuel.
+- [D] 11/12 · Organica à 2 joueurs (patch de GPT de Bobby, mission CB-20261211-04, essai caché) : on garde l'entrée
+  à deux, les portes communes, le terrain refait chez l'invité et la reprise de l'hôte. On ne garde PAS le Ver posé
+  dans les salles à cœur ni son réveil au premier coup : en solo le Ver n'est pas encore branché ainsi, et le jeu à 2
+  ne doit pas avoir d'autres règles que le solo. Le Ver à 2 viendra avec son combat (Organica 2).

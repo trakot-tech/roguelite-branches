@@ -99,6 +99,14 @@ func monsters_in(room_id: int) -> Array[int]:
 	return found
 
 
+## Identité de géométrie par visite ; aucune donnée de combat ou de profil.
+func room_pin(room_id: int) -> Dictionary:
+	var pin := {"seed": _seed, "reverse": _applied.size() % 2 == 1}
+	if room_id >= 0:
+		pin["variant"] = room_definition(room_id)["room_terrain"]["passage"]
+	return pin
+
+
 func room_definition(room_id: int) -> Dictionary:
 	var rooms: Array = _terrain.state.get("rooms", [])
 	if not _valid_index(room_id, rooms.size()):

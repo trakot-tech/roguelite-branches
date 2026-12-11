@@ -952,7 +952,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		return
 	if id == BiomeLayout.FINAL_ROOM and not _is_remote_view() and not _final_run_valid(run):
 		return
-	if id == BiomeLayout.ORGANICA_WAITING and not _organica_waiting_valid(run):
+	if id == BiomeLayout.ORGANICA_WAITING and not _is_remote_view() and not _organica_waiting_valid(run):
 		return
 	var room: Dictionary = verified_room
 	var trial_guest_room: bool = _is_remote_view() and coop_biomes_active and not ENCOUNTERS.has(id)
@@ -967,10 +967,14 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 					or identity.get("entry", "") != entry:
 				return
 			room = _coop_travel_room
+		elif coop_biomes_active and organica_rooms_on() and _organica_room_id(id) >= 0:
+			room = _organica_room(id)
 		elif coop_biomes_active:
 			var plan := BiomeLayout.coop_plan(_coop_plan_params())
 			if not plan.is_empty():
 				room = BiomeLayout.coop_room_def(id, plan)
+				if id == BiomeLayout.ORGANICA_WAITING and not room.is_empty():
+					room = _with_organica_door(room)
 		else:
 			var regional_plan := BiomeLayout.regional_plan(StringName(run.get("biome", "")), world.world_seed)
 			if regional_plan.is_empty():
@@ -2074,6 +2078,8 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 					run[WorldGraph.EXTENDED_FIELD] = WorldGraph.EXTENDED_VERSION
 			elif coop_biomes_active:
 				run[WorldGraph.FINAL_ACCESS] = true
+				if organica_rooms:
+					run[WorldGraph.EXTENDED_FIELD] = WorldGraph.EXTENDED_VERSION
 			run["brume"] = []
 			run["phenomena"] = {}
 			run["supernatural_intro"] = false
@@ -2498,12 +2504,12 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 
 ## Salles d'Organica jouables : essai solo, parcours étendu seulement.
 func organica_rooms_on() -> bool:
-	return organica_rooms and _solo_biome_rooms() and WorldGraph.extended_enabled(run) \
+	return organica_rooms and (_solo_biome_rooms() or (coop_biomes_active and net.is_host())) and WorldGraph.extended_enabled(run) \
 		and run.get("biome", "") == String(WorldGraph.ORGANICA_ID)
 
 
 ## Numéro de salle d'Organica d'un secteur (« organica_3 » -> 3), ou -1.
-func _organica_room_id(id: StringName) -> int:
+static func _organica_room_id(id: StringName) -> int:
 	var text := String(id)
 	if not text.begins_with("organica_"):
 		return -1
@@ -2573,8 +2579,6 @@ func _organica_room(id: StringName) -> Dictionary:
 	return state.room_definition(_organica_room_id(id)).duplicate() if state != null else {}
 
 
-## H-18 : le cœur encore debout de cette salle apparaît. Il revient à pleine vie si on part
-## sans le détruire. Sa chute annonce la contraction, faite au prochain passage de porte.
 func _spawn_organica_heart(room_id: int, def: Dictionary) -> OrganicaHeart:
 	var kind: StringName = organica.standing_heart(room_id)
 	if kind == &"" or organica.pending_contraction() != -1:
@@ -2620,7 +2624,11 @@ func _organica_contract(destination: StringName, entry: String) -> void:
 	var feet: Variant = organica.room_definition(room_id).get("entries", {}).get(entry, null)
 	if not feet is Vector2:
 		return
-	if not organica.apply_pending({0: {"room": room_id, "feet": feet}}):
+	var positions := {0: {"room": room_id, "feet": feet}}
+	if coop_biomes_active:
+		# _place_team place les deux joueurs sur le même appui intérieur vérifié.
+		positions[1] = {"room": room_id, "feet": feet}
+	if not organica.apply_pending(positions):
 		save_log.append("contraction d'Organica reportée : arrivée pas sûre dans la salle %d" % room_id)
 
 
@@ -2631,7 +2639,10 @@ func _with_organica_door(def: Dictionary) -> Dictionary:
 	var state := organica_state()
 	if state == null:
 		return def
-	var entry_room: int = state.entry_room()
+	return _add_organica_entry(def, state.entry_room())
+
+
+static func _add_organica_entry(def: Dictionary, entry_room: int) -> Dictionary:
 	var feet := Vector2(304, 280)
 	def["gates"].append({"id": &"organica_entree", "rect": Rect2(feet - Vector2(20, 60), Vector2(40, 60)),
 		"to": StringName("organica_%d" % entry_room), "entry": "arrival", "label": "Organica →",
@@ -4087,6 +4098,10 @@ func write_recovery(entry: String) -> void:
 		var plan := BiomeLayout.regional_plan(StringName(run["biome"]), world.world_seed)
 		if coop_biomes_active:
 			snap["biome_layout"] = current_gen.duplicate(true)
+			if organica_rooms_on() and snap["sector"] == BiomeLayout.ORGANICA_WAITING:
+				var waiting_room := _with_organica_door(BiomeLayout.regional_room_def(BiomeLayout.ORGANICA_WAITING, plan))
+				snap["biome_layout"] = _coop_room_identity(BiomeLayout.ORGANICA_WAITING, snap["entry"], waiting_room)
+				snap["gen"] = snap["biome_layout"].duplicate(true)
 			if not _coop_threshold_rewards.is_empty():
 				snap["coop_threshold_rewards"] = _coop_threshold_rewards.duplicate(true)
 		elif plan.is_empty():
@@ -4314,7 +4329,7 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 	var coop := _is_coop_recovery(snap)
 	var saved_run: Dictionary = snap["run"]
 	if saved_run.has(WorldGraph.EXTENDED_FIELD) and (not WorldGraph.extended_enabled(saved_run)
-			or coop or not room_format):
+			or (coop and not organica_rooms) or not room_format):
 		return "version du parcours étendu indisponible"
 	if coop and ((not coop_biomes_active and not close_rooms) or flow != "biomes" or snap.get("mode", "") != "host"):
 		return "reprise réservée à l’hôte coop"
@@ -4464,7 +4479,24 @@ func _coop_recovery_layout_problem(id: StringName, entry: Variant, pin: Dictiona
 		return "accès au cachot secret fermé"
 	var room := BiomeLayout.coop_room_def(id, plan)
 	var entries: Dictionary = room.get("entries", {})
-	if not entries.has(entry) or pin != _coop_room_identity(id, entry, room, params):
+	var expected: Dictionary
+	if id == BiomeLayout.ORGANICA_WAITING and saved_run.has(ORGANICA_FIELD):
+		var data: Variant = saved_run[ORGANICA_FIELD]
+		var restored := OrganicaState.from_dict(data) if data is Dictionary else null
+		if restored == null or restored.run_seed() != hash([seed, int(saved_run.get("expedition", 0)), "organica"]):
+			return "expédition Organica incompatible"
+		if saved_run.has("organica_worm"):
+			var worm := OrganicaWorm.from_dict(saved_run["organica_worm"])
+			if worm == null or worm.heart_total != restored.heart_total():
+				return "Ver d’Organica incompatible"
+		room = _add_organica_entry(room, restored.entry_room())
+		if not entries.has(entry):
+			return "seuil Organica inconnu"
+		expected = _coop_room_identity(id, entry, room, params)
+		expected["organica_map"] = restored.room_pin(-1)
+	elif entries.has(entry):
+		expected = _coop_room_identity(id, entry, room, params)
+	if expected.is_empty() or pin != expected:
 		return "empreinte du plan, du seuil ou du terrain incompatible"
 	return _room_progress_problem(saved_run)
 
@@ -4876,10 +4908,15 @@ static func _coop_saved_plan_params(biome: StringName, seed: int, state: Diction
 func _coop_room_identity(id: StringName, entry: String, def: Dictionary, params: Dictionary = {}) -> Dictionary:
 	if params.is_empty():
 		params = _coop_plan_params()
-	return {"p": "coop_v4", "params": params, "room": String(id), "entry": entry,
+	var identity := {"p": "coop_v4", "params": params, "room": String(id), "entry": entry,
 		"arrival": def["entries"][entry], "plan": BiomeLayout.fingerprint(BiomeLayout.coop_plan(params)),
 		"thresholds": BiomeLayout.coop_thresholds(def), "terrain": def["room_terrain"],
 		"geometry": MapPool.fingerprint(BiomeLayout.coop_geometry(def))}
+
+	if organica_rooms_on() and StringName(params["biome"]) == WorldGraph.ORGANICA_ID:
+		var state := organica_state()
+		identity["organica_map"] = state.room_pin(_organica_room_id(id))
+	return identity
 
 
 ## Vérifie le contrat de salle avant d'accepter sa géométrie locale ou autoritaire.
@@ -4894,6 +4931,10 @@ func _coop_room_from_identity(id: StringName, identity: Dictionary) -> Dictionar
 			or BiomeLayout.fingerprint(plan) != identity.get("plan", ""):
 		return {}
 	var room := BiomeLayout.coop_room_def(id, plan)
+	if identity.has("organica_map"):
+		if plan["biome_id"] != WorldGraph.ORGANICA_ID:
+			return {}
+		room = _organica_replica_room(id, identity["organica_map"], room)
 	var entries: Dictionary = room.get("entries", {})
 	var entry: String = identity.get("entry", "")
 	if room.is_empty() or not entries.has(entry) or entries[entry] != identity.get("arrival", null) \
@@ -4906,6 +4947,21 @@ func _coop_room_from_identity(id: StringName, identity: Dictionary) -> Dictionar
 		grid.back[0] = 1 if grid.back[0] == 0 else 0
 		room["terrain"] = grid
 	return room
+
+
+static func _organica_replica_room(id: StringName, pin: Variant, waiting: Dictionary) -> Dictionary:
+	if not pin is Dictionary or not pin.get("seed") is int or not pin.get("reverse") is bool:
+		return {}
+	var plan := OrganicaLayout.generate(pin["seed"])
+	if id == BiomeLayout.ORGANICA_WAITING:
+		return _add_organica_entry(waiting, plan["entry"]) if not waiting.is_empty() else {}
+	var number := _organica_room_id(id)
+	var variant: Variant = pin.get("variant")
+	if number < 0 or number >= plan["rooms"].size() or not variant is int or variant not in [0, 1, 2, 3]:
+		return {}
+	if pin["reverse"]:
+		OrganicaTerrain.reverse_valve(plan)
+	return BiomeLayout.organica_room_def(number, plan, OrganicaTerrain._carve(variant), variant)
 
 
 func _client_load_coop_room(id: StringName) -> void:

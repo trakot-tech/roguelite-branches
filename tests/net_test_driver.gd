@@ -193,6 +193,10 @@ func _ready() -> void:
 		"lot7_legacy_resume":
 			_timeout = 290.0
 			_host_route.call_deferred("B", false, true)
+		"organica_coop_resume":
+			_host_organica_resume.call_deferred()
+		"organica_coop":
+			_host_organica_coop.call_deferred()
 		"final_lot5":
 			_host_final_lot5.call_deferred()
 		"coop_biomes_ancien":
@@ -4422,3 +4426,61 @@ func _final_lot5_check_announcement(expected: Dictionary, moment: String) -> voi
 				return false
 		return true)
 	check(not matching.is_empty(), "Final 5 : phase, coup, sens, zones, temps et PV identiques " + moment)
+
+func _host_organica_coop() -> void:
+	await _organica_coop_crossings()
+	await _lot7_finish()
+
+
+func _organica_coop_crossings() -> void:
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready and arena.organica_rooms and WorldGraph.extended_enabled(arena.run),
+		"Organica duo : essai activé au Refuge et invité connecté")
+	if not ready or not await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
+		return
+	arena.run["completed_biomes"] = [String(BiomeLayout.PUITS), String(BiomeLayout.CRETES), String(BiomeLayout.FORET)]
+	arena.run["biome"] = String(WorldGraph.FINAL_ID)
+	arena.run["boss_id"] = String(WorldGraph.FINAL_ID)
+	var entered := arena._travel_to_sector(BiomeLayout.FINAL_ROOM, "arrival")
+	var boss := arena.tier_boss as BossVeilleur
+	check(entered and is_instance_valid(boss), "Organica duo : Veilleur au seuil")
+	if not is_instance_valid(boss):
+		return
+	boss.receive_hit(DamageInfo.make(boss.health.hp, &"test_final"), null)
+	var victory := await wait_until(func() -> bool: return is_instance_valid(arena.hud.report_panel), 10.0)
+	check(victory, "Organica duo : bilan de la Retenue")
+	if not victory:
+		return
+	arena.hud.report_panel.close()
+	if not await _coop_cross(BiomeLayout.FINAL_EXIT, BiomeLayout.ORGANICA_WAITING, "arrival"):
+		return
+	var target := StringName("organica_%d" % arena.organica_state().entry_room())
+	if not await _coop_cross(&"organica_entree", target, "arrival"):
+		return
+	var pin := arena.current_gen.duplicate(true)
+	var visit := arena.sector_version
+	var token := net._guest_token
+	var saved := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+	check(saved.get("sector") == BiomeLayout.ORGANICA_WAITING and arena._room_recovery_problem(saved) == "",
+		"Organica duo : reprise hôte validée au seuil avec le modèle conservé")
+	c_quit.rpc_id(net._guest_peer, 0)
+	var absent := await wait_until(func() -> bool: return not net.guest_connected(), 15.0)
+	check(absent, "Organica duo : déconnexion observée")
+	_write_marker("organica_reconnexion")
+	var returned := await wait_until(_coop_confirmed, 20.0)
+	check(returned and net._guest_token == token and arena.current_gen == pin and arena.sector_version == visit,
+		"Organica duo : même visite et même terrain après le retour du même invité")
+
+func _host_organica_resume() -> void:
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready and arena.recovered_from.get("sector") == BiomeLayout.ORGANICA_WAITING
+		and arena.encounter == BiomeLayout.ORGANICA_WAITING and arena.organica != null,
+		"Organica duo : redémarrage hôte, seuil restauré et invité confirmé")
+	if ready and arena.organica != null:
+		var saved := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+		var previous: Dictionary = saved.get("run", {}).get(TestArena.ORGANICA_FIELD, {})
+		check(not previous.is_empty() and previous == arena.organica.to_dict(),
+			"Organica duo : mêmes reçus et population au retour")
+		var target := StringName("organica_%d" % arena.organica.entry_room())
+		await _coop_cross(&"organica_entree", target, "arrival")
+	await _lot7_finish()

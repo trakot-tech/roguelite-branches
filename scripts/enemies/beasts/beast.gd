@@ -75,7 +75,10 @@ const PRESSURE_PINCER: bool = true
 const PINCER_STEP: float = 12.0  # [T] pas de menace vers le héros
 const PINCER_CLEAR: float = 60.0  # [T] mur, vide ou autre héros plus près : pas de tenaille
 const PINCER_RECHECK: int = 20  # [T] images entre deux relectures du côté
-const PINCER_REACH_TIME: float = 1.0  # [T] point non atteint après ce temps : on reste de son côté
+const PINCER_REACH_TIME: float = 1.6  # [T] point non atteint après ce temps : on reste de son côté (traversée ~1 s)
+## Relevé du 11/12 (run 48783091287) : un nouveau choix tardif faisait attendre la bête trop longtemps.
+const PINCER_RECHOOSE_MAX: float = 0.75  # [T] on ne refait le choix de côté que dans les premières 0,75 s d'attente
+const PINCER_GIVE_UP: float = 2.0  # [T] son tour attend la fin de la traversée au plus jusqu'à 2 s d'attente
 const PINCER_ARRIVED: float = 8.0
 ## Côté du héros où la bête attend (+1 / -1 ; 0 = pas encore choisi). Choisi à l'entrée en file, gardé.
 var _pinch_side: float = 0.0
@@ -247,8 +250,16 @@ func _combat(delta: float, d: Vector2) -> void:
 			pressure_wait += delta  # coup pas encore annoncé : rien n'est annulé
 			_hold_queue(delta, d)
 			return
-		if PRESSURE_PINCER and pinch_crossing and pressure_wait > 0.0:
+		if PRESSURE_PINCER and pinch_crossing:
 			pressure_wait += delta  # M06 : son tour attend qu'elle soit arrivée de l'autre côté
+			if pressure_wait >= PINCER_GIVE_UP:
+				# Trop long : elle renonce à traverser et reste de son côté. Une image sans traversée
+				# avant d'annoncer, pour qu'aucune annonce ne parte pendant un changement de côté.
+				_pinch_ok = false
+				_pinch_side = 0.0
+				pinch_crossing = false
+				velocity.x = move_toward(velocity.x, 0.0, 700.0 * delta)
+				return
 			_hold_queue(delta, d)
 			return
 		_pressure_still = 0.0
@@ -292,7 +303,7 @@ func _hold_queue(delta: float, d: Vector2) -> void:
 	var hero := target as Node2D
 	var own_side: float = signf(global_position.x - hero.global_position.x) if global_position.x != hero.global_position.x else 1.0
 	if _pinch_side == 0.0:
-		_pinch_side = _pinch_choice(own_side)
+		_pinch_side = _pinch_choice(own_side) if pressure_wait < PINCER_GIVE_UP else own_side
 		_pinch_from = own_side
 		_pinch_travel = 0.0
 		_pinch_check_frame = -1000
@@ -301,7 +312,7 @@ func _hold_queue(delta: float, d: Vector2) -> void:
 		_pinch_check_frame = now
 		# Relevé du 11/12 : un allié qui commence à frapper APRÈS notre choix, du même côté, nous laissait
 		# de son côté. On refait le choix : le côté opposé à celui qui frappe maintenant.
-		if _active_ally() != null:
+		if pressure_wait < PINCER_RECHOOSE_MAX and _active_ally() != null:
 			var wanted: float = _pinch_choice(own_side)
 			if wanted != _pinch_side:
 				_pinch_side = wanted

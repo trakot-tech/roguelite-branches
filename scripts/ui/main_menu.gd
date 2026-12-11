@@ -657,9 +657,12 @@ func _launch(cfg: Dictionary) -> void:
 	if bool(cfg.get("resume_menu_rooms", false)):
 		cfg.merge({"biomes": true, "biome_rooms": true}, true)
 	if cfg.get("organica_trial", false) == true:
-		if cfg.get("dev", false) == true and cfg.get("mode", "") == "solo":
+		var trial_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
+		if cfg.get("dev", false) == true and (cfg.get("mode", "") == "solo" or trial_host):
 			var trial_dir: String = cfg.get("save_dir", "")
 			cfg["save_dir"] = "user://organica_trial" if trial_dir.is_empty() else trial_dir + "_organica"
+			if trial_host:
+				cfg["coop_profile_path"] = String(cfg["save_dir"]).path_join("profil_coop_v4.sav")
 			cfg.get_or_add("recovery", "resume")
 		else:
 			cfg.erase("organica_trial")
@@ -762,6 +765,7 @@ func _start_arena(cfg: Dictionary) -> void:
 		return
 	var arena: TestArena = ARENA_SCENE.instantiate()
 	arena.net_config = cfg
+	arena.organica_rooms = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) and cfg.get("organica_trial", false)
 	arena.start_encounter = cfg.get("encounter", SectorDefs.START)
 	# J8 : routes générées sur demande (--generated) ; par défaut et dans les scénarios de test, on garde
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.

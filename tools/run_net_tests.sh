@@ -553,6 +553,15 @@ run_pair 64_mage_f4 24776 mage_f4 --lag=150 --loss=0.05
 echo "== Scénario 65 (P04, G06) : invité coupé en pleine conversation au refuge, puis retour, 150 ms par sens et 5 % de pertes"
 run_pair_cut 65_pnj_coupure 24777 pnj_cut --lag=150 --loss=0.05
 
+echo "== Scénario 66 : Organica, du Veilleur à la première salle avec la carte confirmée des deux côtés"
+organica_save=$(mktemp -d "$OUT/66_organica.XXXXXX") || exit 1
+PAIR_SAVE_ROOT="$organica_save" run_pair_cut 66_organica 24778 organica_coop --dev --organica-trial --coop-biomes-trial --lag=80 --loss=0.02
+run --host --bind=127.0.0.1 --port=24779 --hero=sabreur --net-test=organica_coop_resume --dev --organica-trial --coop-biomes-trial --resume --save-dir="$organica_save/hote" > "$OUT/66_reprise_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24779 --hero=mage --token=jeton-66_organica --net-test=relay_client --coop-biomes-trial --save-dir="$organica_save/invite" > "$OUT/66_reprise_invite.log" 2>&1 & C=$!
+wait "$H"; HC=$?; wait "$C"; CC=$?
+verdict "Organica reprise hôte" "$HC"; verdict "Organica reprise invité" "$CC"
+
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
 	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done

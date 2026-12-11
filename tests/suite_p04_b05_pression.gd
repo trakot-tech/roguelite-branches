@@ -167,7 +167,8 @@ func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dic
 	var parked: bool = absf(b.velocity.x) < 30.0 and absf(hero.velocity.x) < 30.0
 	if parked and b.pressure_wait >= 0.5 and absf(b.global_position.x - hero.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
 		r["in_reach"] += 1
-		if int(r["diag"]) < 30:
+		if int(r.get("diag_reach", 0)) < 20:
+			r["diag_reach"] = int(r.get("diag_reach", 0)) + 1
 			r["diag"] += 1
 			print("M06DIAG portée ", b.species, " dx=%.1f vx=%.1f attente=%.2f côté=%s ok=%s depuis=%s traversée=%s dist=%.0f portée=%.0f héros_vx=%.1f sol=%s" % [
 				b.global_position.x - hero.global_position.x, b.velocity.x, b.pressure_wait, b._pinch_side, b._pinch_ok,
@@ -191,7 +192,7 @@ func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dic
 				var ally_side: float = float(e.get_meta(&"m06_side", signf(e.global_position.x - hero.global_position.x)))
 				if signf(b.global_position.x - hero.global_position.x) != ally_side:
 					r["pinch_opposite"] += 1
-				elif int(r["diag"]) < 30:
+				elif int(r["diag"]) < 10:
 					r["diag"] += 1
 					print("M06DIAG tenaille_ratée ", b.species, " dx=%.1f vx=%.1f côté=%s ok=%s traversée=%s allié=%s allié_dx=%.1f côté_allié=%s" % [
 						b.global_position.x - hero.global_position.x, b.velocity.x, b._pinch_side, b._pinch_ok, b.pinch_crossing,

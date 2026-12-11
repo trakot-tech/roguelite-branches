@@ -16,6 +16,7 @@ func run(t: Node) -> void:
 	await _three_rooms(t, dir.path_join("trois"))
 	await _hearts(t, dir.path_join("coeurs"))
 	_test_wounds(t)
+	_replica_geometry(t)
 	for sub: String in [dir.path_join("trois"), dir.path_join("coeurs"), dir]:
 		for filename: String in DirAccess.get_files_at(sub):
 			DirAccess.remove_absolute(sub.path_join(filename))
@@ -347,3 +348,17 @@ func _heart(arena: TestArena) -> OrganicaHeart:
 		if node is OrganicaHeart and not node.is_queued_for_deletion():
 			return node
 	return null
+
+func _replica_geometry(t: Node) -> void:
+	var state := OrganicaState.begin(12345)
+	var id := state.entry_room()
+	var room := state.room_definition(id)
+	var sector := StringName("organica_%d" % id)
+	var copy := TestArena._organica_replica_room(sector, state.room_pin(id), {})
+	t.check(not copy.is_empty() and copy["room_terrain"] == room["room_terrain"]
+		and BiomeLayout.coop_thresholds(copy) == BiomeLayout.coop_thresholds(room),
+		"Organica duo : collision et portes identiques sans créer une seconde population")
+	var invalid := state.room_pin(id)
+	invalid["variant"] = 4
+	t.check(TestArena._organica_replica_room(sector, invalid, {}).is_empty(),
+		"Organica duo : variante inconnue refusée")
