@@ -4460,36 +4460,68 @@ func _organica_coop_crossings() -> void:
 	arena.hud.report_panel.close()
 	if not await _coop_cross(BiomeLayout.FINAL_EXIT, BiomeLayout.ORGANICA_WAITING, "arrival"):
 		return
-	var target := StringName("organica_%d" % arena.organica_state().entry_room())
+	var entry_room: int = arena.organica_state().entry_room()
+	var host_only: int = 1 if entry_room == 0 else 0
+	# Fixture avant le seuil et avant la première méta de la salle : l'invité n'en sait rien.
+	arena.organica.observe(OrganicaState.MAP_HOST_SLOT, host_only)
+	var target := StringName("organica_%d" % entry_room)
+	var before_ack: Dictionary = {}
+	arena.sector_entered.connect(func(sector: StringName, _entry: String) -> void:
+		if sector == target:
+			(func() -> void:
+				if net._guest_gated():
+					var path := SaveStore.recovery_path(arena.save_dir)
+					before_ack["saved"] = SaveStore.read(path, "reprise")
+					host_hero().health.hp = maxi(1, host_hero().health.hp - 5)
+			).call_deferred(), CONNECT_ONE_SHOT)
 	if not await _coop_cross(&"organica_entree", target, "arrival"):
 		return
 	var pin := arena.current_gen.duplicate(true)
 	var visit := arena.sector_version
 	var token := net._guest_token
 	var room := TestArena._organica_room_id(target)
-	var saved := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
-	var memory: Dictionary = saved.get("run", {}).get(TestArena.ORGANICA_FIELD, {}).get("memory", {})
+	var checkpoint_path := SaveStore.recovery_path(arena.save_dir)
+	var saved := SaveStore.read(checkpoint_path, "reprise")
+	var checkpoint_bytes := FileAccess.get_file_as_string(checkpoint_path)
+	var pre_ack: Dictionary = before_ack.get("saved", {})
+	check(not pre_ack.is_empty() and _without_organica_guest_observation(pre_ack) == _without_organica_guest_observation(saved)
+		and pre_ack.get("heroes", {}).get(NetSync.HOST_SLOT, {}).get("hp", 0) > host_hero().health.hp,
+		"Organica duo : le premier ACK complète la carte sans capturer les dégâts survenus depuis le seuil")
+	var model: Dictionary = saved.get("run", {}).get(TestArena.ORGANICA_FIELD, {})
+	var memory: Dictionary = model.get("memory", {})
+	var host_anchor := arena.organica.safe_position(OrganicaState.MAP_HOST_SLOT)
+	var guest_anchor := arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT)
+	var anchors: Dictionary = model.get("positions", {})
+	check(host_anchor.get("room", -1) == room and guest_anchor.get("room", -1) == room
+		and anchors.get(OrganicaState.MAP_HOST_SLOT, {}) == host_anchor
+		and anchors.get(OrganicaState.MAP_GUEST_SLOT, {}) == guest_anchor,
+		"Organica duo : chaque place possède son appui confirmé dans la sauvegarde")
 	check(memory.get(OrganicaState.MAP_HOST_SLOT, {}).get("rooms", {}).has(room) \
 		and memory.get(OrganicaState.MAP_GUEST_SLOT, {}).get("rooms", {}).has(room),
 		"Organica duo : les deux observations d’entrée sont sauvegardées après confirmation")
-	# Fixture : connaissance privée antérieure de l’hôte, sans déplacer ni téléporter l’invité.
-	var host_only: int = 1 if room == 0 else 0
-	arena.organica.observe(OrganicaState.MAP_HOST_SLOT, host_only)
-	var view := await report_until(func(v: Dictionary) -> bool:
-		var chart: Dictionary = v.get("organica_chart", {})
-		return chart.get("current", -1) == room and chart.get("rooms", {}).has(room) \
-			and not chart["rooms"].has(host_only) and not v.get("organica_model_leaked", true))
-	check(arena.organica_chart_view()["rooms"].has(host_only) and not view.is_empty(),
-		"Organica duo : seule la carte personnelle de l’invité arrive sur son client")
+	check(memory.get(OrganicaState.MAP_HOST_SLOT, {}).get("rooms", {}).has(host_only)
+		and not memory.get(OrganicaState.MAP_GUEST_SLOT, {}).get("rooms", {}).has(host_only),
+		"Organica duo : deux cartes distinctes sont présentes sur disque avant la coupure")
+	await _check_organica_distinct_charts(room, host_only, visit)
+	# Modifier le combat vivant sans franchir de nouveau seuil.
+	var hp_at_entry: int = host_hero().health.hp
+	host_hero().health.hp = maxi(1, hp_at_entry - 7)
 	check(saved.get("sector") == BiomeLayout.ORGANICA_WAITING and arena._room_recovery_problem(saved) == "",
 		"Organica duo : reprise hôte validée au seuil avec le modèle conservé")
 	c_quit.rpc_id(net._guest_peer, 0)
 	var absent := await wait_until(func() -> bool: return not net.guest_connected(), 15.0)
 	check(absent, "Organica duo : déconnexion observée")
+	check(arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT) == guest_anchor,
+		"Organica duo : une coupure ne libère pas l'appui de l'invité")
 	_write_marker("organica_reconnexion")
 	var returned := await wait_until(_coop_confirmed, 20.0)
 	check(returned and net._guest_token == token and arena.current_gen == pin and arena.sector_version == visit,
 		"Organica duo : même visite et même terrain après le retour du même invité")
+	check(returned and arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT) == guest_anchor,
+		"Organica duo : le même invité retrouve son appui réservé")
+	check(returned and host_hero().health.hp < hp_at_entry and not checkpoint_bytes.is_empty()
+		and FileAccess.get_file_as_string(checkpoint_path) == checkpoint_bytes,
+		"Organica duo : reconnexion en combat, le point de reprise reste identique octet pour octet")
 
 func _host_organica_resume() -> void:
 	var ready := await wait_until(_coop_confirmed, 20.0)
@@ -4501,6 +4533,71 @@ func _host_organica_resume() -> void:
 		var previous: Dictionary = saved.get("run", {}).get(TestArena.ORGANICA_FIELD, {})
 		check(not previous.is_empty() and previous == arena.organica.to_dict(),
 			"Organica duo : mêmes reçus et population au retour")
-		var target := StringName("organica_%d" % arena.organica.entry_room())
-		await _coop_cross(&"organica_entree", target, "arrival")
+		var room: int = arena.organica.entry_room()
+		var host_only: int = 1 if room == 0 else 0
+		await _check_organica_distinct_charts(room, host_only, arena.sector_version, true)
+		var target := StringName("organica_%d" % room)
+		if await _coop_cross(&"organica_entree", target, "arrival"):
+			await _check_organica_distinct_charts(room, host_only, arena.sector_version)
+			await _check_organica_heart_witnesses()
 	await _lot7_finish()
+
+
+func _without_organica_guest_observation(snapshot: Dictionary) -> Dictionary:
+	var copy := snapshot.duplicate(true)
+	var data: Dictionary = copy.get("run", {}).get(TestArena.ORGANICA_FIELD, {})
+	var memory: Dictionary = data.get("memory", {})
+	var positions: Dictionary = data.get("positions", {})
+	memory.erase(OrganicaState.MAP_GUEST_SLOT)
+	positions.erase(OrganicaState.MAP_GUEST_SLOT)
+	return copy
+
+
+func _check_organica_distinct_charts(room: int, host_only: int, visit: int, waiting: bool = false) -> void:
+	var current: int = -1 if waiting else room
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var chart: Dictionary = v.get("organica_chart", {})
+		return v.get("map", {}).get("sv", -1) == visit and chart.get("current", -2) == current \
+			and chart.get("rooms", {}).has(room) and not chart["rooms"].has(host_only) \
+			and not v.get("organica_model_leaked", true))
+	var host_map := arena.organica_chart_view()
+	check(host_map.get("rooms", {}).has(host_only) and host_map.get("rooms", {}).has(room)
+		and not view.is_empty(),
+		"Organica duo : deux cartes distinctes comparées sur la visite courante (%d)" % visit)
+
+
+func _check_organica_heart_witnesses() -> void:
+	var state: OrganicaState = arena.organica
+	var plan: Dictionary = state.to_dict()["plan"]
+	var heart_room := -1
+	for room: int in range(plan["rooms"].size()):
+		if state.standing_heart(room) != &"":
+			heart_room = room
+			break
+	check(heart_room >= 0, "Organica duo : cœur disponible pour la recette de carte")
+	if heart_room < 0:
+		return
+	var target := StringName("organica_%d" % heart_room)
+	# Installer une vraie salle hôte et sa réplique ; le chemin vers celle-ci n'est pas l'objet du test.
+	var travelled := arena._travel_to_sector(target, "arrival")
+	var ready := await wait_until(_coop_confirmed, 5.0)
+	check(travelled and ready and arena.encounter == target, "Organica duo : salle à cœur chargée par les deux pairs")
+	if not travelled or not ready:
+		return
+	var heart: OrganicaHeart = null
+	for node: Node in arena.actors.get_children():
+		if node is OrganicaHeart:
+			heart = node as OrganicaHeart
+			break
+	if not is_instance_valid(heart):
+		check(false, "Organica duo : cœur réel à détruire")
+		return
+	var visit: int = arena.sector_version
+	heart._die()
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var rooms: Dictionary = v.get("organica_chart", {}).get("rooms", {})
+		return v.get("map", {}).get("sv", -1) == visit and rooms.get(heart_room, {}).get("destroyed", false))
+	var host_rooms: Dictionary = arena.organica_chart_view().get("rooms", {})
+	check(not view.is_empty() and host_rooms.get(heart_room, {}).get("destroyed", false)
+		and arena.sector_version == visit,
+		"Organica duo : cœur brisé visible chez les deux témoins avant tout changement de salle")

@@ -1772,11 +1772,14 @@ func _step_landmarks() -> void:
 		if _landmark_notice_left <= 0.0:
 			hud.local_notice = ""
 	var h := local_hero()
-	if h == null or h.is_dead():
-		_landmark_was_held = false
-		return
 	# Chez l'invité, l'intention du héros n'est pas toujours remplie (prédiction coupée) : on lit sa manette.
-	var held: bool = Input.is_action_pressed("interact") if _is_remote_view() else h.intent.interact_held
+	var held: bool = Input.is_action_pressed("interact") if _is_remote_view() or h == null else h.intent.interact_held
+	# Relecture GPT de Floz : mort, absence, pause ou chargement -> on suit la touche sans rien noter,
+	# pour qu'une touche gardée enfoncée ne compte jamais comme un nouvel appui à la reprise.
+	var paused: bool = pause_menu != null and pause_menu.visible
+	if h == null or h.is_dead() or h.absent or paused or _client_loading:
+		_landmark_was_held = held
+		return
 	landmark_step(h, landmarks_near(h, climate_region(encounter), sector_def().get("sources", [])), held)
 
 
@@ -1796,6 +1799,15 @@ func landmark_step(h: Hero, near: Array[StringName], held: bool) -> void:
 		elif not held and _landmark_safe(h) and profile.mark_hint(Carnet.HINT_FIRST_POI):
 			_landmark_notice(InputHints.fill(Carnet.HINT_FIRST_POI_TEXT))
 			_save_landmark_profile()
+
+
+## P04 · G07, lot 2 : page « Carnet » de la pause (seulement avec l'essai, et un profil).
+func can_view_carnet() -> bool:
+	return p04_landmarks and profile != null
+
+
+func carnet_text() -> String:
+	return Carnet.page(profile.carnet if profile != null else {})
 
 
 func _landmark_notice(text: String) -> void:
@@ -2504,10 +2516,11 @@ func _take_gate(gate: SectorGate) -> void:
 	# (porte ouverte, équipe prête), plus quand une porte fermée refuse le joueur.
 	# Relecture GPT de Floz (11/12) : si le chargement refuse l'arrivée, la contraction est annulée.
 	var organica_before: Dictionary = {}
+	var contraction_receipt: Dictionary = {}
 	if organica_rooms_on() and _organica_room_id(destination) >= 0:
-		if organica != null:
+		if organica != null and not coop_biomes_active:
 			organica_before = organica.to_dict()
-		_organica_contract(destination, gate.data["entry"])
+		contraction_receipt = _organica_contract(destination, gate.data["entry"])
 	var previous_reason: String = _arrival_reason
 	if destination == SectorDefs.START:
 		# Retour par le dispositif provisoire après le chef : fin du contenu disponible.
@@ -2528,6 +2541,8 @@ func _take_gate(gate: SectorGate) -> void:
 	if not travelled and not organica_before.is_empty():
 		organica = OrganicaState.from_dict(organica_before)
 	if coop_biomes_active and not travelled:
+		if organica != null:
+			organica.rollback_duo_contraction(contraction_receipt)
 		_arrival_reason = previous_reason
 	_coop_gate_in_progress = false
 
@@ -2705,7 +2720,8 @@ func _spawn_organica_heart(room_id: int, def: Dictionary) -> OrganicaHeart:
 	heart.defeated.connect(func(_enemy: Enemy) -> void:
 		var text: String = organica.announce_contraction(room_id)
 		if not text.is_empty():
-			hud.banner = text)
+			hud.banner = text
+			_record_organica_heart_witnesses(room_id))
 	actors.add_child(heart)
 	# [D] 10/12 : il revient avec ses blessures (moitié guérie à chaque sortie), et les garde en partant.
 	heart.health.hp = organica.heart_hp(room_id, heart.health.max_hp)
@@ -2722,21 +2738,26 @@ func _spawn_organica_heart(room_id: int, def: Dictionary) -> OrganicaHeart:
 ## H-18 : la contraction annoncée se fait au passage d'une porte, quand le héros n'est
 ## dans aucune salle : il arrive à l'entrée de la salle suivante, déjà transformée.
 ## Si elle est impossible (arrivée pas sûre), elle reste en attente pour la porte suivante.
-func _organica_contract(destination: StringName, entry: String) -> void:
+func _organica_contract(destination: StringName, entry: String) -> Dictionary:
 	if organica == null or organica.pending_contraction() == -1:
-		return
+		return {}
 	var room_id: int = _organica_room_id(destination)
 	if room_id < 0:
-		return
+		return {}
 	var feet: Variant = organica.room_definition(room_id).get("entries", {}).get(entry, null)
 	if not feet is Vector2:
-		return
-	var positions := {0: {"room": room_id, "feet": feet}}
+		return {}
+	var positions := {OrganicaState.MAP_HOST_SLOT: {"room": room_id, "feet": feet}}
 	if coop_biomes_active:
-		# _place_team place les deux joueurs sur le même appui intérieur vérifié.
-		positions[1] = {"room": room_id, "feet": feet}
+		# Lot 1 : le seuil commun existant a déjà vérifié que les deux héros traversent.
+		positions[OrganicaState.MAP_GUEST_SLOT] = {"room": room_id, "feet": feet}
+		var receipt := organica.stage_duo_contraction(positions)
+		if receipt.is_empty():
+			save_log.append("contraction d'Organica reportée : salle occupée ou arrivée non sûre")
+		return receipt
 	if not organica.apply_pending(positions):
 		save_log.append("contraction d'Organica reportée : arrivée pas sûre dans la salle %d" % room_id)
+	return {}
 
 
 ## La salle d'attente reçoit une porte vers l'entrée d'Organica (essai solo seulement).
@@ -2863,19 +2884,88 @@ func _observe_organica_room(slot: int) -> bool:
 	var links: Array[int] = []
 	links.assign(sector_def().get("organica_visible_links", []))
 	var map_slot: int = OrganicaState.MAP_GUEST_SLOT if slot == NetSync.GUEST_SLOT else OrganicaState.MAP_HOST_SLOT
+	if coop_biomes_active:
+		var feet: Variant = sector_def().get("entries", {}).get(_room_entry)
+		if feet is Vector2:
+			organica.set_safe_position(map_slot, room_id, feet)
 	return organica.observe(map_slot, room_id, links)
 
 
-## Appelé seulement lorsque le pair autorisé a confirmé le chargement de cette visite.
+func _record_organica_heart_witnesses(room_id: int) -> void:
+	if not organica_rooms_on() or organica == null or _organica_room_id(encounter) != room_id:
+		return
+	var local := hero_for_slot(NetSync.HOST_SLOT)
+	if local != null and not local.absent:
+		organica.observe_heart_destruction(OrganicaState.MAP_HOST_SLOT, room_id)
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	if coop_biomes_active and guest != null and not guest.absent and net.guest_connected() and not net._guest_gated():
+		organica.observe_heart_destruction(OrganicaState.MAP_GUEST_SLOT, room_id)
+
+
+## Appelé lorsque le pair autorisé a confirmé la visite. La carte vivante peut évoluer,
+## mais la sauvegarde doit rester une photographie de l'arrivée, jamais du combat en cours.
 func observe_organica_guest() -> void:
-	if _observe_organica_room(NetSync.GUEST_SLOT):
-		# Le premier seuil était écrit avant cette confirmation réseau.
-		write_recovery(_room_entry)
+	if organica == null:
+		return
+	var slot: int = OrganicaState.MAP_GUEST_SLOT
+	var memory := organica.observed_memory(slot)
+	var anchor := organica.safe_position(slot)
+	if not _observe_organica_room(NetSync.GUEST_SLOT):
+		return
+	if memory == organica.observed_memory(slot) and anchor == organica.safe_position(slot):
+		return
+	_complete_organica_guest_checkpoint()
 
 
-func forget_organica_guest_chart() -> void:
+func _complete_organica_guest_checkpoint() -> void:
+	if save_dir.is_empty() or not net.is_host() or _room_entry.is_empty():
+		return
+	var path := SaveStore.recovery_path(save_dir)
+	var snap := SaveStore.read(path, "reprise")
+	if snap.get("sector") != BiomeLayout.ORGANICA_WAITING or snap.get("sector_version") != sector_version \
+			or snap.get("guest_token") != net._guest_token:
+		return
+	var saved_run: Dictionary = snap.get("run", {})
+	var data: Variant = saved_run.get(ORGANICA_FIELD)
+	if not data is Dictionary or data.get("seed") != organica.run_seed():
+		return
+
+	var slot: int = OrganicaState.MAP_GUEST_SLOT
+	var room_id := _organica_room_id(encounter)
+	var saved_state := OrganicaState.from_dict(data)
+	if saved_state == null:
+		return
+	var def := saved_state.room_definition(room_id)
+	var feet: Variant = def.get("entries", {}).get(_room_entry)
+	if not feet is Vector2:
+		return
+	var links: Array[int] = []
+	links.assign(def.get("organica_visible_links", []))
+	var old_memory := saved_state.observed_memory(slot)
+	var old_anchor := saved_state.safe_position(slot)
+	if not saved_state.observe(slot, room_id, links) or not saved_state.set_safe_position(slot, room_id, feet):
+		return
+	var memory := saved_state.observed_memory(slot)
+	var anchor := saved_state.safe_position(slot)
+	if memory == old_memory and anchor == old_anchor:
+		return
+
+	# Ne toucher ni aux héros, ni aux blessures, ni au terrain, ni aux reçus de la photo d'entrée.
+	var memories: Dictionary = data.get("memory", {})
+	memories[slot] = memory
+	data["memory"] = memories
+	var positions: Dictionary = data.get("positions", {})
+	positions[slot] = anchor
+	data["positions"] = positions
+	if not SaveStore.write(path, "reprise", snap, true):
+		save_log.append("observation Organica non enregistrée : " + SaveStore.last_error)
+		_note_save_problem("CARTE DE REPRISE NON ENREGISTRÉE (%s)" % SaveStore.last_error)
+
+
+func forget_organica_guest_state() -> void:
 	if organica != null:
 		organica.forget_chart(OrganicaState.MAP_GUEST_SLOT)
+		organica.forget_guest_position()
 
 
 func can_view_biome_map() -> bool:

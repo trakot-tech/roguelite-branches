@@ -100,5 +100,22 @@ func _arene() -> void:
 		and arena.hud.local_notice == "" and arena.hud.banner == "",
 		"G07 · appui sur le repère : noté « observé », annoncé une seule fois, seulement à ce joueur (« %s »)" % noted)
 	hero.intent.interact_held = false
+	# Lot 2 : page « Carnet » de la pause, seulement avec l'essai ; elle ne montre que ce que ce joueur a vu.
+	var menu := arena.pause_menu
+	arena.p04_landmarks = false
+	menu._show_pause()
+	var hidden_off: bool = menu._btn_carnet == null or not menu._btn_carnet.visible
+	arena.p04_landmarks = true
+	menu._show_pause()
+	var shown_on: bool = menu._btn_carnet != null and menu._btn_carnet.visible
+	menu._show_carnet()
+	var page_title: String = menu._title.text
+	var page_text: String = menu._text.text
+	menu._on_a()
+	t.check(hidden_off and shown_on and page_title == "Carnet" and page_text.contains("Vasque couverte : observé")
+		and not page_text.contains("Poulie") and menu._title.text == "Pause",
+		"G07 · page Carnet : absente sans l'essai ; avec, elle montre la vasque observée, pas la poulie jamais vue, et « Retour » ramène à la pause")
+	t.check(Carnet.page({}).begins_with("Aucun repère observé"), "G07 · carnet vide : « Aucun repère observé pour l'instant. »")
+	menu.close()
 	arena.queue_free()
 	await t.get_tree().process_frame

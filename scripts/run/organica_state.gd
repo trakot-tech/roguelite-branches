@@ -86,6 +86,52 @@ func apply_pending(positions: Dictionary) -> bool:
 	return true
 
 
+## Ancre d'arrivée validée par l'hôte. Ce n'est pas la position physique du héros en mouvement.
+func safe_position(slot: int) -> Dictionary:
+	return (_positions.get(slot, {}) as Dictionary).duplicate()
+
+
+func forget_guest_position() -> void:
+	_positions.erase(MAP_GUEST_SLOT)
+
+
+## Ne jamais modifier, derrière un héros resté dans une autre salle, son terrain ni ses portes.
+## Les places absentes restent dans _positions : une coupure ne les libère pas.
+## Le retour non vide est un reçu PROVISOIRE : à annuler si la scène cible refuse le chargement.
+func stage_duo_contraction(moves: Dictionary) -> Dictionary:
+	if moves.is_empty() or pending_contraction() < 0:
+		return {}
+	var affected: Array[int] = [pending_contraction()]
+	var plan: Dictionary = _terrain.state["plan"]
+	for link: Dictionary in plan["links"]:
+		if link["kind"] == &"valve":
+			affected.append(int(link["from"]))
+			affected.append(int(link["to"]))
+			break
+	var projected := _positions.duplicate(true)
+	for slot: int in _positions:
+		if not moves.has(slot) and int(_positions[slot]["room"]) in affected:
+			return {}
+	projected.merge(moves, true)
+	var receipt := {"terrain": _terrain.state, "pending": pending_contraction(),
+		"positions": _positions, "count": _applied.size()}
+	if not apply_pending(projected):
+		return {}
+	return receipt
+
+
+## Un passage refusé ne valide ni le reçu ni la mutation. Le cœur reste détruit et en attente.
+func rollback_duo_contraction(receipt: Dictionary) -> void:
+	if receipt.is_empty() or pending_contraction() != -1 or _applied.size() != int(receipt["count"]) + 1:
+		return
+	if int((_applied.back() as Dictionary)["room"]) != int(receipt["pending"]):
+		return
+	_applied.pop_back()
+	_positions = receipt["positions"]
+	_terrain.state = receipt["terrain"]
+	_terrain.pending_room = int(receipt["pending"])
+
+
 ## Salle d'entrée de l'expédition.
 func entry_room() -> int:
 	return int(_terrain.state["plan"]["entry"])
@@ -292,6 +338,22 @@ func observe(slot: int, room_id: int, visible_links: Array[int] = []) -> bool:
 		memory["links"][link_id] = _applied.size()
 	_memory[slot] = memory
 	return true
+
+
+## Copie limitée à cette place, utile pour détecter une observation idempotente.
+func observed_memory(slot: int) -> Dictionary:
+	return _slot_memory(slot).duplicate(true)
+
+
+## Voir un cœur mourir n'est pas une nouvelle visite de toutes les portes.
+func observe_heart_destruction(slot: int, room_id: int) -> void:
+	var destroyed: Dictionary = _terrain.state["destroyed"]
+	if not destroyed.has(room_id):
+		return
+	var room: Dictionary = _slot_memory(slot)["rooms"].get(room_id, {})
+	if not room.is_empty():
+		room["destroyed"] = true
+		room["revision"] = _applied.size()
 
 
 func forget_chart(slot: int) -> void:

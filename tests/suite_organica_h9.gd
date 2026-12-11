@@ -18,6 +18,7 @@ func run(t: Node) -> void:
 	_test_wounds(t)
 	_replica_geometry(t)
 	_personal_chart_recovery(t)
+	_duo_contraction_occupancy(t)
 	for sub: String in [dir.path_join("trois"), dir.path_join("coeurs"), dir]:
 		for filename: String in DirAccess.get_files_at(sub):
 			DirAccess.remove_absolute(sub.path_join(filename))
@@ -314,6 +315,10 @@ func _hearts(t: Node, dir: String) -> void:
 	t.check(state.pending_contraction() == heart_room and state.destroyed_count() == 1
 		and arena.hud.banner.contains("contracte"),
 		"H-18 · sa chute annonce la contraction (bandeau : « %s »)" % arena.hud.banner)
+	var chart: Dictionary = arena.organica_chart_view()
+	t.check(chart.get("rooms", {}).get(heart_room, {}).get("destroyed", false)
+		and arena.encounter == heart_id,
+		"Carte Organica : le cœur brisé apparaît immédiatement sans quitter la salle")
 	var door: SectorGate = _next_gate(arena, {heart_room: 1})
 	# La porte disparaît avec la salle : on note ce qu'il faut avant de la franchir.
 	var took_door: bool = door != null
@@ -407,3 +412,52 @@ func _personal_chart_recovery(t: Node) -> void:
 	t.check(restored.chart(OrganicaState.MAP_GUEST_SLOT)["rooms"].is_empty()
 		and restored.chart(OrganicaState.MAP_HOST_SLOT)["rooms"].has(closed_room),
 		"Carte Organica : une place libérée ne lègue pas ses découvertes au nouvel invité")
+
+func _duo_contraction_occupancy(t: Node) -> void:
+	var state := OrganicaState.begin(12345)
+	var layout := OrganicaLayout.generate(state.run_seed())
+	var start: int = state.entry_room()
+	var valve_end := -1
+	for link: Dictionary in layout["links"]:
+		if link["kind"] == &"valve":
+			valve_end = link["to"]
+			break
+	var heart := -1
+	for i: int in range(layout["rooms"].size()):
+		if i != valve_end and layout["rooms"][i]["heart"] != &"":
+			heart = i
+			break
+	t.check(heart >= 0 and valve_end >= 0, "Organica duo : cœur et valve de la simulation distincts")
+	if heart < 0 or valve_end < 0:
+		return
+	var host: int = OrganicaState.MAP_HOST_SLOT
+	var guest: int = OrganicaState.MAP_GUEST_SLOT
+	var feet: Vector2 = OrganicaTerrain.ENTRY_FEET
+	var host_move := {host: {"room": start, "feet": feet}}
+	t.check(state.set_safe_position(guest, heart, feet) and not state.announce_contraction(heart).is_empty(),
+		"Organica duo : second appui enregistré et contraction en attente")
+	var before := state.to_dict()
+	t.check(state.stage_duo_contraction(host_move).is_empty() and state.to_dict() == before,
+		"Organica duo : un invité resté dans la salle du cœur bloque la mutation, même sans signal d'activité")
+	t.check(state.set_safe_position(guest, valve_end, feet), "Organica duo : invité à une autre salle, côté valve")
+	before = state.to_dict()
+	t.check(state.stage_duo_contraction(host_move).is_empty() and state.to_dict() == before,
+		"Organica duo : pas d'inversion dans la salle occupée par le joueur immobile")
+	var restored := OrganicaState.from_dict(before)
+	t.check(restored != null and restored.safe_position(guest).get("room", -1) == valve_end,
+		"Organica duo : sauvegarde et reprise gardent les deux appuis distincts")
+	var joint := {host: {"room": start, "feet": feet}, guest: {"room": start, "feet": feet}}
+	var receipt := state.stage_duo_contraction(joint)
+	t.check(not receipt.is_empty() and state.pending_contraction() == -1,
+		"Organica duo : les deux places quittent la zone, contraction préparée")
+	if receipt.is_empty():
+		return
+	state.rollback_duo_contraction(receipt)
+	t.check(state.to_dict() == before, "Organica duo : seuil refusé, restauration exacte du terrain et des appuis")
+	receipt = state.stage_duo_contraction(joint)
+	t.check(not receipt.is_empty() and state.to_dict()["applied"].size() == 1
+		and state.stage_duo_contraction(joint).is_empty(),
+		"Organica duo : nouvelle tentative, un seul reçu")
+	state.forget_guest_position()
+	t.check(state.safe_position(guest).is_empty() and not state.safe_position(host).is_empty(),
+		"Organica duo : rotation d'identité efface uniquement l'ancien appui invité")

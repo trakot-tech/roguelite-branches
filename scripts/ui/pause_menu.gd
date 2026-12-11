@@ -44,6 +44,7 @@ var _btn_map: Button
 var _biome_map: BiomeMap
 var _btn_teleport: Button
 var _btn_world_map: Button
+var _btn_carnet: Button
 var _world_map: WorldMap
 var _map_visit: int = -1
 var _coop_maps: Dictionary = {}
@@ -168,6 +169,8 @@ func skip_guide() -> void:
 
 
 func _show_progress() -> void:
+	if _btn_carnet != null:
+		_btn_carnet.hide()
 	_hide_ultimate_choices()
 	_hide_world_map()
 	if _btn_map != null:
@@ -183,6 +186,8 @@ func _show_progress() -> void:
 
 
 func _show_options() -> void:
+	if _btn_carnet != null:
+		_btn_carnet.hide()
 	_hide_ultimate_choices()
 	_hide_world_map()
 	if _btn_map != null:
@@ -196,6 +201,25 @@ func _show_options() -> void:
 	_options.focus_first()
 
 
+## Carnet des repères (essai P04 G07) : même fonctionnement que l'aide, « Retour » ramène à la pause.
+func _show_carnet() -> void:
+	_hide_ultimate_choices()
+	_hide_world_map()
+	if _btn_map != null:
+		_btn_map.hide()
+	helping = true
+	_btn_guide.visible = false
+	_btn_swap.visible = false
+	_btn_prog.visible = false
+	for c: Control in [_btn_opt, _btn_help, _btn_menu, _btn_b, _btn_carnet]:
+		if c != null:
+			c.visible = false
+	_title.text = "Carnet"
+	_text.text = arena.carnet_text()
+	_btn_a.text = "Retour"
+	_btn_a.grab_focus()
+
+
 ## Comment jouer (adapté au clavier ou à la manette) ; « Reprendre » ramène à la pause.
 func _show_help() -> void:
 	_hide_ultimate_choices()
@@ -206,8 +230,9 @@ func _show_help() -> void:
 	_btn_guide.visible = false
 	_btn_swap.visible = false
 	_btn_prog.visible = false
-	for c: Control in [_btn_opt, _btn_help, _btn_menu, _btn_b]:
-		c.visible = false
+	for c: Control in [_btn_opt, _btn_help, _btn_menu, _btn_b, _btn_carnet]:
+		if c != null:
+			c.visible = false
 	_title.text = "Comment jouer"
 	_text.text = HowToPlay.text()
 	_btn_a.text = "Retour"
@@ -239,6 +264,19 @@ func _show_pause() -> void:
 			var after: Control = _btn_map if _btn_map != null else _btn_a
 			_box.move_child(_btn_world_map, after.get_index() + 1)
 		_btn_world_map.show()
+	# P04 · G07, lot 2 (essai) : le carnet personnel des repères.
+	if arena != null and arena.can_view_carnet():
+		if _btn_carnet == null:
+			_btn_carnet = Button.new()
+			_btn_carnet.text = "Carnet"
+			_btn_carnet.add_theme_font_size_override("font_size", GameSettings.font(12))
+			_btn_carnet.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
+			_btn_carnet.pressed.connect(_show_carnet)
+			_box.add_child(_btn_carnet)
+			_box.move_child(_btn_carnet, _btn_help.get_index())
+		_btn_carnet.show()
+	elif _btn_carnet != null:
+		_btn_carnet.hide()
 	for c: Control in [_title, _text, _btn_a, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		c.visible = true
 	_btn_guide.visible = guide_running()
@@ -336,7 +374,7 @@ func _show_biome_map(focus_back: bool = true) -> void:
 		_biome_map = BiomeMap.new()
 		_box.add_child(_biome_map)
 		_box.move_child(_biome_map, _btn_a.get_index())
-	for c: Control in [_btn_swap, _btn_prog, _btn_guide, _btn_map, _btn_world_map, _btn_opt, _btn_help, _btn_menu, _btn_b]:
+	for c: Control in [_btn_swap, _btn_prog, _btn_guide, _btn_map, _btn_world_map, _btn_opt, _btn_help, _btn_menu, _btn_b, _btn_carnet]:
 		if c != null:
 			c.hide()
 	_hide_ultimate_choices()
@@ -407,6 +445,8 @@ func _show_world_map(focus_back: bool = true) -> void:
 		_world_map.destination_requested.connect(_on_world_destination)
 	for control: Control in [_btn_swap, _btn_prog, _btn_guide, _btn_opt, _btn_help, _btn_menu, _btn_b]:
 		control.hide()
+	if _btn_carnet != null:
+		_btn_carnet.hide()
 	var context := arena.world_map_context()
 	_hide_ultimate_choices()
 	_title.text = "Carte du monde"
@@ -455,8 +495,10 @@ func on_main_page() -> bool:
 
 func _show_confirm() -> void:
 	_hide_ultimate_choices()
-	if _map_is_open() or _world_map_is_open():
-		_btn_b.show()
+	# Relecture GPT de Floz : depuis le Carnet (ou l'aide) aussi, le bouton de confirmation revient,
+	# et « Annuler » ne doit pas se croire encore sur la page précédente.
+	_btn_b.show()
+	helping = false
 	_hide_biome_map()
 	_hide_world_map()
 	confirming = true
@@ -465,6 +507,8 @@ func _show_confirm() -> void:
 	_btn_prog.visible = false
 	for c: Control in [_btn_opt, _btn_help, _btn_menu]:
 		c.visible = false
+	if _btn_carnet != null:
+		_btn_carnet.hide()
 	_title.text = "Revenir au menu ?" if to_menu else "Quitter ?"
 	_text.text = arena.quit_warning()
 	_btn_a.text = "Annuler (continuer à jouer)"

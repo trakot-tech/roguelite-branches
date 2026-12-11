@@ -455,7 +455,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		arena._enforce_hero_locks()
 		guest_returned.emit(GUEST_SLOT)
 	else:
-		arena.forget_organica_guest_chart()
+		arena.forget_organica_guest_state()
 		_guest_token = token
 		guest_progress.clear()
 		arena.spawn_guest(_guest_starting_hero(hero_id))

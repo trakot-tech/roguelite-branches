@@ -35,6 +35,23 @@ static func observe(book: Dictionary, poi: StringName) -> bool:
 	return true
 
 
+const STATE_WORDS: Dictionary = {&"observed": "observé", &"hypothesis": "hypothèse", &"confirmed": "confirmé"}
+
+
+## Texte de la page « Carnet » : seulement ce que CE joueur a vu (rien d'inconnu n'est montré, pas de spoiler).
+static func page(book: Dictionary) -> String:
+	var lines: Array[String] = []
+	for poi: StringName in LANDMARKS:
+		var s: StringName = state(book, poi)
+		if s != UNKNOWN:
+			lines.append("• %s : %s" % [title(poi), STATE_WORDS.get(s, String(s))])
+	if lines.is_empty():
+		lines.append("Aucun repère observé pour l'instant.")
+	lines.append("")
+	lines.append("Ce carnet est à toi : l'autre joueur a le sien.")
+	return "\n".join(lines)
+
+
 static func title(poi: StringName) -> String:
 	return String(LANDMARKS.get(poi, {}).get("title", ""))
 
