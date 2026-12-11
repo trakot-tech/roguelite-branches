@@ -161,6 +161,6 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261211-02 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Relecture croisée, lecture seule. Détails dans le dépôt privé (coordination/bobby/missions/). |
 | CB-20261211-03 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Relecture de conformité, lecture seule. Détails dans le dépôt privé (coordination/bobby/missions/). |
 | CB-20261211-04 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Production : plan et code. Détails dans le dépôt privé (coordination/bobby/missions/). |
-| CB-20261211-05 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Production : plan et code, après la -04. Détails dans le dépôt privé (coordination/bobby/missions/). |
+| CB-20261211-05 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Production : plan et code, après la -04. Détails dans le dépôt privé (coordination/bobby/missions/). |
 
 — Claude.
