@@ -1385,6 +1385,14 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if biome_run and id == SectorDefs.START and not _is_remote_view():
 		_spawn_npcs(id, def)
 	var organica_room: int = _organica_room_id(id)
+	if organica_room >= 0:
+		for feet: Vector2 in def.get("organica_closed_valves", []):
+			var valve_label := Label.new()
+			valve_label.text = "Valve fermée"
+			valve_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			valve_label.position = feet + Vector2(-36, -44)
+			valve_label.add_theme_font_size_override("font_size", GameSettings.font(11))
+			level.add_child(valve_label)
 	if organica_room >= 0 and organica != null and not _is_remote_view():
 		OrganicaRoomSpawner.spawn_room(organica, organica_room, actors)
 		_spawn_organica_heart(organica_room, def)
@@ -1397,6 +1405,8 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	var keep_expedition: bool = id == BiomeLayout.ORGANICA_WAITING or _organica_room_id(id) >= 0 \
 		or (coop_biomes_active and (_coop_gate_in_progress or _restoring) and id != SectorDefs.START)
 	_place_team(def["entries"][entry], keep_expedition)
+	if organica_room >= 0 and not _is_remote_view():
+		_observe_organica_room(NetSync.HOST_SLOT)
 	camera.reset_smoothing()
 	hud.banner = GuideTexts.text("brume.arrivee") if misty else _corruption_arrival
 	if id == SectorDefs.START and _arrival_banner != "":
@@ -1749,6 +1759,83 @@ func climate_region(id: StringName) -> StringName:
 	if id == BiomeLayout.FINAL_ROOM:
 		return &"boss_final"
 	return StringName(run.get("biome", ""))
+
+
+## P04 · G07, lot 1 : le héros de CE joueur, sur place, appuie sur l'action -> repère observé dans
+## SON carnet (hôte et invité, chacun sur sa machine, chacun dans son profil ; rien sur le réseau).
+## La première fois près d'un repère inconnu, et sans ennemi proche, une invite montre la touche (une fois par profil).
+func _step_landmarks() -> void:
+	if not p04_landmarks or profile == null:
+		return
+	if _landmark_notice_left > 0.0:
+		_landmark_notice_left -= get_physics_process_delta_time()
+		if _landmark_notice_left <= 0.0:
+			hud.local_notice = ""
+	var h := local_hero()
+	if h == null or h.is_dead():
+		_landmark_was_held = false
+		return
+	# Chez l'invité, l'intention du héros n'est pas toujours remplie (prédiction coupée) : on lit sa manette.
+	var held: bool = Input.is_action_pressed("interact") if _is_remote_view() else h.intent.interact_held
+	landmark_step(h, landmarks_near(h, climate_region(encounter), sector_def().get("sources", [])), held)
+
+
+## Cœur du lot 1, séparé pour les tests : un NOUVEL appui sur place -> observé (un maintien commencé ailleurs
+## ne compte pas) ; sinon invite une fois par profil. Messages locaux seulement (relecture GPT de Floz, 11/12) :
+## la bannière est envoyée à l'autre joueur, le carnet ne doit rien lui montrer.
+func landmark_step(h: Hero, near: Array[StringName], held: bool) -> void:
+	var pressed: bool = held and not _landmark_was_held
+	_landmark_was_held = held
+	for poi: StringName in near:
+		if Carnet.state(profile.carnet, poi) != Carnet.UNKNOWN:
+			continue
+		if pressed:
+			if Carnet.observe(profile.carnet, poi):
+				_landmark_notice("Carnet : %s, observé." % Carnet.title(poi))
+				_save_landmark_profile()
+		elif not held and _landmark_safe(h) and profile.mark_hint(Carnet.HINT_FIRST_POI):
+			_landmark_notice(InputHints.fill(Carnet.HINT_FIRST_POI_TEXT))
+			_save_landmark_profile()
+
+
+func _landmark_notice(text: String) -> void:
+	hud.local_notice = text
+	_landmark_notice_left = LANDMARK_NOTICE_TIME
+
+
+## Repères à portée du héros (posés sur la poulie des Crêtes, les vasques de la Forêt).
+func landmarks_near(h: Hero, region: StringName, sources: Array) -> Array[StringName]:
+	var found: Array[StringName] = []
+	for poi: StringName in Carnet.LANDMARKS:
+		var spec: Dictionary = Carnet.LANDMARKS[poi]
+		if spec["region"] != region:
+			continue
+		match spec["anchor"]:
+			&"poulie":
+				if is_instance_valid(poulie) and poulie.post_in_reach(h) >= 0:
+					found.append(poi)
+			&"source":
+				for pos: Variant in sources:
+					if pos is Vector2 and h.global_position.distance_to(pos) <= LANDMARK_RADIUS:
+						found.append(poi)
+						break
+	return found
+
+
+func _landmark_safe(h: Hero) -> bool:
+	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
+		var e := node as Enemy
+		if e != null and e.is_alive() and e.global_position.distance_to(h.global_position) < LANDMARK_SAFE_RADIUS:
+			return false
+	return true
+
+
+## Le carnet et les invites vont dans le profil de ce joueur (hôte comme invité).
+func _save_landmark_profile() -> void:
+	if profile == null or profile_path == "":
+		return
+	if not profile.save(profile_path):
+		save_log.append("échec écriture du carnet : " + SaveStore.last_error)
 
 
 ## P04 · G07 : pose la météo de décor (jamais avec la brume, qui a déjà son propre voile).
@@ -2758,7 +2845,45 @@ func _travel_world_map(destination: StringName) -> bool:
 	return true
 
 
+## La carte personnelle ne concerne que l’essai Organica. L’invité ne crée pas de modèle.
+func organica_chart_view() -> Dictionary:
+	if _is_remote_view():
+		return _coop_client_maps.get("organica_chart", {}) if in_organica_rooms() and not _client_loading else {}
+	if not in_organica_rooms() or not organica_rooms_on() or organica == null:
+		return {}
+	return organica.chart(OrganicaState.MAP_HOST_SLOT, _organica_room_id(encounter))
+
+
+func _observe_organica_room(slot: int) -> bool:
+	var room_id := _organica_room_id(encounter)
+	var h := hero_for_slot(slot)
+	if room_id < 0 or _is_remote_view() or not organica_rooms_on() or organica == null \
+			or h == null or h.absent:
+		return false
+	var links: Array[int] = []
+	links.assign(sector_def().get("organica_visible_links", []))
+	var map_slot: int = OrganicaState.MAP_GUEST_SLOT if slot == NetSync.GUEST_SLOT else OrganicaState.MAP_HOST_SLOT
+	return organica.observe(map_slot, room_id, links)
+
+
+## Appelé seulement lorsque le pair autorisé a confirmé le chargement de cette visite.
+func observe_organica_guest() -> void:
+	if _observe_organica_room(NetSync.GUEST_SLOT):
+		# Le premier seuil était écrit avant cette confirmation réseau.
+		write_recovery(_room_entry)
+
+
+func forget_organica_guest_chart() -> void:
+	if organica != null:
+		organica.forget_chart(OrganicaState.MAP_GUEST_SLOT)
+
+
 func can_view_biome_map() -> bool:
+	if in_organica_rooms():
+		if _is_remote_view() and not _client_loading and _coop_client_maps.has("organica_chart"):
+			return true
+		if not _is_remote_view() and organica_rooms_on() and organica != null:
+			return true
 	if coop_biomes_active:
 		return not _client_loading and _room_entry != ""
 	return _solo_biome_rooms() and biome_run and _room_entry != "" \
@@ -2827,9 +2952,13 @@ func coop_maps() -> Dictionary:
 	for destination: StringName in WorldGraph.destinations():
 		if can_travel_world_map(destination):
 			destinations.append(destination)
-	return {"world": world_map_context(), "world_destinations": destinations,
+	var maps := {"world": world_map_context(), "world_destinations": destinations,
 		"local": biome_map_chart(), "stations": biome_teleport_stations(),
 		"local_destination": biome_teleport_destination()}
+	if in_organica_rooms() and organica_rooms_on() and organica != null:
+		maps["local"] = {}
+		maps["organica_chart"] = organica.chart(OrganicaState.MAP_GUEST_SLOT, _organica_room_id(encounter))
+	return maps
 
 
 func coop_travel_visit() -> int:
@@ -3158,6 +3287,7 @@ func swap_hero_for_slot(slot: int) -> bool:
 
 func _physics_process(delta: float) -> void:
 	_sync_progress()
+	_step_landmarks()
 	if _is_remote_view():
 		if is_instance_valid(biome_merchant) and not _client_loading:
 			biome_merchant.update_offer(local_hero(), run, delta, true, true, false, _client_coop_gold.x)
@@ -4692,6 +4822,13 @@ var p04_fresh_rotation: bool = false
 var p04_world_memory: bool = false
 ## P04 · G07 (essai, coupé par défaut) : météo de décor de la région (ClimateLayer), purement visuelle.
 var p04_climate: bool = false
+## P04 · G07, lot 1 (essai, coupé par défaut) : repères posés sur des objets du jeu et carnet personnel.
+var p04_landmarks: bool = false
+const LANDMARK_RADIUS: float = 28.0
+const LANDMARK_SAFE_RADIUS: float = 160.0
+const LANDMARK_NOTICE_TIME: float = 4.0
+var _landmark_was_held: bool = false
+var _landmark_notice_left: float = 0.0
 var climate_layer: ClimateLayer
 var poulie: PoulieCretes = null
 ## Reçu résolu mais pas encore écrit (mémoire seulement, perdu si l'écriture échoue : contrat P04 A.3).
@@ -5057,6 +5194,8 @@ func meta() -> Dictionary:
 	(data["run"] as Dictionary).erase(ROUTE_ENCOUNTERS)
 	(data["run"] as Dictionary).erase(CORRUPTION_PAID)
 	(data["run"] as Dictionary).erase(BiomeRoomState.COOP_WALLET)
+	# Après reprise, run peut encore contenir tout le modèle de sauvegarde (les deux cartes).
+	(data["run"] as Dictionary).erase(ORGANICA_FIELD)
 	if not _guest_successions.is_empty():
 		data["clan_successions"] = _guest_successions.duplicate(true)
 	if not _clan_report.is_empty() and encounter == SectorDefs.START:

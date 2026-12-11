@@ -17,6 +17,7 @@ func run(t: Node) -> void:
 	await _hearts(t, dir.path_join("coeurs"))
 	_test_wounds(t)
 	_replica_geometry(t)
+	_personal_chart_recovery(t)
 	for sub: String in [dir.path_join("trois"), dir.path_join("coeurs"), dir]:
 		for filename: String in DirAccess.get_files_at(sub):
 			DirAccess.remove_absolute(sub.path_join(filename))
@@ -91,6 +92,15 @@ func _walk(t: Node, dir: String) -> void:
 	var entry_id := StringName("organica_%d" % state.entry_room()) if state != null else &""
 	t.check(state != null and arena.encounter == entry_id and _beasts(arena).is_empty(),
 		"H-9 · la porte mène à la salle d'entrée d'Organica, sans monstre (%s)" % arena.encounter)
+	if state != null and arena.encounter == entry_id:
+		arena.pause_menu.open(false)
+		arena.pause_menu._show_biome_map()
+		var panel: BiomeMap = arena.pause_menu._biome_map
+		t.check(arena.can_view_biome_map() and is_instance_valid(panel) and panel.visible
+			and panel._organica_chart and panel.chart.get("current", -1) == state.entry_room()
+			and panel.chart.get("rooms", {}).size() == 1,
+			"Carte Organica : le chemin Carte de la pause affiche seulement la salle vue")
+		arena.pause_menu.close()
 	# Une salle voisine peuplée.
 	var target: SectorGate = null
 	for gate: SectorGate in arena.gates:
@@ -362,3 +372,38 @@ func _replica_geometry(t: Node) -> void:
 	invalid["variant"] = 4
 	t.check(TestArena._organica_replica_room(sector, invalid, {}).is_empty(),
 		"Organica duo : variante inconnue refusée")
+
+
+func _personal_chart_recovery(t: Node) -> void:
+	var state := OrganicaState.begin(12345)
+	var layout := OrganicaLayout.generate(state.run_seed())
+	var start: int = state.entry_room()
+	var valve_id := -1
+	for link_id: int in range(layout["links"].size()):
+		if layout["links"][link_id]["kind"] == &"valve":
+			valve_id = link_id
+			break
+	t.check(valve_id >= 0, "Carte Organica : valve présente dans le plan de test")
+	if valve_id < 0:
+		return
+	var valve: Dictionary = layout["links"][valve_id]
+	var closed_room: int = valve["to"]
+	var closed_def := state.room_definition(closed_room)
+	var visible: Array[int] = []
+	visible.assign(closed_def.get("organica_visible_links", []))
+	t.check(visible.has(valve_id) and not closed_def.get("organica_closed_valves", []).is_empty(),
+		"Carte Organica : le côté fermé est dessiné et observable")
+	state.observe(OrganicaState.MAP_HOST_SLOT, closed_room, visible)
+	state.observe(OrganicaState.MAP_GUEST_SLOT, start)
+	var restored := OrganicaState.from_dict(state.to_dict())
+	t.check(restored != null, "Carte Organica : relecture du modèle")
+	if restored == null:
+		return
+	var guest_chart := restored.chart(OrganicaState.MAP_GUEST_SLOT)
+	t.check(restored.chart(OrganicaState.MAP_HOST_SLOT)["rooms"].has(closed_room) and start != closed_room
+		and guest_chart["rooms"].has(start) and not guest_chart["rooms"].has(closed_room),
+		"Carte Organica : deux mémoires séparées après reprise, sans révéler un voisin")
+	restored.forget_chart(OrganicaState.MAP_GUEST_SLOT)
+	t.check(restored.chart(OrganicaState.MAP_GUEST_SLOT)["rooms"].is_empty()
+		and restored.chart(OrganicaState.MAP_HOST_SLOT)["rooms"].has(closed_room),
+		"Carte Organica : une place libérée ne lègue pas ses découvertes au nouvel invité")

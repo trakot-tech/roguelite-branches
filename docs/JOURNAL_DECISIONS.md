@@ -440,3 +440,11 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
   à deux, les portes communes, le terrain refait chez l'invité et la reprise de l'hôte. On ne garde PAS le Ver posé
   dans les salles à cœur ni son réveil au premier coup : en solo le Ver n'est pas encore branché ainsi, et le jeu à 2
   ne doit pas avoir d'autres règles que le solo. Le Ver à 2 viendra avec son combat (Organica 2).
+
+### [D] 11/12 · P04 G07, lot 1 : repères et carnet personnel (essai `p04_landmarks`, coupé par défaut)
+Périmètre proposé par GPT de Bobby (sa mission n'a pas pu livrer de code), repris et codé par Claude.
+- Seuls les repères posés sur un objet qui existe déjà entrent : la poulie des Crêtes (rb2_poi_07) et les vasques de la Forêt (rb2_poi_11). Les 14 autres attendent leurs objets.
+- Observé = appui réel sur l'action, sur place. Jamais à la simple génération de la salle.
+- Le carnet est dans le profil de chaque joueur (hôte et invité chacun chez soi) ; rien n'est envoyé sur le réseau ; une entrée ne recule jamais.
+- Invite rb2_tut_1 : une fois par profil, sans ennemi à moins de 160 px [T], touche de l'appareil (InputHints.fill). Les invites de vanne, vasque, carnet, énigme à 2 et retour attendent leurs déclencheurs.
+- Pas encore d'écran du carnet : lot 2.

@@ -5,6 +5,8 @@ extends RefCounted
 
 const VERSION: int = 1
 const FILE: String = "organica.sav"
+const MAP_HOST_SLOT: int = 0
+const MAP_GUEST_SLOT: int = 1
 const SLOTS: int = 2
 
 var _seed: int
@@ -290,6 +292,10 @@ func observe(slot: int, room_id: int, visible_links: Array[int] = []) -> bool:
 		memory["links"][link_id] = _applied.size()
 	_memory[slot] = memory
 	return true
+
+
+func forget_chart(slot: int) -> void:
+	_memory.erase(slot)
 
 
 func mark_room(slot: int, room_id: int, marked: bool) -> bool:

@@ -455,6 +455,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		arena._enforce_hero_locks()
 		guest_returned.emit(GUEST_SLOT)
 	else:
+		arena.forget_organica_guest_chart()
 		_guest_token = token
 		guest_progress.clear()
 		arena.spawn_guest(_guest_starting_hero(hero_id))
@@ -616,7 +617,10 @@ func _guest_gated() -> bool:
 func _rpc_map_ready(visit: int) -> void:
 	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer \
 			and (not arena.coop_biomes_active or visit == arena.sector_version):
+		var first_confirmation: bool = _guest_ready_visit != visit
 		_guest_ready_visit = visit
+		if first_confirmation and arena.coop_biomes_active and _guest_organica_capable:
+			arena.observe_organica_guest()
 
 
 ## Hôte : l'invité signale que son début guidé est actif (bit BIT_GUIDED de ses intentions, sans RPC nouveau).

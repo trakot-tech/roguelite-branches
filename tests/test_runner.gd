@@ -337,6 +337,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_p04_b05_pression.gd")
 	await _suite("res://tests/suite_p04_g05_poulie.gd")
 	await _suite("res://tests/suite_p04_g07_climat.gd")
+	await _suite("res://tests/suite_p04_g07_reperes.gd")
 	await _suite("res://tests/suite_p04_g08_factions.gd")
 	await _suite("res://tests/suite_p04_b04_voies.gd")
 	await _suite("res://tests/suite_p04_b03_mage.gd")

@@ -28,6 +28,8 @@ var ping_ms: float = -1.0
 
 var encounter_name: String = ""
 var banner: String = ""
+## Message de CE joueur seulement (jamais envoyé à l'autre joueur), affiché sous la bannière.
+var local_notice: String = ""
 ## Conversation avec un PNJ ouverte (NpcTalk) : les consignes centrales s'effacent sous la boîte de dialogue.
 var dialogue_open: bool = false
 ## Début guidé (DebutGuide) : guide du Refuge en cours ; E8 = invites « prendre » / « boire » renforcées (plus grandes)
@@ -291,7 +293,7 @@ func _process(delta: float) -> void:
 	_run.text = "   ".join(parts)
 	if not corruption_text.is_empty():
 		_run.text += ("\n" if not _run.text.is_empty() else "") + corruption_text
-	_banner.text = banner
+	_banner.text = banner if local_notice.is_empty() else (local_notice if banner.is_empty() else banner + "\n" + local_notice)
 	var boss := _boss()
 	_boss_bar.visible = boss != null
 	_boss_label.visible = boss != null
@@ -328,7 +330,7 @@ func _layout_messages(bottom: float) -> void:
 
 	_banner.position.y = maxf(150.0, bottom + 4.0)
 	var banner_bottom := _banner.position.y + _banner.get_minimum_size().y
-	_banner.visible = not banner.is_empty() and not is_instance_valid(report_panel) and banner_bottom <= limit
+	_banner.visible = not _banner.text.is_empty() and not is_instance_valid(report_panel) and banner_bottom <= limit
 	if _banner.visible:
 		bottom = banner_bottom
 

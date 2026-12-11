@@ -436,6 +436,9 @@ func client_view() -> Dictionary:
 			if arena.can_travel_world_map(destination):
 				destinations.append(destination)
 		view["travel_maps"] = maps
+		if arena.in_organica_rooms():
+			view["organica_chart"] = arena.organica_chart_view()
+			view["organica_model_leaked"] = arena.run.has(TestArena.ORGANICA_FIELD)
 		view["travel_reply"] = arena._coop_travel_reply.duplicate()
 		view["travel_pause"] = arena.pause_menu.visible
 	return view
@@ -2239,8 +2242,11 @@ func _host_mage_f4() -> void:
 		"Mage F4 : chez l'hote, 3 tirs puis 1 tir lourd de l'invite, avec et sans voie (%d+%d, %d+%d)" % [with_path["bolts"], with_path["heavies"], no_path["bolts"], no_path["heavies"]])
 	check(with_path["delay"] >= 11 and with_path["delay"] <= 13,
 		"Mage F4 : avec une voie, le tir lourd de l'invite part 12 images apres le debut de sa preparation (+-1) (%d)" % with_path["delay"])
-	check(no_path["delay"] >= 9 and no_path["delay"] <= 11,
-		"Mage F4 : sans voie, tir lourd normal (10 images +-1) (%d)" % no_path["delay"])
+	# Relevé du 11/12 (6 runs) : 9, 9, 9, 8, 9, 8 à 150 ms et 5 % de pertes ; le début de la charge est vu
+	# chez l'hôte avec une image de retard quand un paquet se perd. On garde une marge d'une image de plus
+	# vers le bas ; avec une voie, toujours 12 : les deux cas restent bien distincts (au moins 1 image d'écart).
+	check(no_path["delay"] >= 8 and no_path["delay"] <= 11 and with_path["delay"] > no_path["delay"],
+		"Mage F4 : sans voie, tir lourd normal (10 images, -2/+1 avec pertes) et plus tôt qu'avec une voie (%d)" % no_path["delay"])
 	check(with_path["pa"] == "pyromancien" and no_path["pa"] == "",
 		"Mage F4 : l'invite recoit la voie de son Mage (%s), et plus rien sans voie (%s)" % [with_path["pa"], no_path["pa"]])
 	c_quit.rpc_id(net._guest_peer, 0)
@@ -4460,7 +4466,21 @@ func _organica_coop_crossings() -> void:
 	var pin := arena.current_gen.duplicate(true)
 	var visit := arena.sector_version
 	var token := net._guest_token
+	var room := TestArena._organica_room_id(target)
 	var saved := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+	var memory: Dictionary = saved.get("run", {}).get(TestArena.ORGANICA_FIELD, {}).get("memory", {})
+	check(memory.get(OrganicaState.MAP_HOST_SLOT, {}).get("rooms", {}).has(room) \
+		and memory.get(OrganicaState.MAP_GUEST_SLOT, {}).get("rooms", {}).has(room),
+		"Organica duo : les deux observations d’entrée sont sauvegardées après confirmation")
+	# Fixture : connaissance privée antérieure de l’hôte, sans déplacer ni téléporter l’invité.
+	var host_only: int = 1 if room == 0 else 0
+	arena.organica.observe(OrganicaState.MAP_HOST_SLOT, host_only)
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var chart: Dictionary = v.get("organica_chart", {})
+		return chart.get("current", -1) == room and chart.get("rooms", {}).has(room) \
+			and not chart["rooms"].has(host_only) and not v.get("organica_model_leaked", true))
+	check(arena.organica_chart_view()["rooms"].has(host_only) and not view.is_empty(),
+		"Organica duo : seule la carte personnelle de l’invité arrive sur son client")
 	check(saved.get("sector") == BiomeLayout.ORGANICA_WAITING and arena._room_recovery_problem(saved) == "",
 		"Organica duo : reprise hôte validée au seuil avec le modèle conservé")
 	c_quit.rpc_id(net._guest_peer, 0)

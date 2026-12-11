@@ -328,7 +328,8 @@ func _choose_ultimate(index: int) -> void:
 func _show_biome_map(focus_back: bool = true) -> void:
 	if arena == null:
 		return
-	var chart := arena.biome_map_chart()
+	var organica_chart := arena.organica_chart_view()
+	var chart := arena.biome_map_chart() if organica_chart.is_empty() else organica_chart
 	if chart.is_empty():
 		return
 	if _biome_map == null:
@@ -346,8 +347,13 @@ func _show_biome_map(focus_back: bool = true) -> void:
 	_text.text = "En doré, votre salle actuelle."
 	if arena.coop_biomes_active and not arena.biome_teleport_stations().is_empty():
 		_text.text += " Pour voyager, rejoignez ensemble le repère d’une salle dégagée."
-	_biome_map.show_chart(chart, arena.biome_teleport_stations())
-	var destination := arena.biome_teleport_destination()
+	if organica_chart.is_empty():
+		_biome_map.show_chart(chart, arena.biome_teleport_stations())
+	else:
+		_title.text = "Carte personnelle d’Organica"
+		_text.text = "Les salles et les passages restent tels que vous les avez observés."
+		_biome_map.show_organica_chart(organica_chart)
+	var destination := arena.biome_teleport_destination() if organica_chart.is_empty() else &""
 	if destination != &"":
 		if _btn_teleport == null:
 			_btn_teleport = Button.new()
