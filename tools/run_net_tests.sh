@@ -550,6 +550,9 @@ PAIR_SAVE_ROOT="$PROFILE63" run_pair_cut 63_final_lot5 24775 final_lot5 --coop-b
 echo "== Scénario 64 (P04, essai) : Mage de l'invité, C C C puis T, avec et sans voie, 150 ms par sens et 5 % de pertes"
 run_pair 64_mage_f4 24776 mage_f4 --lag=150 --loss=0.05
 
+echo "== Scénario 65 (P04, G06) : invité coupé en pleine conversation au refuge, puis retour, 150 ms par sens et 5 % de pertes"
+run_pair_cut 65_pnj_coupure 24777 pnj_cut --lag=150 --loss=0.05
+
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
 	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done

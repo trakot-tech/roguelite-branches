@@ -206,6 +206,8 @@ func _ready() -> void:
 			_host_j8site.call_deferred()
 		"pnj":
 			_host_pnj.call_deferred()
+		"pnj_cut":
+			_host_pnj_cut.call_deferred()
 		"j8_resume_1":
 			_host_j8_resume_1.call_deferred()
 		"j8_resume_2":
@@ -2866,6 +2868,65 @@ func _host_pnj() -> void:
 		and not tv.is_empty() and dodges[0] == 0 and absf(gh.global_position.x - gx) < 1.0,
 		"%s : Rond ferme la boite de l'invite sans esquive chez l'hote (rouverte=%s, esquive disponible=%s, verrou tenu=%s, relachement applique=%s, esquives=%d, deplacement=%.2f)" %
 		[label, reopened, dodge_ready, held_locked, applied_release, dodges[0], gh.global_position.x - gx])
+	# P04 · G06 : après deux ouvertures et fermetures, aucun PNJ en double (ni chez l'hôte, ni chez l'invité).
+	v = await report()
+	var after: Dictionary = v.get("npcs", {})
+	check(_npc_view().size() == 3 and after.size() == 3,
+		"%s : toujours 3 PNJ apres les conversations, aucun en double (hote %d, invite %d)" % [label, _npc_view().size(), after.size()])
+	# P04 · G06 : taille des messages réseau au refuge (plus gros instantané envoyé), même seuil que les autres scénarios.
+	var hs: Dictionary = net.stats()
+	print("NET mesure %s : instantane moy %.0f o / max %d o" % [label, float(hs["snap_avg_bytes"]), int(hs["snap_max_bytes"])])
+	check(int(hs["snap_max_bytes"]) < 6000, "%s : plus gros instantane %d octets" % [label, int(hs["snap_max_bytes"])])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+## P04 · G06 : l'invité perd la connexion en pleine conversation, puis revient avec son jeton.
+## Rien ne doit rester à moitié appliqué : héros de l'invité libre, aucune boîte ouverte, aucun PNJ en double.
+func _host_pnj_cut() -> void:
+	host_hero().use_device_input = false
+	var label: String = "PNJ coupure"
+	check(await wait_until(net.guest_connected, 20.0), "%s : invite connecte" % label)
+	await wait_s(1.0)
+	var vern: NpcActor = null
+	for n: Node in arena.actors.get_children():
+		if n is NpcActor and (n as NpcActor).npc_id == &"vernelle":
+			vern = n
+	check(vern != null, "%s : Vernelle est au refuge" % label)
+	if vern == null:
+		c_quit.rpc_id(net._guest_peer, 1)
+		_finish(1)
+		return
+	var gh := guest_hero()
+	gh.global_position = vern.global_position + Vector2(-16, 0)
+	gh.velocity = Vector2.ZERO
+	await wait_s(0.8 + net.sim_latency_ms / 400.0)
+	c_talk.rpc_id(net._guest_peer, "interact")
+	var talking := await wait_until(func() -> bool: return gh.intent.talking, 5.0)
+	check(talking, "%s : l'hote voit l'invite en conversation avant la coupure" % label)
+	# Coupure en pleine conversation.
+	c_quit.rpc_id(net._guest_peer, 0)
+	check(await wait_until(func() -> bool: return not net.guest_connected(), 15.0), "%s : l'hote detecte le depart de l'invite" % label)
+	check(guest_hero().absent and not guest_hero().intent.talking and not arena.npc_talk.is_open(),
+		"%s : heros de l'invite hors jeu, plus en conversation, aucune boite ouverte chez l'hote" % label)
+	_write_marker("coupure")
+	check(await wait_until(net.guest_connected, 60.0), "%s : l'invite revient avec son jeton" % label)
+	await wait_s(1.0 + net.sim_latency_ms / 250.0)
+	gh = guest_hero()
+	var v: Dictionary = await report()
+	var tv: Dictionary = v.get("talk", {})
+	check(not gh.absent and not gh.intent.talking and not bool(tv.get("open", true)),
+		"%s : au retour, l'invite n'est plus en conversation et sa boite est fermee (ouverte=%s)" % [label, tv.get("open", "?")])
+	# Ses commandes passent de nouveau : il peut marcher.
+	var gx: float = gh.global_position.x
+	client_intent({"move": 1.0})
+	var moved := await wait_until(func() -> bool: return absf(gh.global_position.x - gx) > 5.0, 3.0)
+	client_intent({"move": 0.0})
+	check(moved, "%s : au retour, les commandes de l'invite passent (deplacement %.1f px)" % [label, gh.global_position.x - gx])
+	v = await report()
+	check(_npc_view().size() == 3 and (v.get("npcs", {}) as Dictionary).size() == 3,
+		"%s : toujours 3 PNJ chez l'hote et chez l'invite, aucun en double (%d, %d)" % [label, _npc_view().size(), (v.get("npcs", {}) as Dictionary).size()])
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)
