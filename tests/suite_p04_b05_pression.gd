@@ -111,7 +111,7 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 			h.health.reset()
 			var busy: int = _busy_on(h, enemies)
 			r["max_busy"] = maxi(r["max_busy"], busy)
-			if busy >= 2 and int(r["diag"]) < 30:
+			if pilot and busy >= 2 and int(r["diag"]) < 30:
 				r["diag"] += 1
 				_diag_busy(frame, h, heroes, enemies)
 		for e: Enemy in enemies:
@@ -162,7 +162,10 @@ func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dic
 		return
 	var hero := b.target as Hero
 	# Une demi-seconde [T] pour s'écarter : elle entre souvent en file juste après son propre coup, au contact.
-	if b.pressure_wait >= 0.5 and absf(b.global_position.x - hero.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
+	# Relevé du 11/12 : les bêtes vues « à portée » la traversaient à pleine vitesse (sortie de bond, héros projeté).
+	# On ne compte que celles qui s'y tiennent : bête et héros presque immobiles.
+	var parked: bool = absf(b.velocity.x) < 30.0 and absf(hero.velocity.x) < 30.0
+	if parked and b.pressure_wait >= 0.5 and absf(b.global_position.x - hero.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
 		r["in_reach"] += 1
 		if int(r["diag"]) < 30:
 			r["diag"] += 1
@@ -170,7 +173,7 @@ func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dic
 				b.global_position.x - hero.global_position.x, b.velocity.x, b.pressure_wait, b._pinch_side, b._pinch_ok,
 				b._pinch_from, b.pinch_crossing, b._pinch_distance(), b._pinch_reach(), hero.velocity.x, b.is_on_floor()])
 	for h: Hero in heroes:
-		if h != hero and b.pressure_wait >= 0.5 and absf(b.global_position.x - h.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
+		if h != hero and parked and b.pressure_wait >= 0.5 and absf(b.global_position.x - h.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
 			r["other_reach"] += 1
 	var xs: Array = wait_xs.get(id, [])
 	xs.append(b.global_position.x)
@@ -188,6 +191,11 @@ func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dic
 				var ally_side: float = float(e.get_meta(&"m06_side", signf(e.global_position.x - hero.global_position.x)))
 				if signf(b.global_position.x - hero.global_position.x) != ally_side:
 					r["pinch_opposite"] += 1
+				elif int(r["diag"]) < 30:
+					r["diag"] += 1
+					print("M06DIAG tenaille_ratée ", b.species, " dx=%.1f vx=%.1f côté=%s ok=%s traversée=%s allié=%s allié_dx=%.1f côté_allié=%s" % [
+						b.global_position.x - hero.global_position.x, b.velocity.x, b._pinch_side, b._pinch_ok, b.pinch_crossing,
+						(e as Beast).species if e is Beast else &"?", e.global_position.x - hero.global_position.x, ally_side])
 				break
 
 

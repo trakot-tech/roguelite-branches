@@ -113,3 +113,8 @@ func _draw_species(col: Color) -> void:
 		draw_line(Vector2(-10 + i * 4, -17), Vector2(-9 + i * 4, -21), col.darkened(0.35), 1.0)  # soies
 	for x: float in [-10.0, -5.0, 5.0, 9.0]:
 		draw_line(Vector2(x, -4), Vector2(x, 0), col.darkened(0.35), 3.0)
+
+
+## M06 : la charge file droit jusqu'à CHARGE_SPEED × CHARGE_MAX px, bien au-delà de sa cible.
+func lane_reach(spec: AttackSpec) -> float:
+	return CHARGE_SPEED * CHARGE_MAX if spec == charge else 0.0

@@ -106,6 +106,8 @@ var kit: HeroKit
 var _coyote: float = 0.0
 var _jump_buffer: float = 0.0
 var _attack_buffer: float = 0.0
+## Game Feel V2 · M02 (essai SabreurKit.pilot_m02) : vrai si le coup léger en mémoire a été appuyé avant la lourde.
+var _attack_first: bool = false
 var _combo_window: float = 0.0
 var _lock_time: float = 0.0
 var _lock_move_factor: float = 1.0
@@ -310,6 +312,11 @@ func set_absent(value: bool) -> void:
 		collision_layer = 0
 		process_mode = Node.PROCESS_MODE_DISABLED
 		intent = HeroIntent.new()  # P04 · G06 : un joueur parti ne garde aucune commande (ni drapeau de conversation)
+		# Relecture GPT de Bobby (11/12) : ni saut, ni coup, ni lourde gardés en mémoire pour son retour.
+		_jump_buffer = 0.0
+		_attack_buffer = 0.0
+		_heavy_buffer = 0.0
+		_attack_first = false
 	else:
 		add_to_group(&"heroes")
 		collision_layer = Combat.HERO_MASK
@@ -485,6 +492,8 @@ func movement_state() -> Array:
 		var links: Dictionary = kit.link_state()
 		if ultimate_charge >= ULTIMATE_CHARGE_MAX:
 			links["ult_full"] = true
+		if _attack_first:
+			links["m02_af"] = true
 		if not links.is_empty():
 			movement.append(links)
 	return movement
@@ -533,6 +542,7 @@ func set_movement_state(m: Array) -> void:
 	if is_instance_valid(kit):
 		var payload: Variant = m[33] if m.size() > 33 else null
 		var links: Dictionary = payload if payload is Dictionary else {}
+		_attack_first = links.get("m02_af", false) == true
 		kit.restore_links(links)
 		if predicted:
 			# Seul le seuil influe sur le mouvement prédit. Les anciens états l'omettent.
@@ -599,11 +609,16 @@ func step(delta: float) -> void:
 		_air_jumps_used = 0
 	if intent.jump_pressed:
 		_jump_buffer = data.jump_buffer
+	var m02: bool = _m02_on()
 	if intent.attack_pressed or (intent.attack_held and kit.allows_hold_fire()):
+		if m02 and intent.attack_pressed and _heavy_buffer <= 0.0:
+			_attack_first = true
 		_attack_buffer = ATTACK_BUFFER
 
 	if intent.heavy_pressed:
-		_heavy_buffer = HEAVY_BUFFER
+		if m02 and _attack_buffer <= 0.0:
+			_attack_first = false
+		_heavy_buffer = ATTACK_BUFFER if m02 else HEAVY_BUFFER
 
 	if state == State.DEAD or state == State.HURT:
 		_process_passive(delta)
@@ -629,7 +644,8 @@ func step(delta: float) -> void:
 			pass
 		elif intent.zone_pressed and try_zone():
 			pass
-		elif _heavy_buffer > 0.0 and state == State.NORMAL and kit.heavy(self):
+		elif _heavy_buffer > 0.0 and state == State.NORMAL and not (m02 and _attack_first and _attack_buffer > 0.0) \
+				and kit.heavy(self):
 			_heavy_buffer = 0.0
 		elif _attack_buffer > 0.0 and try_primary():
 			_attack_buffer = 0.0
@@ -1492,3 +1508,8 @@ func _dodge_strike() -> void:
 		if e != null and e.is_alive() and not _dodge_struck.has(e):
 			_dodge_struck[e] = true
 			e.receive_hit(DamageInfo.from_player(player_slot, DODGE_STRIKE_DAMAGE, &"esquive_offensive"), self)
+
+
+## Game Feel V2 · M02 : essai du Sabreur seulement (lourde gardée 12 images comme le coup léger, ordre des appuis respecté).
+func _m02_on() -> bool:
+	return SabreurKit.pilot_m02 and kit is SabreurKit

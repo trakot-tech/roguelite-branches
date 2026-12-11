@@ -124,7 +124,7 @@ func clear_links(_hero: Hero = null) -> void:
 	_pilot_combo = 0
 	_pilot_new_press = false
 	_pilot_f4 = false
-	_return_from_heavy = false
+	# _return_from_heavy n'est pas remis ici : cancel_act() appelle clear_links() juste après que le tir lourd l'a posé.
 
 
 func on_perfect_dodge(_hero: Hero) -> void:

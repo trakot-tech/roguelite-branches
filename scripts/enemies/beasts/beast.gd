@@ -394,6 +394,11 @@ func _pinch_reach() -> float:
 	return 20.0
 
 
+## M06 : distance que ce coup peut parcourir au-delà de sa cible (0 = il s'arrête à la cible). Surchargée par espèce.
+func lane_reach(_spec: AttackSpec) -> float:
+	return 0.0
+
+
 func _pick_attack(_d: Vector2) -> AttackSpec:
 	return null
 

@@ -120,23 +120,25 @@ static func may_start_beast(attacker: Beast, spec: AttackSpec) -> bool:
 		return true
 	if not turn_free(attacker):
 		return false
-	if _crosses_busy_hero(attacker, hero):
+	if _crosses_busy_hero(attacker, hero, spec):
 		return false
 	return not other_threat_hits(hero, spec.windup - STACK_MARGIN, spec.windup + spec.active + STACK_MARGIN, attacker)
 
 
 ## P04 · M06 : à deux, un bond ou une charge vers un héros ne part pas si l'AUTRE héros, déjà frappé, se trouve
 ## sur sa trajectoire (entre la bête et sa cible, ou juste derrière la cible) : jamais deux coups sur un même héros.
-static func _crosses_busy_hero(attacker: Beast, hero: Hero) -> bool:
+static func _crosses_busy_hero(attacker: Beast, hero: Hero, spec: AttackSpec = null) -> bool:
 	var from: float = attacker.global_position.x
 	var to: float = hero.global_position.x
 	var dir: float = signf(to - from)
+	# Une charge continue loin derrière sa cible (relevé du 11/12 : le sanglier visait J2 et traversait J1).
+	var reach: float = maxf(absf(to - from) + 40.0, attacker.lane_reach(spec) if spec != null else 0.0)
 	for node: Node in attacker.get_tree().get_nodes_in_group(&"heroes"):
 		var other := node as Hero
 		if other == null or other == hero or absf(other.global_position.y - attacker.global_position.y) > 40.0:
 			continue
 		var along: float = (other.global_position.x - from) * dir
-		if along > 0.0 and along <= absf(to - from) + 40.0 and melee_busy_on(other, attacker) >= MAX_MELEE_PER_HERO:
+		if along > 0.0 and along <= reach and melee_busy_on(other, attacker) >= MAX_MELEE_PER_HERO:
 			return true
 	return false
 

@@ -2347,8 +2347,6 @@ func _take_gate(gate: SectorGate) -> void:
 	if organica_return:
 		destination = BiomeLayout.ORGANICA_WAITING
 	var organica_exit: bool = destination == BiomeLayout.ORGANICA_WAITING and not organica_return
-	if organica_rooms_on() and _organica_room_id(destination) >= 0:
-		_organica_contract(destination, gate.data["entry"])
 	if organica_exit and (encounter != BiomeLayout.FINAL_ROOM or not WorldGraph.extended_enabled(run)
 			or not _final_confirmed(run) or _final_delay >= 0.0 or is_instance_valid(hud.report_panel)
 			or gate.hold < 1.0):
@@ -2375,6 +2373,10 @@ func _take_gate(gate: SectorGate) -> void:
 		_return_from_final()
 		_coop_gate_in_progress = false
 		return
+	# Relecture GPT de Bobby (11/12) : la contraction n'est faite qu'une fois le passage accepté
+	# (porte ouverte, équipe prête), plus quand une porte fermée refuse le joueur.
+	if organica_rooms_on() and _organica_room_id(destination) >= 0:
+		_organica_contract(destination, gate.data["entry"])
 	var previous_reason: String = _arrival_reason
 	if destination == SectorDefs.START:
 		# Retour par le dispositif provisoire après le chef : fin du contenu disponible.

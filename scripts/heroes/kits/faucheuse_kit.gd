@@ -35,6 +35,10 @@ const PILOT_H3_WINDUP: float = 12.0 / 60.0
 static var pilot_b04: bool = false
 const PILOT_F4_WINDUP: float = 12.0 / 60.0
 const PILOT_H3_PCT: float = 2.0
+## Game Feel V2 · M05 (essai, coupé par défaut, seulement avec pilot_p04) : petit pas de 3 px en avant au départ
+## de la Guillotine non chargée, au sol. Même règle que le Sabreur (SabreurKit.step_forward) : arrêté par un mur, jamais au-dessus du vide.
+static var pilot_m05: bool = false
+const M05_HEAVY: float = 3.0
 const GROUND_MOVE_FACTOR: float = 0.25
 const AIR_HIT: Dictionary = {"pct": 1.15, "size": Vector2(51, 32), "lock": 0.22, "knockback": 60.0}
 ## Tranchant extérieur : le dernier tiers de la portée frappe plus fort.
@@ -649,6 +653,8 @@ func heavy(hero: Hero) -> bool:
 
 func _guillotine(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
+	if pilot_m05 and pilot_p04 and not charged:
+		SabreurKit.step_forward(hero, M05_HEAVY)
 	if _pilot_h3 and not charged:
 		hit = HEAVY_HIT.duplicate()
 		hit["pct"] = PILOT_H3_PCT

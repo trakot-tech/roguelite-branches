@@ -74,6 +74,16 @@ static var pilot_windup: bool = false
 ## le combo. Sans voie, T reste une lourde libre. Aucun nouvel effet, aucun nouveau dégât.
 static var pilot_b04: bool = false
 const PILOT_F4_WINDUP: float = 12.0 / 60.0
+## Game Feel V2 · M03 (essai, coupé par défaut, seulement avec pilot_p04) : petit pas en avant au départ
+## de C1 (2 px), C4 (4 px) et H3 (4 px). Plus petites valeurs non nulles du dossier [T]. Seulement au sol,
+## arrêté par un mur ou un autre corps (jamais poussé), jamais au-dessus du vide. 0 px interrupteur coupé.
+static var pilot_m03: bool = false
+## Game Feel V2 · M02 (essai, coupé par défaut) : la lourde appuyée trop tôt est gardée 12 images (comme le coup
+## léger, plus petite valeur du dossier, au lieu de 7), et si C puis T sont appuyés pendant un coup, C part en premier.
+static var pilot_m02: bool = false
+const M03_C1: float = 2.0
+const M03_C4: float = 4.0
+const M03_H3: float = 4.0
 const WINDUP_TICKS: Array[int] = [2, 2, 3, 4]
 ## Coup léger en préparation : {"t": secondes restantes, "center": décalage, "size", "info"}, ou vide.
 var _pending_strike: Dictionary = {}
@@ -185,6 +195,11 @@ func primary(hero: Hero) -> bool:
 	var step: int = combo.size() - 1 if _return_window > 0.0 else mini(hero.combo_step, combo.size() - 1)
 	var hit: Dictionary = combo[step] if grounded and not dash_exit else AIR_HIT
 	clear_links()
+	if pilot_m03 and pilot_p04 and grounded and not dash_exit:
+		if step == 0:
+			step_forward(hero, M03_C1)
+		elif step == combo.size() - 1:
+			step_forward(hero, M03_C4)
 	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 	var size: Vector2 = hit["size"]
 	size.x += 2.0 * tier
@@ -359,6 +374,8 @@ func tick_act(hero: Hero, delta: float) -> void:
 
 func _heavy_strike(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
+	if pilot_m03 and pilot_p04 and _pilot_h3 and not charged:
+		step_forward(hero, M03_H3)
 	var size: Vector2 = hit["size"]
 	if _heavy_vertical != 0:
 		size = Vector2(size.y, size.x)
@@ -515,3 +532,23 @@ func apply_net_precision_fx(state: Dictionary) -> void:
 		if activation is int and activation > _seen_precision_activation and effect.get("rect") is Rect2:
 			_seen_precision_activation = activation
 			_fx.append({"rect": effect["rect"], "t": FX_TIME * 2.0, "precision_activation": activation})
+
+
+## M03 : avance le héros de `px` vers l'avant, au sol seulement. Le pas est balayé (il s'arrête contre
+## un mur ou un autre corps) et refusé si le sol ne continue pas sous le point d'arrivée. Renvoie la distance faite.
+static func step_forward(hero: Hero, px: float) -> float:
+	if px <= 0.0 or not hero.is_on_floor():
+		return 0.0
+	var motion := Vector2(float(hero.facing) * px, 0.0)
+	var hit := hero.move_and_collide(motion, true)
+	if hit != null:
+		motion = hit.get_travel()
+	if absf(motion.x) < 0.5:
+		return 0.0
+	var space := hero.get_world_2d().direct_space_state
+	var foot := hero.global_position + motion + Vector2(float(hero.facing) * 6.0, -2.0)
+	var down := PhysicsRayQueryParameters2D.create(foot, foot + Vector2(0, 8), Combat.WORLD_MASK | Combat.PLATFORM_MASK)
+	if space.intersect_ray(down).is_empty():
+		return 0.0  # bord d'un vide : pas de pas
+	hero.global_position += motion
+	return absf(motion.x)

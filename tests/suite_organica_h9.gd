@@ -308,6 +308,16 @@ func _hearts(t: Node, dir: String) -> void:
 	var took_door: bool = door != null
 	var door_to: StringName = door.data.get("to", &"") if took_door else &"aucune"
 	if door != null:
+		# Relecture GPT de Bobby (11/12) : une porte qui refuse le passage ne déclenche pas la contraction.
+		var was_open: bool = door.is_open
+		door.is_open = false
+		arena._take_gate(door)
+		await t._frames(2)
+		t.check(state.pending_contraction() == heart_room and arena.encounter == heart_id
+			and state.room_definition(heart_room)["room_terrain"]["passage"] == passage_before,
+			"H-18 · porte fermée : pas de passage, donc pas encore de contraction (salle %s, en attente %d)"
+			% [arena.encounter, state.pending_contraction()])
+		door.is_open = was_open
 		arena._take_gate(door)
 		await t._frames(2)
 	var passage_after: int = state.room_definition(heart_room)["room_terrain"]["passage"]

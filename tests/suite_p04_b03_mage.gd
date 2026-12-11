@@ -62,7 +62,7 @@ func run(runner: Node) -> void:
 	MageKit.pilot_b04 = b04
 
 
-## C puis T lié : [l'état copié le note, il disparaît après remise à zéro, il revient après relecture].
+## C puis T lié : [l'état copié le note, un kit neuf ne l'a pas, il l'a après relecture de l'état].
 func _ctt_links() -> Array:
 	var out: Array = []
 	await _shots(func(h: Hero) -> void:
@@ -79,7 +79,7 @@ func _ctt_links() -> Array:
 		var kit := h.kit as MageKit
 		var links: Dictionary = kit.link_state()
 		out.append(links.get("rfh", false) == true)
-		kit.clear_links()
+		kit._return_from_heavy = false  # comme un kit neuf chez l'invité
 		out.append(kit._return_from_heavy)
 		kit.restore_links(links)
 		out.append(kit._return_from_heavy))
