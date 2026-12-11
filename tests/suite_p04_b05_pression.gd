@@ -37,15 +37,17 @@ func run(runner: Node) -> void:
 		b.free()
 	_check(&"Crêtes, 2 loups + rat", await _bench([&"loup", &"loup", &"rat_geant"], false, true))
 	_check(&"Puits, 3 rats", await _bench([&"rat_geant", &"rat_geant", &"rat_geant"], false, true))
-	_check(&"Forêt, sanglier + 2 loups", await _bench([&"sanglier", &"loup", &"loup"], false, true), MAX_WAIT_SANGLIER)
+	var foret: Dictionary = await _bench([&"sanglier", &"loup", &"loup"], false, true)
+	_check(&"Forêt, sanglier + 2 loups", foret, MAX_WAIT_SANGLIER)
 	_check(&"grunt + loup", await _bench([&"grunt", &"loup"], false, true))
 	_check(&"à deux, côte à côte", await _bench([&"loup", &"loup", &"sanglier"], true, true), MAX_WAIT_SANGLIER)
-	# M06 : tenaille mesurée sur sol libre (2 loups + rat), puis héros écartés de 80, 120 et 200 px.
-	var pinch: Dictionary = await _bench([&"loup", &"loup", &"rat_geant"], false, true)
-	print("M06TRACE tenaille ", JSON.stringify(pinch))
+	# M06 : tenaille mesurée là où une bête attend vraiment plus de 90 images (Forêt, sol libre, un héros).
+	# Relecture GPT de Bobby (11/12) : le test exige au moins 60 images mesurées, sinon il ne prouve rien.
+	print("M06TRACE tenaille ", JSON.stringify(foret))
 	if Beast.PRESSURE_PINCER:
-		t.check(pinch["pinch_frames"] == 0 or pinch["pinch_opposite"] * 10 >= pinch["pinch_frames"] * 7,
-			"M06 · tenaille : après 90 images d'attente, la bête en file est du côté opposé à celle qui frappe (%d sur %d images, 70 %% demandés)" % [pinch["pinch_opposite"], pinch["pinch_frames"]])
+		t.check(foret["pinch_frames"] >= 60 and foret["pinch_opposite"] * 10 >= foret["pinch_frames"] * 7,
+			"M06 · tenaille : après 90 images d'attente, la bête en file est du côté opposé à celle qui frappe (%d sur %d images ; 60 images au moins, 70 %% demandés)" % [foret["pinch_opposite"], foret["pinch_frames"]])
+	# Héros écartés de 80, 120 et 200 px (pas de tenaille exigée : l'autre héros peut occuper le côté opposé).
 	for gap: float in [80.0, 120.0, 200.0]:
 		_check(StringName("à deux, écartés de %d px" % int(gap)), await _bench([&"loup", &"loup", &"sanglier"], true, true, gap), MAX_WAIT_SANGLIER)
 
@@ -100,14 +102,18 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 	var r := {"enemies": enemies.size(), "starts": 0, "attackers": 0, "min_gap": 9999, "short_windups": 0,
 		"cancelled": 0, "max_wait": 0, "max_busy": 0,
 		# M06 : en file, jamais dans sa propre portée ; bouge vraiment ; tenaille ; aucune annonce en traversée.
-		"in_reach": 0, "still_windows": 0, "pinch_frames": 0, "pinch_opposite": 0, "cross_starts": 0, "other_reach": 0}
+		"in_reach": 0, "still_windows": 0, "pinch_frames": 0, "pinch_opposite": 0, "cross_starts": 0, "other_reach": 0, "diag": 0}
 	var wait_xs: Dictionary = {}  # bête -> positions x des images d'attente consécutives
 	var crossing_before: Dictionary = {}
 	for frame: int in FRAMES:
 		await t.get_tree().physics_frame
 		for h: Hero in heroes:
 			h.health.reset()
-			r["max_busy"] = maxi(r["max_busy"], _busy_on(h, enemies))
+			var busy: int = _busy_on(h, enemies)
+			r["max_busy"] = maxi(r["max_busy"], busy)
+			if busy >= 2 and int(r["diag"]) < 30:
+				r["diag"] += 1
+				_diag_busy(frame, h, heroes, enemies)
 		for e: Enemy in enemies:
 			if not is_instance_valid(e) or not e.is_alive():
 				continue
@@ -158,6 +164,11 @@ func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dic
 	# Une demi-seconde [T] pour s'écarter : elle entre souvent en file juste après son propre coup, au contact.
 	if b.pressure_wait >= 0.5 and absf(b.global_position.x - hero.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
 		r["in_reach"] += 1
+		if int(r["diag"]) < 30:
+			r["diag"] += 1
+			print("M06DIAG portée ", b.species, " dx=%.1f vx=%.1f attente=%.2f côté=%s ok=%s depuis=%s traversée=%s dist=%.0f portée=%.0f héros_vx=%.1f sol=%s" % [
+				b.global_position.x - hero.global_position.x, b.velocity.x, b.pressure_wait, b._pinch_side, b._pinch_ok,
+				b._pinch_from, b.pinch_crossing, b._pinch_distance(), b._pinch_reach(), hero.velocity.x, b.is_on_floor()])
 	for h: Hero in heroes:
 		if h != hero and b.pressure_wait >= 0.5 and absf(b.global_position.x - h.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
 			r["other_reach"] += 1
@@ -178,6 +189,19 @@ func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dic
 				if signf(b.global_position.x - hero.global_position.x) != ally_side:
 					r["pinch_opposite"] += 1
 				break
+
+
+## Relevé : quels coups concernent ce héros en même temps (pour comprendre un « 2 coups à la fois »).
+func _diag_busy(frame: int, h: Hero, heroes: Array[Hero], enemies: Array[Enemy]) -> void:
+	var parts: Array[String] = []
+	for e: Enemy in enemies:
+		if not is_instance_valid(e) or not e.is_alive() or e.current == null or not BUSY.has(e.phase):
+			continue
+		if e.target == h or _covers(e, h):
+			parts.append("%s %s phase=%d x=%.0f cible=J%d couvre=%s" % [(e as Beast).species if e is Beast else &"grunt",
+				e.current.id, e.phase, e.global_position.x, heroes.find(e.target) + 1, _covers(e, h)])
+	print("M06DIAG 2coups image=%d héros J%d x=%.0f autres=%s : %s" % [frame, heroes.find(h) + 1, h.global_position.x,
+		heroes.map(func(o: Hero) -> int: return roundi(o.global_position.x)), " | ".join(parts)])
 
 
 ## Héros concernés par le coup : celui que l'ennemi vise et ceux que sa zone couvre.

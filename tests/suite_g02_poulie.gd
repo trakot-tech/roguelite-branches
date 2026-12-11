@@ -20,6 +20,7 @@ func run(runner: Node) -> void:
 	await _echec_avant_seuil()
 	await _echec_apres_seuil()
 	await _ecriture_echoue()
+	await _accuse_navigateur_lent()
 	await _ecriture_concurrente()
 	await _repli_decoratif()
 	await _vue_invite()
@@ -251,6 +252,26 @@ func _ecriture_echoue() -> void:
 	arena.write_recovery("from_a")
 	t.check(not (_reprise(dir)["world"] as Dictionary).has(WorldMemory.KEY),
 		"G02 cas 4 · pas de garde jusqu'au seuil suivant : aucun recu écrit plus tard")
+	await t._cleanup(arena)
+
+
+# --- Cas 4 bis : navigateur, 2e point de reprise avant l'accusé du 1er (relecture GPT de Bobby, 11/12) ---
+
+func _accuse_navigateur_lent() -> void:
+	var dir := root.path_join("navigateur")
+	var arena := _arena(dir, true)
+	arena.web_save_wait = true  # comme sur le navigateur : rien n'est confirmé avant l'accusé
+	_in_a1(arena)
+	_regler(arena, NetSync.HOST_SLOT, NetSync.HOST_SLOT)
+	_franchir(arena)
+	var premier: Dictionary = (_reprise(dir)["world"] as Dictionary).get(WorldMemory.KEY, {}).get("anchors", {})
+	t.check(premier.has(ANCHOR) and arena.world.world_memory.is_empty() and arena._poulie_web_candidate != null,
+		"G02 cas 4 bis · seuil sur navigateur : recu écrit, pas encore confirmé au monde")
+	arena.write_recovery("from_a")
+	var second: Dictionary = (_reprise(dir)["world"] as Dictionary).get(WorldMemory.KEY, {}).get("anchors", {})
+	t.check(second.get(ANCHOR) == premier.get(ANCHOR) and arena.world.world_memory.is_empty()
+		and arena._poulie_web_candidate != null and arena._poulie_web_candidate.world_memory.has(ANCHOR),
+		"G02 cas 4 bis · 2e point de reprise avant l'accusé : le recu y est recopié, toujours en attente")
 	await t._cleanup(arena)
 
 

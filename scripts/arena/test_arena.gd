@@ -4070,15 +4070,23 @@ func write_recovery(entry: String) -> void:
 		else:
 			snap["biome_layout"] = BiomeLayout.room_checkpoint(world.world_seed, encounter, _room_entry, sector_def(), plan)
 	# P04 · G02 : le reçu en attente est écrit avec le seuil, dans la même opération, puis confirmé seulement si elle réussit.
+	# Relecture GPT de Bobby (11/12) : un reçu encore en attente d'accusé du navigateur est recopié dans
+	# ce nouveau point de reprise, sinon cette écriture (qui remplace l'attente) l'effacerait.
+	var waiting: WorldState = _poulie_web_candidate
 	var candidate: WorldState = null
-	if p04_world_memory and _poulie_crossing and not _poulie_pending.is_empty():
+	if waiting != null:
 		candidate = WorldState.from_dict(world.to_dict())
+		candidate.memory_merge(waiting.world_memory)
+	if p04_world_memory and _poulie_crossing and not _poulie_pending.is_empty():
+		if candidate == null:
+			candidate = WorldState.from_dict(world.to_dict())
 		candidate.memory_merge({WorldMemory.ANCHOR_POULIE: _poulie_pending})
+	if candidate != null:
 		snap["world"] = candidate.to_dict()
 	var ok := SaveStore.write(SaveStore.recovery_path(save_dir), "reprise", snap, coop_biomes_active)
-	_poulie_web_candidate = null  # une nouvelle écriture remplace (« superseded ») toute attente précédente
+	_poulie_web_candidate = waiting if not ok else null  # écriture ratée : l'ancienne attente reste
 	if candidate != null and ok:
-		if OS.has_feature("web") and save_dir.begins_with("user://"):
+		if web_save_wait and save_dir.begins_with("user://"):
 			_poulie_web_candidate = candidate
 		else:
 			world.memory_merge(candidate.world_memory)
@@ -4606,6 +4614,8 @@ var _poulie_pending: Dictionary = {}
 var _poulie_crossing: bool = false
 ## Web : écriture du seuil acceptée mais pas encore confirmée par le navigateur ; fusionnée au monde seulement sur « confirmed ».
 var _poulie_web_candidate: WorldState = null
+## Navigateur : un reçu n'est confirmé qu'après l'accusé d'IndexedDB (les tests peuvent l'allumer hors navigateur).
+var web_save_wait: bool = OS.has_feature("web")
 
 
 ## Pose les deux postes (hôte, invité ou solo : seul l'hôte les active).

@@ -191,7 +191,7 @@ static func from_dict(data: Variant) -> OrganicaWorm:
 ## Règles qui lient l'état, les PV, les combats, les parties et les matériaux (BUG-01, BUG-02) :
 ## - absent ou endormi : jamais touché (tous les PV, aucun combat, parties intactes) ;
 ## - éveillé ou en combat : vivant, il reste au moins un combat, PV au-dessus du seuil du combat suivant ;
-## - enfui : 0 PV, tous les combats faits, brèche ouverte ; mort : 0 PV, brèche fermée ;
+## - enfui : 0 PV, tous les combats faits, brèche ouverte ; mort : 0 PV, brèche fermée, même sans combat fait ;
 ## - une partie détruite a toujours donné son matériau, et un matériau vient toujours d'une partie détruite ;
 ## - les parties n'ont pas perdu plus de PV que le Ver lui-même.
 static func _coherent(saved_state: StringName, saved_hp: int, fights: int, hearts: int, breach: bool,
@@ -216,7 +216,8 @@ static func _coherent(saved_state: StringName, saved_hp: int, fights: int, heart
 		FLED:
 			return saved_hp == 0 and fights == total
 		DEAD:
-			return saved_hp == 0 and fights >= 1
+			# Le Ver primordial peut mourir avant tout combat de retraite (fights = 0) : c'est valide.
+			return saved_hp == 0
 	return false
 
 

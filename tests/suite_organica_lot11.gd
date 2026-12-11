@@ -127,6 +127,14 @@ func _test_review(t: Node) -> void:
 	fine["materials"] = [&"croc_ancestral"]
 	t.check(refused.is_empty() and OrganicaWorm.from_dict(fine) != null,
 		"VER-02 · BUG-01/02 · sauvegardes incohérentes refusées, la bonne acceptée (acceptées à tort : %s)" % [refused])
+	# Relecture GPT de Bobby (11/12) : Ver primordial tué pendant son 1er combat (aucun combat fini) → sauvegarde relisible.
+	var early := _present_worm(4)
+	early.wake(true)
+	early.engage()
+	var died: bool = early.fights_done == 0 and early.die_as_primordial()
+	var reread: OrganicaWorm = OrganicaWorm.from_dict(early.to_dict())
+	t.check(died and reread != null and reread.state == OrganicaWorm.DEAD and reread.hp == 0 and not reread.breach_open,
+		"VER-02 · Ver primordial mort sans combat fini : sauvegarde relue, toujours mort")
 
 
 func _with(data: Dictionary, changes: Dictionary) -> Dictionary:

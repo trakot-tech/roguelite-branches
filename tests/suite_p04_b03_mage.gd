@@ -54,8 +54,36 @@ func run(runner: Node) -> void:
 	var h3_on: int = await _ctt_delay()
 	t.check(h3_off >= 0 and h3_off <= 11 and h3_on >= 12 and h3_on <= 13,
 		"Mage · CTT : le 2e tir lourd part 12 images après l'appui avec l'essai (%d), comme avant sans (%d)" % [h3_on, h3_off])
+	# Relecture GPT de Bobby (11/12) : l'état copié chez l'invité garde « retour ouvert par un tir lourd lié ».
+	var carried: Array = await _ctt_links()
+	t.check(carried == [true, false, true],
+		"Mage · CTT : l'état réseau garde le retour après tir lourd lié, et le rend chez l'invité %s" % [carried])
 	MageKit.pilot_p04 = p04
 	MageKit.pilot_b04 = b04
+
+
+## C puis T lié : [l'état copié le note, il disparaît après remise à zéro, il revient après relecture].
+func _ctt_links() -> Array:
+	var out: Array = []
+	await _shots(func(h: Hero) -> void:
+		await _taps(h, 1)
+		while h.state != Hero.State.NORMAL or h.act != Hero.Act.NONE:
+			await t.get_tree().physics_frame
+		h.intent.heavy_pressed = true
+		h.intent.heavy_held = true
+		await t.get_tree().physics_frame
+		h.intent.heavy_pressed = false
+		h.intent.heavy_held = false
+		while h.act != Hero.Act.NONE:
+			await t.get_tree().physics_frame
+		var kit := h.kit as MageKit
+		var links: Dictionary = kit.link_state()
+		out.append(links.get("rfh", false) == true)
+		kit.clear_links()
+		out.append(kit._return_from_heavy)
+		kit.restore_links(links)
+		out.append(kit._return_from_heavy))
+	return out
 
 
 ## Joue `body` avec un Mage neuf et renvoie les tirs créés : [image du moteur, rayon, attaque].

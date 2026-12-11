@@ -124,6 +124,7 @@ func clear_links(_hero: Hero = null) -> void:
 	_pilot_combo = 0
 	_pilot_new_press = false
 	_pilot_f4 = false
+	_return_from_heavy = false
 
 
 func on_perfect_dodge(_hero: Hero) -> void:
@@ -158,6 +159,8 @@ func link_state() -> Dictionary:
 		links["perfect_dodge"] = _perfect_dodge_window
 	if _pilot_combo > 0 or _pilot_new_press or _pilot_f4:
 		links["pc"] = [_pilot_combo, _pilot_new_press, _pilot_since_shot, _pilot_f4]
+	if _return_from_heavy:
+		links["rfh"] = true  # relecture GPT de Bobby (11/12) : sans lui, l'invité recalculait mal le H3
 	return _store_pose(links)
 
 
@@ -180,6 +183,7 @@ func restore_links(state: Dictionary) -> void:
 	_pilot_new_press = ok and pc[1] == true
 	_pilot_since_shot = float(pc[2]) if ok and pc[2] is float else 0.0
 	_pilot_f4 = ok and pc[3] == true
+	_return_from_heavy = state.get("rfh", false) == true
 	_restore_pose(state, ATTACK_POSES)
 
 

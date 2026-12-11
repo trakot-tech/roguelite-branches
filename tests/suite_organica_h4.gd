@@ -54,7 +54,12 @@ func _test_spawn(t: Node) -> void:
 	actor.act(2)
 	var victim: OrganicaBeast = first[1]
 	var victim_id: int = victim.monster_id
+	Servant.clear_corpses()
 	victim._die()
+	var corpse: Array = Servant.corpses.filter(func(c: Dictionary) -> bool: return int(c.get("monster_id", -1)) == victim_id)
+	t.check(corpse.size() == 1 and int(corpse[0].get("stage", -1)) == expedition.bestiary.stage(victim_id),
+		"H-4 · un monstre tué dans une vraie salle laisse un seul cadavre relevable, avec son stade (%d)" % corpse.size())
+	Servant.clear_corpses()
 	t.check(expedition.bestiary.events(actor.monster_id) == before + 2
 		and expedition.bestiary.fate(victim_id) == OrganicaBestiary.DEAD,
 		"H-4 · les actions et la mort d'un monstre arrivent au registre")
