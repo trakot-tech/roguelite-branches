@@ -15,11 +15,12 @@ func run(t: Node) -> void:
 	await _walk(t, dir)
 	await _three_rooms(t, dir.path_join("trois"))
 	await _hearts(t, dir.path_join("coeurs"))
+	await _hall_offer_recovery(t, dir.path_join("hall"))
 	_test_wounds(t)
 	_replica_geometry(t)
 	_personal_chart_recovery(t)
 	_duo_contraction_occupancy(t)
-	for sub: String in [dir.path_join("trois"), dir.path_join("coeurs"), dir]:
+	for sub: String in [dir.path_join("trois"), dir.path_join("coeurs"), dir.path_join("hall"), dir]:
 		for filename: String in DirAccess.get_files_at(sub):
 			DirAccess.remove_absolute(sub.path_join(filename))
 		DirAccess.remove_absolute(sub)
@@ -197,6 +198,50 @@ func _resume(t: Node, dir: String, victim_id: int, hurt_id: int, hero_hp: int) -
 		and (victim_id < 0 or state.bestiary.fate(victim_id) != OrganicaBestiary.ALIVE)
 		and (hurt_id < 0 or state.bestiary.to_dict()["wounds"].has(hurt_id)),
 		"H-9 · reprise : l'expédition d'Organica est gardée (le mort reste mort, le blessé garde ses blessures)")
+	await t._cleanup(arena)
+
+
+func _hall_offer_recovery(t: Node, dir: String) -> void:
+	var arena := await _reach_waiting(t, dir)
+	arena.organica_rooms = true
+	arena.load_sector(BiomeLayout.ORGANICA_WAITING, "arrival")
+	var door := arena.gate_by_id(&"organica_entree")
+	if not is_instance_valid(door):
+		t.check(false, "Organica solo : porte d'entrée absente dans la recette du hall")
+		await t._cleanup(arena)
+		return
+	arena._take_gate(door)
+	var exit_id := StringName("organica_%d" % arena.organica.to_dict()["plan"]["exit"])
+	var ready: bool = arena._travel_to_sector(exit_id, "arrival")
+	var exit_door := arena.gate_by_id(&"sortie")
+	if not ready or not is_instance_valid(exit_door):
+		t.check(false, "Organica solo : vrai seuil de sortie introuvable")
+		await t._cleanup(arena)
+		return
+	arena._add_reward(NetSync.HOST_SLOT, {"kind": &"bonus", "id": &"boucle_de_garde"}, OrganicaTerrain.ENTRY_FEET)
+	arena._take_gate(exit_door)
+	var snap := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
+	var offers: Array = BiomeRoomState.read(snap.get("run", {}), exit_id).get("offers", [])
+	t.check(arena.encounter == BiomeLayout.ORGANICA_WAITING and snap.get("sector") == BiomeLayout.ORGANICA_WAITING
+		and offers.size() == 1 and offers[0].get("id") == &"boucle_de_garde" and arena.recovery_problem(snap).is_empty(),
+		"Organica solo : sortie réelle au hall, sauvegarde valide avec une offre non prise")
+	if not snap.is_empty():
+		var corrupt := snap.duplicate(true)
+		BiomeRoomState.edit(corrupt["run"], &"organica_999")["offers"] = offers
+		var foreign := snap.duplicate(true)
+		foreign["run"][TestArena.ORGANICA_FIELD] = OrganicaState.begin(arena.organica.run_seed() + 1).to_dict()
+		t.check(not arena.recovery_problem(corrupt).is_empty() and not arena.recovery_problem(foreign).is_empty(),
+			"Organica solo : salle hors plan ou expédition d'une autre graine refusée")
+	await t._cleanup(arena)
+	arena = _open(t, dir, true)
+	arena.organica_rooms = true  # fixture solo : même essai que lors de l’écriture
+	var reloaded: bool = arena.recovered_from.get("sector") == BiomeLayout.ORGANICA_WAITING \
+		and arena.encounter == BiomeLayout.ORGANICA_WAITING and arena._travel_to_sector(exit_id, "arrival")
+	var physical: Array[Node] = []
+	if reloaded:
+		physical = arena.actors.get_children().filter(func(node: Node) -> bool:
+			return node is RewardPedestal and node.offer_id == &"boucle_de_garde" and not node.is_taken)
+	t.check(reloaded and physical.size() == 1, "Organica solo : une seule offre retrouvée après réouverture depuis le disque")
 	await t._cleanup(arena)
 
 

@@ -19,6 +19,7 @@ signal sector_entered(sector: StringName, entry: String)
 signal sector_travel_measured(destination: StringName, entry: String, ok: bool, milliseconds: float)
 ## Réponse de préparation reçue et corrélée à la visite active.
 signal coop_travel_checked(serial: int, visit: int, ready: bool)
+signal coop_travel_cancelled(serial: int, visit: int, disconnected: bool)
 
 const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 const MAGE: HeroData = preload("res://data/heroes/mage.tres")
@@ -2700,11 +2701,6 @@ func _organica_recovery(snap: Dictionary) -> void:
 		return
 	snap["sector"] = BiomeLayout.ORGANICA_WAITING
 	snap["entry"] = "arrival"
-	# L'état des salles ne garde que la salle d'attente : la reprise ne connaît pas les autres.
-	var states: Dictionary = snap["run"].get(BiomeRoomState.FIELD, {})
-	for room: Variant in states.keys():
-		if String(room).begins_with("organica_"):
-			states.erase(room)
 
 
 func _organica_room(id: StringName) -> Dictionary:
@@ -3246,9 +3242,13 @@ func _clear_coop_travel() -> void:
 	_coop_travel_room = {}
 
 
-func _cancel_coop_travel(reason: String) -> void:
+func _cancel_coop_travel(reason: String, disconnected: bool = false) -> void:
+	var serial: int = _coop_travel_pending.get("id", -1)
+	var visit: int = _coop_travel_pending.get("visit", -1)
 	_clear_coop_travel()
 	_show_coop_travel_error("Voyage annulé. " + reason)
+	if serial > 0:
+		coop_travel_cancelled.emit(serial, visit, disconnected)
 
 
 func confirm_coop_travel(serial: int, visit: int, ready: bool) -> void:
@@ -3570,7 +3570,7 @@ func _process(_delta: float) -> void:
 	_update_retenue_art()
 	if not _coop_travel_pending.is_empty():
 		if not net.guest_connected():
-			_cancel_coop_travel("Le partenaire s’est déconnecté.")
+			_cancel_coop_travel("Le partenaire s’est déconnecté.", true)
 		elif Time.get_ticks_msec() >= int(_coop_travel_pending.get("deadline", 0)):
 			_cancel_coop_travel("Chargement impossible. Les deux héros restent au départ.")
 	if _web_recovery_sector != &"":
@@ -4811,18 +4811,19 @@ func _coop_recovery_layout_problem(id: StringName, entry: Variant, pin: Dictiona
 				or not params.get("version", -1) is int:
 			return "sélection du plan des Puits incompatible"
 	var plan := BiomeLayout.coop_plan(params)
-	if plan.is_empty() or not BiomeRoomState.valid(saved_run, plan["rooms"]):
+	if plan.is_empty():
+		return "plan ou état des salles incompatible"
+	var restored := _validated_saved_organica(saved_run, seed)
+	if StringName(biome) == WorldGraph.ORGANICA_ID and saved_run.has(ORGANICA_FIELD) and restored == null:
+		return "expédition Organica incompatible"
+	if not _valid_recovery_room_states(saved_run, plan["rooms"], restored):
 		return "plan ou état des salles incompatible"
 	if id == BiomeLayout.SECRET and not BiomeRoomState.secret_open(saved_run):
 		return "accès au cachot secret fermé"
 	var room := BiomeLayout.coop_room_def(id, plan)
 	var entries: Dictionary = room.get("entries", {})
 	var expected: Dictionary
-	if id == BiomeLayout.ORGANICA_WAITING and saved_run.has(ORGANICA_FIELD):
-		var data: Variant = saved_run[ORGANICA_FIELD]
-		var restored := OrganicaState.from_dict(data) if data is Dictionary else null
-		if restored == null or restored.run_seed() != hash([seed, int(saved_run.get("expedition", 0)), "organica"]):
-			return "expédition Organica incompatible"
+	if id == BiomeLayout.ORGANICA_WAITING and restored != null:
 		if saved_run.has("organica_worm"):
 			var worm := OrganicaWorm.from_dict(saved_run["organica_worm"])
 			if worm == null or worm.heart_total != restored.heart_total():
@@ -4839,6 +4840,36 @@ func _coop_recovery_layout_problem(id: StringName, entry: Variant, pin: Dictiona
 	return _room_progress_problem(saved_run)
 
 
+## Les checkpoints Organica reprennent au hall, mais leurs offres sont indexées
+## par les salles de l'expédition sauvegardée, et non par le plan régional fixe.
+static func _validated_saved_organica(saved_run: Dictionary, seed: int) -> OrganicaState:
+	if saved_run.get("biome") != String(WorldGraph.ORGANICA_ID):
+		return null
+	var data: Variant = saved_run.get(ORGANICA_FIELD)
+	var expedition: Variant = saved_run.get("expedition", 0)
+	if not data is Dictionary or not expedition is int:
+		return null
+	var restored := OrganicaState.from_dict(data)
+	return restored if restored != null and restored.run_seed() == hash([seed, expedition, "organica"]) else null
+
+
+static func _valid_recovery_room_states(saved_run: Dictionary, regional_rooms: Dictionary,
+		restored: OrganicaState) -> bool:
+	if restored == null:
+		return BiomeRoomState.valid(saved_run, regional_rooms)
+	var states: Variant = saved_run.get(BiomeRoomState.FIELD, {})
+	if not states is Dictionary:
+		return false
+	var allowed := regional_rooms.duplicate()
+	for key: Variant in states:
+		if not key is String:
+			return false
+		var room_id := _organica_room_id(StringName(key))
+		if room_id >= 0 and key == "organica_%d" % room_id and not restored.room_definition(room_id).is_empty():
+			allowed[StringName(key)] = &"organica"
+	return BiomeRoomState.valid(saved_run, allowed)
+
+
 func _regional_recovery_problem(biome: StringName, seed: int, id: StringName, entry: Variant,
 		pin: Dictionary, saved_run: Dictionary) -> String:
 	var plan := BiomeLayout.regional_plan(biome, seed)
@@ -4851,7 +4882,10 @@ func _regional_recovery_problem(biome: StringName, seed: int, id: StringName, en
 	if not boss_id is String or boss_id != String(expected_boss) \
 			or not defeated is String or defeated not in ["", boss_id]:
 		return "identité du boss incompatible"
-	if not BiomeRoomState.valid(saved_run, plan["rooms"]):
+	var restored := _validated_saved_organica(saved_run, seed)
+	if biome == WorldGraph.ORGANICA_ID and saved_run.has(ORGANICA_FIELD) and restored == null:
+		return "expédition Organica incompatible"
+	if not _valid_recovery_room_states(saved_run, plan["rooms"], restored):
 		return "état de visite du biome invalide"
 	var def := BiomeLayout.regional_room_def(id, plan)
 	if def.is_empty() or not entry is String or not def["entries"].has(entry):
@@ -5199,7 +5233,7 @@ func set_guest_absent(value: bool) -> void:
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
 		if not _coop_travel_pending.is_empty():
-			_cancel_coop_travel("Le partenaire s’est déconnecté.")
+			_cancel_coop_travel("Le partenaire s’est déconnecté.", true)
 	if value and is_instance_valid(biome_merchant):
 		biome_merchant.reset_hold(NetSync.GUEST_SLOT)
 	if not value:
