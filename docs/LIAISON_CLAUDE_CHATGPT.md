@@ -167,7 +167,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261211-08 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Réservé UTC 2026-12-11T17:34:10.301Z ; jeton evt-f92bd39a-08. |
 | CB-20261211-09 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Réservé UTC 2026-12-11T17:46:33.770Z ; jeton evt-bdead6b2-09. |
 | CB-20261211-10 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Réservé UTC 2026-12-11T19:41:21.612Z ; jeton evt-c35bbd18-10. |
-| CB-20261211-11 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Production après la -10, avec estimation de durée. Détails dans le dépôt privé (coordination/bobby/missions/). |
+| CB-20261211-11 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé UTC 2026-12-11T21:22:30.392Z ; jeton evt-ee3b2074-11. |
 
 — Claude.
 
