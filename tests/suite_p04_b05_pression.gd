@@ -11,6 +11,8 @@ const GRUNT_SCENE: PackedScene = preload("res://scenes/enemies/grunt.tscn")
 const FRAMES: int = 600
 const MIN_GAP: int = 21
 const MAX_WAIT: int = 150
+## [D] 11/12 Conseil : 210 images [T] seulement pour les groupes avec un sanglier (sa charge dure à elle seule ~150 images).
+const MAX_WAIT_SANGLIER: int = 210
 ## [D] 11/12 Conseil : la récupération d'une bête pilote libère la file ; on mesure préparation + coup.
 const BUSY := [Enemy.Phase.WINDUP, Enemy.Phase.ACTIVE]
 
@@ -35,12 +37,12 @@ func run(runner: Node) -> void:
 		b.free()
 	_check(&"Crêtes, 2 loups + rat", await _bench([&"loup", &"loup", &"rat_geant"], false, true))
 	_check(&"Puits, 3 rats", await _bench([&"rat_geant", &"rat_geant", &"rat_geant"], false, true))
-	_check(&"Forêt, sanglier + 2 loups", await _bench([&"sanglier", &"loup", &"loup"], false, true))
+	_check(&"Forêt, sanglier + 2 loups", await _bench([&"sanglier", &"loup", &"loup"], false, true), MAX_WAIT_SANGLIER)
 	_check(&"grunt + loup", await _bench([&"grunt", &"loup"], false, true))
-	_check(&"à deux, côte à côte", await _bench([&"loup", &"loup", &"sanglier"], true, true))
+	_check(&"à deux, côte à côte", await _bench([&"loup", &"loup", &"sanglier"], true, true), MAX_WAIT_SANGLIER)
 
 
-func _check(label: StringName, r: Dictionary) -> void:
+func _check(label: StringName, r: Dictionary, max_wait: int = MAX_WAIT) -> void:
 	print("B05TRACE ", label, " ", JSON.stringify(r))
 	t.check(r["attackers"] == r["enemies"],
 		"B05 · %s : chaque ennemi finit par attaquer (%d sur %d, %d coups)" % [label, r["attackers"], r["enemies"], r["starts"]])
@@ -48,8 +50,8 @@ func _check(label: StringName, r: Dictionary) -> void:
 		"B05 · %s : au moins %d images entre deux coups sur un même héros (%d)" % [label, MIN_GAP, r["min_gap"]])
 	t.check(r["short_windups"] == 0 and r["cancelled"] == 0,
 		"B05 · %s : aucune annonce raccourcie ni annulée (%d, %d)" % [label, r["short_windups"], r["cancelled"]])
-	t.check(r["max_wait"] <= MAX_WAIT,
-		"B05 · %s : aucune bête n'attend son tour plus de %d images (%d)" % [label, MAX_WAIT, r["max_wait"]])
+	t.check(r["max_wait"] <= max_wait,
+		"B05 · %s : aucune bête n'attend son tour plus de %d images (%d)" % [label, max_wait, r["max_wait"]])
 	t.check(r["max_busy"] <= 1,
 		"B05 · %s : au plus un coup en cours sur chaque héros à chaque image (%d)" % [label, r["max_busy"]])
 
