@@ -149,7 +149,8 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 ## M06 : mesures d'une bête en file (elle attend son tour, aucun coup en cours).
 func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dictionary, wait_xs: Dictionary) -> void:
 	var id: int = b.get_instance_id()
-	var queued: bool = b.pressure_wait > 0.0 and b.phase == Enemy.Phase.IDLE and b.target is Hero
+	# En file = vraiment bloquée par le tour de rôle (une fois son tour venu, elle s'approche pour frapper).
+	var queued: bool = b.pressure_wait > 0.0 and b.phase == Enemy.Phase.IDLE and b.target is Hero and not EnemyTactics.turn_free(b)
 	if not queued:
 		wait_xs.erase(id)
 		return

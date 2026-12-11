@@ -120,7 +120,25 @@ static func may_start_beast(attacker: Beast, spec: AttackSpec) -> bool:
 		return true
 	if not turn_free(attacker):
 		return false
+	if _crosses_busy_hero(attacker, hero):
+		return false
 	return not other_threat_hits(hero, spec.windup - STACK_MARGIN, spec.windup + spec.active + STACK_MARGIN, attacker)
+
+
+## P04 · M06 : à deux, un bond ou une charge vers un héros ne part pas si l'AUTRE héros, déjà frappé, se trouve
+## sur sa trajectoire (entre la bête et sa cible, ou juste derrière la cible) : jamais deux coups sur un même héros.
+static func _crosses_busy_hero(attacker: Beast, hero: Hero) -> bool:
+	var from: float = attacker.global_position.x
+	var to: float = hero.global_position.x
+	var dir: float = signf(to - from)
+	for node: Node in attacker.get_tree().get_nodes_in_group(&"heroes"):
+		var other := node as Hero
+		if other == null or other == hero or absf(other.global_position.y - attacker.global_position.y) > 40.0:
+			continue
+		var along: float = (other.global_position.x - from) * dir
+		if along > 0.0 and along <= absf(to - from) + 40.0 and melee_busy_on(other, attacker) >= MAX_MELEE_PER_HERO:
+			return true
+	return false
 
 
 ## P04 · B05 : le héros visé est libre et aucune bête pilote n'attend ce héros depuis plus longtemps.
