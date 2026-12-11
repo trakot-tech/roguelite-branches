@@ -132,7 +132,8 @@ static func _crosses_busy_hero(attacker: Beast, hero: Hero, spec: AttackSpec = n
 	var to: float = hero.global_position.x
 	var dir: float = signf(to - from)
 	# Une charge continue loin derrière sa cible (relevé du 11/12 : le sanglier visait J2 et traversait J1).
-	var reach: float = maxf(absf(to - from) + 40.0, attacker.lane_reach(spec) if spec != null else 0.0)
+	# +24 px : la zone de la charge dépasse son point d'arrivée d'une demi-largeur de corps, et le héros a la sienne.
+	var reach: float = maxf(absf(to - from) + 40.0, attacker.lane_reach(spec) + 24.0 if spec != null and attacker.lane_reach(spec) > 0.0 else 0.0)
 	for node: Node in attacker.get_tree().get_nodes_in_group(&"heroes"):
 		var other := node as Hero
 		if other == null or other == hero or absf(other.global_position.y - attacker.global_position.y) > 40.0:

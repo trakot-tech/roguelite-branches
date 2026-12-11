@@ -299,6 +299,14 @@ func _hold_queue(delta: float, d: Vector2) -> void:
 	var now: int = Engine.get_physics_frames()
 	if now - _pinch_check_frame >= PINCER_RECHECK:
 		_pinch_check_frame = now
+		# Relevé du 11/12 : un allié qui commence à frapper APRÈS notre choix, du même côté, nous laissait
+		# de son côté. On refait le choix : le côté opposé à celui qui frappe maintenant.
+		if _active_ally() != null:
+			var wanted: float = _pinch_choice(own_side)
+			if wanted != _pinch_side:
+				_pinch_side = wanted
+				_pinch_from = own_side
+				_pinch_travel = 0.0
 		_pinch_ok = _pinch_side == own_side or _pinch_side_clear(hero, _pinch_side)
 	if _pinch_travel >= PINCER_REACH_TIME:
 		_pinch_ok = false  # point jamais atteint (chemin bloqué) : on reste de son côté

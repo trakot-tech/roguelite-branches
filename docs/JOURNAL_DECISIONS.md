@@ -432,3 +432,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
   pendant un coup, C part en premier (avant : T gagnait toujours). Un appui trop vieux ne part jamais. Valeur [T].
 - [D] 11/12 · Game Feel V2 M05 (essai `FaucheuseKit.pilot_m05`, coupé par défaut) : 3 px en avant au départ de la
   Guillotine non chargée, même règle que M03. Mage : aucun pas (dossier). Valeur [T].
+- [D] 11/12 · P04 G07, météo de décor (essai `TestArena.p04_climate`, coupé par défaut) : une condition par visite,
+  tirée de la graine du secteur (même météo chez l'hôte et l'invité, rien d'envoyé sur le réseau), 11 conditions
+  du dossier (pulsation d'Organica exclue : expérimentale). Plafonds du dossier : 48 particules, opacité 0,12.
+  Effets réduits : 19 particules immobiles ; désactivés : rien. Jamais en même temps que la brume. Purement visuel.

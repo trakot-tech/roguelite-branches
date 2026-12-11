@@ -1104,6 +1104,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	faction_post = null
 	mist_marker = null
 	mist_veil = null
+	climate_layer = null
 	_resolved = false
 	_room_won = false
 	_final_pending = false
@@ -1388,6 +1389,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_spawn_amber(id, def)
 		_spawn_mist_marker(id, def)
 	_sync_mist_veil()
+	_sync_climate(id)
 	var keep_expedition: bool = id == BiomeLayout.ORGANICA_WAITING or _organica_room_id(id) >= 0 \
 		or (coop_biomes_active and (_coop_gate_in_progress or _restoring) and id != SectorDefs.START)
 	_place_team(def["entries"][entry], keep_expedition)
@@ -1734,6 +1736,33 @@ func misty_here() -> bool:
 	if not _is_remote_view() and (conflict == null or conflict.detached or not SectorDefs.is_run_sector(encounter)):
 		return false
 	return MistDefs.in_run(run, encounter)
+
+
+## P04 · G07 : région de la météo de décor pour ce secteur ("" = aucune).
+func climate_region(id: StringName) -> StringName:
+	if id == SectorDefs.START:
+		return &"refuge"
+	if id == BiomeLayout.FINAL_ROOM:
+		return &"boss_final"
+	return StringName(run.get("biome", ""))
+
+
+## P04 · G07 : pose la météo de décor (jamais avec la brume, qui a déjà son propre voile).
+func _sync_climate(id: StringName) -> void:
+	if not p04_climate or climate_layer != null or mist_veil != null:
+		return
+	var d: Dictionary = sector_def()
+	var top: float = d.get("top", 360.0 - float(d.get("height", 360.0)))
+	var grid: TerrainGrid = d.get("terrain")
+	var ox: float = grid.origin.x if grid != null else 0.0
+	var rect := Rect2(ox, top, float(d.get("width", 640.0)), float(d.get("bottom", 360.0)) - top)
+	var layer := ClimateLayer.new()
+	var seed_value: int = SectorBuilder.sector_seed(world.world_seed, int(run.get("expedition", world.expeditions_started)), id)
+	if not layer.setup(climate_region(id), seed_value, rect):
+		layer.free()
+		return
+	climate_layer = layer
+	level.add_child(layer)
 
 
 ## Pose ou retire le voile (rendu) selon le plan ; l'invité l'appelle à chaque méta de la visite.
@@ -4609,6 +4638,9 @@ var p04_fresh_rotation: bool = false
 ## seuil, dans la même opération que la sauvegarde native. Résultat décoratif : aucune collision
 ## changée, aucune récompense, pas de rejeu. Coupé = jeu strictement inchangé.
 var p04_world_memory: bool = false
+## P04 · G07 (essai, coupé par défaut) : météo de décor de la région (ClimateLayer), purement visuelle.
+var p04_climate: bool = false
+var climate_layer: ClimateLayer
 var poulie: PoulieCretes = null
 ## Reçu résolu mais pas encore écrit (mémoire seulement, perdu si l'écriture échoue : contrat P04 A.3).
 var _poulie_pending: Dictionary = {}

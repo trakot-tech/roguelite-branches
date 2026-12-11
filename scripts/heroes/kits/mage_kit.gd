@@ -159,7 +159,7 @@ func link_state() -> Dictionary:
 		links["perfect_dodge"] = _perfect_dodge_window
 	if _pilot_combo > 0 or _pilot_new_press or _pilot_f4:
 		links["pc"] = [_pilot_combo, _pilot_new_press, _pilot_since_shot, _pilot_f4]
-	if _return_from_heavy:
+	if _return_from_heavy and _return_window > 0.0:  # hors du retour, il ne sert à rien : ne pas l'envoyer
 		links["rfh"] = true  # relecture GPT de Bobby (11/12) : sans lui, l'invité recalculait mal le H3
 	return _store_pose(links)
 
