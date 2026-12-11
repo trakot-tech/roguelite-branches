@@ -137,6 +137,8 @@ func _ready() -> void:
 			_host_arbitration.call_deferred()
 		"combo_sim":
 			_host_combo_sim.call_deferred()
+		"mage_f4":
+			_host_mage_f4.call_deferred()
 		"host_guest_profile":
 			_host_guest_profile.call_deferred()
 		"client_guest_profile", "client_guest_profile_reconnect":
@@ -343,6 +345,27 @@ func c_quit(code: int) -> void:
 	_finish(code)
 
 
+## P04 · essai Mage à deux : l'invité joue lui-même une suite d'appuis, image par image,
+## comme un vrai joueur (le retard réseau s'applique ensuite à ses commandes).
+## Chaque pas : [image, champs de l'intention] ; les champs maintenus sont remis à faux l'image suivante.
+@rpc("authority", "call_remote", "reliable")
+func c_play(steps: Array) -> void:
+	net.use_device_input = false
+	var by_frame: Dictionary = {}
+	var last: int = 0
+	for step: Array in steps:
+		by_frame[int(step[0])] = step[1]
+		last = maxi(last, int(step[0]))
+	for frame: int in last + 2:
+		net.local_intent.attack_held = false
+		net.local_intent.heavy_held = false
+		if by_frame.has(frame):
+			var fields: Dictionary = by_frame[frame]
+			for key: String in fields:
+				net.local_intent.set(key, fields[key])
+		await get_tree().physics_frame
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func h_report(id: int, view: Dictionary) -> void:
 	_reports[id] = view
@@ -372,7 +395,7 @@ func client_view() -> Dictionary:
 		"cam": arena.camera.global_position, "local_pos": lh.global_position if lh != null else Vector2.INF,
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
 		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
-		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp()}
+		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp(), "mage_pa": _mage_remote_path()}
 	if arena.encounter == BiomeLayout.CRETES_BOSS:
 		for node: Node in arena.actors.get_children():
 			if is_instance_valid(node) and node is BossCretes:
@@ -2182,6 +2205,86 @@ func _host_combo_sim() -> void:
 	_finish(0 if _failed == 0 else 1)
 
 
+## P04 · B03/B04 : Mage de l'invité sous 150 ms par sens et 5 % de pertes. L'invité tape C, C, C puis T.
+## Avec une voie du Mage : le tir lourd final (F4) part 12 images après le début de la préparation chez
+## l'hôte, et l'invité reçoit la voie ("pa"). Sans voie : tir lourd normal (10 images), aucune voie reçue.
+func _host_mage_f4() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (Mage F4, latence simulee %d ms, perte %.0f %%)" % [net.sim_latency_ms, net.sim_loss * 100.0])
+	await wait_s(0.5)
+	arena.load_sector(&"grunts")
+	await wait_s(0.5)
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	check(guest_hero() != null and guest_hero().kit is MageKit, "Mage F4 : l'invite joue le Mage")
+	var p04: bool = MageKit.pilot_p04
+	var b04: bool = MageKit.pilot_b04
+	MageKit.pilot_p04 = true
+	MageKit.pilot_b04 = true
+	var with_path: Dictionary = await _mage_f4_run(&"pyromancien")
+	var no_path: Dictionary = await _mage_f4_run(&"")
+	MageKit.pilot_p04 = p04
+	MageKit.pilot_b04 = b04
+	print("NET mesure Mage F4 a %d ms : avec voie %s ; sans voie %s" % [net.sim_latency_ms, JSON.stringify(with_path), JSON.stringify(no_path)])
+	check(with_path["bolts"] == 3 and with_path["heavies"] == 1 and no_path["bolts"] == 3 and no_path["heavies"] == 1,
+		"Mage F4 : chez l'hote, 3 tirs puis 1 tir lourd de l'invite, avec et sans voie (%d+%d, %d+%d)" % [with_path["bolts"], with_path["heavies"], no_path["bolts"], no_path["heavies"]])
+	check(with_path["delay"] >= 11 and with_path["delay"] <= 13,
+		"Mage F4 : avec une voie, le tir lourd de l'invite part 12 images apres le debut de sa preparation (+-1) (%d)" % with_path["delay"])
+	check(no_path["delay"] >= 9 and no_path["delay"] <= 11,
+		"Mage F4 : sans voie, tir lourd normal (10 images +-1) (%d)" % no_path["delay"])
+	check(with_path["pa"] == "pyromancien" and no_path["pa"] == "",
+		"Mage F4 : l'invite recoit la voie de son Mage (%s), et plus rien sans voie (%s)" % [with_path["pa"], no_path["pa"]])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+## Un essai : règle la voie du Mage de l'invité (chez l'hôte), l'invité tape C C C T, l'hôte relève
+## ses tirs et l'image où la préparation du tir lourd commence.
+func _mage_f4_run(path: StringName) -> Dictionary:
+	var g := guest_hero()
+	g.progress_summary["path"] = path
+	place(g, 260.0, 1)
+	place(host_hero(), 600.0, -1)
+	var lag: float = net.sim_latency_ms / 500.0
+	await wait_s(0.8 + lag)
+	var r := {"bolts": 0, "heavies": 0, "delay": -1, "pa": "?"}
+	var seen: Dictionary = {}
+	var charge_frame: Array = [-1]
+	var heavy_frame: Array = [-1]
+	var watcher := func() -> void:
+		if not is_instance_valid(g):
+			return
+		if charge_frame[0] < 0 and g.act == Hero.Act.CHARGE:
+			charge_frame[0] = Engine.get_physics_frames()
+		for child: Node in g.get_parent().get_children():
+			if child is Projectile and not seen.has(child.get_instance_id()):
+				seen[child.get_instance_id()] = true
+				var p := child as Projectile
+				if p.info == null or p.info.source_slot != NetSync.GUEST_SLOT:
+					continue
+				if p.info.ability_id == &"mage_heavy":
+					r["heavies"] += 1
+					if heavy_frame[0] < 0:
+						heavy_frame[0] = Engine.get_physics_frames()
+				else:
+					r["bolts"] += 1
+	get_tree().physics_frame.connect(watcher)
+	var tap := {"attack_pressed": true, "attack_held": true}
+	c_play.rpc_id(net._guest_peer, [[0, tap], [15, tap], [30, tap], [40, {"heavy_pressed": true, "heavy_held": true}]])
+	await wait_s(1.5 + 2.0 * lag)
+	get_tree().physics_frame.disconnect(watcher)
+	if charge_frame[0] >= 0 and heavy_frame[0] >= 0:
+		r["delay"] = heavy_frame[0] - charge_frame[0]
+	var v := await report()
+	r["pa"] = str(v.get("mage_pa", "?"))
+	await wait_s(0.5)
+	return r
+
+
 ## T-16 : l'invité équipé (relique prise par ses commandes + une relique donnée) perd SEUL sa
 ## connexion ; la session continue chez l'hôte ; il revient avec son jeton : identité et inventaire
 ## identiques avant/après, vus de l'hôte ET de l'invité. (Deux instances invitées successives.)
@@ -2613,6 +2716,14 @@ func _host_j8_resume_2() -> void:
 # --- PNJ : vus par l'invité, conversation locale chez lui ---------------------------------------
 
 ## PNJ affichés ici : {id: [pieds, animation, réplique principale, reprises]}.
+## Voie du Mage reçue de l'hôte, lue chez l'invité (P04 B04).
+func _mage_remote_path() -> String:
+	var h := arena.hero_for_slot(NetSync.GUEST_SLOT)
+	if h == null or not h.kit is MageKit:
+		return ""
+	return String((h.kit as MageKit)._remote_path)
+
+
 func _npc_view() -> Dictionary:
 	var out: Dictionary = {}
 	for n: Node in arena.actors.get_children():

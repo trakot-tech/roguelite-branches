@@ -547,6 +547,9 @@ echo "== Scénario 63 : Veilleur en duo, coupure pendant l’annonce, relève et
 PROFILE63=$(mktemp -d "$OUT/63_profils.XXXXXX") || exit 1
 PAIR_SAVE_ROOT="$PROFILE63" run_pair_cut 63_final_lot5 24775 final_lot5 --coop-biomes-trial --lag=80 --loss=0.02
 
+echo "== Scénario 64 (P04, essai) : Mage de l'invité, C C C puis T, avec et sans voie, 150 ms par sens et 5 % de pertes"
+run_pair 64_mage_f4 24776 mage_f4 --lag=150 --loss=0.05
+
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
 	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done
