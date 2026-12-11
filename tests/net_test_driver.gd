@@ -2905,11 +2905,13 @@ func _host_pnj_cut() -> void:
 	c_talk.rpc_id(net._guest_peer, "interact")
 	var talking := await wait_until(func() -> bool: return gh.intent.talking, 5.0)
 	check(talking, "%s : l'hote voit l'invite en conversation avant la coupure" % label)
+	var npcs_before: int = _npc_view().size()
 	# Coupure en pleine conversation.
 	c_quit.rpc_id(net._guest_peer, 0)
 	check(await wait_until(func() -> bool: return not net.guest_connected(), 15.0), "%s : l'hote detecte le depart de l'invite" % label)
-	check(guest_hero().absent and not guest_hero().intent.talking and not arena.npc_talk.is_open(),
-		"%s : heros de l'invite hors jeu, plus en conversation, aucune boite ouverte chez l'hote" % label)
+	check(guest_hero().absent, "%s : heros de l'invite hors jeu" % label)
+	check(not guest_hero().intent.talking, "%s : heros de l'invite parti, plus en conversation" % label)
+	check(not arena.npc_talk.is_open(), "%s : aucune boite ouverte chez l'hote" % label)
 	_write_marker("coupure")
 	check(await wait_until(net.guest_connected, 60.0), "%s : l'invite revient avec son jeton" % label)
 	await wait_s(1.0 + net.sim_latency_ms / 250.0)
@@ -2925,8 +2927,8 @@ func _host_pnj_cut() -> void:
 	client_intent({"move": 0.0})
 	check(moved, "%s : au retour, les commandes de l'invite passent (deplacement %.1f px)" % [label, gh.global_position.x - gx])
 	v = await report()
-	check(_npc_view().size() == 3 and (v.get("npcs", {}) as Dictionary).size() == 3,
-		"%s : toujours 3 PNJ chez l'hote et chez l'invite, aucun en double (%d, %d)" % [label, _npc_view().size(), (v.get("npcs", {}) as Dictionary).size()])
+	check(npcs_before > 0 and _npc_view().size() == npcs_before and (v.get("npcs", {}) as Dictionary).size() == npcs_before,
+		"%s : autant de PNJ qu'avant la coupure chez l'hote et chez l'invite, aucun en double (avant %d ; hote %d, invite %d)" % [label, npcs_before, _npc_view().size(), (v.get("npcs", {}) as Dictionary).size()])
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)

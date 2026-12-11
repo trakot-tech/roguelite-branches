@@ -309,6 +309,7 @@ func set_absent(value: bool) -> void:
 		remove_from_group(&"heroes")
 		collision_layer = 0
 		process_mode = Node.PROCESS_MODE_DISABLED
+		intent = HeroIntent.new()  # P04 · G06 : un joueur parti ne garde aucune commande (ni drapeau de conversation)
 	else:
 		add_to_group(&"heroes")
 		collision_layer = Combat.HERO_MASK
