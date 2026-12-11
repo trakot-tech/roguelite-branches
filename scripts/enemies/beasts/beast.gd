@@ -336,6 +336,11 @@ func _hold_queue(delta: float, d: Vector2) -> void:
 	var gap: float = spot - global_position.x
 	# Elle change de côté tant qu'elle n'est pas arrivée à PINCER_ARRIVED px de son nouveau point.
 	pinch_crossing = _pinch_ok and _pinch_side != _pinch_from and absf(gap) > PINCER_ARRIVED
+	# Relevé du 11/12 (run 48806519156) : une traversée abandonnée fait demi-tour au contact du héros.
+	# Tant qu'elle n'est pas ressortie de sa portée pour rejoindre son point, c'est encore un passage :
+	# aucune annonce n'en part.
+	if absf(gap) > PINCER_ARRIVED and absf(global_position.x - hero.global_position.x) < _pinch_reach():
+		pinch_crossing = true
 	if _pinch_ok and absf(gap) <= PINCER_ARRIVED:
 		_pinch_from = _pinch_side
 	if absf(gap) > PINCER_ARRIVED:
