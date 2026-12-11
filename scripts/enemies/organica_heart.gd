@@ -295,20 +295,21 @@ func attack_by_id(id: StringName) -> AttackSpec:
 
 
 func net_state() -> Dictionary:
-	var snapshot := super()
+	var snapshot: Dictionary = super()
 	snapshot["heart_kind"] = kind
 	snapshot["heart_traits"] = traits
 	return snapshot
 
 
 func apply_net_state(snapshot: Dictionary) -> void:
-	var received := StringName(snapshot.get("heart_kind", kind))
+	var received := StringName(str(snapshot.get("heart_kind", kind)))
 	if FACTS.has(received):
 		kind = received
 		traits.clear()
-		for trait: Variant in snapshot.get("heart_traits", []):
-			if MUTANT_POOL.has(trait) and not traits.has(trait):
-				traits.append(trait)
+		for raw: Variant in snapshot.get("heart_traits", []):
+			var mutation := StringName(str(raw))
+			if MUTANT_POOL.has(mutation) and not traits.has(mutation):
+				traits.append(mutation)
 	super(snapshot)
 
 
