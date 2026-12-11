@@ -304,6 +304,15 @@ func _hold_queue(delta: float, d: Vector2) -> void:
 		_pinch_ok = false  # point jamais atteint (chemin bloqué) : on reste de son côté
 	var side: float = _pinch_side if _pinch_ok else own_side
 	var dist: float = _pinch_distance()
+	# Jamais d'attente près de l'autre héros (son coup pourrait le toucher pendant qu'un allié le frappe) :
+	# l'autre côté, sinon l'ancien recul.
+	if _near_other_hero(hero, side, dist):
+		if not _near_other_hero(hero, -side, dist):
+			side = -side
+		else:
+			pinch_crossing = false
+			_approach(delta, d, _waiting_distance(delta))
+			return
 	_pinch_clock += delta
 	var period: float = 0.6 + fposmod(_home.x * 0.37, 0.2)  # [T] décalé par bête, sans hasard (calculé chez l'hôte)
 	var step: float = 0.0
@@ -362,12 +371,17 @@ func _pinch_side_clear(hero: Node2D, side: float) -> bool:
 		var floor_q := PhysicsRayQueryParameters2D.create(foot, foot + Vector2(0, 24), Combat.WORLD_MASK | Combat.PLATFORM_MASK)
 		if space.intersect_ray(floor_q).is_empty():
 			return false
-	var spot := hero.global_position.x + side * _pinch_distance()
+	return not _near_other_hero(hero, side, _pinch_distance())
+
+
+## Vrai si un autre héros est à moins de PINCER_CLEAR px du point d'attente de ce côté.
+func _near_other_hero(hero: Node2D, side: float, dist: float) -> bool:
+	var spot: float = hero.global_position.x + side * dist
 	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 		var h := node as Node2D
 		if h != null and h != hero and absf(h.global_position.x - spot) < PINCER_CLEAR:
-			return false
-	return true
+			return true
+	return false
 
 
 ## Distance d'attente d'où le geste de l'espèce part aussitôt [T] (surchargée par espèce).

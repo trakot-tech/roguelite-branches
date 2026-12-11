@@ -130,8 +130,11 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 					last_start[h] = frame
 			elif was == Enemy.Phase.WINDUP and p != Enemy.Phase.WINDUP:
 				r["cancelled"] += 1  # personne ne pare ni n'étourdit ici : une annonce ne doit jamais tomber
-			if p == Enemy.Phase.WINDUP and was != Enemy.Phase.WINDUP and bool(crossing_before.get(id, false)):
-				r["cross_starts"] += 1
+			if p == Enemy.Phase.WINDUP and was != Enemy.Phase.WINDUP:
+				if bool(crossing_before.get(id, false)):
+					r["cross_starts"] += 1
+				if e.target is Node2D:
+					e.set_meta(&"m06_side", signf(e.global_position.x - (e.target as Node2D).global_position.x))
 			last[id] = p
 			if e is Beast:
 				r["max_wait"] = maxi(r["max_wait"], int(round((e as Beast).pressure_wait * 60.0)))
@@ -151,10 +154,11 @@ func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dic
 		wait_xs.erase(id)
 		return
 	var hero := b.target as Hero
-	if absf(b.global_position.x - hero.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
+	# Une demi-seconde [T] pour s'écarter : elle entre souvent en file juste après son propre coup, au contact.
+	if b.pressure_wait >= 0.5 and absf(b.global_position.x - hero.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
 		r["in_reach"] += 1
 	for h: Hero in heroes:
-		if h != hero and absf(b.global_position.x - h.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
+		if h != hero and b.pressure_wait >= 0.5 and absf(b.global_position.x - h.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
 			r["other_reach"] += 1
 	var xs: Array = wait_xs.get(id, [])
 	xs.append(b.global_position.x)
@@ -168,7 +172,9 @@ func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dic
 		for e: Enemy in enemies:
 			if is_instance_valid(e) and e != b and e.target == hero and (e.phase == Enemy.Phase.WINDUP or e.phase == Enemy.Phase.ACTIVE):
 				r["pinch_frames"] += 1
-				if signf(b.global_position.x - hero.global_position.x) != signf(e.global_position.x - hero.global_position.x):
+				# Côté de l'allié au début de sa préparation (la charge du sanglier traverse le héros).
+				var ally_side: float = float(e.get_meta(&"m06_side", signf(e.global_position.x - hero.global_position.x)))
+				if signf(b.global_position.x - hero.global_position.x) != ally_side:
 					r["pinch_opposite"] += 1
 				break
 
