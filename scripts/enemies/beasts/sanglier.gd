@@ -40,6 +40,23 @@ func _preferred_distance() -> float:
 	return 110.0
 
 
+## P04 · M06 [T] : en file, le sanglier reste dans l'axe à 110 px et ne change de côté que si un allié
+## se trouve entre lui et le héros (sa charge le traverserait).
+func _pinch_choice(own_side: float) -> float:
+	var hero := target as Node2D
+	var lo: float = minf(hero.global_position.x, global_position.x)
+	var hi: float = maxf(hero.global_position.x, global_position.x)
+	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
+		var e := node as Enemy
+		if e != null and e != self and e.is_alive() and e.global_position.x > lo and e.global_position.x < hi:
+			return -own_side
+	return own_side
+
+
+func _pinch_reach() -> float:
+	return 30.0
+
+
 func _on_windup_start(spec: AttackSpec) -> void:
 	if spec == charge:
 		aim_point = global_position + Vector2(facing * minf(free_run(facing, CHARGE_SPEED * CHARGE_MAX), _ledge_run(CHARGE_SPEED * CHARGE_MAX)), 0)

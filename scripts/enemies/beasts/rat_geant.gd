@@ -63,6 +63,15 @@ func _preferred_distance() -> float:
 	return 12.0
 
 
+## P04 · M06 [T] : en file, le rat attend à 36 px (sa morsure part de 18 px).
+func _pinch_distance() -> float:
+	return 36.0
+
+
+func _pinch_reach() -> float:
+	return 18.0
+
+
 func _pack_size() -> int:
 	var n: int = 0
 	for node: Node in get_tree().get_nodes_in_group(&"beasts"):

@@ -40,6 +40,14 @@ func run(runner: Node) -> void:
 	_check(&"Forêt, sanglier + 2 loups", await _bench([&"sanglier", &"loup", &"loup"], false, true), MAX_WAIT_SANGLIER)
 	_check(&"grunt + loup", await _bench([&"grunt", &"loup"], false, true))
 	_check(&"à deux, côte à côte", await _bench([&"loup", &"loup", &"sanglier"], true, true), MAX_WAIT_SANGLIER)
+	# M06 : tenaille mesurée sur sol libre (2 loups + rat), puis héros écartés de 80, 120 et 200 px.
+	var pinch: Dictionary = await _bench([&"loup", &"loup", &"rat_geant"], false, true)
+	print("M06TRACE tenaille ", JSON.stringify(pinch))
+	if Beast.PRESSURE_PINCER:
+		t.check(pinch["pinch_frames"] == 0 or pinch["pinch_opposite"] * 10 >= pinch["pinch_frames"] * 7,
+			"M06 · tenaille : après 90 images d'attente, la bête en file est du côté opposé à celle qui frappe (%d sur %d images, 70 %% demandés)" % [pinch["pinch_opposite"], pinch["pinch_frames"]])
+	for gap: float in [80.0, 120.0, 200.0]:
+		_check(StringName("à deux, écartés de %d px" % int(gap)), await _bench([&"loup", &"loup", &"sanglier"], true, true, gap), MAX_WAIT_SANGLIER)
 
 
 func _check(label: StringName, r: Dictionary, max_wait: int = MAX_WAIT) -> void:
@@ -54,17 +62,25 @@ func _check(label: StringName, r: Dictionary, max_wait: int = MAX_WAIT) -> void:
 		"B05 · %s : aucune bête n'attend son tour plus de %d images (%d)" % [label, max_wait, r["max_wait"]])
 	t.check(r["max_busy"] <= 1,
 		"B05 · %s : au plus un coup en cours sur chaque héros à chaque image (%d)" % [label, r["max_busy"]])
+	if not Beast.PRESSURE_PINCER:
+		return
+	t.check(r["in_reach"] == 0 and r["other_reach"] == 0,
+		"M06 · %s : en file, jamais à portée de son propre coup, ni de l'autre héros (%d, %d images)" % [label, r["in_reach"], r["other_reach"]])
+	t.check(r["still_windows"] == 0,
+		"M06 · %s : en file, la bête bouge d'au moins 6 px par seconde d'attente (%d secondes immobiles)" % [label, r["still_windows"]])
+	t.check(r["cross_starts"] == 0,
+		"M06 · %s : aucune annonce pendant un changement de côté (%d)" % [label, r["cross_starts"]])
 
 
 ## Banc plat : un héros passif (ou deux, côte à côte) et des ennemis autour. L'interrupteur n'est
 ## allumé que pendant ce banc, puis remis à sa valeur.
-func _bench(kinds: Array[StringName], duo: bool, pilot: bool) -> Dictionary:
+func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 16.0) -> Dictionary:
 	var before: bool = EnemyTactics.pressure_pilot
 	EnemyTactics.pressure_pilot = pilot
 	var world: Node2D = t._make_world()
 	var heroes: Array[Hero] = [t._spawn_hero(world, SABREUR, 400.0)]
 	if duo:
-		heroes.append(t._spawn_hero(world, MAGE, 416.0))
+		heroes.append(t._spawn_hero(world, MAGE, 400.0 + duo_gap))
 	for h: Hero in heroes:
 		h.health.max_hp = 100000
 		h.health.reset()
@@ -82,7 +98,11 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool) -> Dictionary:
 	var last_start: Dictionary = {}  # héros -> image du dernier début de coup qui le concernait
 	var who: Dictionary = {}
 	var r := {"enemies": enemies.size(), "starts": 0, "attackers": 0, "min_gap": 9999, "short_windups": 0,
-		"cancelled": 0, "max_wait": 0, "max_busy": 0}
+		"cancelled": 0, "max_wait": 0, "max_busy": 0,
+		# M06 : en file, jamais dans sa propre portée ; bouge vraiment ; tenaille ; aucune annonce en traversée.
+		"in_reach": 0, "still_windows": 0, "pinch_frames": 0, "pinch_opposite": 0, "cross_starts": 0, "other_reach": 0}
+	var wait_xs: Dictionary = {}  # bête -> positions x des images d'attente consécutives
+	var crossing_before: Dictionary = {}
 	for frame: int in FRAMES:
 		await t.get_tree().physics_frame
 		for h: Hero in heroes:
@@ -110,13 +130,47 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool) -> Dictionary:
 					last_start[h] = frame
 			elif was == Enemy.Phase.WINDUP and p != Enemy.Phase.WINDUP:
 				r["cancelled"] += 1  # personne ne pare ni n'étourdit ici : une annonce ne doit jamais tomber
+			if p == Enemy.Phase.WINDUP and was != Enemy.Phase.WINDUP and bool(crossing_before.get(id, false)):
+				r["cross_starts"] += 1
 			last[id] = p
 			if e is Beast:
 				r["max_wait"] = maxi(r["max_wait"], int(round((e as Beast).pressure_wait * 60.0)))
+				_queue_metrics(e as Beast, heroes, enemies, r, wait_xs)
+				crossing_before[id] = (e as Beast).pinch_crossing
 	r["attackers"] = who.size()
 	await t._cleanup(world)
 	EnemyTactics.pressure_pilot = before
 	return r
+
+
+## M06 : mesures d'une bête en file (elle attend son tour, aucun coup en cours).
+func _queue_metrics(b: Beast, heroes: Array[Hero], enemies: Array[Enemy], r: Dictionary, wait_xs: Dictionary) -> void:
+	var id: int = b.get_instance_id()
+	var queued: bool = b.pressure_wait > 0.0 and b.phase == Enemy.Phase.IDLE and b.target is Hero
+	if not queued:
+		wait_xs.erase(id)
+		return
+	var hero := b.target as Hero
+	if absf(b.global_position.x - hero.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
+		r["in_reach"] += 1
+	for h: Hero in heroes:
+		if h != hero and absf(b.global_position.x - h.global_position.x) < b._pinch_reach() and not b.pinch_crossing:
+			r["other_reach"] += 1
+	var xs: Array = wait_xs.get(id, [])
+	xs.append(b.global_position.x)
+	if xs.size() >= 60:
+		if float(xs.max()) - float(xs.min()) < 6.0:
+			r["still_windows"] += 1
+		xs.clear()
+	wait_xs[id] = xs
+	# Tenaille : après 90 images d'attente, côté opposé à la bête qui frappe le même héros.
+	if b.pressure_wait * 60.0 >= 90.0:
+		for e: Enemy in enemies:
+			if is_instance_valid(e) and e != b and e.target == hero and (e.phase == Enemy.Phase.WINDUP or e.phase == Enemy.Phase.ACTIVE):
+				r["pinch_frames"] += 1
+				if signf(b.global_position.x - hero.global_position.x) != signf(e.global_position.x - hero.global_position.x):
+					r["pinch_opposite"] += 1
+				break
 
 
 ## Héros concernés par le coup : celui que l'ennemi vise et ceux que sa zone couvre.
