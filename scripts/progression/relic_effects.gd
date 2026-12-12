@@ -28,7 +28,8 @@ static func hero_for_slot(from: Node, slot: int) -> Hero:
 		return null
 	for node: Node in from.get_tree().get_nodes_in_group(&"heroes"):
 		var h := node as Hero
-		if h != null and h.player_slot == slot:
+		if h != null and h.player_slot == slot \
+				and (not from is Node2D or Combat.same_world(from as Node2D, h)):
 			return h
 	return null
 
@@ -95,7 +96,7 @@ static func on_dodge(hero: Hero) -> int:
 	var n: int = 0
 	for node: Node in hero.get_tree().get_nodes_in_group(Combat.THREAT_GROUP):
 		# Les ondes au sol restent à sauter (contre-jeu prévu) : seuls les projectiles volants sont dissipés.
-		if node is EnemyProjectile and (node as EnemyProjectile).kind != &"wave" and (node as EnemyProjectile).global_position.distance_to(hero.global_position + Vector2(0, -12)) <= WIND_RADIUS:
+		if node is EnemyProjectile and Combat.same_world(hero, node as Node2D) and (node as EnemyProjectile).kind != &"wave" and (node as EnemyProjectile).global_position.distance_to(hero.global_position + Vector2(0, -12)) <= WIND_RADIUS:
 			node.queue_free()
 			n += 1
 	return n
@@ -117,7 +118,7 @@ static func heavy_stagger(hero: Hero, enemies: Array[Enemy]) -> void:
 	if hero.predicting or not hero.loadout.has(&"fer_leste"):
 		return
 	for e: Enemy in enemies:
-		if e is TierBoss or e is BossDraft or not e.is_alive() or e.phase == Enemy.Phase.ACTIVE:
+		if not Combat.same_world(hero, e) or e is TierBoss or e is BossDraft or not e.is_alive() or e.phase == Enemy.Phase.ACTIVE:
 			continue
 		if e is FactionUnit and not (e as FactionUnit).accepts_indirect_damage():
 			continue

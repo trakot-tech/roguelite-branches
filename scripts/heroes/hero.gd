@@ -1369,7 +1369,7 @@ func schedule_effect(delay: float, kind: StringName, pos: Vector2, origin: Strin
 	if _deferred_window.size() >= RelicEffects.MAX_DEFERRED_PER_SECOND:
 		return false
 	_deferred_window.append(_clock_fx)
-	_deferred.append({"t": delay, "kind": kind, "pos": pos, "origin": origin})
+	_deferred.append({"t": delay, "kind": kind, "pos": pos, "origin": origin, "space": get_world_2d().space})
 	if delay <= 0.0:
 		_tick_deferred(0.0)
 	return true
@@ -1386,7 +1386,8 @@ func _tick_deferred(delta: float) -> void:
 			due.append(e)
 	for e: Dictionary in due:
 		_deferred.erase(e)
-		RelicEffects.run_deferred(self, e["kind"], e["pos"], e.get("origin", &""))
+		if e["space"] == get_world_2d().space:
+			RelicEffects.run_deferred(self, e["kind"], e["pos"], e.get("origin", &""))
 
 
 # --- Afflictions (V2.4) -----------------------------------------------------

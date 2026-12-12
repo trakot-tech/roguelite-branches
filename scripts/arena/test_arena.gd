@@ -6429,7 +6429,7 @@ func _recover_coop_threshold_rewards(snap: Dictionary) -> bool:
 
 
 func _patch_coop_threshold_rewards() -> bool:
-	if save_dir.is_empty():
+	if save_dir.is_empty() or organica_split_active():
 		return false
 	var path := SaveStore.recovery_path(save_dir)
 	var snap := SaveStore.read(path, "reprise")

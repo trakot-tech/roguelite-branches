@@ -243,7 +243,7 @@ func _follow_owner(delta: float) -> void:
 	var owner_hero: Hero = null
 	for n: Node in get_tree().get_nodes_in_group(&"heroes"):
 		var h := n as Hero
-		if h != null and h.player_slot == owner_slot:
+		if Combat.same_world(self, h) and h.player_slot == owner_slot:
 			owner_hero = h
 	if owner_hero == null:
 		velocity.x = move_toward(velocity.x, 0.0, 600.0 * delta)
@@ -261,7 +261,7 @@ func _nearest_foe() -> Enemy:
 	var best_d: float = DETECT
 	for n: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var e := n as Enemy
-		if e == null or not e.is_alive():
+		if not Combat.same_world(self, e) or not e.is_alive():
 			continue
 		var d: float = e.global_position.distance_to(global_position)
 		if d < best_d:
@@ -282,10 +282,10 @@ func _active_process(_delta: float) -> void:
 	var rect: Rect2 = telegraph_rects()[0]
 	for n: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var e := n as Enemy
-		if e == null or not e.is_alive() or _hit_targets.has(e) or not e.body_rect().intersects(rect):
+		if not Combat.same_world(self, e) or not e.is_alive() or _hit_targets.has(e) or not e.body_rect().intersects(rect):
 			continue
 		var mult: float = base_mult
-		if is_instance_valid(owner_hero) and owner_hero.kit is FaucheuseKit:
+		if Combat.same_world(self, owner_hero) and owner_hero.kit is FaucheuseKit:
 			mult *= (owner_hero.kit as FaucheuseKit).servant_damage_mult(owner_hero)
 		var info := DamageInfo.from_player(owner_slot, maxi(1, roundi(current.damage * mult)), &"servant_strike",
 			Vector2(current.knockback.x * (1 if e.global_position.x >= global_position.x else -1), current.knockback.y))

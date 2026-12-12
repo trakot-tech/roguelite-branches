@@ -1523,6 +1523,11 @@ func queue_coop_profile_rewards(staged: Dictionary) -> bool:
 
 
 func _save_coop_reward_outbox() -> bool:
+	# La file durable et la distribution ne bougent pas durant la séparation.
+	# Un lot déjà parti avant le seuil peut avoir été reçu ; son reçu reste
+	# idempotent et sera acquitté à la reprise de la distribution.
+	if arena.organica_split_active():
+		return not _coop_reward_dirty
 	if _coop_reward_dirty:
 		# Une session sans dossier utilise la file en mémoire.
 		_coop_reward_dirty = not _coop_reward_path.is_empty() \
@@ -1542,7 +1547,7 @@ func _coop_pending_batch(recipient: String) -> Dictionary:
 
 
 func _pump_coop_profile_rewards(now: int) -> void:
-	if not arena.coop_biomes_active or now < _coop_reward_retry_ms \
+	if not arena.coop_biomes_active or arena.organica_split_active() or now < _coop_reward_retry_ms \
 			or (_coop_reward_outbox.is_empty() and not _coop_reward_dirty):
 		return
 	_coop_reward_retry_ms = now + 1000
@@ -1557,11 +1562,13 @@ func _pump_coop_profile_rewards(now: int) -> void:
 		if not batch.is_empty():
 			var peer: int = _guest_peer
 			_emit(func() -> void:
-				if peer == _guest_peer:
+				if peer == _guest_peer and not arena.organica_split_active():
 					_rpc_guest_rewards.rpc_id(peer, {"coop_receipts_v4": batch}), false)
 
 
 func _ack_coop_profile_rewards(recipient: String, ids: Array) -> void:
+	if arena.organica_split_active():
+		return  # on redemande le reçu distinct à la réunion, sans réécrire .gains
 	var pending: Variant = _coop_reward_outbox.get(recipient, {})
 	if not pending is Dictionary:
 		return

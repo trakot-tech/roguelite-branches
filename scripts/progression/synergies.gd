@@ -24,6 +24,8 @@ const SABREUR_HITS: Array[StringName] = [&"sabreur_slash", &"sabreur_wave", &"sa
 
 
 static func on_hit(enemy: Enemy, info: DamageInfo, hero: Hero) -> void:
+	if not Combat.same_world(enemy, hero):
+		return
 	var slot: int = hero.player_slot
 	var hero_id: StringName = hero.data.hero_id
 	# 1) Consommer d'abord (un même coup ne pose et ne consomme pas le même état). Un état n'est
@@ -98,6 +100,8 @@ static func _shatter(enemy: Enemy, hero: Hero, mult: float) -> bool:
 	var others: Array[Enemy] = []
 	for n: Node in enemy.get_tree().get_nodes_in_group(&"enemies") + enemy.get_tree().get_nodes_in_group(&"faction_units"):
 		var e := n as Enemy
+		if not Combat.same_world(enemy, e):
+			continue
 		# Les éclats ne visent jamais un combattant que l'équipe n'a pas engagé (aucun dégât indirect gratuit).
 		if e is FactionUnit and not (e as FactionUnit).accepts_indirect_damage():
 			continue

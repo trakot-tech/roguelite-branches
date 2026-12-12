@@ -249,8 +249,24 @@ func _process(_delta: float) -> void:
 		_frame_tick = 0
 
 
+const SPLIT_FOREIGN_ACTOR := 920016
+const SPLIT_PRIOR := "test-67-recu-avant"
+const SPLIT_HOST := "test-67-recu-hote"
+const SPLIT_GUEST := "test-67-recu-invite"
+var _split_shards_seen: Array[Array] = []
+var _split_foreign_actor_seen: bool = false
+
+
 func _physics_process(_delta: float) -> void:
 	_send_relay()
+	if net.is_client() and arena.net_config.get("organica_split_trial", false):
+		_split_foreign_actor_seen = _split_foreign_actor_seen or net._client_entities.has(SPLIT_FOREIGN_ACTOR)
+		for node: Node in get_tree().get_nodes_in_group(Combat.NET_ENTITY_GROUP):
+			var fx := node as FxFlash
+			if fx != null and fx.kind == &"shards" and not _split_shards_seen.has(fx.points):
+				_split_shards_seen.append(fx.points.duplicate())
+				if _split_shards_seen.size() > 16:
+					_split_shards_seen.pop_front()
 	if is_instance_valid(_coop_door_bot) and net.is_client() and arena._client_sector_version != _coop_door_visit:
 		_stop_coop_door_bot()
 	if (Time.get_ticks_msec() - _start_ms) / 1000.0 > _timeout:
@@ -336,6 +352,15 @@ func c_intent(fields: Dictionary) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func c_split_reward_ack(hold: bool) -> void:
+	if not arena.net_config.get("organica_split_trial", false):
+		return
+	net.test_hold_coop_reward_ack = hold
+	if not hold and arena.profile.coop_receipts.has(SPLIT_PRIOR):
+		net._rpc_zz_clan_roster.rpc_id(1, {"coop_reward_ack": [SPLIT_PRIOR]})
+
+
+@rpc("authority", "call_remote", "reliable")
 func c_swap() -> void:
 	net.request_swap()
 
@@ -406,6 +431,11 @@ func client_view() -> Dictionary:
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
 		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
 		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp(), "mage_pa": _mage_remote_path()}
+	if arena.net_config.get("organica_split_trial", false):
+		view["split_profile"] = _split_profile()
+		view["split_hold_ack"] = net.test_hold_coop_reward_ack
+		view["split_shards"] = _split_shards_seen.duplicate(true)
+		view["split_foreign_actor"] = _split_foreign_actor_seen
 	if arena.encounter == BiomeLayout.CRETES_BOSS:
 		for node: Node in arena.actors.get_children():
 			if is_instance_valid(node) and node is BossCretes:
@@ -561,6 +591,11 @@ func _host_core() -> void:
 	var host_up: bool = await wait_until(func() -> bool: return not host_hero().is_dead(), Hero.REVIVE_TIME + 3.0)
 	client_intent({"interact_held": false})
 	check(host_up, "Reanimation : J2 releve J1 en maintenant interagir (entree reseau)")
+	var revived_view := await report_until(func(v: Dictionary) -> bool:
+		var record: Dictionary = v.get("heroes", {}).get(NetSync.HOST_SLOT, {})
+		return record.get("hp", 0) > 0 and record.get("s", Hero.State.DEAD) != Hero.State.DEAD)
+	check(not arena.organica_split_trial and not revived_view.is_empty(),
+		"Réanimation coop standard : l’invité voit l’hôte relevé sans option Organica")
 	await wait_s(1.2)
 
 	# Équipe entière à terre.
@@ -5009,6 +5044,8 @@ func _exercise_organica_split_one() -> void:
 	var checkpoint := SaveStore.recovery_path(arena.save_dir)
 	var bytes := FileAccess.get_file_as_string(checkpoint)
 	var anchor := model.safe_position(OrganicaState.MAP_GUEST_SLOT)
+	var recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
+	var profiles := await _stage_split_rewards(recipient)
 	var before := await report()
 	host_hero().global_position = RunGraph.gate_foot(gate.data)
 	host_hero().velocity = Vector2.ZERO
@@ -5042,26 +5079,29 @@ func _exercise_organica_split_one() -> void:
 	client_intent({"move": 0.0})
 	check(moving and guest.get_parent() == arena and guest.get_world_2d() == source.level.get_world_2d(),
 		"Organica séparation : les commandes de l’invité font toujours bouger son héros dans la salle d’origine")
-	await _guest_strikes_after_split(beast)
+	var distant := OrganicaPopulation.create(&"anticorps", OrganicaBestiary.ORIGINEL, model.hostility(), -1)
+	arena._organica_split_destination.context.actors.add_child(distant)
+	distant.set_physics_process(false)
+	distant.set_meta(&"net_id", SPLIT_FOREIGN_ACTOR)
+	await _guest_strikes_after_split(beast, distant)
 	arena.write_recovery("arrival")  # le lot ne remplace jamais le dernier seuil commun
 	check(is_instance_valid(beast) and beast.get_parent() == source.actors and source.level.get_children() == terrain
 		and source.gates == doors and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
 		and model.pending_contraction() == room_id and not bytes.is_empty()
 		and FileAccess.get_file_as_string(checkpoint) == bytes,
 		"Organica séparation : monstre, terrain, portes, appui et reprise d’origine conservés ; contraction différée")
-	# L'entité de la salle distante ne peut pas appaître dans l'instantané invité.
-	var distant: OrganicaBeast
-	for n: Node in arena._organica_split_destination.context.actors.get_children():
-		if n is OrganicaBeast:
-			distant = n
-			break
-	if not is_instance_valid(distant):
-		distant = OrganicaPopulation.create(&"anticorps", OrganicaBestiary.ORIGINEL, model.hostility(), -1)
-		arena._organica_split_destination.context.actors.add_child(distant)
-	distant.set_meta(&"net_id", 920016)
 	var payload := net.build_snapshot()
-	check((payload["n"] as Array).all(func(entity: Array) -> bool: return entity[0] != 920016),
-		"Organica séparation : un monstre de la salle de l’hôte est absent des données envoyées à l’invité")
+	net._coop_reward_retry_ms = 0  # aucun délai de fixture ne masque la suspension
+	c_split_reward_ack.rpc_id(net._guest_peer, false)
+	var during := await report_until(func(v: Dictionary) -> bool: return v.get("split_hold_ack", true) == false)
+	await wait_s(0.35)  # laisse l'acquittement réel arriver à l'hôte
+	var pending := SaveStore.read(net._coop_reward_path, "gains_coop_v4").get("pending", {}) as Dictionary
+	check(not during.is_empty() and _split_profile() == profiles.get("host") \
+		and during.get("split_profile") == profiles.get("guest") \
+		and FileAccess.get_sha256(net._coop_reward_path) == profiles.get("gains") \
+		and pending.get(recipient, {}).has(SPLIT_PRIOR) and pending.get(recipient, {}).has(SPLIT_GUEST) \
+		and pending.get("host", {}).has(SPLIT_HOST),
+		"Organica séparation : profils et .gains inchangés malgré un lot en attente et un vrai reçu tardif")
 
 	var mounted := arena._organica_split_destination
 	var return_gate := mounted.return_gate
@@ -5078,6 +5118,9 @@ func _exercise_organica_split_one() -> void:
 	var log_start := arena.save_log.size()
 	var source_world := source.level.get_world_2d()
 	var abandoned_position := host.global_position
+	# Isole la validation du seuil des coups aléatoires de la salle,
+	# sans neutraliser l'invité ni raccourcir la durée réelle du maintien.
+	host.health.invulnerable_time = 8.0
 	host.global_position = RunGraph.gate_foot(return_gate.data)
 	host.velocity = Vector2.ZERO
 	await wait_s(0.15)
@@ -5103,6 +5146,8 @@ func _exercise_organica_split_one() -> void:
 		"Organica retour : un appui invité hors salle empêche le retour et l’écriture")
 	check(model.set_safe_position(OrganicaState.MAP_GUEST_SLOT, anchor["room"], anchor["feet"]),
 		"Organica retour : l’appui valide de l’invité est rétabli pour la traversée")
+	host.global_position = RunGraph.gate_foot(return_gate.data)
+	host.velocity = Vector2.ZERO
 	# Un invité qui combat continue à bouger. Vérifier la continuité d'une
 	# trame à l'autre, pas l'immobilité sur toute la durée du retour.
 	var guest_track: Array[Vector2] = [guest.global_position]
@@ -5113,6 +5158,10 @@ func _exercise_organica_split_one() -> void:
 		guest_track[0] = now
 	get_tree().physics_frame.connect(track_guest)
 	var returned := await wait_until(func() -> bool: return not arena.organica_split_active(), 3.0)
+	if not returned:
+		print("NET diag retour 67 : hôte ", host.global_position, " porte ", return_gate.rect(),
+			" progression ", return_gate.hold, " hôte debout ", not host.is_dead(),
+			" invité connecté ", net.guest_connected(), " bannière ", arena.hud.banner)
 	track_guest.call()  # comprend le dernier pas et le commit en différé
 	get_tree().physics_frame.disconnect(track_guest)
 	check(returned and host.get_parent() == arena and host.get_world_2d() == source_world \
@@ -5156,7 +5205,47 @@ func _exercise_organica_split_one() -> void:
 		"Organica retour : un seul point de reprise commun, vérifié sur disque avec les deux appuis")
 
 
-func _guest_strikes_after_split(beast: OrganicaBeast) -> void:
+	var after_rewards := await report_until(func(v: Dictionary) -> bool:
+		return (v.get("split_profile", {}).get("guest", false)
+			and net._coop_pending_batch(recipient).is_empty()
+			and net._coop_pending_batch("host").is_empty()), 6.0)
+	var flushed := SaveStore.read(net._coop_reward_path, "gains_coop_v4").get("pending", {}) as Dictionary
+	check(not after_rewards.is_empty() and _split_profile().get("host", false) \
+		and int(_split_profile().get("xp", 0)) == int(profiles.get("host", {}).get("xp", 0)) + 7 \
+		and int(after_rewards.get("split_profile", {}).get("xp", 0)) == int(profiles.get("guest", {}).get("xp", 0)) + 9 \
+		and not flushed.has(recipient) and not flushed.has("host"),
+		"Organica retour : les deux profils reçoivent le lot une fois, l’ancien reçu n’est pas compté deux fois")
+
+
+func _split_profile() -> Dictionary:
+	var path := arena.profile_path
+	if not FileAccess.file_exists(path):
+		return {}
+	var persisted := PlayerProfile.from_dict(SaveStore.read(path, PlayerProfile.KIND))
+	var id := &"mage" if net.is_client() else &"sabreur"
+	return {"disk": FileAccess.get_sha256(path), "xp": ProgressBook.hero(persisted.progress, id).get("xp", 0),
+		"host": persisted.coop_receipts.has(SPLIT_HOST), "guest": persisted.coop_receipts.has(SPLIT_GUEST),
+		"prior": persisted.coop_receipts.has(SPLIT_PRIOR)}
+
+
+func _stage_split_rewards(recipient: String) -> Dictionary:
+	c_split_reward_ack.rpc_id(net._guest_peer, true)
+	var hold := await report_until(func(v: Dictionary) -> bool: return v.get("split_hold_ack", false))
+	var first := net.queue_coop_profile_rewards({recipient: {SPLIT_PRIOR: {"hero":"mage", "xp":3}}})
+	var guest := await report_until(func(v: Dictionary) -> bool:
+		return v.get("split_profile", {}).get("prior", false))
+	var staged := net.queue_coop_profile_rewards({
+		"host": {SPLIT_HOST: {"hero":"sabreur", "xp":7}},
+		recipient: {SPLIT_GUEST: {"hero":"mage", "xp":9}}})
+	net._coop_reward_retry_ms = Time.get_ticks_msec() + 5000
+	check(not hold.is_empty() and first and staged and not guest.is_empty()
+		and net._coop_pending_batch(recipient).has(SPLIT_PRIOR),
+		"Organica gains : un ancien reçu retenu et deux gains en attente avant la séparation")
+	return {"host": _split_profile(), "guest": guest.get("split_profile", {}),
+		"gains": FileAccess.get_sha256(net._coop_reward_path)}
+
+
+func _guest_strikes_after_split(beast: OrganicaBeast, distant: OrganicaBeast) -> void:
 	if not is_instance_valid(beast):
 		check(false, "Organica séparation : monstre d’origine encore disponible pour un vrai tir")
 		return
@@ -5184,6 +5273,18 @@ func _guest_strikes_after_split(beast: OrganicaBeast) -> void:
 	var muzzle_height: float = guest.global_position.y + MageKit.MUZZLE.y
 	beast.global_position = Vector2(guest.global_position.x + 35.0 * direction, muzzle_height + beast.body_size.y * 0.5)
 	beast.health.invulnerable_time = 0.0
+	# Un vrai trait invité consomme l'entaille du partenaire. Deux candidats
+	# aux coordonnées proches, mais seul celui de la même salle est autorisé.
+	beast.apply_status(&"entaille", Synergies.CUT_TIME, NetSync.HOST_SLOT)
+	var local := OrganicaPopulation.create(&"anticorps", OrganicaBestiary.ORIGINEL, arena.organica.hostility(), -1)
+	arena.actors.add_child(local)
+	local.set_physics_process(false)
+	local.global_position = beast.global_position + Vector2(26.0 * direction, 0)
+	distant.global_position = beast.global_position + Vector2(16.0 * direction, -8)
+	var local_point := local.global_position + Vector2(0, -local.body_size.y * 0.5)
+	var distant_point := distant.global_position + Vector2(0, -distant.body_size.y * 0.5)
+	var local_hp := local.health.hp
+	var distant_hp := distant.health.hp
 	guest.facing = int(direction)
 	var hits: Array[int] = []
 	var launched: Array[Vector2] = []
@@ -5209,3 +5310,12 @@ func _guest_strikes_after_split(beast: OrganicaBeast) -> void:
 			" cible=", beast.global_position, " collision=", beast.collision_layer, " pv=", beast.health.hp)
 	check(fired and hits[0] > 0 and not launched.is_empty(),
 		"Organica séparation : un tir provenant du vrai client blesse le monstre d’origine")
+
+	var flash := await report_until(func(v: Dictionary) -> bool:
+		return (v.get("split_shards", []) as Array).any(func(pts: Array) -> bool: return pts.has(local_point)))
+	check(fired and local.health.hp < local_hp and distant.health.hp == distant_hp
+		and not flash.is_empty() and not flash.get("split_foreign_actor", true) \
+		and (flash.get("split_shards", []) as Array).all(
+			func(pts: Array) -> bool: return not pts.has(distant_point)),
+		"Organica séparation : éclat réel local reçu par l’invité, aucun dégât ni point visuel de l’autre salle")
+	local.queue_free()

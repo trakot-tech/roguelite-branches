@@ -392,7 +392,7 @@ func _tick_devourer(hero: Hero, delta: float) -> void:
 	var best_d: float = DEVOUR_REACH
 	for n: Node in hero.get_tree().get_nodes_in_group(&"enemies"):
 		var e := n as Enemy
-		if e == null or not e.is_alive():
+		if not Combat.same_world(hero, e) or not e.is_alive():
 			continue
 		var d: float = e.global_position.distance_to(hero.global_position)
 		if d < best_d:
@@ -816,7 +816,7 @@ static func enemies_in(hero: Hero, rect: Rect2) -> Array[Enemy]:
 	var out: Array[Enemy] = []
 	for node: Node in hero.get_tree().get_nodes_in_group(&"enemies"):
 		var e := node as Enemy
-		if e != null and e.is_alive() and e.body_rect().intersects(rect):
+		if Combat.same_world(hero, e) and e.is_alive() and e.body_rect().intersects(rect):
 			out.append(e)
 	return out
 
