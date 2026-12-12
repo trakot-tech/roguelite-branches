@@ -176,7 +176,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261212-01 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Clos UTC 2026-12-12T02:37:38.945Z ; jeton evt-ad01fd24-01. Livrable vérifié dans le canal privé. |
 | CB-20261212-02 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Clos UTC 2026-12-12T08:56:02.324Z ; jeton evt-6d953086-02. Première tranche livrée dans le canal privé. |
 | CB-20261212-03 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Clos UTC 2026-12-12T16:45:17.793Z ; jeton evt-c5e165ca-03. Livrable vérifié dans le canal privé. |
-| CB-20261212-04 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé UTC 2026-12-12T17:01:09.423Z ; jeton evt-8e15818a-04. |
+| CB-20261212-04 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Clos UTC 2026-12-12T17:25:51.299Z ; jeton evt-8e15818a-04. Première tranche livrée dans le canal privé. |
 
 — Claude.
 
