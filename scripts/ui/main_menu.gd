@@ -240,6 +240,10 @@ func _build_main() -> void:
 	# Refonte V4 (essai, solo) : Refuge → les Puits → boss du biome, sans communautés. Sauvegarde À PART : la partie
 	# normale n'est jamais touchée. Placé en dernier des modes de jeu pour ne pas décaler la navigation existante.
 	box.add_child(_button("Essayer la refonte : les Puits (solo, essai)", func() -> void: _launch(refonte_config())))
+	if organica_web_available():
+		var try_organica := _button("Essayer Organica (solo, essai)", _launch_organica_web)
+		try_organica.name = &"TryOrganicaWeb"
+		box.add_child(try_organica)
 	if not storage_persistent():
 		var warn := _label(STORAGE_WARNING, 11)
 		warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -549,6 +553,23 @@ static func refonte_config() -> Dictionary:
 
 
 ## Coop en ligne (ENet) indisponible dans le navigateur ; « --no-coop » simule ce cas pour les tests.
+## Ne change pas le mode de la partie normale. Le forçage ne sert qu’aux recettes du menu.
+static var force_organica_web: bool = false
+
+
+static func organica_web_available() -> bool:
+	return OS.has_feature("web") or force_organica_web
+
+
+func _launch_organica_web() -> void:
+	if not organica_web_available():
+		return
+	_launch({"mode": "solo", "organica_web_trial": true, "dev": false,
+		"biomes": true, "biome_rooms": true, "resolved_room_dir": true,
+		"save_dir": TestArena.ORGANICA_WEB_SAVE_DIR, "recovery": "resume",
+		"guide": false, "no_journal": true})
+
+
 static var force_no_coop: bool = false  # tests : simule la version navigateur
 static var force_storage_volatile: bool = false  # tests : simule un navigateur sans stockage persistant
 const STORAGE_WARNING: String = "Attention : ce navigateur ne conserve pas les sauvegardes (navigation privée ou stockage bloqué). La partie sera perdue en fermant la page."
@@ -798,7 +819,12 @@ func _start_arena(cfg: Dictionary) -> void:
 	# Relecture GPT de Floz (11/12) : l'essai solo (--dev) passe aussi la salle d'attente.
 	var organica_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
 	var organica_solo: bool = cfg.get("mode", "") == "solo" and cfg.get("dev", false) == true
-	arena.organica_rooms = cfg.get("organica_trial", false) == true and (organica_host or organica_solo)
+	var organica_web: bool = (cfg.get("organica_web_trial") == true and organica_web_available()
+		and cfg.get("mode") == "solo" and cfg.get("save_dir") == TestArena.ORGANICA_WEB_SAVE_DIR
+		and not cfg.get("dev", false))
+	if not organica_web:
+		arena.net_config.erase("organica_web_trial")
+	arena.organica_rooms = organica_web or (cfg.get("organica_trial", false) == true and (organica_host or organica_solo))
 	arena.organica_split_trial = organica_host and arena.organica_rooms and cfg.get("dev", false) == true \
 		and cfg.get("organica_split_trial", false) == true
 	arena.organica_mirror_trial = arena.organica_split_trial and cfg.get("organica_mirror_trial", false) == true

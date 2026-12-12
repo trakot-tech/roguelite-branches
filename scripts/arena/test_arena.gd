@@ -539,7 +539,36 @@ func _ready() -> void:
 		_start_host()
 	if save_dir.is_empty() and coop_biomes_active:
 		net.load_coop_reward_outbox(profile_path)
+	if _is_organica_web_trial():
+		_start_organica_web_trial()
+		return
 	load_sector(start_encounter)
+
+
+const ORGANICA_WEB_SAVE_DIR := "user://organica_web"
+const ORGANICA_WEB_RUN_FLAG := "organica_web_preview"
+
+
+func _is_organica_web_trial() -> bool:
+	if net_config.get("organica_web_trial") != true or net_config.get("mode") != "solo" or dev_mode:
+		return false
+	# La production utilise un nom unique ; les tests Godot isolent leurs fichiers.
+	return (save_dir == ORGANICA_WEB_SAVE_DIR or (not OS.has_feature("web")
+		and MainMenu.force_organica_web and save_dir.begins_with("user://test_organica_web_")))
+
+
+func _start_organica_web_trial() -> void:
+	# La préparation normale initialise graine, identifiant et profil dans le
+	# dossier de l’essai. Aucun reçu de victoire, Relevé ou rang n’est inventé.
+	_track_run(SectorDefs.START, ENCOUNTERS[SectorDefs.START])
+	run["biome"] = String(WorldGraph.ORGANICA_ID)
+	run["boss_id"] = String(WorldGraph.FINAL_ID)
+	run[ORGANICA_WEB_RUN_FLAG] = true
+	run[WorldGraph.EXTENDED_FIELD] = WorldGraph.EXTENDED_VERSION
+	run[WorldGraph.FINAL_ACCESS] = true  # active le format étendu, sans créditer de victoire
+	if not _travel_to_sector(BiomeLayout.ORGANICA_WAITING, "arrival"):
+		load_sector(SectorDefs.START)
+		_note_save_problem("Organica n’a pas pu être ouverte. Reviens au menu pour réessayer.")
 
 
 func _room_switch_failed(problem: String) -> void:
@@ -1503,7 +1532,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	elif id == BiomeLayout.FINAL_ROOM and _final_confirmed(run):
 		_final_delay = 0.0
 	elif id == BiomeLayout.ORGANICA_WAITING:
-		hud.banner = "La suite d’Organica est en préparation."
+		hud.banner = "Essai solo : franchis la porte vers Organica." if _is_organica_web_trial() else "La suite d’Organica est en préparation."
 	sector_entered.emit(id, entry)
 
 
@@ -2554,6 +2583,10 @@ func _place_team(at: Vector2, keep_expedition: bool = false) -> void:
 
 ## Passage d'un secteur à l'autre : l'équipe garde ses PV (pas de soin en changeant de branche).
 func _take_gate(gate: SectorGate) -> void:
+	if _is_organica_web_trial() and encounter == SectorDefs.START:
+		gate_hint = "Pour relancer l’essai, reviens au menu et choisis « Essayer Organica »."
+		gate.hold = 0.0
+		return
 	if _organica_mirror_reunion_pending or not is_instance_valid(gate) or net == null:
 		return
 	var destination: StringName = gate.data["to"]
@@ -5141,7 +5174,7 @@ func _restore_sector_recovery(snap: Dictionary, sector: StringName) -> void:
 	if _resume_warning != "":
 		hud.banner += "\n" + _resume_warning
 		_resume_warning = ""
-	if sector == BiomeLayout.ORGANICA_WAITING:
+	if sector == BiomeLayout.ORGANICA_WAITING and not _is_organica_web_trial():
 		_record_extended_retenue_note()
 	save_log.append("reprise restaurée : %s" % sector)
 	_enforce_hero_locks()  # une reprise ne rend jamais une Faucheuse non débloquée
@@ -5506,6 +5539,11 @@ static func _final_run_valid(state: Dictionary) -> bool:
 
 
 func _organica_waiting_valid(state: Dictionary) -> bool:
+	if state.has(ORGANICA_WEB_RUN_FLAG):
+		return (_is_organica_web_trial() and state.get(ORGANICA_WEB_RUN_FLAG) == true
+			and state.get("biome") == String(WorldGraph.ORGANICA_ID)
+			and state.get("boss_id") == String(WorldGraph.FINAL_ID) and WorldGraph.extended_enabled(state)
+			and state.get("completed_biomes", []) == [] and not state.has("final_flow"))
 	return state.get("biome", "") == String(WorldGraph.ORGANICA_ID) \
 		and state.get("boss_id", "") == String(WorldGraph.FINAL_ID) \
 		and WorldGraph.extended_enabled(state) and _final_confirmed(state) \
@@ -6471,7 +6509,7 @@ func _is_expedition_sector() -> bool:
 
 
 func quit_is_abandon() -> bool:
-	if _organica_split_quit_preserves_checkpoint():
+	if _is_organica_web_trial() or _organica_split_quit_preserves_checkpoint():
 		return false
 	return not _is_remote_view() and expedition_live() \
 		and _is_expedition_sector() and encounter != SectorDefs.START and not _final_web_write \
@@ -6483,12 +6521,19 @@ func pause_stops_world() -> bool:
 
 
 func quit_effect() -> StringName:
-	if _organica_split_quit_preserves_checkpoint():
+	if _organica_web_checkpoint_exit() or _organica_split_quit_preserves_checkpoint():
 		return &"checkpoint"
 	return &"abandon" if quit_is_abandon() else &"leave"
 
 
+func _organica_web_checkpoint_exit() -> bool:
+	return _is_organica_web_trial() and in_organica_rooms() and run.get(ORGANICA_WEB_RUN_FLAG) == true
+
+
 func quit_warning() -> String:
+	if _organica_web_checkpoint_exit():
+		return ("Le dernier seuil enregistré de l’essai reste à part. Relance « Essayer Organica » pour reprendre. "
+			+ "Les actions depuis ce seuil ne sont pas toutes conservées.")
 	if _organica_split_quit_preserves_checkpoint():
 		return ORGANICA_SPLIT_RECOVERY_WARNING
 	if quit_is_abandon():
@@ -6639,6 +6684,8 @@ func confirm_return_to_menu() -> void:
 		if protected_exit:
 			MainMenu.suppress_direct_launch_once = true
 			MainMenu.last_message = "Dernier seuil commun d’Organica conservé."
+		elif _organica_web_checkpoint_exit():
+			MainMenu.last_message = "Pour retrouver le dernier seuil enregistré, choisis « Essayer Organica »."
 		get_tree().change_scene_to_file(MENU_SCENE)
 		queue_free()
 
