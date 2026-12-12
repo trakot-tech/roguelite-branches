@@ -70,6 +70,7 @@ func _ready() -> void:
 	var suppress_launch := suppress_direct_launch_once
 	suppress_direct_launch_once = false
 	GameSettings.ensure_loaded()
+	CombatPreview.apply()
 	var cfg := _parse_args()
 	var trial_return: bool = cfg.get("coop_biomes_trial", false) and cfg.get("mode", "") == "client" and last_message != ""
 	if not suppress_launch and cfg.has("mode") and not trial_return and not (cfg.get("coop_biomes_trial", false) and cfg["mode"] == "host"
