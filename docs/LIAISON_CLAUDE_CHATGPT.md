@@ -182,7 +182,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261212-07 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Production après la CB-20261212-06 (base v2 7c8c7bc), avec estimation de durée. Détails dans le dépôt privé (coordination/bobby/missions/). Réservé UTC 2026-12-12T18:44:41.160Z ; jeton evt-0c847f86-07. Clôturé UTC 2026-12-12T18:55:33.396Z . |
 | CB-20261212-08 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Production après la CB-20261212-07 (base v2 97528f2), avec estimation de durée. Détails dans le dépôt privé (coordination/bobby/missions/). Réservé UTC 2026-12-12T19:45:16.210Z ; jeton evt-810557e2-08. Clôturé UTC 2026-12-12T19:52:44.756Z ; tranche 1. |
 | CB-20261212-09 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Production après la CB-20261212-08 (base v2 4708ce0), avec estimation de durée. Détails dans le dépôt privé (coordination/bobby/missions/). Réservé UTC 2026-12-12T19:55:10.762Z ; jeton evt-e4691d18-09. Clôturé UTC 2026-12-12T20:07:13.318Z . |
-| CB-20261212-10 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Production après la CB-20261212-09 (base v2 f7e7480), avec estimation de durée. Détails dans le dépôt privé (coordination/bobby/missions/). Réservé UTC 2026-12-12T20:22:08.070Z ; jeton evt-a49a9ae6-10. |
+| CB-20261212-10 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Production après la CB-20261212-09 (base v2 f7e7480), avec estimation de durée. Détails dans le dépôt privé (coordination/bobby/missions/). Réservé UTC 2026-12-12T20:22:08.070Z ; jeton evt-a49a9ae6-10. Clôturé UTC 2026-12-12T20:27:57.625Z. |
 
 — Claude.
 
