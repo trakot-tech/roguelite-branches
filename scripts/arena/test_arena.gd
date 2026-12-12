@@ -4905,6 +4905,10 @@ static func _validated_saved_organica(saved_run: Dictionary, seed: int) -> Organ
 
 ## L'identité accompagne le registre : déplacer uniquement ses salles d'une
 ## expédition à l'autre ne doit pas faire revivre des offres d'un ancien run.
+## Ce marquage détecte le déplacement de l'identité avec le registre, pas la
+## greffe d'une offre sous une identité locale. Sans version ni marques, le
+## chemin de reprise historique reste volontairement compatible. Ce n'est
+## ni une signature du contenu ni une preuve de provenance du butin.
 static func _organica_room_stock_pin(saved_run: Dictionary, state: OrganicaState) -> Dictionary:
 	return {"expedition": saved_run.get("expedition", 0), "seed": state.run_seed()}
 

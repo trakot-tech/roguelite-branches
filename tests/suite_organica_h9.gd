@@ -255,7 +255,12 @@ func _hall_offer_recovery(t: Node, dir: String) -> void:
 		return
 	arena._add_reward(NetSync.HOST_SLOT, {"kind": &"bonus", "id": &"boucle_de_garde"}, OrganicaTerrain.ENTRY_FEET)
 	arena._take_gate(exit_door)
-	var snap := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
+	var path := SaveStore.recovery_path(dir)
+	var snap := SaveStore.read(path, "reprise")
+	var main_file := not snap.is_empty() and SaveStore.last_error.is_empty()
+	t.check(main_file and _organica_stock_marked(snap, arena.organica.run_seed()),
+		"Organica solo : le vrai seuil écrit la version et l’identité de chaque salle intérieure")
+	var legacy: Dictionary = {}
 	var offers: Array = BiomeRoomState.read(snap.get("run", {}), exit_id).get("offers", [])
 	t.check(arena.encounter == BiomeLayout.ORGANICA_WAITING and snap.get("sector") == BiomeLayout.ORGANICA_WAITING
 		and offers.size() == 1 and offers[0].get("id") == &"boucle_de_garde" and arena.recovery_problem(snap).is_empty(),
@@ -275,13 +280,23 @@ func _hall_offer_recovery(t: Node, dir: String) -> void:
 		copied["run"][BiomeRoomState.FIELD] = foreign_run[BiomeRoomState.FIELD]
 		t.check(arena.recovery_problem(snap).is_empty() and not arena.recovery_problem(copied).is_empty(),
 			"Organica solo : copie du seul registre d'une autre expédition rejetée, même ID de salle")
-		var legacy := snap.duplicate(true)
-		legacy["run"].erase(TestArena.ORGANICA_STOCK_VERSION_FIELD)
-		for state: Dictionary in legacy["run"][BiomeRoomState.FIELD].values():
-			state.erase(TestArena.ORGANICA_STOCK_PIN_FIELD)
-		var legacy_ok := arena.recovery_problem(legacy).is_empty()
-		legacy["run"][TestArena.ORGANICA_STOCK_VERSION_FIELD] = 1
-		t.check(legacy_ok and not arena.recovery_problem(legacy).is_empty(),
+		# Limite : la greffe d'offres sous l'identité locale n'est pas détectée.
+		var grafted := snap.duplicate(true)
+		var offered := (offers[0] as Dictionary).duplicate() if not offers.is_empty() else {}
+		offered["id"] = &"eclat_de_silex"
+		BiomeRoomState.edit(foreign_run, exit_id)["offers"] = [offered]
+		BiomeRoomState.edit(grafted["run"], exit_id)["offers"] = BiomeRoomState.read(foreign_run, exit_id)["offers"]
+		t.check(not offered.is_empty() and arena.recovery_problem(grafted).is_empty(),
+			"Limite marquage : une offre valide greffée sous l’identité locale reste acceptée")
+		var stripped_foreign := copied.duplicate(true)
+		_strip_organica_stock_marks(stripped_foreign)
+		t.check(arena.recovery_problem(stripped_foreign).is_empty(),
+			"Limite marquage : sans version et sans identités, le format historique reste admis")
+		legacy = snap.duplicate(true)
+		_strip_organica_stock_marks(legacy)
+		var modern_missing := legacy.duplicate(true)
+		modern_missing["run"][TestArena.ORGANICA_STOCK_VERSION_FIELD] = 1
+		t.check(arena.recovery_problem(legacy).is_empty() and not arena.recovery_problem(modern_missing).is_empty(),
 			"Organica solo : ancien format lisible, nouveau registre sans identité rejeté")
 	await t._cleanup(arena)
 	arena = _open(t, dir, true)
@@ -294,6 +309,50 @@ func _hall_offer_recovery(t: Node, dir: String) -> void:
 			return node is RewardPedestal and node.offer_id == &"boucle_de_garde" and not node.is_taken)
 	t.check(reloaded and physical.size() == 1, "Organica solo : une seule offre retrouvée après réouverture depuis le disque")
 	await t._cleanup(arena)
+
+
+	# Redémarrer réellement depuis une copie historique puis prendre une porte.
+	var wrote := not legacy.is_empty() and SaveStore.write(path, "reprise", legacy)
+	if not wrote:
+		t.check(false, "Organica solo : écriture de la copie historique pour la recette de migration")
+		return
+	arena = _open(t, dir, true)
+	arena.organica_rooms = true
+	var loaded: bool = arena.recovered_from.get("sector") == BiomeLayout.ORGANICA_WAITING
+	arena.load_sector(BiomeLayout.ORGANICA_WAITING, "arrival")
+	var migration_door := arena.gate_by_id(&"organica_entree")
+	var expected_visit: int = arena.sector_version + 1
+	if loaded and is_instance_valid(migration_door):
+		arena._take_gate(migration_door)
+	var migrated := SaveStore.read(path, "reprise")
+	var migration_main := not migrated.is_empty() and SaveStore.last_error.is_empty()
+	t.check(loaded and is_instance_valid(arena.organica) and arena.sector_version == expected_visit
+		and migration_main and migrated.get("sector_version", -1) == expected_visit
+		and _organica_stock_marked(migrated, arena.organica.run_seed()) and arena.recovery_problem(migrated).is_empty(),
+		"Organica solo : copie historique réellement reprise et marquée par le seuil suivant")
+	await t._cleanup(arena)
+
+
+func _strip_organica_stock_marks(snap: Dictionary) -> void:
+	snap["run"].erase(TestArena.ORGANICA_STOCK_VERSION_FIELD)
+	for state: Dictionary in snap["run"][BiomeRoomState.FIELD].values():
+		state.erase(TestArena.ORGANICA_STOCK_PIN_FIELD)
+
+
+func _organica_stock_marked(snap: Dictionary, expected_seed: int) -> bool:
+	var run: Dictionary = snap.get("run", {})
+	if run.get(TestArena.ORGANICA_STOCK_VERSION_FIELD, 0) != 1:
+		return false
+	var stock: Dictionary = run.get(BiomeRoomState.FIELD, {})
+	var inner: int = 0
+	for key: String in stock:
+		if TestArena._organica_room_id(StringName(key)) < 0:
+			continue
+		inner += 1
+		if stock[key].get(TestArena.ORGANICA_STOCK_PIN_FIELD, {}) != {
+			"expedition": run.get("expedition"), "seed": expected_seed}:
+			return false
+	return inner > 0
 
 
 ## BUG-07 : la blessure est gardée en part de vie, sauvegardée, et une sauvegarde truquée est refusée.

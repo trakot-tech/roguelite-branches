@@ -196,7 +196,7 @@ func _find_prey() -> Enemy:
 	var best_d: float = detect_range
 	for node: Node in get_tree().get_nodes_in_group(&"enemies") + get_tree().get_nodes_in_group(&"faction_units"):
 		var e := node as Enemy
-		if e == null or e == self or not e.is_alive():
+		if e == null or e == self or not e.is_alive() or not _same_target_world(e):
 			continue
 		var b := e as Beast
 		var wanted: bool = (b != null and kinds.has(b.species)) or (corrupt and e is FactionUnit)
@@ -367,7 +367,7 @@ func _pinch_choice(own_side: float) -> float:
 func _active_ally() -> Enemy:
 	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var e := node as Enemy
-		if e != null and e != self and e.is_alive() and e.target == target and (e.phase == Phase.WINDUP or e.phase == Phase.ACTIVE):
+		if e != null and e != self and e.is_alive() and e.target == target and (e.phase == Phase.WINDUP or e.phase == Phase.ACTIVE) and _same_target_world(e):
 			return e
 	return null
 
@@ -398,7 +398,7 @@ func _near_other_hero(hero: Node2D, side: float, dist: float) -> bool:
 	var spot: float = hero.global_position.x + side * dist
 	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 		var h := node as Node2D
-		if h != null and h != hero and absf(h.global_position.x - spot) < PINCER_CLEAR:
+		if h != null and h != hero and absf(h.global_position.x - spot) < PINCER_CLEAR and _same_target_world(h):
 			return true
 	return false
 

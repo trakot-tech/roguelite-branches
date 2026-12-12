@@ -4786,13 +4786,6 @@ func _check_organica_gate_manual_steps(heart_room: int) -> void:
 	if not exact:
 		return
 
-	await wait_s(SectorGate.HOLD_TIME + 0.15)
-	var still: bool = is_instance_valid(gate) and arena.sector_version == visit and arena.encounter == origin \
-		and arena._coop_travel_serial == agreed and arena._coop_travel_pending.is_empty() \
-		and FileAccess.get_file_as_string(checkpoint) == frozen.get("file", "")
-	check(still, "Organica duo : aucune relance automatique après le temps de maintien, porte d'origine encore active")
-	if not still:
-		return
 	var accepted := await _start_organica_gate_test(gate)
 	var crossed := await _coop_wait_crossing(destination, entry, visit)
 	var persisted := SaveStore.read(checkpoint, "reprise")

@@ -32,6 +32,9 @@ var phase_time: float = 0.0
 var current: AttackSpec
 var facing: int = -1
 var target: Hero
+## Le banc Organica utilise deux espaces World2D dans un seul SceneTree.
+## Les parties normales n'activent pas ce filtre supplémentaire.
+var _isolated_target_world: bool = false
 
 ## Instant du dernier coup reçu de chaque joueur (slot → horloge interne).
 ## Fondation des futures synergies coop (marques, réactions croisées) — non exploitée en J2.
@@ -79,6 +82,7 @@ var _clock: float = 0.0
 
 
 func _ready() -> void:
+	_isolated_target_world = get_viewport().get_meta(&"organica_bench_target_world", false) == true
 	process_physics_priority = Combat.PRIORITY_ENEMY
 	born_frame = Engine.get_physics_frames()
 	health.auto_tick = false
@@ -298,7 +302,7 @@ func hit_heroes_in(rect: Rect2, parryable: bool = true) -> int:
 	# V3.3 : les serviteurs de la Faucheuse pris dans le coup sont touchés aussi (les ennemis ne les visent pas exprès).
 	for node: Node in get_tree().get_nodes_in_group(&"servants"):
 		var sv := node as Enemy
-		if sv != null and sv.is_alive() and not _hit_targets.has(sv) and sv.body_rect().intersects(rect):
+		if sv != null and sv.is_alive() and not _hit_targets.has(sv) and sv.body_rect().intersects(rect) and _same_target_world(sv):
 			var skb := Vector2(current.knockback.x * (1 if sv.global_position.x >= global_position.x else -1), current.knockback.y)
 			if sv.receive_hit(DamageInfo.make(damage, current.id, skb, attack_element()), self):
 				_hit_targets[sv] = true
@@ -398,12 +402,16 @@ func _die() -> void:
 	defeated.emit(self)
 
 
+func _same_target_world(other: Node2D) -> bool:
+	return not _isolated_target_world or other.get_world_2d() == get_world_2d()
+
+
 func _find_target() -> Hero:
 	var best: Hero = null
 	var best_dist: float = INF
 	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 		var hero := node as Hero
-		if hero == null or hero.is_dead():
+		if hero == null or hero.is_dead() or not _same_target_world(hero):
 			continue
 		var d: float = hero.global_position.distance_to(global_position)
 		if d < best_dist:
