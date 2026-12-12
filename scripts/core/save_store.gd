@@ -47,6 +47,14 @@ const WEB_RECOVERY_CHECK: String = """
 ((path, spec) => {
 	const {expected, absent = [], also = {}, background = false, write_receipt = false} =
 		typeof spec === "string" ? {expected: spec} : spec;
+	// Existing checks outside the Organica Web preview stay unchanged.
+	const preview = path.slice(0, path.lastIndexOf("/")).endsWith("/organica_web");
+	// IDBFS can return a signed Wasm view. Compare the raw octets (e.g. UTF-8 accents).
+	const matchesBytes = (contents, expected) => {
+		const actual = preview && ArrayBuffer.isView(contents)
+			? new Uint8Array(contents.buffer, contents.byteOffset, contents.byteLength) : contents;
+		return actual?.length === expected.length && expected.every((byte, i) => byte === actual[i]);
+	};
 	const states = (window.__rbFileSync ??= new Map());
 	states.get(path)?.cancel();
 	const warnBeforeLeaving = event => {
@@ -85,8 +93,7 @@ const WEB_RECOVERY_CHECK: String = """
 					tx.oncomplete = () => resolve(verify.result?.contents);
 					tx.onabort = () => reject(tx.error);
 				});
-				finish(contents?.length === bytes.length && bytes.every((byte, i) => byte === contents[i])
-					? "confirmed" : "failed");
+				finish(matchesBytes(contents, bytes) ? "confirmed" : "failed");
 				return;
 			}
 			while (write.status === "pending") {
@@ -96,16 +103,13 @@ const WEB_RECOVERY_CHECK: String = """
 					const read = store.get(path);
 					const missing = absent.map(file => store.get(file));
 					const companions = Object.entries(also).map(([file, value]) => [store.get(file), new TextEncoder().encode(value)]);
-					const matches = ([request, expected]) => {
-						const actual = request.result?.contents;
-						return actual?.length === expected.length && expected.every((byte, i) => byte === actual[i]);
-					};
+					const matches = ([request, expected]) => matchesBytes(request.result?.contents, expected);
 					tx.oncomplete = () => resolve(missing.every(entry => entry.result === undefined) && companions.every(matches)
 						? read.result : undefined);
 					tx.onabort = () => reject(tx.error);
 				});
 				const contents = entry?.contents;
-				if (contents?.length === bytes.length && bytes.every((byte, i) => byte === contents[i])) {
+				if (matchesBytes(contents, bytes)) {
 					finish("confirmed");
 					break;
 				}

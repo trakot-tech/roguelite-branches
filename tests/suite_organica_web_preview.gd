@@ -180,7 +180,12 @@ func _exercise_travel(t: Node, tree: SceneTree, dir: String) -> void:
 		t.check(false, "Organica Web : revenir avant le scénario de fichier incompatible")
 		return
 	var current := SaveStore.read(path, "reprise")
-	var previous_run: Variant = current.get("run", {}).get(SaveStore.DEFEAT_RUN_ID)
+	var previous_run: String = current["run"][SaveStore.DEFEAT_RUN_ID]
+	var receipt := path + ".defaite"
+	t.check(SaveStore.record_recovery_defeat(path, current["world"]["world_seed"],
+		current["run"]["expedition"], [], previous_run),
+		"Organica Web : reçu de défaite indépendant créé avant la corruption")
+	var receipt_before := FileAccess.get_sha256(receipt)
 	current["world"] = "format-incompatible"
 	t.check(SaveStore.write(path, "reprise", current, true, false),
 		"Organica Web : fixture de reprise à en-tête incompatible")
@@ -188,3 +193,10 @@ func _exercise_travel(t: Node, tree: SceneTree, dir: String) -> void:
 	t.check(is_instance_valid(arena) and arena.encounter == BiomeLayout.ORGANICA_WAITING
 		and _run_id(arena) != previous_run and arena.recovery_problem(SaveStore.read(path, "reprise")) == "",
 		"Organica Web : clic avec reprise incompatible, nouvel essai valide sans impasse au Refuge")
+	if not is_instance_valid(arena):
+		return
+	t.check(not receipt_before.is_empty() and FileAccess.file_exists(receipt)
+		and FileAccess.get_sha256(receipt) == receipt_before
+		and arena.world.expedition_log.all(func(e: Dictionary) -> bool:
+			return e.get(SaveStore.DEFEAT_RUN_ID) != previous_run),
+		"Organica Web : une reprise incompatible ne permet ni d’effacer le reçu ni d’inventer la clôture")

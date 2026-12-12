@@ -574,7 +574,8 @@ func _open_organica_web_recovery(snap: Dictionary, path: String) -> void:
 		# Ce chemin est exclusivement celui de l’essai. Conserver son monde et son profil ;
 		# aucune archive ni progression normale n’est nécessaire pour relancer un essai.
 		SaveStore.clear(path)
-		SaveStore.clear(path + ".defaite")
+		# La reprise illisible ne prouve pas une clôture : garder le reçu indépendant.
+		# Seul le contrôle de clôture durable peut le retirer après remplacement.
 		save_log.append("reprise de l’essai Organica réinitialisée : " + problem)
 	if SaveStore.recovery_exists(save_dir):
 		_organica_web_back_to_menu("Impossible de réinitialiser la reprise de l’essai Organica.")
