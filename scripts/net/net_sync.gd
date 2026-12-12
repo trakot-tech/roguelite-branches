@@ -113,6 +113,7 @@ var _guest_esprit_capable: bool = false
 var _guest_final_capable: bool = false
 var _guest_organica_capable: bool = false
 var _guest_organica_split_capable: bool = false
+var _guest_organica_mirror_capable: bool = false
 # Barrière fiable : le client ferme ses écritures avant que le seuil
 # n'autorise la séparation. La file durable de l'hôte reste l'unique source.
 const SPLIT_REWARD_FENCE_TIMEOUT_MS: int = 2500
@@ -350,6 +351,7 @@ func _join_options() -> Dictionary:
 	if arena.net_config.get("organica_split_trial", false) == true:
 		options["organica_split"] = true
 		options["organica_split_reward_fence"] = true
+		options["organica_mirror"] = arena.net_config.get("organica_mirror_trial", false) == true
 	return options
 
 
@@ -384,6 +386,7 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 				"organica": options.get("organica", false) == true,
 				"organica_split": options.get("organica_split", false) == true,
 				"organica_split_reward_fence": options.get("organica_split_reward_fence", false) == true,
+				"organica_mirror": options.get("organica_mirror", false) == true,
 				"faucheuse_unlocked": options.get("faucheuse_unlocked", null),
 			}
 		return
@@ -422,6 +425,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	var organica_capable: bool = options.get("organica", false) == true
 	var split_capable: bool = organica_capable and options.get("organica_split", false) == true \
 		and options.get("organica_split_reward_fence", false) == true
+	var mirror_capable: bool = split_capable and options.get("organica_mirror", false) == true
 	var refusal: String = ""
 	if protocol != PROTOCOL:
 		refusal = "Version incompatible (jeu hôte : protocole %d, invité : %d). Mettez les deux jeux à la même version." % [PROTOCOL, protocol]
@@ -437,6 +441,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		refusal = "Jeton invalide"
 	elif arena.organica_split_checkpoint_protected() and token != _guest_token:
 		refusal = "Place réservée au joueur déconnecté"
+	elif arena.organica_mirror_active() and not mirror_capable:
+		refusal = "La place réservée nécessite l’option d’essai du passage invité."
 	elif arena.organica_split_checkpoint_protected() and not split_capable:
 		refusal = "La place réservée nécessite l’option d’essai de séparation."
 	elif _guest_peer != 0 and token != _guest_token:
@@ -458,6 +464,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	_guest_final_capable = final_capable
 	_guest_organica_capable = organica_capable
 	_guest_organica_split_capable = split_capable
+	_guest_organica_mirror_capable = mirror_capable
 	guest_regional_loot = false
 	guest_techniques = PlayerProfile.network_techniques(techniques.get("techniques", []) if techniques is Dictionary else techniques)
 	_apply_guest_join_options(options, token == _guest_token)
@@ -534,6 +541,10 @@ func guest_supports_final() -> bool:
 ## L'invité sait reconstruire les salles d'Organica (capacité annoncée à la connexion).
 func guest_supports_organica() -> bool:
 	return guest_connected() and _guest_organica_capable
+
+
+func guest_supports_organica_mirror() -> bool:
+	return guest_supports_organica_split() and _guest_organica_mirror_capable
 
 
 func guest_supports_organica_split() -> bool:
@@ -651,7 +662,7 @@ func _rpc_input(data: PackedFloat32Array) -> void:
 	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer:
 		return
 	if arena.coop_biomes_active:
-		if data.size() != INPUT_SIZE + 1 or not is_finite(data[INPUT_SIZE]) or int(data[INPUT_SIZE]) != arena.sector_version:
+		if data.size() != INPUT_SIZE + 1 or not is_finite(data[INPUT_SIZE]) or int(data[INPUT_SIZE]) != arena.guest_view_visit():
 			return
 	elif data.size() != INPUT_SIZE and data.size() != INPUT_SIZE + 2:
 		return
@@ -700,13 +711,13 @@ func _discard_input_edges(data: PackedFloat32Array) -> void:
 
 ## Hôte : attend la confirmation pour les visites de l'essai V4 et les cartes J8.
 func _guest_gated() -> bool:
-	return arena != null and (arena.coop_biomes_active or not arena.current_gen.is_empty()) and _guest_ready_visit != arena.sector_version
+	return arena != null and (arena.coop_biomes_active or not arena.current_gen.is_empty()) and _guest_ready_visit != arena.guest_view_visit()
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_map_ready(visit: int) -> void:
 	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer \
-			and (not arena.coop_biomes_active or visit == arena.sector_version):
+			and (not arena.coop_biomes_active or visit == arena.guest_view_visit()):
 		var first_confirmation: bool = _guest_ready_visit != visit
 		_guest_ready_visit = visit
 		if first_confirmation and arena.coop_biomes_active and _guest_organica_capable:
@@ -876,9 +887,9 @@ func request_grid(sector: StringName, visit: int, gen: Dictionary) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_request_grid(sector: String, visit: int, gen: Dictionary) -> void:
-	if not is_host() or arena == null or arena.current_gen.is_empty():
+	if not is_host() or arena == null or arena.guest_view_identity().is_empty():
 		return
-	if String(arena.current_gen.get("p", "")).begins_with("site:"):
+	if String(arena.guest_view_identity().get("p", "")).begins_with("site:"):
 		grids_refused += 1  # site fixe : l'invité reconstruit la grille lui-même (aucun enregistrement à envoyer)
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
@@ -889,7 +900,7 @@ func _rpc_request_grid(sector: String, visit: int, gen: Dictionary) -> void:
 		grids_refused += 1  # visite ou identité périmée : l'invité recevra l'instantané de la visite courante
 		return
 	grid_requests_accepted += 1
-	var reply_gen: Dictionary = arena.current_gen.duplicate(true)
+	var reply_gen: Dictionary = arena.guest_view_identity().duplicate(true)
 	if test_grid_tamper_once:
 		test_grid_tamper_once = false
 		if reply_gen.has("pool"):
@@ -898,9 +909,9 @@ func _rpc_request_grid(sector: String, visit: int, gen: Dictionary) -> void:
 			reply_gen["rf"] = "falsifie"
 	var data: PackedByteArray
 	if gen.get("p", "") == "coop_v4":
-		data = MapPool.pack(BiomeLayout.coop_geometry(arena.sector_def()))
+		data = MapPool.pack(BiomeLayout.coop_geometry(arena.guest_view_definition()))
 	else:
-		data = SectorBuilder.grid_bytes(arena.sector_def())
+		data = SectorBuilder.grid_bytes(arena.guest_view_definition())
 	if test_grid_delay_ms > 0:
 		await get_tree().create_timer(test_grid_delay_ms / 1000.0).timeout
 	# Revérifié JUSTE avant l'envoi (le pair ou la visite ont pu changer pendant l'attente).
@@ -915,7 +926,7 @@ func _rpc_request_grid(sector: String, visit: int, gen: Dictionary) -> void:
 
 
 func _grid_request_current(sector: String, visit: int, gen: Dictionary) -> bool:
-	return String(arena.encounter) == sector and arena.sector_version == visit and arena.current_gen == gen
+	return String(arena.guest_view_sector()) == sector and arena.guest_view_visit() == visit and arena.guest_view_identity() == gen
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1241,11 +1252,13 @@ func build_snapshot() -> Dictionary:
 			_next_net_id += 1
 			node.set_meta(&"net_id", id)
 		ents.append([id, node.net_type(), node.net_state()])
-	var snap_out: Dictionary = {"t": _tick, "e": arena.encounter, "sv": arena.sector_version, "g": arena.gates_state(),
+	var snap_out: Dictionary = {"t": _tick, "e": arena.guest_view_sector(), "sv": arena.guest_view_visit(),
+		"g": [] if arena.organica_mirror_active() else arena.gates_state(),
 		"ack": _last_applied_seq, "h": heroes, "n": ents}
 	# J8 : identité de génération du secteur (dans l instantané même : l invité l a au chargement).
-	if not arena.current_gen.is_empty():
-		snap_out["gen"] = arena.current_gen
+	var generation := arena.guest_view_identity()
+	if not generation.is_empty():
+		snap_out["gen"] = generation
 	if arena.coop_biomes_active:
 		snap_out["coop_v4"] = true
 		snap_out["vg"] = arena.coop_gates_state()

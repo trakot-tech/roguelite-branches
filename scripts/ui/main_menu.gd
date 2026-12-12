@@ -75,7 +75,7 @@ func _ready() -> void:
 	var trial_return: bool = cfg.get("coop_biomes_trial", false) and cfg.get("mode", "") == "client" and last_message != ""
 	if not suppress_launch and cfg.has("mode") and not trial_return and not (cfg.get("coop_biomes_trial", false) and cfg["mode"] == "host"
 			and not cfg.has("recovery") and not cfg.has("net_test")
-			and SaveStore.recovery_exists(_coop_trial_dir(cfg, "host"))):
+			and SaveStore.recovery_exists(_coop_host_recovery_dir(cfg))):
 		GameSettings.apply()  # lancement direct (raccourcis .bat) : volume et plein écran respectés
 		_launch.call_deferred(cfg)
 		return
@@ -205,7 +205,7 @@ func _build_main() -> void:
 	_first_focus[&"main"] = _hero_button
 	var args := _parse_args()
 	var trial: bool = args.get("coop_biomes_trial", false) and coop_available()
-	var recovery_dir := _coop_trial_dir(args, "host") if trial else _menu_save_dir()
+	var recovery_dir := _coop_host_recovery_dir(args) if trial else _menu_save_dir()
 	var snap := SaveStore.read(SaveStore.recovery_path(recovery_dir), "reprise")
 	if trial and snap.is_empty() and SaveStore.recovery_exists(recovery_dir):
 		box.add_child(_label("Point de reprise de l’essai illisible : " + SaveStore.last_error, 11))
@@ -221,6 +221,7 @@ func _build_main() -> void:
 			cfg.merge({"mode": "host" if trial or was_host else "solo", "recovery": "resume",
 				"resume_menu_rooms": snap.has("biome_layout") and not trial}, true)
 			_launch(cfg))
+		resume.name = &"ResumeExpedition"
 		box.add_child(resume)
 		_first_focus[&"main"] = resume
 		box.add_child(_label("(Commencer sans reprendre compte comme un abandon)", 11))
@@ -594,6 +595,8 @@ func _parse_args() -> Dictionary:
 			cfg["organica_trial"] = true
 		elif arg == "--organica-split-trial":
 			cfg["organica_split_trial"] = true
+		elif arg == "--organica-mirror-trial":
+			cfg["organica_mirror_trial"] = true
 		elif arg == "--coop-biomes-trial":
 			cfg["coop_biomes_trial"] = true
 		elif arg == "--no-predict":
@@ -628,6 +631,21 @@ static func _coop_trial_dir(cfg: Dictionary, mode: String) -> String:
 	if dir.is_empty() and not cfg.has("net_test"):
 		return "user://coop_biomes_trial".path_join(mode)
 	return dir
+
+
+## Les entrées du menu et le démarrage ciblent exactement le même dossier.
+static func _organica_save_dir(dir: String) -> String:
+	return "user://organica_trial" if dir.is_empty() else dir + "_organica"
+
+
+static func _coop_host_uses_organica(cfg: Dictionary) -> bool:
+	return cfg.get("organica_trial", false) == true and cfg.get("dev", false) == true \
+		and cfg.get("coop_biomes_trial", false) == true
+
+
+static func _coop_host_recovery_dir(cfg: Dictionary) -> String:
+	var dir := _coop_trial_dir(cfg, "host")
+	return _organica_save_dir(dir) if _coop_host_uses_organica(cfg) else dir
 
 
 func _launch(cfg: Dictionary) -> void:
@@ -667,10 +685,10 @@ func _launch(cfg: Dictionary) -> void:
 	if bool(cfg.get("resume_menu_rooms", false)):
 		cfg.merge({"biomes": true, "biome_rooms": true}, true)
 	if cfg.get("organica_trial", false) == true:
-		var trial_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
-		if cfg.get("dev", false) == true and (cfg.get("mode", "") == "solo" or trial_host):
+		var trial_host: bool = cfg.get("mode", "") == "host" and _coop_host_uses_organica(cfg)
+		if (cfg.get("dev", false) == true and cfg.get("mode", "") == "solo") or trial_host:
 			var trial_dir: String = cfg.get("save_dir", "")
-			cfg["save_dir"] = "user://organica_trial" if trial_dir.is_empty() else trial_dir + "_organica"
+			cfg["save_dir"] = _organica_save_dir(trial_dir)
 			if trial_host:
 				cfg["coop_profile_path"] = String(cfg["save_dir"]).path_join("profil_coop_v4.sav")
 			cfg.get_or_add("recovery", "resume")
@@ -781,6 +799,7 @@ func _start_arena(cfg: Dictionary) -> void:
 	arena.organica_rooms = cfg.get("organica_trial", false) == true and (organica_host or organica_solo)
 	arena.organica_split_trial = organica_host and arena.organica_rooms and cfg.get("dev", false) == true \
 		and cfg.get("organica_split_trial", false) == true
+	arena.organica_mirror_trial = arena.organica_split_trial and cfg.get("organica_mirror_trial", false) == true
 	arena.start_encounter = cfg.get("encounter", SectorDefs.START)
 	# J8 : routes générées sur demande (--generated) ; par défaut et dans les scénarios de test, on garde
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.

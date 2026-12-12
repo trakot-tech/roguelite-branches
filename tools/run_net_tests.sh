@@ -570,7 +570,7 @@ grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT"/66_{reprise,prise_reprise}_hote.log
 verdict "Organica reprise après prise, hôte" "$HP"; verdict "Organica reprise après prise, invité" "$CP"
 
 # Chaque cas repart du même seuil, jamais de la sauvegarde du cas précédent.
-for split_case in reconnect secours menu mort; do
+for split_case in reconnect secours menu mort mirror mirror_grid mirror_legacy ordinary_quit ordinary_death terminal_depart; do
 	mkdir -p "$organica_save/$split_case"
 	cp -a "$organica_save/hote_organica" "$organica_save/invite" "$organica_save/$split_case/" || exit 1
 done
@@ -625,8 +625,8 @@ echo "== Scénario 69 : Organica, retour de secours sans invité, puis reconnexi
 run_split_cut secours 24783 69_split_secours
 
 run_split_exit() {
-	local mode=$1 port=$2 resume_port=$3 label=$4 root="$organica_save/$1"
-	local mark="$OUT/$4_sortie" ready="$OUT/$4_relance"
+	local mode=$1 port=$2 label=$3 root="$organica_save/$1"
+	local mark="$OUT/$3_sortie" ready="$OUT/$3_sortie.relance"
 	local cut=() guest_scenario=expect_host_loss
 	if [ "$mode" = menu ]; then
 		cut=(--organica-split-cut=secours)
@@ -640,42 +640,124 @@ run_split_exit() {
 	sleep 1.5
 	run --join=127.0.0.1 --port="$port" --hero=mage --token=jeton-66_organica --net-test="$guest_scenario" \
 		--organica-split-cut --save-dir="$root/invite" "${flags[@]}" > "$OUT/${label}_invite.log" 2>&1 & local c=$!
-	wait "$h"; local hc=$?
 	wait "$c"; local cc=$?
-	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
-	verdict "Organica $mode, sortie réelle de l’hôte" "$hc"
 	verdict "Organica $mode, départ ou perte de l’hôte côté invité" "$cc"
-	if [ "$hc" -ne 0 ] || [ ! -s "$mark" ]; then
-		verdict "Organica $mode, preuve du menu absente" 1
-		return
-	fi
-	local expected; expected=$(cat "$mark")
-	run --host --bind=127.0.0.1 --port="$resume_port" --hero=sabreur --dev --organica-trial --resume \
-		--net-test=organica_split_exit_resume --resume-expect="$expected" --marker="$ready" \
-		--save-dir="$root/hote" "${flags[@]}" > "$OUT/${label}_reprise_hote.log" 2>&1 & h=$!
 	local attempts=0
 	while [ ! -f "$ready" ] && kill -0 "$h" 2>/dev/null && [ "$attempts" -lt 100 ]; do
 		sleep 0.2
 		attempts=$((attempts + 1))
 	done
-	if [ -f "$ready" ]; then
-		run --join=127.0.0.1 --port="$resume_port" --hero=mage --token=jeton-66_organica --net-test=relay_client \
+	if [ -s "$ready" ]; then
+		# L’hôte n’a jamais quitté son processus : Reprendre a rouvert le port.
+		run --join=127.0.0.1 --port="$port" --hero=mage --token=jeton-66_organica --net-test=relay_client \
 			--save-dir="$root/invite" "${flags[@]}" > "$OUT/${label}_reprise_invite.log" 2>&1
 		cc=$?
 	else
 		cc=1
 	fi
-	wait "$h"; hc=$?
-	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_reprise_hote.log"
-	verdict "Organica $mode, relance de l’hôte avant l’invité" "$hc"
+	wait "$h"; local hc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
+	verdict "Organica $mode, sortie puis reprise par le menu chez l’hôte" "$hc"
 	verdict "Organica $mode, retour et gains de l’invité" "$cc"
 }
 
-echo "== Scénario 70 : Organica, menu après secours et reprise avant toute reconnexion"
-run_split_exit menu 24784 24785 70_split_menu
+echo "== Scénario 70 : Organica, menu après secours et reprise par le bouton Reprendre"
+run_split_exit menu 24784 70_split_menu
 
-echo "== Scénario 71 : Organica, vrai hôte à terre, sortie protégée puis reprise des gains"
-run_split_exit mort 24786 24787 71_split_mort
+echo "== Scénario 71 : Organica, vrai hôte à terre, sortie protégée puis reprise des gains par le menu"
+run_split_exit mort 24786 71_split_mort
+
+echo "== Scénario 72 : Organica, porte solo de l’invité, deux salles simulées par l’hôte"
+run_mirror() {
+	local mode=$1 port=$2 label=$3 root="$organica_save/$1"
+	mkdir -p "$root"
+	local flags=(--organica-split-trial --coop-biomes-trial --lag=80 --loss=0.02)
+	local host_flags=(--organica-mirror-trial) guest_flags=(--organica-mirror-trial)
+	if [ "$mode" = mirror_legacy ]; then
+		host_flags+=(--mirror-legacy)
+		guest_flags=()
+	elif [ "$mode" = mirror_grid ]; then
+		host_flags+=(--diverge)
+		guest_flags+=(--diverge)
+	fi
+	run --host --bind=127.0.0.1 --port="$port" --hero=sabreur --net-test=organica_mirror_one 		--dev --organica-trial --resume --save-dir="$root/hote" "${flags[@]}" "${host_flags[@]}" > "$OUT/${label}_hote.log" 2>&1 & local h=$!
+	sleep 1.5
+	run --join=127.0.0.1 --port="$port" --hero=mage --token=jeton-66_organica --net-test=relay_client 		--save-dir="$root/invite" "${flags[@]}" "${guest_flags[@]}" > "$OUT/${label}_invite.log" 2>&1 & local c=$!
+	wait "$h"; local hc=$?; wait "$c"; local cc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
+	verdict "Organica $mode, hôte" "$hc"
+	verdict "Organica $mode, invité" "$cc"
+}
+run_mirror mirror 24788 72_mirror
+run_mirror mirror_grid 24789 72_mirror_grille
+run_mirror mirror_legacy 24790 72_mirror_ancien
+
+echo "== Scénario 73 : Organica à deux, abandon et défaite ordinaires (essais séparés désactivés)"
+run_organica_ordinary_exit() {
+	local mode=$1 port=$2 label=$3 root="$organica_save/$1"
+	local death=()
+	if [ "$mode" = ordinary_death ]; then
+		death=(--ordinary-death)
+	fi
+	run --host --bind=127.0.0.1 --port="$port" --hero=sabreur --net-test=organica_ordinary_exit \
+		--dev --organica-trial --coop-biomes-trial --resume --save-dir="$root/hote" "${death[@]}" > "$OUT/${label}_hote.log" 2>&1 & local h=$!
+	sleep 1.5
+	run --join=127.0.0.1 --port="$port" --hero=mage --token=jeton-66_organica --net-test=relay_client \
+		--coop-biomes-trial --save-dir="$root/invite" > "$OUT/${label}_invite.log" 2>&1 & local c=$!
+	wait "$h"; local hc=$?; wait "$c"; local cc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
+	verdict "Organica $mode, hôte" "$hc"
+	verdict "Organica $mode, invité" "$cc"
+}
+run_organica_ordinary_exit ordinary_quit 24791 73_ordinaire_abandon
+run_organica_ordinary_exit ordinary_death 24792 73_ordinaire_defaite
+
+echo "== Scénario 74 : défaite intérieure d’Organica, véritable arrêt avant le Refuge et relance (solo / coop)"
+run_terminal_solo() {
+	timeout -k 5 ${RUN_TIMEOUT:-120} $NICE_OOM "$GODOT" --headless --path . \
+		--script res://tests/organica_terminal_solo.gd -- "$@"
+}
+run_organica_terminal() {
+	local mode=$1 port=$2 label=$3 root="$organica_save/$1"
+	local save_dir="$root/hote" marker="$OUT/$3_preuve"
+	mkdir -p "$root"
+	rm -f "$marker"
+	local opts=(--hero=sabreur --dev --organica-trial --save-dir="$save_dir" --marker="$marker")
+	local first second invite=0 launch=run
+	if [ "$mode" = terminal_solo ]; then
+		opts+=(--terminal-solo)
+		launch=run_terminal_solo
+		"$launch" "${opts[@]}" --terminal-fixture="$organica_save/terminal_depart/hote_organica" \
+			--net-test=organica_terminal_cut > "$OUT/${label}_coupure.log" 2>&1
+		first=$?
+	else
+		cp -a "$organica_save/terminal_depart/." "$root/" || exit 1
+		opts+=(--host --bind=127.0.0.1 --port="$port" --coop-biomes-trial --lag=80 --loss=0.02)
+		run "${opts[@]}" --resume --net-test=organica_terminal_cut > "$OUT/${label}_coupure.log" 2>&1 & local h=$!
+		sleep 1.5
+		run --join=127.0.0.1 --port="$port" --hero=mage --token=jeton-66_organica --save-dir="$root/invite" \
+			--coop-biomes-trial --lag=80 --loss=0.02 --net-test=expect_host_loss > "$OUT/${label}_invite.log" 2>&1 & local c=$!
+		wait "$h"; first=$?
+		wait "$c"; invite=$?
+	fi
+	grep -E "^NET (ok|ECHEC|COUPURE)|NETRESULT" "$OUT/${label}_coupure.log"
+	if [ "$first" -ne 137 ] || [ ! -s "$marker" ]; then
+		verdict "Organica $mode, vraie coupure avant Refuge (code $first)" 1
+		return
+	fi
+	verdict "Organica $mode, vraie coupure avant Refuge" 0
+	verdict "Organica $mode, arrêt de l’hôte constaté côté invité si coop" "$invite"
+	"$launch" "${opts[@]}" --resume --net-test=organica_terminal_resume > "$OUT/${label}_reprise.log" 2>&1
+	second=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_reprise.log"
+	verdict "Organica $mode, relance et clôture de la défaite" "$second"
+	"$launch" "${opts[@]}" --resume --net-test=organica_terminal_resume > "$OUT/${label}_seconde_reprise.log" 2>&1
+	second=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_seconde_reprise.log"
+	verdict "Organica $mode, deuxième relance sans compter deux fois la défaite" "$second"
+}
+run_organica_terminal terminal_solo 24793 74_terminal_solo
+run_organica_terminal terminal_coop 24794 74_terminal_coop
 
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"

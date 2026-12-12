@@ -18,6 +18,7 @@ const PANEL_COLOR := Color(0.05, 0.05, 0.08, 0.9)
 
 var arena: TestArena
 var confirming: bool = false
+var _confirmed_quit_effect: StringName = &""
 
 var _panel: PanelContainer
 var _title: Label
@@ -514,6 +515,7 @@ func _show_confirm() -> void:
 	if _btn_carnet != null:
 		_btn_carnet.hide()
 	_title.text = "Revenir au menu ?" if to_menu else "Quitter ?"
+	_confirmed_quit_effect = arena.quit_effect()
 	_text.text = arena.quit_warning()
 	_btn_a.text = "Annuler (continuer à jouer)"
 	if to_menu:
@@ -542,6 +544,12 @@ func _on_a() -> void:
 func _on_b() -> void:
 	if not confirming:
 		_show_confirm()  # toujours une confirmation avant de fermer
+		return
+	# En coop le monde continue ; la promesse affichée n’est plus valable
+	# si le seuil commun ou la règle de sortie a changé entre-temps.
+	if arena.quit_effect() != _confirmed_quit_effect:
+		_show_confirm()
+		say("La situation a changé. Vérifiez la nouvelle conséquence avant de confirmer.")
 		return
 	visible = false
 	if to_menu:

@@ -6,6 +6,19 @@ Roguelite d'action-plateforme en pixel art. Deux héros (le **Sabreur**, au kata
 
 **https://trakot-tech.github.io/roguelite-branches/**
 
+### Version d'essai : nouveaux combos et sensations de combat
+
+Dans le navigateur, le combat est en essai. Ces changements ne sont pas encore dans les versions PC.
+
+- **Combos à 4 coups** : appuyez 4 fois sur l'attaque pour enchaîner 4 coups, le dernier plus fort. Ça marche avec les 3 héros.
+- **Coup léger puis 2 lourds** (Sabreur et Faucheuse) : un coup léger, puis 2 fois l'attaque lourde (touche I par défaut).
+- **Finisseur** : après 3 coups légers, l'attaque lourde termine le combo, si votre héros a une voie active.
+- **Lourde gardée** : une attaque lourde appuyée un peu trop tôt part quand même à la fin du coup en cours.
+- **Petit pas en avant** : le Sabreur et la Faucheuse avancent un peu en frappant. Ils ne passent jamais un mur et ne tombent jamais dans le vide.
+- **Bêtes plus malignes** : le rat géant, le loup et le sanglier attaquent chacun leur tour. Pendant qu'ils attendent, ils vous prennent en tenaille au lieu de rester plantés.
+
+Vos retours sur ces sensations sont les bienvenus.
+
 La version navigateur se joue **en solo**. La coop en ligne à deux, avec un hôte et un invité, existe dans le projet mais n'est pas disponible dans un navigateur. Les sauvegardes restent dans le navigateur, sauf en navigation privée, qui les efface : un message vous prévient dans ce cas.
 
 ## 💾 Version PC (coop en ligne à deux)
