@@ -238,7 +238,10 @@ var _organica_mirror_banner: String = ""
 ## L'invité est physiquement de retour ; la visite commune n'est durable
 ## qu'après sa confirmation de carte. On ne traite pas cela comme un secours hôte.
 var _organica_mirror_reunion_pending: bool = false
-var _organica_mirror_reunion_write_failed: bool = false
+# Temps réel : ne pas solliciter la sauvegarde à chaque frame en cas de panne durable.
+const ORGANICA_MIRROR_REUNION_RETRY_MS := 1000
+var _organica_mirror_reunion_retry_at_ms: int = 0
+const ORGANICA_MIRROR_REUNION_RETRY_HINT := "Reprise non enregistrée. Nouvel essai automatique ; le menu conserve le dernier seuil commun."
 const ORGANICA_MIRROR_GUEST_DOWN_HINT := "Invité à terre dans l’autre salle. Reviens au menu principal, puis reprends au dernier seuil commun."
 var _organica_split_destination: OrganicaSplitDestination
 var _organica_split_pending: bool = false
@@ -311,6 +314,10 @@ var _arrival_report: Dictionary = {}
 ## Diagnostic des sauvegardes (tests, rapport) : dernières écritures et reprise effectuée.
 var save_log: Array[String] = []
 var _web_recovery_sector: StringName = &""
+var _web_defeat_waiting: bool = false
+var _web_defeat_main_written: bool = false
+const WEB_DEFEAT_WAIT_HINT := "Défaite en cours d’enregistrement. Ne ferme pas encore l’onglet."
+const WEB_DEFEAT_ERROR_HINT := "Défaite non confirmée par le navigateur : la reprise peut être antérieure."
 var recovered_from: Dictionary = {}
 
 @onready var hero: Hero = $Hero
@@ -451,6 +458,8 @@ func _ready() -> void:
 		_load_world_only()
 		var path := SaveStore.recovery_path(save_dir)
 		var snap := SaveStore.apply_recovery_defeat(path, SaveStore.read(path, "reprise"))
+		if snap.is_empty() and not SaveStore.recovery_exists(save_dir):
+			SaveStore.retire_orphaned_defeat(path, SaveStore.world_path(save_dir))
 		if _new_coop_biomes and (_is_coop_recovery(snap) or (snap.is_empty() and SaveStore.recovery_exists(save_dir))):
 			var read_problem := SaveStore.last_error
 			if not snap.is_empty():
@@ -504,7 +513,9 @@ func _ready() -> void:
 				var rewards_saved := _recover_coop_threshold_rewards(snap)
 				_coop_reward_closure_saved = _profile_synced and not rewards_saved
 				if _profile_synced and rewards_saved:
-					SaveStore.clear(SaveStore.recovery_path(save_dir))
+					# Une reprise périmée peut être ancienne : sa graine n'est pas encore validée ici (relecture GPT de Floz).
+					var closed_seed: Variant = (snap["world"] as Dictionary).get("world_seed") if snap.get("world") is Dictionary else null
+					_clear_closed_recovery(snap["run"], int(closed_seed) if closed_seed is int else world.world_seed)
 					save_log.append("reprise périmée ignorée")
 				else:
 					save_log.append("reprise périmée CONSERVÉE : profil ou gains en attente")
@@ -2190,7 +2201,7 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 		var rewards_recoverable := rewards_saved or _patch_coop_threshold_rewards()
 		var both_saved: bool = rewards_recoverable and _save_world()
 		if save_dir != "" and both_saved and rewards_saved:
-			SaveStore.clear(SaveStore.recovery_path(save_dir))
+			_clear_closed_recovery(run, world.world_seed)
 		_coop_reward_closure_saved = save_dir != "" and both_saved and not rewards_saved
 		if not rewards_saved and save_dir != "":
 			_note_save_problem("GAINS COOP EN ATTENTE — point de reprise conservé.")
@@ -2228,7 +2239,8 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 		run = {"route": "", "path": [String(id)], "trouvailles": {}, "expedition": start["expedition"],
 			"supernatural_intro": start["supernatural_intro"], "boss_faction": "",
 			"phenomena": start["phenomena"], "phenomena_seen": [], "techniques_before": world.techniques_unlocked.size(),
-			"map_mode": "j8" if generated_routes else "j7", "brume": mist_plan}
+			"map_mode": "j8" if generated_routes else "j7", "brume": mist_plan,
+			SaveStore.DEFEAT_RUN_ID: SaveStore.new_defeat_run_id()}
 		if coop_biomes_active and net.is_host():
 			_coop_reward_expedition()
 		if biome_mode:
@@ -2294,6 +2306,8 @@ func _end_expedition() -> void:
 		var closure := {"route": run.get("route", ""), "boss_faction": run.get("boss_faction", ""),
 			"chief_defeated": run.get("chief_defeated", ""), "phenomena_seen": run.get("phenomena_seen", []).duplicate(),
 			"alignment": conflict.alignment if conflict != null else &"", "volontaire": _voluntary_quit}
+		if run.has(SaveStore.DEFEAT_RUN_ID):
+			closure[SaveStore.DEFEAT_RUN_ID] = run[SaveStore.DEFEAT_RUN_ID]
 		if run.has("profile_rewards"):
 			closure["profile_rewards"] = run["profile_rewards"]
 		var new_retenue_note: bool = false
@@ -2538,7 +2552,7 @@ func _place_team(at: Vector2, keep_expedition: bool = false) -> void:
 
 ## Passage d'un secteur à l'autre : l'équipe garde ses PV (pas de soin en changeant de branche).
 func _take_gate(gate: SectorGate) -> void:
-	if not is_instance_valid(gate) or net == null:
+	if _organica_mirror_reunion_pending or not is_instance_valid(gate) or net == null:
 		return
 	var destination: StringName = gate.data["to"]
 	var biome: StringName = gate.data.get("biome", &"")
@@ -3298,13 +3312,23 @@ func _release_organica_recovery_if_ready() -> void:
 		return  # la confirmation du menu reste protégée si l’hôte est à terre
 	if _organica_mirror_reunion_pending:
 		if hero_for_slot(NetSync.GUEST_SLOT).is_dead() or not net.organica_reward_fence_ready() \
-				or _organica_mirror_reunion_write_failed:
+				or (_organica_mirror_reunion_retry_at_ms > 0 and Time.get_ticks_msec() < _organica_mirror_reunion_retry_at_ms):
 			return
-		# Une seule écriture par réunion, après la confirmation du vrai pair.
+		# Un seul succès par réunion ; conserver le gel et le seuil antérieur jusqu'à ce succès.
 		if not save_dir.is_empty() and not write_recovery(_room_entry, true):
-			_organica_mirror_reunion_write_failed = true
-			hud.banner = "Reprise non enregistrée. Reviens au menu pour reprendre au dernier seuil commun."
+			_organica_mirror_reunion_retry_at_ms = Time.get_ticks_msec() + ORGANICA_MIRROR_REUNION_RETRY_MS
+			hud.banner = ORGANICA_MIRROR_REUNION_RETRY_HINT
 			return
+		if hud.banner == ORGANICA_MIRROR_REUNION_RETRY_HINT:
+			hud.banner = ""
+		if _organica_mirror_reunion_retry_at_ms > 0:
+			if _save_alert.begins_with("POINT DE REPRISE NON ENREGISTRÉ ("):
+				_save_alert = ""  # ne pas propager l'échec transitoire au prochain seuil
+			# Si la confirmation sûre est déjà affichée, lui donner le seuil
+			# qui vient d'être écrit plutôt que la transformer en abandon.
+			if not save_dir.is_empty() and pause_menu != null and pause_menu.confirms_checkpoint_exit():
+				_organica_split_safe_exit_visit = sector_version
+		_organica_mirror_reunion_retry_at_ms = 0
 		_organica_mirror_reunion_pending = false
 	_organica_split_awaiting_guest = false
 	net.end_organica_reward_fence()
@@ -3578,7 +3602,7 @@ func _commit_organica_mirror_return(destination: OrganicaSplitDestination, visit
 	_organica_split_preserved_visit = joined_visit
 	_organica_split_awaiting_guest = true
 	_organica_mirror_reunion_pending = true
-	_organica_mirror_reunion_write_failed = false
+	_organica_mirror_reunion_retry_at_ms = 0
 	net.host_begin_map_visit()
 
 
@@ -3907,6 +3931,9 @@ func _physics_process(delta: float) -> void:
 	if _respawn_timer >= 0.0:
 		_respawn_timer -= delta
 		if _respawn_timer < 0.0:
+			if _web_defeat_waiting:
+				_respawn_timer = 0.0  # ne pas clore le monde ni annuler la vérification en cours
+				return
 			if _is_expedition_sector():
 				# Échec de l'expédition : retour au refuge (aucune récompense de victoire).
 				_arrival_reason = "echec"
@@ -3945,6 +3972,13 @@ func _coop_team_ready() -> bool:
 func _process_gates(delta: float) -> void:
 	if _organica_split_awaiting_guest:
 		_release_organica_recovery_if_ready()
+	if _organica_mirror_reunion_pending:
+		gate_hint = ""
+		for gate: SectorGate in gates:
+			if gate.hold > 0.0:
+				gate.hold = 0.0
+				gate.queue_redraw()
+		return
 	if organica_split_active():
 		if organica_mirror_active():
 			_process_organica_mirror_return(delta)
@@ -4024,6 +4058,10 @@ func _process(_delta: float) -> void:
 			_cancel_coop_travel("Chargement impossible. Les deux héros restent au départ.")
 	if _web_recovery_sector != &"":
 		_check_web_recovery()
+	if _web_defeat_waiting:
+		_check_web_defeat()
+	if OS.has_feature("web"):
+		SaveStore.pump_closed_defeat_purges()
 	_step_pregen()
 	var h := local_hero()
 	if h != _rumble_hero:
@@ -4980,6 +5018,41 @@ func _check_web_recovery() -> void:
 	_web_recovery_sector = &""
 
 
+func _track_web_defeat(main_written: bool) -> void:
+	_web_defeat_main_written = main_written
+	_web_defeat_waiting = true
+	_note_save_problem(WEB_DEFEAT_WAIT_HINT)
+	_check_web_defeat()
+
+
+func _check_web_defeat() -> void:
+	var path := SaveStore.recovery_path(save_dir)
+	var principal := SaveStore.web_recovery_status(path) if _web_defeat_main_written else ""
+	var receipt := SaveStore.web_recovery_status(path + ".defaite")
+	if principal != "confirmed" and receipt != "confirmed":
+		if principal == "pending" or receipt == "pending":
+			if receipt != "pending":
+				SaveStore.retry_web_defeat_sync()
+			return
+		_note_save_problem(WEB_DEFEAT_ERROR_HINT)
+	else:
+		save_log.append("défaite confirmée par le navigateur")
+		if _save_alert == WEB_DEFEAT_WAIT_HINT:
+			_save_alert = ""
+		if hud.banner == WEB_DEFEAT_WAIT_HINT:
+			hud.banner = "Équipe à terre"
+	_web_defeat_waiting = false
+
+
+func _clear_closed_recovery(closed_run: Dictionary, world_seed: int) -> void:
+	var path := SaveStore.recovery_path(save_dir)
+	SaveStore.clear(path)
+	var expedition: Variant = closed_run.get("expedition")
+	var run_id: Variant = closed_run.get(SaveStore.DEFEAT_RUN_ID, "")
+	if expedition is int and run_id is String:
+		SaveStore.retire_closed_defeat(path, SaveStore.world_path(save_dir), world_seed, expedition, run_id)
+
+
 ## Déroulé d'une reprise : « communautes » (champ absent = ancienne reprise) ou « biomes » ; "" = valeur inconnue.
 static func recovery_flow(snap: Dictionary) -> String:
 	var f: Variant = snap.get("flow", "communautes")
@@ -5181,7 +5254,9 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 		return "places ou visite coop invalides"
 	var exp_id: int = int(snap["run"].get("expedition", 0)) if (snap["run"].get("expedition", 0) is int) else 0
 	for e: Dictionary in world.expedition_log:
-		if int(e.get("expedition", -1)) == exp_id and exp_id > 0:
+		if int(e.get("expedition", -1)) == exp_id and exp_id > 0 \
+				and (not e.has(SaveStore.DEFEAT_RUN_ID) \
+					or SaveStore.same_defeat_run(e[SaveStore.DEFEAT_RUN_ID], saved_run.get(SaveStore.DEFEAT_RUN_ID, ""))):
 			return "perime"
 	if room_format and (exp_id <= 0 or not snap["world"].get("expeditions_started") is int
 			or snap["world"].get("expeditions_started") != exp_id
@@ -5473,6 +5548,7 @@ func _recovery_matches_live_expedition(snap: Dictionary) -> bool:
 	var expedition: Variant = run.get("expedition")
 	return saved_run is Dictionary and saved_world is Dictionary and expedition is int and expedition > 0 \
 		and saved_run.get("expedition") is int and saved_run["expedition"] == expedition \
+		and SaveStore.same_defeat_run(saved_run.get(SaveStore.DEFEAT_RUN_ID, ""), run.get(SaveStore.DEFEAT_RUN_ID, "")) \
 		and saved_world.get("world_seed") is int and saved_world["world_seed"] == world.world_seed
 
 
@@ -5503,16 +5579,19 @@ func _patch_recovery(patch: Callable, terminal_defeat: bool = false, durable_gol
 		return
 	var path: String = SaveStore.recovery_path(save_dir)
 	var fallback := false
+	var web_terminal := terminal_defeat and OS.has_feature("web") and path.begins_with("user://")
 	if terminal_defeat:
 		# D'abord le reçu : le fichier principal peut être inutilisable, ou
 		# garder un secours antérieur à la défaite et à la visite en cours.
 		fallback = SaveStore.record_recovery_defeat(path, world.world_seed,
-			int(run.get("expedition", 0)), _fallen_this_run)
+			int(run.get("expedition", 0)), _fallen_this_run, run.get(SaveStore.DEFEAT_RUN_ID, ""))
 	var snap := SaveStore.read(path, "reprise")
 	if terminal_defeat and (not _recovery_matches_live_expedition(snap) \
 			or (_room_entry != "" and not _terminal_room_recovery_matches(snap))):
 		# Ne pas réécrire un seuil différent. Le reçu n'affecte que l'expédition terminée.
-		if not fallback and not snap.is_empty():
+		if not fallback and web_terminal:
+			_track_web_defeat(false)
+		elif not fallback and not snap.is_empty():
 			_note_save_problem("Défaite non enregistrée : seuil de reprise différent ou indisponible.")
 		return
 	if snap.is_empty():
@@ -5520,8 +5599,8 @@ func _patch_recovery(patch: Callable, terminal_defeat: bool = false, durable_gol
 	patch.call(snap)
 	if terminal_defeat:
 		var ok := SaveStore.write(path, "reprise", snap, true)
-		if not fallback and OS.has_feature("web") and path.begins_with("user://"):
-			_note_save_problem("Défaite en cours d’enregistrement. Ne ferme pas encore l’onglet.")
+		if not fallback and web_terminal:
+			_track_web_defeat(ok)
 		elif not fallback and (not ok or SaveStore.last_warning != ""):
 			_note_save_problem("Échec de l’enregistrement de la défaite (%s)" %
 				(SaveStore.last_error if SaveStore.last_error != "" else SaveStore.last_warning))
@@ -6747,7 +6826,12 @@ func _patch_coop_threshold_rewards() -> bool:
 
 func finish_coop_reward_closure() -> void:
 	if _coop_reward_closure_saved and encounter == SectorDefs.START and not save_dir.is_empty():
-		SaveStore.clear(SaveStore.recovery_path(save_dir))
+		var saved := SaveStore.read(SaveStore.recovery_path(save_dir), "reprise")
+		if saved.get("run") is Dictionary and saved.get("world") is Dictionary \
+				and saved["world"].get("world_seed") is int:
+			_clear_closed_recovery(saved["run"], saved["world"]["world_seed"])
+		else:
+			SaveStore.clear(SaveStore.recovery_path(save_dir))
 		_coop_threshold_rewards.clear()
 		_coop_reward_closure_saved = false
 

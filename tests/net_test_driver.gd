@@ -209,6 +209,8 @@ func _ready() -> void:
 		"organica_mirror_one":
 			_timeout = 85.0
 			_host_organica_mirror_one.call_deferred()
+		"organica_mirror_restarted":
+			_host_organica_mirror_restarted.call_deferred()
 		"organica_split_one":
 			var exit_evidence := _arg("--marker", "")
 			if _arg("--organica-split-exit", "") != "" and FileAccess.file_exists(exit_evidence):
@@ -5267,6 +5269,8 @@ func _exercise_organica_ordinary_exit() -> void:
 
 func _host_organica_mirror_one() -> void:
 	await _exercise_organica_mirror_one()
+	SaveStore.test_track_write_ticks = false
+	SaveStore.test_write_ticks.clear()
 	SaveStore.test_count_write_path = ""
 	SaveStore.test_count_all_writes = false
 	await _lot7_finish()
@@ -5337,7 +5341,8 @@ func _exercise_organica_mirror_one() -> void:
 		return
 	var collapse := _has_arg("--mirror-death")
 	var recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
-	var profiles := await _stage_split_rewards(recipient) if not collapse else {}
+	var retry_case := not _arg("--mirror-retry", "").is_empty()
+	var profiles := await _stage_split_rewards(recipient, retry_case) if not collapse else {}
 	var remote_before := await report()
 	guest.velocity = Vector2.ZERO
 	guest.global_position = RunGraph.gate_foot(gate.data)
@@ -5418,7 +5423,8 @@ func _exercise_organica_mirror_one() -> void:
 		await _check_organica_mirror_death(mount, disk_before, remote_before)
 	else:
 		net._coop_reward_retry_ms = 0  # aucun délai de fixture ne masque le gel
-		c_split_reward_ack.rpc_id(net._guest_peer, false)
+		if _arg("--mirror-retry", "") not in ["host", "guest"]:
+			c_split_reward_ack.rpc_id(net._guest_peer, false)
 		await _check_organica_mirror_return(mount, disk_before, profiles, recipient, before.get("map", {}))
 
 
@@ -5526,12 +5532,66 @@ func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before:
 		and early.get("split_rewards_frozen", false) and early.get("split_profile") == profiles.get("guest")
 		and SaveStore.test_all_write_calls == 0 and _split_disk_fingerprints() == disk_before,
 		"Organica miroir retour : le vrai invité voit encore sa salle, aucune écriture ni gain avant sa confirmation")
-	net.test_hold_snapshots(0)
+	var retry_case := _arg("--mirror-retry", "")
+	var attempts := 1
 	if not returned:
+		net.test_hold_snapshots(0)
 		return
+	if not retry_case.is_empty():
+		attempts = 3  # deux échecs réels et une seule réussite
+		SaveStore.test_write_ticks.clear()
+		SaveStore.test_track_write_ticks = true
+		var tmp := checkpoint + ".tmp"
+		var blocked := DirAccess.make_dir_absolute(tmp) == OK
+		net.test_hold_snapshots(0)
+		check(blocked, "Organica nouvel essai : obstruction réelle du fichier temporaire")
+		if not blocked:
+			return
+		var failed := await wait_until(func() -> bool: return SaveStore.test_write_ticks.size() >= 1, 5.0)
+		if retry_case == "menu":
+			arena.pause_menu.open_menu_confirmation()
+			check(arena.pause_menu.visible and arena.pause_menu._confirmed_quit_effect == &"checkpoint"
+				and arena.pause_menu._btn_a.has_focus(),
+				"Organica nouvel essai : vraie confirmation ouverte pendant l’échec ; annulation par défaut")
+		var denied := await report()
+		var old_travel := arena._coop_travel_serial
+		var next_gate: SectorGate
+		for candidate: SectorGate in arena.gates:
+			if candidate.is_open and candidate.visible and candidate.data.get("to") == old_snapshot["e"]:
+				next_gate = candidate
+				break
+		if is_instance_valid(next_gate):
+			var host_before := host.global_position
+			var guest_before := guest.global_position
+			host.global_position = RunGraph.gate_foot(next_gate.data)
+			guest.global_position = host.global_position
+			await get_tree().physics_frame
+			await get_tree().physics_frame
+			host.global_position = host_before
+			guest.global_position = guest_before
+			host.velocity = Vector2.ZERO
+			guest.velocity = Vector2.ZERO
+		var failed_twice := await wait_until(func() -> bool: return SaveStore.test_write_ticks.size() >= 2, 4.0)
+		var gap := SaveStore.test_write_ticks[1] - SaveStore.test_write_ticks[0] if failed_twice else -1
+		check(failed_twice and gap >= 1000,
+			"Organica nouvel essai : deux tentatives réelles séparées d’au moins 1 000 ms (%d ms)" % gap)
+		check(failed and _coop_confirmed() and SaveStore.test_count_write_calls == 2
+			and arena.organica_split_checkpoint_protected() and arena._organica_mirror_reunion_pending
+			and is_instance_valid(next_gate) and next_gate.hold == 0.0
+			and arena._coop_travel_serial == old_travel and arena._coop_travel_pending.is_empty()
+			and _split_disk_fingerprints() == disk_before and denied.get("split_rewards_frozen", false)
+			and denied.get("split_profile") == profiles.get("guest")
+			and denied.get("split_gain_acks", -1) == 0
+			and _split_profile() == profiles.get("host"),
+			"Organica nouvel essai : deux échecs après carte confirmée ; aucune écriture durable, porte et gains gelés")
+		check(DirAccess.remove_absolute(tmp) == OK,
+			"Organica nouvel essai : l’écriture redevient possible sans quitter ni changer de visite")
+	else:
+		net.test_hold_snapshots(0)
 	var arrived := await report_until(func(v: Dictionary) -> bool:
 		return (v.get("enc") == source.sector and v.get("map", {}).get("sv", -1) == joined_visit
-			and not v.get("map", {}).get("loading", true) and _coop_confirmed()), 6.0)
+			and not v.get("map", {}).get("loading", true) and _coop_confirmed()
+			and not arena.organica_split_checkpoint_protected()), 6.0)
 	var new_map: Dictionary = arrived.get("map", {})
 	var host_view: Dictionary = arrived.get("heroes", {}).get(NetSync.HOST_SLOT, {})
 	check(not arrived.is_empty() and new_map.get("ident") == origin_map.get("ident")
@@ -5544,15 +5604,85 @@ func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before:
 	var after_late := await report()
 	check(after_late.get("enc") == source.sector and after_late.get("map", {}).get("sv", -1) == joined_visit,
 		"Organica miroir retour : un paquet de l’ancienne salle n’annule pas la visite confirmée")
-	await _check_split_rewards(recipient, profiles)
 	var saved := SaveStore.read(checkpoint, "reprise")
 	var stored := OrganicaState.from_dict(saved.get("run", {}).get(TestArena.ORGANICA_FIELD, {}))
-	check(SaveStore.test_count_write_calls == 1 and saved.get("sector") == BiomeLayout.ORGANICA_WAITING
+	check(SaveStore.test_count_write_calls == attempts and saved.get("sector") == BiomeLayout.ORGANICA_WAITING
 		and saved.get("sector_version") == joined_visit and stored != null
 		and stored.safe_position(OrganicaState.MAP_HOST_SLOT) == host_anchor
 		and stored.safe_position(OrganicaState.MAP_GUEST_SLOT) == {
 			"room": TestArena._organica_room_id(source.sector), "feet": expected},
 		"Organica miroir retour : une seule reprise commune avec les deux appuis corrects")
+	if not retry_case.is_empty():
+		var batches: Dictionary = saved.get("coop_threshold_rewards", {})
+		check(batches.get("host", {}).has(SPLIT_HOST) and batches.get(recipient, {}).has(SPLIT_GUEST),
+			"Organica nouvel essai : le seuil validé contient les deux reçus jusque-là seulement en mémoire")
+	if retry_case == "menu":
+		var tree := get_tree()
+		var paths := _split_disk_paths()
+		var before_menu := _split_file_hashes(paths)
+		var write_count := SaveStore.test_all_write_calls
+		SaveStore.test_track_write_ticks = false  # le pilote est libéré au changement de scène
+		SaveStore.test_write_ticks.clear()
+		SaveStore.test_count_write_path = ""
+		check(arena.pause_menu.visible and arena.pause_menu.confirming
+			and arena.pause_menu._confirmed_quit_effect == &"checkpoint" and arena.quit_effect() == &"checkpoint"
+			and arena.pause_menu._btn_b.text.contains("Conserver le seuil"),
+			"Organica nouvel essai : le dialogue ouvert garantit encore la conservation du nouveau seuil durable")
+		GameSettings.intro_seen = true  # fixture : tester le vrai menu, pas le premier accueil
+		var passed := _passed
+		var failed := _failed
+		tree.scene_changed.connect(func() -> void:
+			var menu := tree.current_scene as MainMenu
+			var resume := menu.find_child("ResumeExpedition", true, false) as Button if menu != null else null
+			var unchanged := true
+			for i: int in paths.size():
+				var hash := FileAccess.get_sha256(paths[i]) if FileAccess.file_exists(paths[i]) else ""
+				unchanged = unchanged and hash == before_menu[i]
+			var ok: bool = resume != null and resume.is_visible_in_tree() and not resume.disabled \
+				and unchanged and SaveStore.test_all_write_calls == write_count \
+				and SaveStore.read(checkpoint, "reprise").get("sector_version") == joined_visit
+			SaveStore.test_count_all_writes = false
+			print("NET %s Organica nouvel essai : le vrai bouton revient au menu, nouveau seuil inchangé et Reprendre disponible" %
+				["ok   " if ok else "ECHEC"])
+			print("NETRESULT: %d ok, %d echec(s)" % [passed + int(ok), failed + int(not ok)])
+			var code := 0 if ok and failed == 0 else 1
+			tree.create_timer(0.35).timeout.connect(func() -> void: tree.quit(code)), CONNECT_ONE_SHOT)
+		arena.pause_menu._btn_b.pressed.emit()
+		await tree.create_timer(5.0).timeout
+		check(false, "Organica nouvel essai : le bouton n’a pas ouvert le menu")
+		return
+	if retry_case == "host":
+		var peer := await report()
+		check(peer.get("split_hold_ack", false) and peer.get("split_gain_acks", -1) == 0
+			and net._coop_pending_batch(recipient).has(SPLIT_GUEST),
+			"Organica nouvel essai : coupure de l’hôte après reprise persistée, avant acquittement invité")
+		if _failed == 0:
+			_write_marker(JSON.stringify({"visit": joined_visit, "profiles": profiles}))
+			print("NET COUPURE ORGANICA : hôte arrêté après l’écriture de réunion")
+			OS.kill(OS.get_process_id())
+		return
+	if retry_case == "guest":
+		var paid := await report_until(func(v: Dictionary) -> bool:
+			return (v.get("split_profile", {}).get("guest", false)
+				and v.get("split_hold_ack", false) and v.get("split_gain_acks", -1) == 0), 6.0)
+		var previous := net._guest_peer
+		check(not paid.is_empty() and net._coop_pending_batch(recipient).has(SPLIT_GUEST),
+			"Organica nouvel essai : invité payé, lot encore en attente côté hôte")
+		if paid.is_empty():
+			return
+		c_mirror_retry_guest_crash.rpc_id(previous)
+		var disconnected := await wait_until(func() -> bool: return not net.guest_connected(), 12.0)
+		check(disconnected, "Organica nouvel essai : coupure de l’invité constatée par le pair ENet")
+		if not disconnected:
+			return
+		_write_marker("invite deconnecte")
+		var rejoined := await wait_until(func() -> bool:
+			return _coop_confirmed() and net._guest_peer != previous, 20.0)
+		check(rejoined and arena.sector_version == joined_visit and SaveStore.test_count_write_calls == attempts,
+			"Organica nouvel essai : même invité relancé, aucune réécriture du seuil de réunion")
+		if not rejoined:
+			return
+	await _check_split_rewards(recipient, profiles)
 	# Une fois la reprise unique vérifiée, une vraie porte commune doit
 	# encore pouvoir annoncer V+3. Aucun numéro ne revient à la visite V.
 	var onward: SectorGate
@@ -5572,6 +5702,32 @@ func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before:
 		await _coop_wait_crossing(next_sector, next_entry, joined_visit)
 
 
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_mirror_retry_guest_crash() -> void:
+	if not net.is_client() or not _has_arg("--mirror-guest-crash") or not net.test_hold_coop_reward_ack:
+		return
+	var payload := SaveStore.read(arena.profile_path, PlayerProfile.KIND)
+	var durable := PlayerProfile.from_dict(payload)
+	if not payload.is_empty() and durable.coop_receipts.has(SPLIT_GUEST) \
+			and not net.test_profile_reward_acks.has(SPLIT_GUEST):
+		print("NET COUPURE ORGANICA : invité arrêté après profil écrit et avant son accusé")
+		OS.kill(OS.get_process_id())
+
+
+func _host_organica_mirror_restarted() -> void:
+	var evidence: Variant = JSON.parse_string(FileAccess.get_file_as_string(_arg("--marker", "")))
+	var saved := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+	check(evidence is Dictionary and not saved.is_empty() and arena.organica != null
+		and saved.get("sector_version", -1) == int(evidence.get("visit", -2)),
+		"Organica nouvel essai : le nouveau processus hôte reprend le seuil écrit à la réunion")
+	if evidence is Dictionary:
+		var ready := await wait_until(_coop_confirmed, 20.0)
+		check(ready, "Organica nouvel essai : vraie reconnexion au nouveau processus hôte")
+		if ready:
+			await _check_split_rewards(net.coop_reward_recipient(NetSync.GUEST_SLOT), evidence["profiles"])
+	await _lot7_finish()
 
 
 func _mirror_first_beast(parent: Node2D) -> OrganicaBeast:
@@ -6146,15 +6302,22 @@ func _split_profile() -> Dictionary:
 		"prior": persisted.coop_receipts.has(SPLIT_PRIOR)}
 
 
-func _stage_split_rewards(recipient: String) -> Dictionary:
+func _stage_split_rewards(recipient: String, threshold_only: bool = false) -> Dictionary:
 	c_split_reward_ack.rpc_id(net._guest_peer, true)
 	var hold := await report_until(func(v: Dictionary) -> bool: return v.get("split_hold_ack", false))
 	var first := net.queue_coop_profile_rewards({recipient: {SPLIT_PRIOR: {"hero":"mage", "xp":3}}})
 	var guest := await report_until(func(v: Dictionary) -> bool:
 		return v.get("split_profile", {}).get("prior", false))
-	var staged := net.queue_coop_profile_rewards({
-		"host": {SPLIT_HOST: {"hero":"sabreur", "xp":7}},
-		recipient: {SPLIT_GUEST: {"hero":"mage", "xp":9}}})
+	var awards := {"host": {SPLIT_HOST: {"hero":"sabreur", "xp":7}},
+		recipient: {SPLIT_GUEST: {"hero":"mage", "xp":9}}}
+	var staged: bool
+	if threshold_only:
+		arena._merge_coop_threshold_rewards(awards)
+		staged = not net._coop_pending_batch(recipient).has(SPLIT_GUEST) \
+			and not _split_profile().get("host", false) \
+			and not guest.get("split_profile", {}).get("guest", false)
+	else:
+		staged = net.queue_coop_profile_rewards(awards)
 	net._coop_reward_retry_ms = Time.get_ticks_msec() + 5000
 	check(not hold.is_empty() and first and staged and not guest.is_empty()
 		and net._coop_pending_batch(recipient).has(SPLIT_PRIOR),

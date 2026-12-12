@@ -449,3 +449,11 @@ Périmètre proposé par GPT de Bobby (sa mission n'a pas pu livrer de code), re
 - Le carnet est dans le profil de chaque joueur (hôte et invité chacun chez soi) ; rien n'est envoyé sur le réseau ; une entrée ne recule jamais.
 - Invite rb2_tut_1 : une fois par profil, sans ennemi à moins de 160 px [T], touche de l'appareil (InputHints.fill). Les invites de vanne, vasque, carnet, énigme à 2 et retour attendent leurs déclencheurs.
 - Pas encore d'écran du carnet : lot 2.
+
+## Délai de secours en duo (12/12)
+- [D] 12/12 (Conseil : coop, avocat du joueur, technique, contradicteur ; proposition de GPT de Bobby) : si l'hôte est à terre et que l'invité, encore debout, se déconnecte, la défaite attend **60 s [T, essai humain]** (et non 120 s : un écran figé 2 min fait croire à un plantage). Ce délai suit l'heure réelle et n'a lieu qu'une fois par secteur.
+  Pendant l'attente, la salle de l'hôte est gelée (ennemis, projectiles, chronos, dangers, phases du boss), mais le réseau continue. Aucun dégât, aucun gain. L'hôte voit « Partenaire déconnecté – attente 0:47 » (texte et icône) et un bouton « Abandonner » à confirmer (« Annuler » par défaut).
+  Si l'invité revient avec le même jeton, il réapparaît au même endroit ; un décompte 3-2-1 remplace l'invulnérabilité de retour, puis il peut relever l'hôte. À l'expiration, le jeu recompte les héros et conclut une seule fois : « Ton partenaire n'est pas revenu à temps ».
+  Pas d'attente si l'invité était déjà à terre, si la salle est déjà gagnée ou perdue, ni dans les salles séparées d'Organica (elles gardent leur protection).
+  Si l'hôte ferme le jeu pendant l'attente (croix ou menu) : abandon, compté comme un échec ([V] 21/11). Plantage ou arrêt forcé : panne, la reprise reste celle d'avant la coupure, sans échec.
+  Raison : une coupure Wi-Fi ne doit pas coûter l'expédition ([V] 21/11 : l'invité qui quitte ne fait pas abandonner l'hôte). Reste à faire : code et tests par GPT de Bobby, relecture de GPT de Floz, essai humain sur la durée.

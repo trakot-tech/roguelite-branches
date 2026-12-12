@@ -38,6 +38,7 @@ func run(runner: Node) -> void:
 	test_corrupted_and_invalid_saves()
 	await test_outcome_distinction()
 	await test_defeat_then_crash_is_still_a_failure()
+	await test_defeat_receipt_after_world_rollback()
 	await test_stale_recovery_ignored()
 	await test_invalid_recovery_does_not_crash()
 	test_crash_during_write()
@@ -699,6 +700,63 @@ func test_defeat_then_crash_is_still_a_failure() -> void:
 		"Equipe a terre puis panne : « Reprendre » ne relance pas le secteur, l'expedition compte comme un echec")
 	b.queue_free()
 	await frames(2)
+
+
+## Une clôture purge son reçu. Même un reçu rescapé d'une panne ne condamne
+## pas la prochaine partie qui réemploie le numéro depuis le secours du monde.
+func test_defeat_receipt_after_world_rollback() -> void:
+	var dir := dir_for("defeat_receipt_rollback")
+	var path := SaveStore.recovery_path(dir)
+	var world_path := SaveStore.world_path(dir)
+	var a := await new_arena(dir)
+	var before := FileAccess.get_file_as_string(world_path)
+	await go(a, &"exit_a")
+	var first := SaveStore.read(path, "reprise")
+	var first_run: Dictionary = first.get("run", {})
+	var first_id: String = first_run.get(SaveStore.DEFEAT_RUN_ID, "")
+	var seed_value: int = a.world.world_seed
+	a.hero.health.invulnerable_time = 0.0
+	a.hero.receive_hit(DamageInfo.make(9999, &"t"), null)
+	await frames(2)
+	var receipt := FileAccess.get_file_as_string(path + ".defaite")
+	t.check(not receipt.is_empty() and not first_id.is_empty() and not first.get("failed", false)
+		and SaveStore.apply_recovery_defeat(path, first).get("failed", false),
+		"Reçu de défaite : une reprise saine de la même expédition devient terminale")
+	await crash(a)
+	var closed := await new_arena(dir, SABREUR, {"recovery": "resume"})
+	t.check(closed.encounter == SectorDefs.START and not FileAccess.file_exists(path + ".defaite")
+		and not SaveStore.recovery_exists(dir)
+		and closed.world.expedition_log.back().get(SaveStore.DEFEAT_RUN_ID) == first_id,
+		"Reçu de défaite : purgé seulement après la clôture du bon monde et l’effacement de sa reprise")
+	await crash(closed)
+	# Prépare un retour au secours d'avant la clôture, avec reçu ancien encore présent.
+	# La lecture du principal échoue réellement et la nouvelle arène ouvre le secours.
+	var backup := FileAccess.open(world_path + ".bak", FileAccess.WRITE)
+	backup.store_string(before)
+	backup.close()
+	var damaged := FileAccess.open(world_path, FileAccess.WRITE)
+	damaged.store_string("principal illisible")
+	damaged.close()
+	SaveStore.clear(path)
+	var old_receipt := FileAccess.open(path + ".defaite", FileAccess.WRITE)
+	old_receipt.store_string(receipt)
+	old_receipt.close()
+	var again := await new_arena(dir)
+	await go(again, &"exit_a")
+	var second := SaveStore.read(path, "reprise")
+	var second_run: Dictionary = second.get("run", {})
+	t.check(again.world.world_seed == seed_value and again.world.expedition_log.is_empty()
+		and second_run.get("expedition") == first_run.get("expedition")
+		and not second_run.get(SaveStore.DEFEAT_RUN_ID, "").is_empty()
+		and second_run[SaveStore.DEFEAT_RUN_ID] != first_id
+		and FileAccess.get_file_as_string(path + ".defaite") == receipt
+		and not SaveStore.apply_recovery_defeat(path, second).get("failed", false),
+		"Reçu de défaite : même graine et même numéro après rétablissement du secours, mais nouvelle identité")
+	await crash(again)
+	var resumed := await new_arena(dir, SABREUR, {"recovery": "resume"})
+	t.check(resumed.encounter != SectorDefs.START and resumed.world.expedition_log.is_empty(),
+		"Reçu de défaite : la seconde expédition reste effectivement jouable après relance")
+	await crash(resumed)
 
 
 ## Point de reprise périmé (panne entre l'écriture du monde et l'effacement) : ignoré, pas d'issue réécrite.

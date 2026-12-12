@@ -138,57 +138,112 @@ def run_export(executable, directory):
         try:
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(executable_path=executable)
-                ctx = browser.new_context()
-                first = ctx.new_page()
-                first.on("pageerror", lambda error: print(f"Erreur page : {error}"))
-                first.on("console", lambda message: print(message.text, flush=True) if message.type == "error" else None)
-                first.goto(base + "?phase=prepare")
-                try:
-                    first.wait_for_function(
-                        "window.__recetteDefaite?.step === 'ready' && window.__rbRecoverySync?.status === 'confirmed'",
-                        timeout=45000)
-                except Exception:
-                    print(first.evaluate("({recette: window.__recetteDefaite, sync: window.__rbRecoverySync?.status})"))
-                    raise
-                # Maintenir une transaction concurrente active jusqu'à ce
-                # que la fermeture de l'onglet l'interrompe. L'ancien point
-                # est déjà durable ; le nouveau ne peut pas être confirmé.
-                first.evaluate("""async () => {
-                    const path = window.__recetteDefaite.db_path;
-                    const db = await new Promise((ok, fail) => {
-                        const r = indexedDB.open("/userfs");
-                        r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error);
-                    });
-                    window.__recetteDb = db;
-                    const tx = db.transaction("FILE_DATA", "readwrite");
-                    const store = tx.objectStore("FILE_DATA");
-                    await new Promise((ok, fail) => {
-                        function next() {
-                            const r = store.get(path);
-                            r.onsuccess = () => { ok(); next(); };
-                            r.onerror = () => fail(r.error);
-                        }
-                        next();
-                    });
-                    window.__recetteDefaiteNow();
-                }""")
-                try:
-                    first.wait_for_function("window.__recetteDefaite?.step === 'fallen'", timeout=10000)
-                except Exception:
-                    print(first.evaluate("({recette: window.__recetteDefaite, go: window.__recetteDefaiteNow, sync: window.__rbRecoverySync?.status})"))
-                    raise
-                cut = first.evaluate("window.__recetteDefaite")
-                assert cut["failed_in_memory"] and cut["before_refuge"] and cut["idb_status"] == "pending", cut
-                first.close(run_before_unload=False)
+                for fallback in (False, True):
+                    ctx = browser.new_context()
+                    if fallback:
+                        # Simuler un stockage refusé seulement pour les reçus de défaite ;
+                        # la boîte de préférences du véritable jeu conserve son fonctionnement.
+                        ctx.add_init_script("""(() => {
+                            for (const method of ["setItem", "getItem", "removeItem"]) {
+                                const original = Storage.prototype[method];
+                                Storage.prototype[method] = function(key, ...values) {
+                                    if (String(key).startsWith("rb:defaite:"))
+                                        throw new DOMException("Stockage refusé (recette)", "SecurityError");
+                                    return original.call(this, key, ...values);
+                                };
+                            }
+                        })()""")
+                    first = ctx.new_page()
+                    first.on("pageerror", lambda error: print(f"Erreur page : {error}"))
+                    first.on("console", lambda message: print(message.text, flush=True) if message.type == "error" else None)
+                    first.goto(base + ("?phase=prepare_fallback" if fallback else "?phase=prepare"))
+                    try:
+                        first.wait_for_function(
+                            "window.__recetteDefaite?.step === 'ready' && window.__rbRecoverySync?.status === 'confirmed'",
+                            timeout=45000)
+                    except Exception:
+                        print(first.evaluate("({recette: window.__recetteDefaite, sync: window.__rbRecoverySync?.status})"))
+                        raise
+                    path = first.evaluate("window.__recetteDefaite.db_path")
+                    # L'ancien seuil est déjà durable. Retenir la transaction jusqu'à
+                    # la fermeture (reçu synchrone) ou jusqu'à l'observation du gel (repli IDB).
+                    first.evaluate("""async () => {
+                        const path = window.__recetteDefaite.db_path;
+                        const db = await new Promise((ok, fail) => {
+                            const r = indexedDB.open("/userfs");
+                            r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error);
+                        });
+                        window.__recetteDb = db;
+                        const tx = db.transaction("FILE_DATA", "readwrite");
+                        tx.oncomplete = () => window.__recetteUnlocked = true;
+                        tx.onabort = () => window.__recetteUnlocked = false;
+                        const store = tx.objectStore("FILE_DATA");
+                        await new Promise((ok, fail) => {
+                            function next() {
+                                if (window.__recetteUnlock) return;
+                                const r = store.get(path);
+                                r.onsuccess = () => { ok(); next(); };
+                                r.onerror = () => fail(r.error);
+                            }
+                            next();
+                        });
+                        window.__recetteDefaiteNow();
+                    }""")
+                    try:
+                        first.wait_for_function("window.__recetteDefaite?.step === 'fallen'", timeout=10000)
+                    except Exception:
+                        print(first.evaluate("({recette: window.__recetteDefaite, go: window.__recetteDefaiteNow, sync: window.__rbRecoverySync?.status})"))
+                        raise
+                    cut = first.evaluate("window.__recetteDefaite")
+                    assert cut["before_refuge"], cut
+                    if fallback:
+                        assert (not cut["failed_in_memory"] and cut["receipt_status"] == "pending"
+                                and cut["waiting"] and cut["waiting_hint"] and cut["local_receipts"] == 0), cut
+                        first.wait_for_function("window.__recetteDefaite?.held_in_room === true", timeout=2500)
+                        assert first.evaluate("!dispatchEvent(new Event('beforeunload', {cancelable: true}))")
+                        first.evaluate("window.__recetteUnlock = true")
+                        first.wait_for_function("window.__recetteUnlocked === true", timeout=2500)
+                        first.wait_for_function("window.__recetteDefaite?.step === 'receipt_settled'", timeout=25000)
+                        settled = first.evaluate("window.__recetteDefaite")
+                        if settled["value"] != "confirmed":
+                            print(first.evaluate("({unlock: window.__recetteUnlocked, sync: [...window.__rbFileSync]})"))
+                        assert (settled["value"] == "confirmed" and settled["still_in_room"] and settled["may_close"]
+                                and settled["main_healthy"]), settled
+                    else:
+                        assert (cut["failed_in_memory"] and cut["idb_status"] == "pending"
+                                and cut["local_receipts"] == 1 and not cut["waiting"]), cut
+                    first.close(run_before_unload=False)
 
-                again = ctx.new_page()
-                again.on("pageerror", lambda error: print(f"Erreur page : {error}"))
-                again.goto(base + "?phase=reopen")
-                again.wait_for_function("window.__recetteDefaite?.step === 'reopened'", timeout=45000)
-                result = again.evaluate("window.__recetteDefaite")
-                assert all(result[field] for field in ("old_primary_healthy", "at_refuge",
-                                                       "one_defeat", "checkpoint_closed")), result
-                print(f"PASS export Godot : arrêt {cut}, reprise {result}")
+                    again = ctx.new_page()
+                    again.on("pageerror", lambda error: print(f"Erreur page : {error}"))
+                    again.goto(base + "?phase=reopen")
+                    again.wait_for_function("window.__recetteDefaite?.step === 'reopened'", timeout=45000)
+                    result = again.evaluate("window.__recetteDefaite")
+                    assert all(result[field] for field in ("old_primary_healthy", "at_refuge",
+                                                           "one_defeat", "checkpoint_closed")), result
+                    # La purge ne doit arriver qu'après la clôture réellement lisible
+                    # et la disparition des deux points de reprise en IndexedDB.
+                    again.wait_for_function(r"""async path => {
+                        const fs = window.__rbFileSync;
+                        if (fs?.get(path.replace(/reprise\.sav$/, "monde.sav"))?.status !== "confirmed" ||
+                            Object.keys(localStorage).some(k => k.startsWith("rb:defaite:"))) return false;
+                        const db = await new Promise((ok, fail) => {
+                            const req = indexedDB.open("/userfs");
+                            req.onsuccess = () => ok(req.result); req.onerror = () => fail(req.error);
+                        });
+                        try {
+                            return await new Promise((ok, fail) => {
+                                const tx = db.transaction("FILE_DATA");
+                                const store = tx.objectStore("FILE_DATA");
+                                const reads = [path, path + ".bak", path + ".defaite"].map(p => store.get(p));
+                                tx.oncomplete = () => ok(reads.every(r => r.result === undefined));
+                                tx.onabort = () => fail(tx.error);
+                            });
+                        } finally { db.close(); }
+                    }""", arg=path, timeout=15000)
+                    tag = "repli confirmé sans localStorage" if fallback else "reçu synchrone et fermeture immédiate"
+                    print(f"PASS export Godot ({tag}) : arrêt {cut}, reprise {result}")
+                    ctx.close()
                 browser.close()
         finally:
             server.shutdown()

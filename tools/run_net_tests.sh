@@ -570,7 +570,7 @@ grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT"/66_{reprise,prise_reprise}_hote.log
 verdict "Organica reprise après prise, hôte" "$HP"; verdict "Organica reprise après prise, invité" "$CP"
 
 # Chaque cas repart du même seuil, jamais de la sauvegarde du cas précédent.
-for split_case in reconnect secours menu mort mirror mirror_grid mirror_legacy mirror_death ordinary_quit ordinary_death terminal_depart; do
+for split_case in reconnect secours menu mort mirror mirror_grid mirror_legacy mirror_death mirror_retry mirror_retry_host mirror_retry_guest mirror_retry_menu ordinary_quit ordinary_death terminal_depart; do
 	mkdir -p "$organica_save/$split_case"
 	cp -a "$organica_save/hote_organica" "$organica_save/invite" "$organica_save/$split_case/" || exit 1
 done
@@ -694,6 +694,68 @@ run_mirror mirror 24788 72_mirror
 run_mirror mirror_grid 24789 72_mirror_grille
 run_mirror mirror_legacy 24790 72_mirror_ancien
 run_mirror mirror_death 24795 72_mirror_chute
+
+run_mirror_retry() {
+	local mode=$1 port=$2 label=$3 root="$organica_save/mirror_retry"
+	if [ "$mode" != continue ]; then root="$root${mode:+_$mode}"; fi
+	local marker="$OUT/${label}_seuil"
+	rm -f "$marker"
+	local flags=(--organica-split-trial --organica-mirror-trial --coop-biomes-trial --lag=80 --loss=0.02)
+	local host=(--host --bind=127.0.0.1 --port="$port" --hero=sabreur --dev --organica-trial
+		--resume --save-dir="$root/hote" --marker="$marker")
+	local guest=(--join=127.0.0.1 --port="$port" --hero=mage --token=jeton-66_organica
+		--save-dir="$root/invite")
+	local scenario=relay_client crash=()
+	if [ "$mode" = host ] || [ "$mode" = menu ]; then scenario=expect_host_loss; fi
+	if [ "$mode" = guest ]; then crash=(--mirror-guest-crash); fi
+	run "${host[@]}" "${flags[@]}" --net-test=organica_mirror_one --mirror-retry="$mode" > "$OUT/${label}_hote.log" 2>&1 & local h=$!
+	sleep 1.5
+	run "${guest[@]}" "${flags[@]}" --net-test="$scenario" "${crash[@]}" > "$OUT/${label}_invite.log" 2>&1 & local c=$!
+	local hc cc
+	if [ "$mode" = guest ]; then
+		wait "$c"; cc=$?
+		if [ "$cc" -eq 137 ] && grep -q '^NET COUPURE ORGANICA : invité arrêté' "$OUT/${label}_invite.log"; then
+			verdict "Organica nouvel essai : vraie coupure invité avant ACK" 0
+		else
+			verdict "Organica nouvel essai : vraie coupure invité avant ACK (code $cc)" 1
+		fi
+		for _ in $(seq 1 60); do
+			[ -s "$marker" ] && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if [ ! -s "$marker" ]; then
+			wait "$h"
+			grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
+			verdict "Organica nouvel essai : coupure de l’invité constatée par l’hôte" 1
+			return
+		fi
+		run "${guest[@]}" "${flags[@]}" --net-test=relay_client > "$OUT/${label}_reprise_invite.log" 2>&1 & c=$!
+	fi
+	wait "$h"; hc=$?; wait "$c"; cc=$?
+	grep -E "^NET (ok|ECHEC|COUPURE)|NETRESULT" "$OUT/${label}_hote.log"
+	verdict "Organica nouvel essai $mode : invité" "$cc"
+	if [ "$mode" != host ]; then
+		verdict "Organica nouvel essai $mode : hôte" "$hc"
+		return
+	fi
+	if [ "$hc" -ne 137 ] || [ ! -s "$marker" ]; then
+		verdict "Organica nouvel essai : vraie coupure hôte après écriture (code $hc)" 1
+		return
+	fi
+	verdict "Organica nouvel essai : vraie coupure hôte après écriture" 0
+	run "${host[@]}" "${flags[@]}" --net-test=organica_mirror_restarted > "$OUT/${label}_reprise_hote.log" 2>&1 & h=$!
+	sleep 1.5
+	run "${guest[@]}" "${flags[@]}" --net-test=relay_client > "$OUT/${label}_reprise_invite.log" 2>&1 & c=$!
+	wait "$h"; hc=$?; wait "$c"; cc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_reprise_hote.log"
+	verdict "Organica nouvel essai : hôte relancé" "$hc"
+	verdict "Organica nouvel essai : invité du nouvel hôte" "$cc"
+}
+run_mirror_retry continue 24801 72_mirror_retry
+run_mirror_retry host 24802 72_mirror_retry_hote
+run_mirror_retry guest 24803 72_mirror_retry_invite
+run_mirror_retry menu 24808 72_mirror_retry_menu
 
 echo "== Scénario 73 : Organica à deux, abandon et défaite ordinaires (essais séparés désactivés)"
 run_organica_ordinary_exit() {
