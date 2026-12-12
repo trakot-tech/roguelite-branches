@@ -352,6 +352,18 @@ func c_intent(fields: Dictionary) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func c_split_disconnect() -> void:
+	if not net.is_client() or not _has_arg("--organica-split-cut"):
+		return
+	# Un vrai pair ENet annonce sa déconnexion ; aucun état hôte n'est muté
+	# par le pilote. Sans annonce, l'hôte ne la voit qu'à l'expiration ENet.
+	net._peer.disconnect_peer(1)
+	net._peer.host.flush()
+	await wait_s(0.35)
+	_finish(0)
+
+
+@rpc("authority", "call_remote", "reliable")
 func c_split_reward_ack(hold: bool) -> void:
 	if not arena.net_config.get("organica_split_trial", false):
 		return
@@ -434,6 +446,7 @@ func client_view() -> Dictionary:
 	if arena.net_config.get("organica_split_trial", false):
 		view["split_profile"] = _split_profile()
 		view["split_hold_ack"] = net.test_hold_coop_reward_ack
+		view["split_tick"] = net.last_snapshot_tick
 		view["split_shards"] = _split_shards_seen.duplicate(true)
 		view["split_foreign_actor"] = _split_foreign_actor_seen
 	if arena.encounter == BiomeLayout.CRETES_BOSS:
@@ -4991,6 +5004,7 @@ func _host_organica_consumed_resume() -> void:
 
 func _host_organica_split_one() -> void:
 	await _exercise_organica_split_one()
+	SaveStore.test_on_write = Callable()
 	await _lot7_finish()
 
 
@@ -5047,6 +5061,11 @@ func _exercise_organica_split_one() -> void:
 	var recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
 	var profiles := await _stage_split_rewards(recipient)
 	var before := await report()
+	var writes := [0]
+	SaveStore.test_on_write = func(path: String, kind: String) -> void:
+		if path == checkpoint and kind == "reprise":
+			writes[0] += 1
+	host_hero().health.invulnerable_time = 8.0
 	host_hero().global_position = RunGraph.gate_foot(gate.data)
 	host_hero().velocity = Vector2.ZERO
 	var crossed := await wait_until(arena.organica_split_active, 4.0)
@@ -5090,7 +5109,6 @@ func _exercise_organica_split_one() -> void:
 		and model.pending_contraction() == room_id and not bytes.is_empty()
 		and FileAccess.get_file_as_string(checkpoint) == bytes,
 		"Organica séparation : monstre, terrain, portes, appui et reprise d’origine conservés ; contraction différée")
-	var payload := net.build_snapshot()
 	net._coop_reward_retry_ms = 0  # aucun délai de fixture ne masque la suspension
 	c_split_reward_ack.rpc_id(net._guest_peer, false)
 	var during := await report_until(func(v: Dictionary) -> bool: return v.get("split_hold_ack", true) == false)
@@ -5115,7 +5133,6 @@ func _exercise_organica_split_one() -> void:
 	var original_mount: WeakRef = weakref(mounted)
 	var original_level: WeakRef = weakref(mounted.context.level)
 	var original_beast: WeakRef = weakref(distant)
-	var log_start := arena.save_log.size()
 	var source_world := source.level.get_world_2d()
 	var abandoned_position := host.global_position
 	# Isole la validation du seuil des coups aléatoires de la salle,
@@ -5146,6 +5163,71 @@ func _exercise_organica_split_one() -> void:
 		"Organica retour : un appui invité hors salle empêche le retour et l’écriture")
 	check(model.set_safe_position(OrganicaState.MAP_GUEST_SLOT, anchor["room"], anchor["feet"]),
 		"Organica retour : l’appui valide de l’invité est rétabli pour la traversée")
+	var cut_mode := _arg("--organica-split-cut", "")
+	var guest_before_cut := net._guest_peer
+	var travel_before_cut := arena._coop_travel_serial
+	if cut_mode != "":
+		guest.health.invulnerable_time = 12.0
+		host.health.invulnerable_time = 12.0
+		host.global_position = RunGraph.gate_foot(return_gate.data)
+		host.velocity = Vector2.ZERO
+		var holding := await wait_until(func() -> bool:
+			return return_gate.hold >= 0.18 and return_gate.hold < 0.5, 2.0)
+		if holding:
+			c_split_disconnect.rpc_id(guest_before_cut)
+		var cut := holding and await wait_until(func() -> bool: return not net.guest_connected(), 1.5)
+		check(cut and arena.organica_split_active() and guest.absent and arena.sector_version == visit
+			and writes[0] == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
+			"Organica coupure : le vrai pair se coupe pendant le maintien, sans déplacement ni écriture")
+		if not cut or not arena.organica_split_active():
+			return
+		var feet_after_cut := guest.global_position
+		var reset := await wait_until(func() -> bool:
+			return arena._organica_split_return_offline and return_gate.hold < 0.10, 0.24)
+		check(reset, "Organica coupure : le maintien duo ne compte pas pour le retour de secours")
+		if cut_mode == "secours":
+			var fallback := await wait_until(func() -> bool: return not arena.organica_split_active(),
+				TestArena.ORGANICA_SPLIT_OFFLINE_HOLD + 0.9)
+			check(fallback and guest.absent and guest.global_position == feet_after_cut
+				and host.get_world_2d() == source_world and host.global_position.distance_to(host_expected) < 6.0
+				and arena._room_context == source and arena.sector_version == visit
+				and original_mount.get_ref() == null and original_level.get_ref() == null
+				and original_beast.get_ref() == null and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
+				and writes[0] == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
+				"Organica secours : l’hôte retrouve le seuil dans le délai prévu, invité réservé et reprise intacte")
+			if not fallback:
+				return
+		else:
+			# Annule volontairement le secours en quittant la zone : l’hôte
+			# choisit de rester séparé jusqu’au retour du partenaire.
+			host.global_position = abandoned_position
+			host.velocity = Vector2.ZERO
+			await wait_s(0.18)
+			check(arena.organica_split_active() and return_gate.hold == 0.0,
+				"Organica secours : quitter le seuil annule le retour de secours")
+		_write_marker("reconnexion après coupure")
+		var rejoined := await wait_until(_coop_confirmed, 16.0)
+		var after_join := await report_until(func(v: Dictionary) -> bool:
+			return v.get("map", {}).get("sv", -1) == visit and not v.get("organica_chart", {}).is_empty(), 5.0) if rejoined else {}
+		var after_map: Dictionary = after_join.get("map", {})
+		var host_seen: Dictionary = after_join.get("heroes", {}).get(NetSync.HOST_SLOT, {})
+		var client_foot: Vector2 = after_join.get("local_pos", Vector2.INF)
+		check(rejoined and net._guest_peer != guest_before_cut and guest == guest_hero() and not guest.absent
+			and arena.organica_split_active() == (cut_mode != "secours") and arena._room_context == source
+			and arena.sector_version == visit and guest.get_world_2d() == source_world
+			and client_foot.distance_to(feet_after_cut) < 24.0 and host_seen.has("ab")
+			and host_seen["ab"] == (cut_mode != "secours") and after_map.get("ident") == new_map.get("ident")
+			and after_map.get("coop_geometry") == new_map.get("coop_geometry")
+			and after_map.get("gate_states") == new_map.get("gate_states")
+			and after_join.get("organica_chart") == during.get("organica_chart")
+			and after_join.get("organica_checked_serial") == 0 and arena._coop_travel_serial == travel_before_cut
+			and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
+			and writes[0] == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
+			"Organica reconnexion : même invité, position, carte, portes et visite sans rejouer le passage ni écrire")
+		if not rejoined or cut_mode == "secours":
+			return
+
+	host.health.invulnerable_time = 8.0
 	host.global_position = RunGraph.gate_foot(return_gate.data)
 	host.velocity = Vector2.ZERO
 	# Un invité qui combat continue à bouger. Vérifier la continuité d'une
@@ -5157,6 +5239,19 @@ func _exercise_organica_split_one() -> void:
 		largest_step[0] = maxf(largest_step[0], now.distance_to(guest_track[0]))
 		guest_track[0] = now
 	get_tree().physics_frame.connect(track_guest)
+	var near_return := await wait_until(func() -> bool:
+		return arena.organica_split_active() and return_gate.hold >= 0.68, 2.0)
+	var delayed_tick: int = -1
+	if near_return:
+		var latency := net.sim_latency_ms
+		var loss := net.sim_loss
+		net.sim_latency_ms = 700
+		net.sim_loss = 0.0
+		net.send_snapshot()  # le vrai envoi ENet, avec sa fermeture et sa file de latence
+		delayed_tick = net._tick
+		net.sim_latency_ms = latency
+		net.sim_loss = loss
+		net.test_hold_snapshots(1900)  # laisse le vrai client appliquer ce tick avant le suivant
 	var returned := await wait_until(func() -> bool: return not arena.organica_split_active(), 3.0)
 	if not returned:
 		print("NET diag retour 67 : hôte ", host.global_position, " porte ", return_gate.rect(),
@@ -5171,6 +5266,12 @@ func _exercise_organica_split_one() -> void:
 		"Organica retour : les deux appuis sont valides et l’hôte retrouve la salle d’origine")
 	if not returned:
 		return
+	var delayed := await report_until(func(v: Dictionary) -> bool:
+		return v.get("split_tick", -1) == delayed_tick, 1.1) if delayed_tick >= 0 else {}
+	check(not delayed.is_empty() and delayed.get("heroes", {}).get(NetSync.HOST_SLOT, {}).get("ab") == true
+		and delayed.get("map", {}).get("sv") == visit,
+		"Organica retour : le vrai client applique après le retour le paquet retardé, avec hôte absent dans l’ancienne image")
+	net.test_hold_snapshots(0)
 	var returned_report := await report_until(func(v: Dictionary) -> bool:
 		var record: Dictionary = v.get("heroes", {}).get(NetSync.HOST_SLOT, {})
 		return record.has("ab") and not record["ab"] and v.get("map", {}).get("sv", -1) == visit)
@@ -5188,15 +5289,10 @@ func _exercise_organica_split_one() -> void:
 	check(original_mount.get_ref() == null and original_level.get_ref() == null \
 		and original_beast.get_ref() == null and not arena.get_viewport().has_meta(&"organica_bench_target_world"),
 		"Organica retour : seuls le monde et les acteurs séparés sont démontés")
-	var old_host: Array = (payload["h"] as Array).filter(func(row: Array) -> bool: return row[0] == NetSync.HOST_SLOT)
-	check(old_host.size() == 1 and (old_host[0][1] as Dictionary).get("ab", false),
-		"Organica retour : un instantané antérieur encore en vol garde son état d’absence intact")
 	await wait_s(SectorGate.HOLD_TIME + 0.2)
 	var resumed := SaveStore.read(checkpoint, "reprise")
 	var saved_model: OrganicaState = OrganicaState.from_dict(resumed.get("run", {}).get(TestArena.ORGANICA_FIELD, {}))
-	var writes := arena.save_log.slice(log_start).filter(func(line: String) -> bool:
-		return line.begins_with("reprise écrite :"))
-	check(writes.size() == 1 and not arena.organica_split_active() and arena.sector_version == visit \
+	check(writes[0] == 1 and not arena.organica_split_active() and arena.sector_version == visit \
 		and FileAccess.get_file_as_string(checkpoint) != bytes \
 		and resumed.get("sector") == BiomeLayout.ORGANICA_WAITING and resumed.get("entry") == "arrival" \
 		and saved_model != null \

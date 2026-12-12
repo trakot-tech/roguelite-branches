@@ -238,7 +238,11 @@ var _organica_split_hold: float = 0.0
 var _organica_split_host_view: Dictionary = {}
 var _organica_split_marked_viewport: bool = false
 const ORGANICA_SPLIT_RETURN_BLOCKED := "Retour indisponible : un appui du seuil n’est plus sûr."
+const ORGANICA_SPLIT_OFFLINE_HOLD: float = 2.0
+const ORGANICA_SPLIT_OFFLINE_HINT := "Invité déconnecté : reste au seuil pour revenir sans sauvegarder."
 var _organica_split_return_pending: bool = false
+var _organica_split_return_offline: bool = false
+var _organica_split_preserved_visit: int = -1
 var _organica_split_original_hud_layer: int = 0
 ## Expédition d'Organica en cours (salles, monstres, cœurs). Recréée depuis la graine si besoin.
 var organica: OrganicaState
@@ -2960,7 +2964,9 @@ func _record_organica_heart_witnesses(room_id: int) -> void:
 ## Appelé lorsque le pair autorisé a confirmé la visite. La carte vivante peut évoluer,
 ## mais la sauvegarde doit rester une photographie de l'arrivée, jamais du combat en cours.
 func observe_organica_guest() -> void:
-	if organica == null:
+	# La carte a déjà été confirmée avant de séparer cette visite. Une
+	# reconnexion ne constitue pas un nouvel accès au seuil (secours inclus).
+	if organica == null or sector_version == _organica_split_preserved_visit:
 		return
 	var slot: int = OrganicaState.MAP_GUEST_SLOT
 	var memory := organica.observed_memory(slot)
@@ -3295,6 +3301,8 @@ func _commit_organica_split(gate_id: StringName, visit: int) -> void:
 		destination.queue_free()
 		return
 	_organica_split_destination = destination
+	_organica_split_preserved_visit = visit
+	_organica_split_return_offline = false
 	_organica_split_host_view = view
 	if not get_viewport().has_meta(&"organica_bench_target_world"):
 		get_viewport().set_meta(&"organica_bench_target_world", true)
@@ -3329,30 +3337,45 @@ func _organica_split_return_foot(destination: OrganicaSplitDestination, guest: H
 	return foot
 
 
+## Ne jamais assimiler un invité en train de charger à un invité absent.
+func _organica_split_can_return_offline() -> bool:
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	return net.is_host() and not net.guest_connected() and is_instance_valid(guest) and guest.absent
+
+
 func _process_organica_split_return(delta: float) -> void:
 	var destination := _organica_split_destination
 	var gate := destination.return_gate
 	if not is_instance_valid(gate) or _organica_split_return_pending:
 		return
-	if not _coop_team_ready() or not destination.contains_return(hero_for_slot(NetSync.HOST_SLOT)):
+	var offline := _organica_split_can_return_offline()
+	if offline != _organica_split_return_offline:
+		gate.hold = 0.0  # aucun crédit de maintien de l’autre mode
+		_organica_split_return_offline = offline
+	if (not offline and not _coop_team_ready()) or not destination.contains_return(hero_for_slot(NetSync.HOST_SLOT)):
+		gate_hint = ""
 		gate.hold = 0.0
 		gate.queue_redraw()
 		return
-	gate.hold += delta / SectorGate.HOLD_TIME
+	gate_hint = ORGANICA_SPLIT_OFFLINE_HINT if offline else ""
+	gate.hold += delta / (ORGANICA_SPLIT_OFFLINE_HOLD if offline else SectorGate.HOLD_TIME)
 	gate.queue_redraw()
 	if gate.hold >= 1.0:
 		_organica_split_return_pending = true
-		_commit_organica_split_return.call_deferred(destination, sector_version)
+		_commit_organica_split_return.call_deferred(destination, sector_version, offline)
 
 
-func _commit_organica_split_return(destination: OrganicaSplitDestination, visit: int) -> void:
+func _commit_organica_split_return(destination: OrganicaSplitDestination, visit: int, offline: bool) -> void:
 	_organica_split_return_pending = false
-	if not is_instance_valid(destination) or destination != _organica_split_destination \
-			or visit != sector_version or not _coop_team_ready():
+	if not is_instance_valid(destination) or destination != _organica_split_destination or visit != sector_version:
 		return
+	# La présence et le mode sont revérifiés dans le commit différé. Si la
+	# place a changé entre-temps, le maintien doit recommencer.
+	var still_ready := _organica_split_can_return_offline() if offline else _coop_team_ready()
 	var host := hero_for_slot(NetSync.HOST_SLOT)
 	var guest := hero_for_slot(NetSync.GUEST_SLOT)
-	if not destination.contains_return(host):
+	if not still_ready or not destination.contains_return(host):
+		destination.return_gate.hold = 0.0
 		return
 	var foot := _organica_split_return_foot(destination, guest)
 	if not foot.is_finite() or not organica.set_safe_position(OrganicaState.MAP_HOST_SLOT, _organica_room_id(encounter), foot):
@@ -3379,8 +3402,13 @@ func _commit_organica_split_return(destination: OrganicaSplitDestination, visit:
 	camera.global_position = foot + host.visual_offset + CAMERA_OFFSET
 	camera.reset_smoothing()
 	gate_hint = ""
-	# Le format de reprise habituel d'Organica reste celui du hall commun.
-	write_recovery(_room_entry)
+	if offline:
+		hud.banner = "Retour au seuil commun. Dernière reprise conservée."
+	else:
+		# Le format de reprise habituel d'Organica reste celui du hall commun.
+		write_recovery(_room_entry)
+		net._send_guest_earned()
+		net._flush_guest_rewards()
 
 
 ## Réutilise la préparation fiable V4 : la simulation reste dans la salle d'origine

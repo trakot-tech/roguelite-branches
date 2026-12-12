@@ -409,10 +409,12 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		refusal = "La Retenue nécessite une mise à jour du jeu de l’invité."
 	elif arena.coop_biomes_active and arena.in_organica_rooms() and not organica_capable:
 		refusal = "Organica nécessite une mise à jour du jeu de l’invité."
-	elif arena.organica_split_active():
-		refusal = "Reconnexion après séparation indisponible dans cet essai."
 	elif not is_valid_token(token):
 		refusal = "Jeton invalide"
+	elif arena.organica_split_active() and token != _guest_token:
+		refusal = "Place réservée au joueur déconnecté"
+	elif arena.organica_split_active() and options.get("organica_split", false) != true:
+		refusal = "La place réservée nécessite l’option d’essai de séparation."
 	elif _guest_peer != 0 and token != _guest_token:
 		refusal = "Partie complète"
 	elif _guest_peer == 0 and _reserve_left >= 0.0 and token != _guest_token:
@@ -538,7 +540,7 @@ func grant_guest_techniques(ids: Array[StringName]) -> void:
 
 
 func _send_guest_earned() -> void:
-	if _guest_peer != 0 and not _guest_earned.is_empty():
+	if _guest_peer != 0 and not arena.organica_split_active() and not _guest_earned.is_empty():
 		_rpc_guest_earned.rpc_id(_guest_peer, _guest_earned)
 
 
@@ -1605,7 +1607,7 @@ func queue_guest_rewards(hero_id: StringName, xp: int, gold: int, essence: int, 
 
 
 func _flush_guest_rewards() -> void:
-	if _guest_peer == 0 or _guest_rewards.is_empty():
+	if _guest_peer == 0 or arena.organica_split_active() or _guest_rewards.is_empty():
 		return
 	var payload: Dictionary = {}
 	for h: StringName in _guest_rewards:
