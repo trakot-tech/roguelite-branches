@@ -23,7 +23,7 @@ Vos retours sur ces sensations sont les bienvenus.
 
 Dans le menu du navigateur, le bouton **« Essayer Organica (solo, essai) »** mène tout droit dans le hall d'Organica, sans finir le reste du jeu.
 
-- **Ce qu'on peut faire** : passer les portes, explorer des salles qui changent à chaque essai, combattre les monstres d'Organica et consulter la carte. En quittant, on garde le dernier seuil passé, et on reprend à cet endroit.
+- **Ce qu'on peut faire** : passer les portes, explorer des salles qui changent à chaque essai, combattre les monstres d'Organica et consulter la carte. En quittant, on garde l'avancée de l'essai, et on reprend dans le hall d'Organica.
 - **Ce qui n'est pas encore là** : le boss d'Organica et les fins. Les monstres utilisent des dessins provisoires.
 - **Difficulté** : Organica est prévue pour la fin d'une expédition. Avec un héros neuf, elle peut être rude : dites-nous si vous mourez trop vite.
 - **Sauvegarde à part** : l'essai a son propre dossier. Votre partie normale n'est jamais touchée.

@@ -45,7 +45,7 @@ const WEB_DEFEAT_REMOVE: String = """
 # Vérifier le principal dans une transaction de lecture après le remplacement atomique.
 const WEB_RECOVERY_CHECK: String = """
 ((path, spec) => {
-	const {expected, absent = [], background = false, write_receipt = false} =
+	const {expected, absent = [], also = {}, background = false, write_receipt = false} =
 		typeof spec === "string" ? {expected: spec} : spec;
 	const states = (window.__rbFileSync ??= new Map());
 	states.get(path)?.cancel();
@@ -95,7 +95,12 @@ const WEB_RECOVERY_CHECK: String = """
 					const store = tx.objectStore("FILE_DATA");
 					const read = store.get(path);
 					const missing = absent.map(file => store.get(file));
-					tx.oncomplete = () => resolve(missing.every(entry => entry.result === undefined)
+					const companions = Object.entries(also).map(([file, value]) => [store.get(file), new TextEncoder().encode(value)]);
+					const matches = ([request, expected]) => {
+						const actual = request.result?.contents;
+						return actual?.length === expected.length && expected.every((byte, i) => byte === actual[i]);
+					};
+					tx.oncomplete = () => resolve(missing.every(entry => entry.result === undefined) && companions.every(matches)
 						? read.result : undefined);
 					tx.onabort = () => reject(tx.error);
 				});
@@ -338,14 +343,35 @@ static func cancel_web_recovery_check(path: String) -> void:
 			JSON.stringify(ProjectSettings.globalize_path(path)), true)
 
 
-## À appeler seulement pour une clôture relue sur disque ou qui vient d'être écrite.
-## Sur Web, une transaction doit voir à la fois le monde clos et les deux reprises absentes.
+## Sur Web, une transaction doit voir le monde clos et l’ancienne reprise absente.
+## L’essai qui enchaîne deux expéditions peut prouver à la place une nouvelle reprise distincte.
 static func retire_closed_defeat(path: String, world_pathname: String, world_seed: int,
-		expedition: int, run_id: String) -> void:
-	if expedition <= 0 or not _defeat_run_id_valid(run_id) or not FileAccess.file_exists(world_pathname) \
-			or FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak"):
+		expedition: int, run_id: String, replacement_id: String = "") -> void:
+	if expedition <= 0 or not _defeat_run_id_valid(run_id) or not FileAccess.file_exists(world_pathname):
 		return
 	var read_error := last_error
+	var absent: Array[String] = []
+	var also := {}
+	if replacement_id == "":
+		if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak"):
+			return
+		absent.assign([ProjectSettings.globalize_path(path), ProjectSettings.globalize_path(path) + ".bak"])
+	else:
+		if not _web_path(path) or replacement_id == run_id or not _defeat_run_id_valid(replacement_id):
+			return
+		# Chaque fichier encore présent doit appartenir à la nouvelle expédition, pas au reçu clos.
+		for candidate: String in [path, path + ".bak"]:
+			if candidate != path and not FileAccess.file_exists(candidate):
+				absent.append(ProjectSettings.globalize_path(candidate))
+				continue
+			var snap := _read_one(candidate, "reprise")
+			last_error = read_error
+			if (not snap.get("run") is Dictionary or snap["run"].get(DEFEAT_RUN_ID) != replacement_id
+					or not snap.get("world") is Dictionary or snap["world"].get("world_seed") != world_seed
+					or snap.get("failed", false) != false):
+				return
+			also[ProjectSettings.globalize_path(candidate)] = FileAccess.get_file_as_string(candidate)
+
 	var side_path := path + ".defaite"
 	var has_receipt := FileAccess.file_exists(side_path) \
 		and _recovery_defeat_matches(read(side_path, DEFEAT_KIND), world_seed, expedition, run_id)
@@ -364,21 +390,20 @@ static func retire_closed_defeat(path: String, world_pathname: String, world_see
 	_web_defeat_purges[path] = {"world_path": world_pathname, "world_seed": world_seed,
 		"expedition": expedition, DEFEAT_RUN_ID: run_id}
 	_web_check_file(world_pathname, {"expected": FileAccess.get_file_as_string(world_pathname),
-		"absent": [ProjectSettings.globalize_path(path), ProjectSettings.globalize_path(path) + ".bak"],
-		"background": true})
+		"absent": absent, "also": also, "background": true})
 	JavaScriptBridge.force_fs_sync()
 
 
 ## Une fermeture avant le nettoyage asynchrone ne perd pas le reçu. Au
 ## prochain démarrage, retenter seulement si le monde clôturé est encore présent.
-static func retire_orphaned_defeat(path: String, world_pathname: String) -> void:
+static func retire_orphaned_defeat(path: String, world_pathname: String, replacement_id: String = "") -> void:
 	var read_error := last_error
 	var marker := read(path + ".defaite", DEFEAT_KIND)
 	last_error = read_error
 	if marker.get("world_seed") is int and marker.get("expedition") is int \
 			and _defeat_run_id_valid(marker.get(DEFEAT_RUN_ID, "")):
 		retire_closed_defeat(path, world_pathname, marker["world_seed"],
-			marker["expedition"], marker.get(DEFEAT_RUN_ID, ""))
+			marker["expedition"], marker.get(DEFEAT_RUN_ID, ""), replacement_id)
 
 
 static func _world_has_defeat_closure(path: String, seed_value: int, expedition: int, run_id: String) -> bool:

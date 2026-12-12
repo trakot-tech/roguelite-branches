@@ -460,6 +460,10 @@ func _ready() -> void:
 		var snap := SaveStore.apply_recovery_defeat(path, SaveStore.read(path, "reprise"))
 		if snap.is_empty() and not SaveStore.recovery_exists(save_dir):
 			SaveStore.retire_orphaned_defeat(path, SaveStore.world_path(save_dir))
+		if _is_organica_web_trial():
+			_load_profile()
+			_open_organica_web_recovery(snap, path)
+			return
 		if _new_coop_biomes and (_is_coop_recovery(snap) or (snap.is_empty() and SaveStore.recovery_exists(save_dir))):
 			var read_problem := SaveStore.last_error
 			if not snap.is_empty():
@@ -539,9 +543,6 @@ func _ready() -> void:
 		_start_host()
 	if save_dir.is_empty() and coop_biomes_active:
 		net.load_coop_reward_outbox(profile_path)
-	if _is_organica_web_trial():
-		_start_organica_web_trial()
-		return
 	load_sector(start_encounter)
 
 
@@ -550,25 +551,67 @@ const ORGANICA_WEB_RUN_FLAG := "organica_web_preview"
 
 
 func _is_organica_web_trial() -> bool:
-	if net_config.get("organica_web_trial") != true or net_config.get("mode") != "solo" or dev_mode:
-		return false
-	# La production utilise un nom unique ; les tests Godot isolent leurs fichiers.
-	return (save_dir == ORGANICA_WEB_SAVE_DIR or (not OS.has_feature("web")
-		and MainMenu.force_organica_web and save_dir.begins_with("user://test_organica_web_")))
+	return not dev_mode and save_dir == MainMenu.organica_web_save_dir() and MainMenu.is_organica_web_launch(net_config)
 
 
-func _start_organica_web_trial() -> void:
-	# La préparation normale initialise graine, identifiant et profil dans le
-	# dossier de l’essai. Aucun reçu de victoire, Relevé ou rang n’est inventé.
-	_track_run(SectorDefs.START, ENCOUNTERS[SectorDefs.START])
+func _open_organica_web_recovery(snap: Dictionary, path: String) -> void:
+	if snap.is_empty() and not SaveStore.recovery_exists(save_dir):
+		_start_organica_web_trial()
+		return
+	var tagged: bool = (snap.get("run") is Dictionary and snap["run"].get(ORGANICA_WEB_RUN_FLAG) == true
+		and snap.get("sector") == BiomeLayout.ORGANICA_WAITING and snap.has("biome_layout") and not _is_coop_recovery(snap))
+	var problem := recovery_problem(snap) if tagged else "format étranger ou illisible"
+	if problem == "":
+		if snap.get("failed", false) == true:
+			abandon_recovery(snap, _terminal_recovery_reason(snap))
+		else:
+			_restore_sector_recovery(snap, BiomeLayout.ORGANICA_WAITING)
+			_retire_organica_web_replaced_defeat()
+		return
+	if problem == "perime":
+		_clear_closed_recovery(snap["run"], world.world_seed)
+	else:
+		# Ce chemin est exclusivement celui de l’essai. Conserver son monde et son profil ;
+		# aucune archive ni progression normale n’est nécessaire pour relancer un essai.
+		SaveStore.clear(path)
+		SaveStore.clear(path + ".defaite")
+		save_log.append("reprise de l’essai Organica réinitialisée : " + problem)
+	if SaveStore.recovery_exists(save_dir):
+		_organica_web_back_to_menu("Impossible de réinitialiser la reprise de l’essai Organica.")
+		return
+	_start_organica_web_trial("Ancienne reprise écartée. Nouvel essai : franchis la porte.")
+
+
+func _start_organica_web_trial(message: String = "") -> void:
+	# La préparation normale clôt l’éventuel essai précédent et crée un seul nouvel identifiant.
+	# Ne pas remplacer un reçu terminal si la clôture du monde n’a pas pu être sauvegardée.
+	if not _track_run(SectorDefs.START, ENCOUNTERS[SectorDefs.START]):
+		_organica_web_back_to_menu("Sauvegarde de l’essai impossible. La reprise précédente est conservée.")
+		return
+	hero.revive(hero.global_position)
 	run["biome"] = String(WorldGraph.ORGANICA_ID)
 	run["boss_id"] = String(WorldGraph.FINAL_ID)
 	run[ORGANICA_WEB_RUN_FLAG] = true
 	run[WorldGraph.EXTENDED_FIELD] = WorldGraph.EXTENDED_VERSION
 	run[WorldGraph.FINAL_ACCESS] = true  # active le format étendu, sans créditer de victoire
 	if not _travel_to_sector(BiomeLayout.ORGANICA_WAITING, "arrival"):
-		load_sector(SectorDefs.START)
-		_note_save_problem("Organica n’a pas pu être ouverte. Reviens au menu pour réessayer.")
+		_organica_web_back_to_menu("Organica n’a pas pu être ouverte. Réessaie depuis le menu.")
+	else:
+		_retire_organica_web_replaced_defeat()
+		if message != "" and _save_alert == "":
+			hud.banner = message
+
+
+func _retire_organica_web_replaced_defeat() -> void:
+	if OS.has_feature("web"):
+		SaveStore.retire_orphaned_defeat(SaveStore.recovery_path(save_dir), SaveStore.world_path(save_dir),
+			String(run.get(SaveStore.DEFEAT_RUN_ID, "")))
+
+
+func _organica_web_back_to_menu(message: String) -> void:
+	MainMenu.last_message = message
+	MainMenu.suppress_direct_launch_once = true
+	get_tree().change_scene_to_file.call_deferred(MENU_SCENE)
 
 
 func _room_switch_failed(problem: String) -> void:
@@ -2218,9 +2261,9 @@ func effective_def() -> Dictionary:
 
 
 ## Suivi de l'expédition : départ du refuge = nouvelle expédition.
-func _track_run(id: StringName, def: Dictionary) -> void:
+func _track_run(id: StringName, def: Dictionary) -> bool:
 	if def["kind"] == "test":
-		return
+		return true
 	if id == SectorDefs.START:
 		_end_expedition()
 		# Sauvegarde NORMALE : le monde entre deux expéditions (avant la préparation de la suivante,
@@ -2295,10 +2338,11 @@ func _track_run(id: StringName, def: Dictionary) -> void:
 			run["supernatural_intro"] = false
 			run["boss_id"] = String(WorldGraph.biome(BIOME_START)["boss_id"])
 			run["corruption"] = 0  # décision du joueur (04/12) : la corruption repart de zéro à chaque expédition
-		return
+		return both_saved and rewards_saved
 	run["path"].append(String(id))
 	if def["route"] != "":
 		run["route"] = def["route"]
+	return true
 
 
 ## Une expédition est-elle vraiment en cours (hôte ou solo) ? Ancien déroulé : un épisode de conflit attaché
@@ -3972,8 +4016,10 @@ func _physics_process(delta: float) -> void:
 			if _is_expedition_sector():
 				# Échec de l'expédition : retour au refuge (aucune récompense de victoire).
 				_arrival_reason = "echec"
-				load_sector(SectorDefs.START)
-				pass  # bilan d'échec affiché par le refuge (_expedition_report)
+				if _is_organica_web_trial():
+					_start_organica_web_trial("Défaite enregistrée. Nouvel essai : franchis la porte.")
+				else:
+					load_sector(SectorDefs.START)  # bilan d'échec affiché par le refuge
 			else:
 				# Rencontre de test : rejouée entière (ennemis compris).
 				load_sector(encounter)
@@ -5230,7 +5276,10 @@ func abandon_recovery(snap: Dictionary, reason: String = "abandon") -> void:
 	if snap.get("rescue_abandon") == true and reason == "abandon":
 		_voluntary_quit = true
 	save_log.append("reprise abandonnée (%s)" % reason)
-	load_sector(SectorDefs.START)
+	if _is_organica_web_trial():
+		_start_organica_web_trial("Essai précédent terminé. Nouvel essai : franchis la porte.")
+	else:
+		load_sector(SectorDefs.START)
 
 
 ## Point de reprise utilisable ? "" = oui ; "perime" = expédition déjà conclue au refuge ; sinon

@@ -555,10 +555,22 @@ static func refonte_config() -> Dictionary:
 ## Coop en ligne (ENet) indisponible dans le navigateur ; « --no-coop » simule ce cas pour les tests.
 ## Ne change pas le mode de la partie normale. Le forçage ne sert qu’aux recettes du menu.
 static var force_organica_web: bool = false
+static var test_organica_web_dir: String = ""  # dossier temporaire, hors Web uniquement
 
 
 static func organica_web_available() -> bool:
 	return OS.has_feature("web") or force_organica_web
+
+
+static func organica_web_save_dir() -> String:
+	if not OS.has_feature("web") and force_organica_web and test_organica_web_dir.begins_with("user://test_organica_web_"):
+		return test_organica_web_dir
+	return TestArena.ORGANICA_WEB_SAVE_DIR
+
+
+static func is_organica_web_launch(cfg: Dictionary) -> bool:
+	return (organica_web_available() and cfg.get("organica_web_trial") == true and cfg.get("mode") == "solo"
+		and cfg.get("save_dir") == organica_web_save_dir() and not cfg.get("dev", false))
 
 
 func _launch_organica_web() -> void:
@@ -566,7 +578,7 @@ func _launch_organica_web() -> void:
 		return
 	_launch({"mode": "solo", "organica_web_trial": true, "dev": false,
 		"biomes": true, "biome_rooms": true, "resolved_room_dir": true,
-		"save_dir": TestArena.ORGANICA_WEB_SAVE_DIR, "recovery": "resume",
+		"save_dir": organica_web_save_dir(), "recovery": "resume",
 		"guide": false, "no_journal": true})
 
 
@@ -676,7 +688,7 @@ func _launch(cfg: Dictionary) -> void:
 		cfg.merge(_parse_args(), false)
 	if not _puits_smoke.is_empty():
 		cfg.merge({"fumee_puits": _puits_smoke, "guide": false, "no_journal": true})
-	if ParcoursWeb.terrain_override() == "creuse":
+	if not is_organica_web_launch(cfg) and ParcoursWeb.terrain_override() == "creuse":
 		terrain_dug = true  # parcours automatique de la CI : terrain creusé demandé par l'URL
 	if cfg.get("mode", "solo") != "solo" and not coop_available():
 		cfg["mode"] = "solo"
@@ -691,7 +703,7 @@ func _launch(cfg: Dictionary) -> void:
 		if mode == "client" and not cfg.has("token"):
 			cfg["token"] = _load_or_create_token(trial_dir.path_join("jeton.txt")) if not trial_dir.is_empty() \
 				else "essai-v4-%08x%08x" % [randi(), randi()]
-	if not cfg.has("hero") and ParcoursWeb.hero_override() != &"":
+	if not is_organica_web_launch(cfg) and not cfg.has("hero") and ParcoursWeb.hero_override() != &"":
 		cfg["hero"] = ParcoursWeb.hero_override()  # parcours automatique de la CI : héros demandé par l'URL (?heros=mage)
 	if not cfg.has("hero"):
 		cfg["hero"] = hero_id if _hero_button != null else (&"mage" if cfg["mode"] == "client" else &"sabreur")
@@ -720,7 +732,8 @@ func _launch(cfg: Dictionary) -> void:
 	var configured := cfg.duplicate()
 	_configure_flow(configured, experimental_rooms and not bool(cfg.get("resolved_room_dir", false)))
 	var dir: String = configured.get("save_dir", "")
-	if dir != "" and configured.get("mode", "solo") != "client" and not configured.get("coop_biomes_trial", false):
+	if (dir != "" and configured.get("mode", "solo") != "client" and not configured.get("coop_biomes_trial", false)
+			and not is_organica_web_launch(configured)):
 		var snap := SaveStore.read(SaveStore.recovery_path(dir), "reprise")
 		if snap.has("biome_layout") and (TestArena._is_coop_recovery(snap) != bool(configured.get("coop_biomes", false))
 				or not (configured.get("biome_rooms", false) or configured.get("coop_biomes", false))):
@@ -819,9 +832,7 @@ func _start_arena(cfg: Dictionary) -> void:
 	# Relecture GPT de Floz (11/12) : l'essai solo (--dev) passe aussi la salle d'attente.
 	var organica_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
 	var organica_solo: bool = cfg.get("mode", "") == "solo" and cfg.get("dev", false) == true
-	var organica_web: bool = (cfg.get("organica_web_trial") == true and organica_web_available()
-		and cfg.get("mode") == "solo" and cfg.get("save_dir") == TestArena.ORGANICA_WEB_SAVE_DIR
-		and not cfg.get("dev", false))
+	var organica_web: bool = is_organica_web_launch(cfg)
 	if not organica_web:
 		arena.net_config.erase("organica_web_trial")
 	arena.organica_rooms = organica_web or (cfg.get("organica_trial", false) == true and (organica_host or organica_solo))
@@ -844,7 +855,8 @@ func _start_arena(cfg: Dictionary) -> void:
 	var tree := get_tree()
 	tree.root.add_child(arena)
 	tree.current_scene = arena
-	ParcoursWeb.attach_if_requested(arena)  # parcours automatique de la CI (paramètre d'URL) ; null par défaut
+	if not organica_web:
+		ParcoursWeb.attach_if_requested(arena)  # jamais de robot sur le bouton d'essai Organica
 	if bool(cfg.get("fumee", false)) or cfg.has("fumee_puits"):
 		var fumee := FumeeExport.new()
 		fumee.name = "FumeeExport"
