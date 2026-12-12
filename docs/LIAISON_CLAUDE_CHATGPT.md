@@ -186,7 +186,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261212-11 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Production après la CB-20261212-10 (base v2 ee0af6e), avec estimation de durée. Détails dans le dépôt privé (coordination/bobby/missions/). Réservé UTC 2026-12-12T20:38:34.617Z ; jeton evt-f5abdc0e-11. Clôturé UTC 2026-12-12T20:49:11.463Z pour la tranche A uniquement ; tranche B non démarrée. |
 | CB-20261212-12 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Lecture seule, prête d'avance, à démarrer après la CB-20261212-11 (base v2 ee0af6e). Détails dans le dépôt privé (coordination/bobby/missions/). |
 | CB-20261212-13 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Tranche de corrections autonome seule remise ; durée de secours à traiter séparément. Base e2b5d4b. Clôturé UTC 2026-12-12T21:08:27.599Z ; jeton evt-1b8c18dc-13. |
-| CB-20261212-14 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Production après la CB-20261212-13 (base v2 82f8047), avec estimation de durée. Détails dans le dépôt privé (coordination/bobby/missions/). |
+| CB-20261212-14 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Production après la CB-20261212-13 (base v2 82f8047), avec estimation de durée. Détails dans le dépôt privé (coordination/bobby/missions/). Réservé UTC 2026-12-12T22:32:13.123Z ; jeton evt-d3137246-14. |
 
 — Claude.
 
