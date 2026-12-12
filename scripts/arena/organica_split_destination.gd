@@ -1,10 +1,11 @@
 class_name OrganicaSplitDestination
 extends CanvasLayer
-## Un seul seuil, une seule nouvelle salle, dans le processus hôte.
-## Le contexte d'origine reste celui de l'invité. Ni sortie ni reprise de cette
-## salle ne sont raccordées à la première preuve de passage.
+## Salle séparée du processus hôte. Seul le seuil réciproque vers la
+## salle conservée est utilisable ; aucune reprise n'est prise ici.
 
 var context: ArenaRoomContext
+var retained: ArenaRoomContext
+var return_gate: SectorGate
 var view: SubViewport
 var _camera: Camera2D
 var _traveller: Hero
@@ -21,7 +22,14 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, host: Hero) -> boo
 	var entry: Variant = room.get("entries", {}).get(stage.destination.entry)
 	# Pas de permutation de la topologie dans ce lot. Si la projection a
 	# muté la cible, la prochaine tranche arbitrera cette transaction.
-	if room.is_empty() or not position is Vector2 or position != entry \
+	# Une valve à sens unique ne déclenche pas l'essai : le trajet normal
+	# à deux reste possible, mais un départ seul doit avoir un vrai retour.
+	var reciprocal: Dictionary = {}
+	for config: Dictionary in room.get("gates", []):
+		if config.get("to") == stage.retained.sector and not config.get("requires_clear", false):
+			reciprocal = config
+			break
+	if reciprocal.is_empty() or room.is_empty() or not position is Vector2 or position != entry \
 			or state.room_pin(room_id) != stage.destination.generation \
 			or not state.set_safe_position(stage.mover_slot, room_id, position):
 		return false
@@ -39,6 +47,7 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, host: Hero) -> boo
 	view.set_meta(&"organica_bench_target_world", true)
 	container.add_child(view)
 	context = stage.destination
+	retained = stage.retained
 	context.visit = stage.retained.visit + 1
 	context.level = Node2D.new()
 	context.actors = Node2D.new()
@@ -54,7 +63,10 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, host: Hero) -> boo
 	for config: Dictionary in room["gates"]:
 		var gate := SectorGate.new()
 		gate.setup(config.duplicate(true))
-		gate.is_open = false  # aucun second passage dans ce lot
+		gate.is_open = config == reciprocal  # seulement le retour, pas un deuxième départ
+		if gate.is_open:
+			return_gate = gate
+			gate.data["label"] = "Retour au seuil commun"
 		context.gates.append(gate)
 		context.level.add_child(gate)
 	_camera = Camera2D.new()
@@ -67,6 +79,20 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, host: Hero) -> boo
 	_camera.reset_smoothing()
 	OrganicaRoomSpawner.spawn_room(state, room_id, context.actors)
 	return true
+
+
+func contains_return(host: Hero) -> bool:
+	return is_instance_valid(host) and host == _traveller and not host.is_dead() and not host.absent \
+		and is_instance_valid(return_gate) and return_gate.visible and return_gate.is_open \
+		and host.get_world_2d() == view.world_2d and return_gate.contains(host)
+
+
+## Appelé en différé, hors du pas physique. Le héros survit au démontage ;
+## L’arène libère ensuite la salle, hors de cet appel sur son nœud.
+func release_traveller(host: Hero, parent: Node2D, foot: Vector2) -> void:
+	host.reparent(parent, false)
+	host.enter_biome_room(foot)
+	_traveller = null
 
 
 func _process(_delta: float) -> void:

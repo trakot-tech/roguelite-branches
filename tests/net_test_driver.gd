@@ -4986,7 +4986,7 @@ func _exercise_organica_split_one() -> void:
 	var gate: SectorGate
 	for candidate: SectorGate in arena.gates:
 		if candidate.is_open and candidate.visible and not candidate.contains(guest_hero()) \
-				and TestArena._organica_room_id(candidate.data["to"]) >= 0:
+				and arena._organica_split_solo_gate(candidate):
 			gate = candidate
 			break
 	var beast: OrganicaBeast
@@ -5062,6 +5062,99 @@ func _exercise_organica_split_one() -> void:
 	var payload := net.build_snapshot()
 	check((payload["n"] as Array).all(func(entity: Array) -> bool: return entity[0] != 920016),
 		"Organica séparation : un monstre de la salle de l’hôte est absent des données envoyées à l’invité")
+
+	var mounted := arena._organica_split_destination
+	var return_gate := mounted.return_gate
+	check(is_instance_valid(return_gate) and return_gate.data["to"] == sector \
+		and mounted.context.gates.filter(func(g: SectorGate) -> bool: return g.is_open) == [return_gate],
+		"Organica retour : seule la vraie porte vers le seuil commun est ouverte")
+	if not is_instance_valid(return_gate):
+		return
+	var host := host_hero()
+	var host_expected: Vector2 = source.definition["entries"][return_gate.data["entry"]]
+	var original_mount: WeakRef = weakref(mounted)
+	var original_level: WeakRef = weakref(mounted.context.level)
+	var original_beast: WeakRef = weakref(distant)
+	var log_start := arena.save_log.size()
+	var source_world := source.level.get_world_2d()
+	var abandoned_position := host.global_position
+	host.global_position = RunGraph.gate_foot(return_gate.data)
+	host.velocity = Vector2.ZERO
+	await wait_s(0.15)
+	var partial := return_gate.hold
+	host.global_position = abandoned_position
+	host.velocity = Vector2.ZERO
+	await wait_s(0.18)
+	check(partial > 0.0 and partial < 1.0 and return_gate.hold == 0.0 \
+		and arena.organica_split_active() and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica retour : sortir trop tôt annule le maintien sans écrire de reprise")
+
+	# Appui invité invalide pour la salle conservée : le vrai seuil doit refuser
+	# sans déplacer ni démonter personne. Rétablir l'appui légitime ensuite.
+	var host_pin := model.safe_position(OrganicaState.MAP_HOST_SLOT)
+	var bad_anchor := model.set_safe_position(OrganicaState.MAP_GUEST_SLOT, host_pin["room"], host_pin["feet"])
+	host.global_position = RunGraph.gate_foot(return_gate.data)
+	host.velocity = Vector2.ZERO
+	var refused := await wait_until(func() -> bool:
+		return arena.hud.banner.begins_with("Retour indisponible"), 2.0)
+	check(bad_anchor and refused and arena.organica_split_active() and host.get_world_2d() != source_world \
+		and model.safe_position(OrganicaState.MAP_HOST_SLOT) == host_pin \
+		and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica retour : un appui invité hors salle empêche le retour et l’écriture")
+	check(model.set_safe_position(OrganicaState.MAP_GUEST_SLOT, anchor["room"], anchor["feet"]),
+		"Organica retour : l’appui valide de l’invité est rétabli pour la traversée")
+	# Un invité qui combat continue à bouger. Vérifier la continuité d'une
+	# trame à l'autre, pas l'immobilité sur toute la durée du retour.
+	var guest_track: Array[Vector2] = [guest.global_position]
+	var largest_step: Array[float] = [0.0]
+	var track_guest := func() -> void:
+		var now := guest.global_position
+		largest_step[0] = maxf(largest_step[0], now.distance_to(guest_track[0]))
+		guest_track[0] = now
+	get_tree().physics_frame.connect(track_guest)
+	var returned := await wait_until(func() -> bool: return not arena.organica_split_active(), 3.0)
+	track_guest.call()  # comprend le dernier pas et le commit en différé
+	get_tree().physics_frame.disconnect(track_guest)
+	check(returned and host.get_parent() == arena and host.get_world_2d() == source_world \
+		and guest.get_world_2d() == source_world and host.global_position.distance_to(host_expected) < 6.0 \
+		and model.safe_position(OrganicaState.MAP_HOST_SLOT) == {"room": room_id, "feet": host_expected} \
+		and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor,
+		"Organica retour : les deux appuis sont valides et l’hôte retrouve la salle d’origine")
+	if not returned:
+		return
+	var returned_report := await report_until(func(v: Dictionary) -> bool:
+		var record: Dictionary = v.get("heroes", {}).get(NetSync.HOST_SLOT, {})
+		return record.has("ab") and not record["ab"] and v.get("map", {}).get("sv", -1) == visit)
+	var returned_map: Dictionary = returned_report.get("map", {})
+	check(not returned_map.is_empty() and returned_report.get("enc") == sector \
+		and returned_map.get("coop_geometry") == old_map.get("coop_geometry") \
+		and returned_map.get("ident") == old_map.get("ident") \
+		and returned_map.get("gate_states") == old_map.get("gate_states") \
+		and arena._room_context == source and arena.sector_version == visit \
+		and source.level.get_children() == terrain and source.gates == doors \
+		and is_instance_valid(beast) and beast.get_parent() == source.actors \
+		and largest_step[0] < 16.0 \
+		and model.pending_contraction() == room_id,
+		"Organica retour : l’invité revoit l’hôte sans changer de salle, de carte, de terrain ni de portes")
+	check(original_mount.get_ref() == null and original_level.get_ref() == null \
+		and original_beast.get_ref() == null and not arena.get_viewport().has_meta(&"organica_bench_target_world"),
+		"Organica retour : seuls le monde et les acteurs séparés sont démontés")
+	var old_host: Array = (payload["h"] as Array).filter(func(row: Array) -> bool: return row[0] == NetSync.HOST_SLOT)
+	check(old_host.size() == 1 and (old_host[0][1] as Dictionary).get("ab", false),
+		"Organica retour : un instantané antérieur encore en vol garde son état d’absence intact")
+	await wait_s(SectorGate.HOLD_TIME + 0.2)
+	var resumed := SaveStore.read(checkpoint, "reprise")
+	var saved_model: OrganicaState = OrganicaState.from_dict(resumed.get("run", {}).get(TestArena.ORGANICA_FIELD, {}))
+	var writes := arena.save_log.slice(log_start).filter(func(line: String) -> bool:
+		return line.begins_with("reprise écrite :"))
+	check(writes.size() == 1 and not arena.organica_split_active() and arena.sector_version == visit \
+		and FileAccess.get_file_as_string(checkpoint) != bytes \
+		and resumed.get("sector") == BiomeLayout.ORGANICA_WAITING and resumed.get("entry") == "arrival" \
+		and saved_model != null \
+		and saved_model.safe_position(OrganicaState.MAP_HOST_SLOT) == model.safe_position(OrganicaState.MAP_HOST_SLOT) \
+		and saved_model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor,
+		"Organica retour : un seul point de reprise commun, vérifié sur disque avec les deux appuis")
+
 
 func _guest_strikes_after_split(beast: OrganicaBeast) -> void:
 	if not is_instance_valid(beast):

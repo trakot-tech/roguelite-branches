@@ -237,6 +237,9 @@ var _organica_split_gate: StringName = &""
 var _organica_split_hold: float = 0.0
 var _organica_split_host_view: Dictionary = {}
 var _organica_split_marked_viewport: bool = false
+const ORGANICA_SPLIT_RETURN_BLOCKED := "Retour indisponible : un appui du seuil n’est plus sûr."
+var _organica_split_return_pending: bool = false
+var _organica_split_original_hud_layer: int = 0
 ## Expédition d'Organica en cours (salles, monstres, cœurs). Recréée depuis la graine si besoin.
 var organica: OrganicaState
 var _organica_seed: int = 0
@@ -987,7 +990,7 @@ func load_encounter(id: StringName) -> void:
 ## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
 func load_sector(id: StringName, entry: String = "", verified_room: Dictionary = {}) -> void:
 	if organica_split_active():
-		return  # aucun second seuil/repli ni sauvegarde depuis l'essai scindé
+		return  # seul le retour dédié au contexte conservé peut terminer la séparation
 	var geolier_test: bool = id == SectorDefs.GEOLIER_TEST
 	# Lot 5 : hôte en mode développeur ; l'invité suit la salle choisie par l'hôte.
 	if geolier_test and ((not dev_mode and not net.is_client()) \
@@ -3248,7 +3251,19 @@ func _organica_split_solo_gate(gate: SectorGate) -> bool:
 		and not _organica_split_pending and _organica_room_id(encounter) >= 0 \
 		and _organica_room_id(gate.data["to"]) >= 0 and organica != null \
 		and _organica_room_id(encounter) != organica.final_room() \
-		and _organica_room_id(gate.data["to"]) != organica.final_room()
+		and _organica_room_id(gate.data["to"]) != organica.final_room() \
+		and _organica_split_round_trip(gate, false)
+
+
+func _organica_split_round_trip(gate: SectorGate, validate_foot: bool = true) -> bool:
+	var target := organica.room_definition(_organica_room_id(gate.data["to"]))
+	var source := organica.room_definition(_organica_room_id(encounter))
+	for back: Dictionary in target.get("gates", []):
+		if back.get("to") == encounter and not back.get("requires_clear", false):
+			var foot: Variant = source.get("entries", {}).get(back.get("entry", ""))
+			return foot is Vector2 and BiomeLayout.coop_travel_foot_valid(source, foot) \
+				and (not validate_foot or OrganicaTerrain.can_exit(source, foot))
+	return false
 
 
 func _reset_organica_split_hold() -> void:
@@ -3267,7 +3282,8 @@ func _commit_organica_split(gate_id: StringName, visit: int) -> void:
 	organica_split_staging = true
 	var stage := preview_organica_split(gate, NetSync.HOST_SLOT)
 	organica_split_staging = before
-	if stage == null or not stage.retains_current_source(_room_context, organica):
+	if stage == null or not stage.retains_current_source(_room_context, organica) \
+			or not _organica_split_round_trip(gate):
 		return
 	var mover := hero_for_slot(NetSync.HOST_SLOT)
 	var view := mover.net_state()
@@ -3289,8 +3305,82 @@ func _commit_organica_split(gate_id: StringName, visit: int) -> void:
 	for old_gate: SectorGate in gates:
 		old_gate.hold = 0.0
 	gate_hint = ""
+	_organica_split_original_hud_layer = hud.layer
 	hud.layer = maxi(hud.layer, 2)
 	hud.encounter_name = String(destination.context.definition["title"])
+
+
+## Le joueur invité conserve son appui de salle, pas nécessairement ses pieds
+## instantanés (il peut combattre ou sauter). Seul l'hôte est replacé.
+func _organica_split_return_foot(destination: OrganicaSplitDestination, guest: Hero) -> Vector2:
+	if organica == null or destination.retained != _room_context or not is_instance_valid(guest) \
+			or guest.get_world_2d() != level.get_world_2d() or not is_instance_valid(destination.return_gate):
+		return Vector2.INF
+	var room_id := _organica_room_id(encounter)
+	var room := organica.room_definition(room_id)
+	var entry: String = destination.return_gate.data.get("entry", "")
+	var foot: Variant = room.get("entries", {}).get(entry)
+	var anchor := organica.safe_position(OrganicaState.MAP_GUEST_SLOT)
+	var guest_foot: Variant = anchor.get("feet")
+	if anchor.get("room", -1) != room_id or not guest_foot is Vector2 \
+			or not OrganicaTerrain.can_exit(room, guest_foot) or not foot is Vector2 \
+			or not BiomeLayout.coop_travel_foot_valid(room, foot) or not OrganicaTerrain.can_exit(room, foot):
+		return Vector2.INF
+	return foot
+
+
+func _process_organica_split_return(delta: float) -> void:
+	var destination := _organica_split_destination
+	var gate := destination.return_gate
+	if not is_instance_valid(gate) or _organica_split_return_pending:
+		return
+	if not _coop_team_ready() or not destination.contains_return(hero_for_slot(NetSync.HOST_SLOT)):
+		gate.hold = 0.0
+		gate.queue_redraw()
+		return
+	gate.hold += delta / SectorGate.HOLD_TIME
+	gate.queue_redraw()
+	if gate.hold >= 1.0:
+		_organica_split_return_pending = true
+		_commit_organica_split_return.call_deferred(destination, sector_version)
+
+
+func _commit_organica_split_return(destination: OrganicaSplitDestination, visit: int) -> void:
+	_organica_split_return_pending = false
+	if not is_instance_valid(destination) or destination != _organica_split_destination \
+			or visit != sector_version or not _coop_team_ready():
+		return
+	var host := hero_for_slot(NetSync.HOST_SLOT)
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	if not destination.contains_return(host):
+		return
+	var foot := _organica_split_return_foot(destination, guest)
+	if not foot.is_finite() or not organica.set_safe_position(OrganicaState.MAP_HOST_SLOT, _organica_room_id(encounter), foot):
+		destination.return_gate.hold = 0.0
+		hud.banner = ORGANICA_SPLIT_RETURN_BLOCKED
+		return
+
+	# Ne pas recharger ni annoncer une nouvelle visite à l'invité. Détruire
+	# seulement le monde qu'on quitte, avant de photographier ses blessures.
+	destination.release_traveller(host, self, foot)
+	destination.free()
+	_organica_split_destination = null
+	_organica_split_host_view = {}  # ne pas vider un instantané ENet déjà en attente
+	if _organica_split_marked_viewport:
+		get_viewport().remove_meta(&"organica_bench_target_world")
+		_organica_split_marked_viewport = false
+		for actor: Node in actors.get_children():
+			if actor is Enemy:
+				actor._isolated_target_world = false
+	hud.layer = _organica_split_original_hud_layer
+	hud.encounter_name = String(_room_context.definition.get("title", ""))
+	if hud.banner == ORGANICA_SPLIT_RETURN_BLOCKED:
+		hud.banner = ""
+	camera.global_position = foot + host.visual_offset + CAMERA_OFFSET
+	camera.reset_smoothing()
+	gate_hint = ""
+	# Le format de reprise habituel d'Organica reste celui du hall commun.
+	write_recovery(_room_entry)
 
 
 ## Réutilise la préparation fiable V4 : la simulation reste dans la salle d'origine
@@ -3654,7 +3744,10 @@ func _coop_team_ready() -> bool:
 
 ## Passage de groupe : toute l'équipe présente, debout, dans la même sortie ouverte.
 func _process_gates(delta: float) -> void:
-	if organica_split_active() or _organica_split_pending:
+	if organica_split_active():
+		_process_organica_split_return(delta)
+		return
+	if _organica_split_pending:
 		return
 	if coop_biomes_active and (_coop_gate_in_progress or _coop_travel_pending.has("organica_gate") or not _coop_team_ready()):
 		gate_hint = ""
