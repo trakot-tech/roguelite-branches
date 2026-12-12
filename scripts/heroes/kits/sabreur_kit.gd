@@ -54,6 +54,42 @@ const FX_TIME: float = 0.1
 const ATTACK_POSES: Array[StringName] = [&"slash_up", &"slash_down", &"dash_exit", &"precision_cut"]
 const BLADE_COLOR := Color(0.86, 0.89, 0.94)
 
+## Production 04, lot B02 : essai des enchaînements CCCC et CTT du Sabreur de base. Coupé par défaut.
+## Allumé, il change seulement le combo léger au sol (4 coups au lieu de 3) et les liens C/T ;
+## la charge, la riposte, la plongée, la sortie d'esquive et les techniques restent celles du jeu.
+static var pilot_p04: bool = false
+## Valeurs du dossier P04 (combat/data/actions.json, sabreur.base) : verrou = image où le coup suivant peut partir, à 60 images/s.
+const PILOT_COMBO: Array[Dictionary] = [
+	{"damage": 8, "size": Vector2(30, 18), "lock": 12.0 / 60.0, "knockback": 40.0},
+	{"damage": 9, "size": Vector2(32, 18), "lock": 12.0 / 60.0, "knockback": 40.0},
+	{"damage": 10, "size": Vector2(32, 18), "lock": 13.0 / 60.0, "knockback": 40.0},
+	{"damage": 16, "size": Vector2(38, 24), "lock": 18.0 / 60.0, "knockback": 160.0},
+]
+## [D] 10/12 (Conseil) : essai séparé « pilot_windup », coupé par défaut. Le coup léger touche après une
+## courte préparation (2/2/3/4 images selon le rang dans le combo) au lieu de l'image de l'appui. La durée
+## totale du coup ne change pas. Interrompu avant l'impact (esquive, garde, coup reçu) : pas de dégâts.
+static var pilot_windup: bool = false
+## P04 · B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC devient le finisseur F4,
+## mais seulement si une voie du Sabreur est active. F4 = la lourde du jeu, préparée en 12 images, qui clôt
+## le combo. Sans voie, T reste une lourde libre. Aucun nouvel effet, aucun nouveau dégât.
+static var pilot_b04: bool = false
+const PILOT_F4_WINDUP: float = 12.0 / 60.0
+## Game Feel V2 · M03 (essai, coupé par défaut, seulement avec pilot_p04) : petit pas en avant au départ
+## de C1 (2 px), C4 (4 px) et H3 (4 px). Plus petites valeurs non nulles du dossier [T]. Seulement au sol,
+## arrêté par un mur ou un autre corps (jamais poussé), jamais au-dessus du vide. 0 px interrupteur coupé.
+static var pilot_m03: bool = false
+## Game Feel V2 · M02 (essai, coupé par défaut) : la lourde appuyée trop tôt est gardée 12 images (comme le coup
+## léger, plus petite valeur du dossier, au lieu de 7), et si C puis T sont appuyés pendant un coup, C part en premier.
+static var pilot_m02: bool = false
+const M03_C1: float = 2.0
+const M03_C4: float = 4.0
+const M03_H3: float = 4.0
+const WINDUP_TICKS: Array[int] = [2, 2, 3, 4]
+## Coup léger en préparation : {"t": secondes restantes, "center": décalage, "size", "info"}, ou vide.
+var _pending_strike: Dictionary = {}
+## H3 (2e lourd de CTT) : 12 images de préparation au lieu de 10 pour H2.
+const PILOT_H3_WINDUP: float = 12.0 / 60.0
+
 ## Dégâts totaux d'un combo complet au sol (utilisé par les tests et rapports).
 static func combo_total() -> int:
 	var total: int = 0
@@ -72,6 +108,10 @@ var _linked_heavy: bool = false
 var _heavy_vertical: int = 0
 var _return_window: float = 0.0
 var _dash_exit_window: float = 0.0
+## Essai P04 : temps restant pour enchaîner H3 après H2 (préfixe « CT »), et vrai si la lourde en cours est H3.
+var _pilot_ct_window: float = 0.0
+var _pilot_h3: bool = false
+var _pilot_f4: bool = false
 
 
 func clear_links(hero: Hero = null) -> void:
@@ -82,6 +122,10 @@ func clear_links(hero: Hero = null) -> void:
 	_heavy_vertical = 0
 	_return_window = 0.0
 	_dash_exit_window = 0.0
+	_pilot_ct_window = 0.0
+	_pilot_h3 = false
+	_pilot_f4 = false
+	_pending_strike = {}
 
 
 func open_dash_exit() -> void:
@@ -91,11 +135,17 @@ func open_dash_exit() -> void:
 func tick_links(_hero: Hero, delta: float) -> void:
 	_return_window = maxf(0.0, _return_window - delta)
 	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
+	_pilot_ct_window = maxf(0.0, _pilot_ct_window - delta)
 
 
 func link_state() -> Dictionary:
 	var state := {"linked": _linked_heavy, "vertical": _heavy_vertical,
 		"return": _return_window, "exit": _dash_exit_window}
+	if _pilot_ct_window > 0.0 or _pilot_h3:
+		state["ct"] = _pilot_ct_window
+		state["h3"] = _pilot_h3
+	if _pilot_f4:
+		state["f4"] = true
 	return _store_pose(state)
 
 
@@ -108,6 +158,11 @@ func restore_links(state: Dictionary) -> void:
 	_heavy_vertical = clampi(vertical, -1, 1) if vertical is int else 0
 	_return_window = followup if followup is float else 0.0
 	_dash_exit_window = exit_window if exit_window is float else 0.0
+	var ct: Variant = state.get("ct", 0.0)
+	var h3: Variant = state.get("h3", false)
+	_pilot_ct_window = ct if ct is float else 0.0
+	_pilot_h3 = h3 if h3 is bool else false
+	_pilot_f4 = state.get("f4", false) == true
 	_restore_pose(state, ATTACK_POSES)
 
 
@@ -136,9 +191,15 @@ func primary(hero: Hero) -> bool:
 		return _riposte(hero)
 	var dash_exit: bool = _dash_exit_window > 0.0 and hero.intent.attack_pressed
 	var grounded: bool = hero.is_on_floor()
-	var step: int = COMBO.size() - 1 if _return_window > 0.0 else hero.combo_step
-	var hit: Dictionary = COMBO[step] if grounded and not dash_exit else AIR_HIT
+	var combo: Array[Dictionary] = PILOT_COMBO if pilot_p04 else COMBO
+	var step: int = combo.size() - 1 if _return_window > 0.0 else mini(hero.combo_step, combo.size() - 1)
+	var hit: Dictionary = combo[step] if grounded and not dash_exit else AIR_HIT
 	clear_links()
+	if pilot_m03 and pilot_p04 and grounded and not dash_exit:
+		if step == 0:
+			step_forward(hero, M03_C1)
+		elif step == combo.size() - 1:
+			step_forward(hero, M03_C4)
 	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 	var size: Vector2 = hit["size"]
 	size.x += 2.0 * tier
@@ -147,15 +208,20 @@ func primary(hero: Hero) -> bool:
 		size = Vector2(size.y, size.x)
 	var center := _slash_center(hero, size, -15.0 if grounded else -10.0, vertical)
 	var info := DamageInfo.from_player(hero.player_slot, hit["damage"], &"sabreur_slash", Vector2(hero.facing * float(hit["knockback"]), -20.0))
-	if grounded and not dash_exit and step == COMBO.size() - 1:
+	if grounded and not dash_exit and step == combo.size() - 1:
 		info.tag = &"finisher"  # coup final du combo (lu par Lame rémanente)
-	if not hero.predicting and not hero.replaying:
+	var delayed: bool = pilot_windup and grounded and not dash_exit
+	if delayed:
+		# Rang dans le combo : le dernier coup prend la préparation la plus longue.
+		var rank: int = WINDUP_TICKS.size() - 1 if step == combo.size() - 1 else mini(step, WINDUP_TICKS.size() - 2)
+		_pending_strike = {"t": float(WINDUP_TICKS[rank]) / 60.0, "center": center, "size": size, "info": info}
+	elif not hero.predicting and not hero.replaying:
 		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 	var pose: StringName = &"dash_exit" if dash_exit else _vertical_pose(vertical)
 	if grounded:
 		hero.combo_step = 0 if dash_exit else step
 		hero.lock(hit["lock"], GROUND_MOVE_FACTOR, pose)
-		hero.advance_combo(float(hit["lock"]) + COMBO_WINDOW + 0.035 * tier, COMBO.size())
+		hero.advance_combo(float(hit["lock"]) + COMBO_WINDOW + 0.035 * tier, combo.size())
 	else:
 		hero.lock(hit["lock"], 1.0, pose)
 		hero.reset_combo()
@@ -256,12 +322,20 @@ func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
 	var link: bool = hero.combo_window_open()
+	var h3: bool = pilot_p04 and _pilot_ct_window > 0.0
+	var f4: bool = pilot_p04 and pilot_b04 and link and hero.combo_step == 3 and _return_window <= 0.0 \
+		and ProgressDefs.active_path_of(hero) != &""
+	if pilot_p04:
+		# Essai P04 : seul C→T (H2) ouvre le retour lié et H3 ; après CC ou CCC, T est une lourde libre.
+		link = link and hero.combo_step == 1 and _return_window <= 0.0
 	clear_links()
 	if hero.is_on_floor():
 		if absf(hero.intent.move) > 0.2:
 			hero.facing = 1 if hero.intent.move > 0.0 else -1
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
-		_linked_heavy = link
+		_linked_heavy = link and not h3
+		_pilot_h3 = h3
+		_pilot_f4 = f4
 		_heavy_vertical = _held_vertical(hero)
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
@@ -287,7 +361,8 @@ func tick_act(hero: Hero, delta: float) -> void:
 			return
 		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 			Sfx.play(&"charged")
-		if hero.act_time >= CHARGE_MAX or (hero.act_time >= HEAVY_WINDUP and not hero.intent.heavy_held):
+		var windup: float = PILOT_H3_WINDUP if _pilot_h3 else (PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP)
+		if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
 			_heavy_strike(hero, hero.act_time >= CHARGE_TIME)
 	elif hero.is_on_floor():
 		_plunge_impact(hero)
@@ -299,6 +374,8 @@ func tick_act(hero: Hero, delta: float) -> void:
 
 func _heavy_strike(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
+	if pilot_m03 and pilot_p04 and _pilot_h3 and not charged:
+		step_forward(hero, M03_H3)
 	var size: Vector2 = hit["size"]
 	if _heavy_vertical != 0:
 		size = Vector2(size.y, size.x)
@@ -309,6 +386,8 @@ func _heavy_strike(hero: Hero, charged: bool) -> void:
 	_end_act(hero, hit, size, center, info, GUARD_BREAK, _vertical_pose(_heavy_vertical))
 	if linked:
 		_return_window = float(hit["lock"]) + COMBO_WINDOW
+		if pilot_p04 and not charged:
+			_pilot_ct_window = _return_window
 
 
 func _plunge_impact(hero: Hero) -> void:
@@ -365,12 +444,31 @@ func zone(hero: Hero) -> bool:
 	return true
 
 
-func tick(_hero: Hero, delta: float) -> void:
+func tick(hero: Hero, delta: float) -> void:
+	_tick_pending_strike(hero, delta)
 	if _fx.is_empty():
 		return
 	for fx: Dictionary in _fx:
 		fx["t"] = float(fx["t"]) - delta
 	_fx = _fx.filter(func(fx: Dictionary) -> bool: return float(fx["t"]) > 0.0)
+
+
+## Essai pilot_windup : le coup en préparation touche quand son temps est écoulé, à la position actuelle.
+## Le héros doit être encore dans son coup (verrouillé) : une esquive, une garde ou un coup reçu l'ont effacé.
+func _tick_pending_strike(hero: Hero, delta: float) -> void:
+	if _pending_strike.is_empty():
+		return
+	if hero.state != Hero.State.LOCKED:
+		_pending_strike = {}
+		return
+	_pending_strike["t"] = float(_pending_strike["t"]) - delta
+	if float(_pending_strike["t"]) > 0.0001:
+		return
+	var strike: Dictionary = _pending_strike
+	_pending_strike = {}
+	if not hero.predicting:
+		Combat.hit_rect(hero, hero.global_position + strike["center"], strike["size"], strike["info"],
+			Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 
 
 func draw(hero: Hero) -> void:
@@ -434,3 +532,23 @@ func apply_net_precision_fx(state: Dictionary) -> void:
 		if activation is int and activation > _seen_precision_activation and effect.get("rect") is Rect2:
 			_seen_precision_activation = activation
 			_fx.append({"rect": effect["rect"], "t": FX_TIME * 2.0, "precision_activation": activation})
+
+
+## M03 : avance le héros de `px` vers l'avant, au sol seulement. Le pas est balayé (il s'arrête contre
+## un mur ou un autre corps) et refusé si le sol ne continue pas sous le point d'arrivée. Renvoie la distance faite.
+static func step_forward(hero: Hero, px: float) -> float:
+	if px <= 0.0 or not hero.is_on_floor():
+		return 0.0
+	var motion := Vector2(float(hero.facing) * px, 0.0)
+	var hit := hero.move_and_collide(motion, true)
+	if hit != null:
+		motion = hit.get_travel()
+	if absf(motion.x) < 0.5:
+		return 0.0
+	var space := hero.get_world_2d().direct_space_state
+	var foot := hero.global_position + motion + Vector2(float(hero.facing) * 6.0, -2.0)
+	var down := PhysicsRayQueryParameters2D.create(foot, foot + Vector2(0, 8), Combat.WORLD_MASK | Combat.PLATFORM_MASK)
+	if space.intersect_ray(down).is_empty():
+		return 0.0  # bord d'un vide : pas de pas
+	hero.global_position += motion
+	return absf(motion.x)

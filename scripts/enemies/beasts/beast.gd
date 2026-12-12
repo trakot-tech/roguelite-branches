@@ -62,6 +62,32 @@ var own_element: StringName = &""
 var _home: Vector2 = Vector2.ZERO
 var _patrol_dir: int = -1
 var _rest: float = 0.0
+## P04 · B05 : temps (s) passé à attendre son tour avec un coup prêt ; remis à 0 dès qu'il attaque.
+var pressure_wait: float = 0.0
+var _pressure_target: Node = null
+## Temps passé immobile en file ; au-delà de PRESSURE_SHIFT, la bête recule de 24 px puis revient.
+var _pressure_still: float = 0.0
+var _pressure_back: bool = false
+const PRESSURE_SHIFT: float = 1.5
+var _pressure_frame: int = -1
+## [D] 11/12 Conseil · P04 M06 : en file, tenaille + pas de menace. Repli : false = ancien recul de 24 px.
+const PRESSURE_PINCER: bool = true
+const PINCER_STEP: float = 12.0  # [T] pas de menace vers le héros
+const PINCER_CLEAR: float = 60.0  # [T] mur, vide ou autre héros plus près : pas de tenaille
+const PINCER_RECHECK: int = 20  # [T] images entre deux relectures du côté
+const PINCER_REACH_TIME: float = 1.0  # [T] point non atteint après ce temps : on reste de son côté
+## Relevé du 11/12 (run 48783091287) : un nouveau choix tardif faisait attendre la bête trop longtemps.
+const PINCER_RECHOOSE_MAX: float = 0.75  # [T] on ne refait le choix de côté que dans les premières 0,75 s d'attente
+const PINCER_ARRIVED: float = 8.0
+## Côté du héros où la bête attend (+1 / -1 ; 0 = pas encore choisi). Choisi à l'entrée en file, gardé.
+var _pinch_side: float = 0.0
+var _pinch_ok: bool = true
+var _pinch_check_frame: int = -1000
+var _pinch_travel: float = 0.0
+var _pinch_clock: float = 0.0
+var _pinch_from: float = 0.0
+## Vrai pendant qu'elle change de côté (elle n'annonce alors aucun coup).
+var pinch_crossing: bool = false
 var _engaged: bool = false
 var _mended: bool = false
 var _variant_view: int = -1
@@ -168,13 +194,14 @@ func _find_prey() -> Enemy:
 		return null
 	var best: Enemy = null
 	var best_d: float = detect_range
+	var world := Combat.world_of(self) if _isolated_target_world else null
 	for node: Node in get_tree().get_nodes_in_group(&"enemies") + get_tree().get_nodes_in_group(&"faction_units"):
 		var e := node as Enemy
 		if e == null or e == self or not e.is_alive():
 			continue
 		var b := e as Beast
 		var wanted: bool = (b != null and kinds.has(b.species)) or (corrupt and e is FactionUnit)
-		if not wanted:
+		if not wanted or (_isolated_target_world and not Combat.in_world(world, e)):
 			continue
 		var d: float = absf(e.global_position.x - global_position.x)
 		if d < best_d and absf(e.global_position.y - global_position.y) <= vertical_range:
@@ -211,11 +238,188 @@ func _combat(delta: float, d: Vector2) -> void:
 	# Le choix n'est fait que lorsqu'une attaque peut vraiment partir (les choix qui comptent — feinte, alternance —
 	# ne doivent pas avancer à chaque image d'attente).
 	var spec: AttackSpec = _pick_attack(d) if _rest <= 0.0 and (flying or is_on_floor()) else null
+	if EnemyTactics.is_pilot(self):
+		_pressure_count(delta)
+		# Pas son tour (héros déjà menacé, ou une bête attend depuis plus longtemps) : elle reste en file,
+		# à distance, même hors de portée (sinon elle avancerait et reculerait sans fin).
+		if pressure_wait > 0.0 and not EnemyTactics.turn_free(self):
+			pressure_wait += delta
+			_hold_queue(delta, d)
+			return
+		if spec != null and not EnemyTactics.may_start_beast(self, spec):
+			pressure_wait += delta  # coup pas encore annoncé : rien n'est annulé
+			_hold_queue(delta, d)
+			return
+		if PRESSURE_PINCER and pinch_crossing:
+			# Relevé du 11/12 (runs 48783091287, 48799509869) : attendre la fin de la traversée gardait
+			# le tour et allongeait l'attente des autres. Son tour venu, elle renonce à traverser ; une image
+			# sans traversée avant d'annoncer, pour qu'aucune annonce ne parte pendant un changement de côté.
+			_pinch_ok = false
+			_pinch_side = 0.0
+			pinch_crossing = false
+			return
+		_pressure_still = 0.0
+		_pinch_side = 0.0
+		pinch_crossing = false
 	if spec != null:
+		pressure_wait = 0.0
 		velocity.x = 0.0
 		start_attack(spec)
 		return
 	_approach(delta, d, _preferred_distance())
+
+
+## P04 · B05 : le temps d'attente ne compte que les images où la bête est bloquée par le tour de rôle
+## (pas celles où elle se place seule). Il repart de 0 si elle change de héros ou sort du combat.
+func _pressure_count(_delta: float) -> void:
+	var now: int = Engine.get_physics_frames()
+	if target != _pressure_target or now - _pressure_frame > 2:
+		pressure_wait = 0.0
+		_pinch_side = 0.0
+		pinch_crossing = false
+	_pressure_target = target
+	_pressure_frame = now
+
+
+## [D] 11/12 Conseil : en file, la bête ne reste pas plantée. Après 90 images sans bouger, elle recule
+## de 24 px (ou revient) : elle bouge, mais sa préparation n'est jamais raccourcie ni annulée.
+func _waiting_distance(delta: float) -> float:
+	_pressure_still = _pressure_still + delta if absf(velocity.x) < 5.0 else 0.0
+	if _pressure_still >= PRESSURE_SHIFT:
+		_pressure_still = 0.0
+		_pressure_back = not _pressure_back
+	return maxf(EnemyTactics.WAIT_DISTANCE, _preferred_distance()) + (24.0 if _pressure_back else 0.0)
+
+
+## En file : ancien recul (repli) ou tenaille M06.
+func _hold_queue(delta: float, d: Vector2) -> void:
+	if not PRESSURE_PINCER or target == null:
+		_approach(delta, d, _waiting_distance(delta))
+		return
+	var hero := target as Node2D
+	var own_side: float = signf(global_position.x - hero.global_position.x) if global_position.x != hero.global_position.x else 1.0
+	if _pinch_side == 0.0:
+		_pinch_side = _pinch_choice(own_side)
+		_pinch_from = own_side
+		_pinch_travel = 0.0
+		_pinch_check_frame = -1000
+	var now: int = Engine.get_physics_frames()
+	if now - _pinch_check_frame >= PINCER_RECHECK:
+		_pinch_check_frame = now
+		# Relevé du 11/12 : un allié qui commence à frapper APRÈS notre choix, du même côté, nous laissait
+		# de son côté. On refait le choix : le côté opposé à celui qui frappe maintenant.
+		if pressure_wait < PINCER_RECHOOSE_MAX and _active_ally() != null:
+			var wanted: float = _pinch_choice(own_side)
+			if wanted != _pinch_side:
+				_pinch_side = wanted
+				_pinch_from = own_side
+				_pinch_travel = 0.0
+		_pinch_ok = _pinch_side == own_side or _pinch_side_clear(hero, _pinch_side)
+	if _pinch_travel >= PINCER_REACH_TIME:
+		_pinch_ok = false  # point jamais atteint (chemin bloqué) : on reste de son côté
+	var side: float = _pinch_side if _pinch_ok else own_side
+	var dist: float = _pinch_distance()
+	# Jamais d'attente près de l'autre héros (son coup pourrait le toucher pendant qu'un allié le frappe) :
+	# l'autre côté, sinon l'ancien recul.
+	if _near_other_hero(hero, side, dist):
+		if not _near_other_hero(hero, -side, dist):
+			side = -side
+		else:
+			pinch_crossing = false
+			_approach(delta, d, _waiting_distance(delta))
+			return
+	_pinch_clock += delta
+	var period: float = 0.6 + fposmod(_home.x * 0.37, 0.2)  # [T] décalé par bête, sans hasard (calculé chez l'hôte)
+	var step: float = 0.0
+	if fposmod(_pinch_clock + fposmod(_home.x, 0.2), period) < 0.2 and not _ally_winding_up():
+		step = clampf(dist - _pinch_reach() - 6.0, 0.0, PINCER_STEP)
+	var spot: float = hero.global_position.x + side * (dist - step)
+	var gap: float = spot - global_position.x
+	# Elle change de côté tant qu'elle n'est pas arrivée à PINCER_ARRIVED px de son nouveau point.
+	pinch_crossing = _pinch_ok and _pinch_side != _pinch_from and absf(gap) > PINCER_ARRIVED
+	# Relevé du 11/12 (run 48806519156) : une traversée abandonnée fait demi-tour au contact du héros.
+	# Tant qu'elle n'est pas ressortie de sa portée pour rejoindre son point, c'est encore un passage :
+	# aucune annonce n'en part.
+	if absf(gap) > PINCER_ARRIVED and absf(global_position.x - hero.global_position.x) < _pinch_reach():
+		pinch_crossing = true
+	if _pinch_ok and absf(gap) <= PINCER_ARRIVED:
+		_pinch_from = _pinch_side
+	if absf(gap) > PINCER_ARRIVED:
+		_pinch_travel += delta
+	else:
+		_pinch_travel = 0.0
+		facing = 1 if hero.global_position.x >= global_position.x else -1
+	var want: float = clampf(gap * 3.0, -move_speed, move_speed)
+	if want != 0.0 and not flying and is_on_floor() and not _floor_ahead(1 if want > 0.0 else -1):
+		want = 0.0
+	velocity.x = move_toward(velocity.x, want, 700.0 * delta)
+
+
+## Côté opposé à la bête qui frappe déjà ce héros ; sinon son propre côté.
+func _pinch_choice(own_side: float) -> float:
+	var active := _active_ally()
+	if active == null:
+		return own_side
+	var hero := target as Node2D
+	return -signf(active.global_position.x - hero.global_position.x) if active.global_position.x != hero.global_position.x else -own_side
+
+
+## Autre bête pilote qui prépare ou porte un coup sur le même héros.
+func _active_ally() -> Enemy:
+	var world := Combat.world_of(self) if _isolated_target_world else null
+	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
+		var e := node as Enemy
+		if e != null and e != self and e.is_alive() and e.target == target and (e.phase == Phase.WINDUP or e.phase == Phase.ACTIVE) and (not _isolated_target_world or Combat.in_world(world, e)):
+			return e
+	return null
+
+
+func _ally_winding_up() -> bool:
+	var e := _active_ally()
+	return e != null and e.phase == Phase.WINDUP
+
+
+## Pas de tenaille si un mur ou du vide est à moins de PINCER_CLEAR derrière le héros, ou si l'autre héros
+## est près du point d'attente.
+func _pinch_side_clear(hero: Node2D, side: float) -> bool:
+	var space := get_world_2d().direct_space_state
+	var from := hero.global_position + Vector2(0, -8)
+	var wall := PhysicsRayQueryParameters2D.create(from, from + Vector2(side * PINCER_CLEAR, 0), Combat.WORLD_MASK)
+	if not space.intersect_ray(wall).is_empty():
+		return false
+	if not flying:
+		var foot := hero.global_position + Vector2(side * PINCER_CLEAR, -4)
+		var floor_q := PhysicsRayQueryParameters2D.create(foot, foot + Vector2(0, 24), Combat.WORLD_MASK | Combat.PLATFORM_MASK)
+		if space.intersect_ray(floor_q).is_empty():
+			return false
+	return not _near_other_hero(hero, side, _pinch_distance())
+
+
+## Vrai si un autre héros est à moins de PINCER_CLEAR px du point d'attente de ce côté.
+func _near_other_hero(hero: Node2D, side: float, dist: float) -> bool:
+	var spot: float = hero.global_position.x + side * dist
+	var world := Combat.world_of(self) if _isolated_target_world else null
+	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
+		var h := node as Node2D
+		if h != null and h != hero and (not _isolated_target_world or Combat.in_world(world, h)) \
+				and absf(h.global_position.x - spot) < PINCER_CLEAR:
+			return true
+	return false
+
+
+## Distance d'attente d'où le geste de l'espèce part aussitôt [T] (surchargée par espèce).
+func _pinch_distance() -> float:
+	return maxf(EnemyTactics.WAIT_DISTANCE, _preferred_distance())
+
+
+## Portée du coup au contact de l'espèce : la bête en file n'y entre jamais.
+func _pinch_reach() -> float:
+	return 20.0
+
+
+## M06 : distance que ce coup peut parcourir au-delà de sa cible (0 = il s'arrête à la cible). Surchargée par espèce.
+func lane_reach(_spec: AttackSpec) -> float:
+	return 0.0
 
 
 func _pick_attack(_d: Vector2) -> AttackSpec:

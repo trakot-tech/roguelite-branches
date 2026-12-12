@@ -15,7 +15,8 @@ static func hero_of(node: Node, slot: int) -> Hero:
 		return null
 	for n: Node in node.get_tree().get_nodes_in_group(&"heroes"):
 		var h := n as Hero
-		if h != null and h.player_slot == slot and not h.predicted:
+		if h != null and h.player_slot == slot and not h.predicted \
+				and (not node is Node2D or Combat.same_world(node as Node2D, h)):
 			return h
 	return null
 

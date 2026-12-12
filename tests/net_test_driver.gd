@@ -43,6 +43,9 @@ func _ready() -> void:
 	if not arena.is_node_ready():
 		await arena.ready
 	net = arena.net
+	if net.is_client() and arena.net_config.get("organica_split_trial", false):
+		SaveStore.test_count_write_path = arena.profile_path
+		SaveStore.test_count_write_calls = 0
 	var measure := _has_arg("--recette-trames")
 	set_process(measure)
 	if measure:
@@ -137,6 +140,8 @@ func _ready() -> void:
 			_host_arbitration.call_deferred()
 		"combo_sim":
 			_host_combo_sim.call_deferred()
+		"mage_f4":
+			_host_mage_f4.call_deferred()
 		"host_guest_profile":
 			_host_guest_profile.call_deferred()
 		"client_guest_profile", "client_guest_profile_reconnect":
@@ -191,6 +196,16 @@ func _ready() -> void:
 		"lot7_legacy_resume":
 			_timeout = 290.0
 			_host_route.call_deferred("B", false, true)
+		"organica_coop_resume":
+			_host_organica_resume.call_deferred()
+		"organica_coop_consumed_resume":
+			_host_organica_consumed_resume.call_deferred()
+		"organica_split_one":
+			_host_organica_split_one.call_deferred()
+		"organica_split_exit_resume":
+			_host_organica_split_exit_resume.call_deferred()
+		"organica_coop":
+			_host_organica_coop.call_deferred()
 		"final_lot5":
 			_host_final_lot5.call_deferred()
 		"coop_biomes_ancien":
@@ -204,6 +219,8 @@ func _ready() -> void:
 			_host_j8site.call_deferred()
 		"pnj":
 			_host_pnj.call_deferred()
+		"pnj_cut":
+			_host_pnj_cut.call_deferred()
 		"j8_resume_1":
 			_host_j8_resume_1.call_deferred()
 		"j8_resume_2":
@@ -237,8 +254,24 @@ func _process(_delta: float) -> void:
 		_frame_tick = 0
 
 
+const SPLIT_FOREIGN_ACTOR := 920016
+const SPLIT_PRIOR := "test-67-recu-avant"
+const SPLIT_HOST := "test-67-recu-hote"
+const SPLIT_GUEST := "test-67-recu-invite"
+var _split_shards_seen: Array[Array] = []
+var _split_foreign_actor_seen: bool = false
+
+
 func _physics_process(_delta: float) -> void:
 	_send_relay()
+	if net.is_client() and arena.net_config.get("organica_split_trial", false):
+		_split_foreign_actor_seen = _split_foreign_actor_seen or net._client_entities.has(SPLIT_FOREIGN_ACTOR)
+		for node: Node in get_tree().get_nodes_in_group(Combat.NET_ENTITY_GROUP):
+			var fx := node as FxFlash
+			if fx != null and fx.kind == &"shards" and not _split_shards_seen.has(fx.points):
+				_split_shards_seen.append(fx.points.duplicate())
+				if _split_shards_seen.size() > 16:
+					_split_shards_seen.pop_front()
 	if is_instance_valid(_coop_door_bot) and net.is_client() and arena._client_sector_version != _coop_door_visit:
 		_stop_coop_door_bot()
 	if (Time.get_ticks_msec() - _start_ms) / 1000.0 > _timeout:
@@ -278,6 +311,8 @@ func wait_until(cond: Callable, timeout: float) -> bool:
 
 
 func _finish(code: int) -> void:
+	if net.is_client() and arena.net_config.get("organica_split_trial", false):
+		SaveStore.test_count_write_path = ""
 	if _has_arg("--recette-trames"):
 		for chief: StringName in [&"chef_puits", &"chef_cretes"]:
 			var probe: RecetteTrames = _frame_samples.get(chief, RecetteTrames.new())
@@ -324,6 +359,29 @@ func c_intent(fields: Dictionary) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func c_split_disconnect() -> void:
+	if not net.is_client() or not _has_arg("--organica-split-cut"):
+		return
+	# Ferme le vrai pair ENet hors de son callback réseau. Ne laisse pas
+	# l'ancien client continuer à émettre entre disconnect_peer et close.
+	_close_split_test_peer.call_deferred()
+
+
+func _close_split_test_peer() -> void:
+	net.close()
+	_finish(0)
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_split_reward_ack(hold: bool) -> void:
+	if not arena.net_config.get("organica_split_trial", false):
+		return
+	net.test_hold_coop_reward_ack = hold
+	if not hold and arena.profile.coop_receipts.has(SPLIT_PRIOR):
+		net._rpc_zz_clan_roster.rpc_id(1, {"coop_reward_ack": [SPLIT_PRIOR]})
+
+
+@rpc("authority", "call_remote", "reliable")
 func c_swap() -> void:
 	net.request_swap()
 
@@ -341,6 +399,27 @@ func c_report(id: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func c_quit(code: int) -> void:
 	_finish(code)
+
+
+## P04 · essai Mage à deux : l'invité joue lui-même une suite d'appuis, image par image,
+## comme un vrai joueur (le retard réseau s'applique ensuite à ses commandes).
+## Chaque pas : [image, champs de l'intention] ; les champs maintenus sont remis à faux l'image suivante.
+@rpc("authority", "call_remote", "reliable")
+func c_play(steps: Array) -> void:
+	net.use_device_input = false
+	var by_frame: Dictionary = {}
+	var last: int = 0
+	for step: Array in steps:
+		by_frame[int(step[0])] = step[1]
+		last = maxi(last, int(step[0]))
+	for frame: int in last + 2:
+		net.local_intent.attack_held = false
+		net.local_intent.heavy_held = false
+		if by_frame.has(frame):
+			var fields: Dictionary = by_frame[frame]
+			for key: String in fields:
+				net.local_intent.set(key, fields[key])
+		await get_tree().physics_frame
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -372,7 +451,17 @@ func client_view() -> Dictionary:
 		"cam": arena.camera.global_position, "local_pos": lh.global_position if lh != null else Vector2.INF,
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
 		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
-		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp()}
+		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp(), "mage_pa": _mage_remote_path()}
+	if arena.net_config.get("organica_split_trial", false):
+		view["split_profile"] = _split_profile()
+		view["split_hold_ack"] = net.test_hold_coop_reward_ack
+		view["split_tick"] = net.last_snapshot_tick
+		view["split_frozen_receives"] = net.test_split_frozen_receives
+		view["split_rewards_frozen"] = net._client_split_rewards_frozen
+		view["split_profile_writes"] = SaveStore.test_count_write_calls
+		view["split_gain_acks"] = int(net.test_profile_reward_acks.get(SPLIT_GUEST, 0))
+		view["split_shards"] = _split_shards_seen.duplicate(true)
+		view["split_foreign_actor"] = _split_foreign_actor_seen
 	if arena.encounter == BiomeLayout.CRETES_BOSS:
 		for node: Node in arena.actors.get_children():
 			if is_instance_valid(node) and node is BossCretes:
@@ -407,6 +496,10 @@ func client_view() -> Dictionary:
 			if arena.can_travel_world_map(destination):
 				destinations.append(destination)
 		view["travel_maps"] = maps
+		if arena.in_organica_rooms():
+			view["organica_chart"] = arena.organica_chart_view()
+			view["organica_model_leaked"] = arena.run.has(TestArena.ORGANICA_FIELD)
+			view["organica_checked_serial"] = arena._coop_checked_travel
 		view["travel_reply"] = arena._coop_travel_reply.duplicate()
 		view["travel_pause"] = arena.pause_menu.visible
 	return view
@@ -519,9 +612,16 @@ func _host_core() -> void:
 	host_hero().receive_hit(DamageInfo.make(500, &"t"), null)
 	await wait_s(0.2)
 	client_intent({"interact_held": true})
-	await wait_s(Hero.REVIVE_TIME + 0.6)
+	# H-17 : attente bornée plutôt que fixe. Sur une machine chargée, le jeu prend du retard
+	# sur l'horloge : la réanimation peut finir un peu après REVIVE_TIME.
+	var host_up: bool = await wait_until(func() -> bool: return not host_hero().is_dead(), Hero.REVIVE_TIME + 3.0)
 	client_intent({"interact_held": false})
-	check(not host_hero().is_dead(), "Reanimation : J2 releve J1 en maintenant interagir (entree reseau)")
+	check(host_up, "Reanimation : J2 releve J1 en maintenant interagir (entree reseau)")
+	var revived_view := await report_until(func(v: Dictionary) -> bool:
+		var record: Dictionary = v.get("heroes", {}).get(NetSync.HOST_SLOT, {})
+		return record.get("hp", 0) > 0 and record.get("s", Hero.State.DEAD) != Hero.State.DEAD)
+	check(not arena.organica_split_trial and not revived_view.is_empty(),
+		"Réanimation coop standard : l’invité voit l’hôte relevé sans option Organica")
 	await wait_s(1.2)
 
 	# Équipe entière à terre.
@@ -543,11 +643,13 @@ func _host_core() -> void:
 	# Abus : l'invité blessé envoie des changements en rafale → ni soin, ni changement trop rapide.
 	await wait_s(1.1)
 	guest_hero().receive_hit(DamageInfo.make(40, &"t"), null)
-	await wait_s(0.4)  # fin de l'état « touché » : le changement n'est permis qu'à l'état normal
+	# Fin de l'état « touché » : le changement n'est permis qu'à l'état normal (H-17 : attente bornée).
+	await wait_until(func() -> bool: return guest_hero().state == Hero.State.NORMAL, 2.0)
 	var hp_before: int = guest_hero().health.hp
 	for i: int in 6:
 		c_swap.rpc_id(net._guest_peer)
-	await wait_s(0.6)
+	await wait_until(func() -> bool: return guest_hero().data.hero_id == &"mage", 2.0)
+	await wait_s(0.6)  # un 2e changement serait arrivé pendant ce temps
 	check(guest_hero().health.hp == hp_before and guest_hero().data.hero_id == &"mage",
 		"Anti-abus : 6 demandes de changement en rafale -> 1 seul change, aucun soin (PV %d)" % guest_hero().health.hp)
 	# Valeurs corrompues envoyées par le vrai canal : NaN neutralisé par l'hôte.
@@ -2178,6 +2280,89 @@ func _host_combo_sim() -> void:
 	_finish(0 if _failed == 0 else 1)
 
 
+## P04 · B03/B04 : Mage de l'invité sous 150 ms par sens et 5 % de pertes. L'invité tape C, C, C puis T.
+## Avec une voie du Mage : le tir lourd final (F4) part 12 images après le début de la préparation chez
+## l'hôte, et l'invité reçoit la voie ("pa"). Sans voie : tir lourd normal (10 images), aucune voie reçue.
+func _host_mage_f4() -> void:
+	host_hero().use_device_input = false
+	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (Mage F4, latence simulee %d ms, perte %.0f %%)" % [net.sim_latency_ms, net.sim_loss * 100.0])
+	await wait_s(0.5)
+	arena.load_sector(&"grunts")
+	await wait_s(0.5)
+	for n: Node in arena.actors.get_children():
+		if n is Enemy:
+			n.queue_free()
+	for h: Hero in arena.present_heroes():
+		h.health.grant_invulnerability(1000.0)
+	check(guest_hero() != null and guest_hero().kit is MageKit, "Mage F4 : l'invite joue le Mage")
+	var p04: bool = MageKit.pilot_p04
+	var b04: bool = MageKit.pilot_b04
+	MageKit.pilot_p04 = true
+	MageKit.pilot_b04 = true
+	var with_path: Dictionary = await _mage_f4_run(&"pyromancien")
+	var no_path: Dictionary = await _mage_f4_run(&"")
+	MageKit.pilot_p04 = p04
+	MageKit.pilot_b04 = b04
+	print("NET mesure Mage F4 a %d ms : avec voie %s ; sans voie %s" % [net.sim_latency_ms, JSON.stringify(with_path), JSON.stringify(no_path)])
+	check(with_path["bolts"] == 3 and with_path["heavies"] == 1 and no_path["bolts"] == 3 and no_path["heavies"] == 1,
+		"Mage F4 : chez l'hote, 3 tirs puis 1 tir lourd de l'invite, avec et sans voie (%d+%d, %d+%d)" % [with_path["bolts"], with_path["heavies"], no_path["bolts"], no_path["heavies"]])
+	check(with_path["delay"] >= 11 and with_path["delay"] <= 13,
+		"Mage F4 : avec une voie, le tir lourd de l'invite part 12 images apres le debut de sa preparation (+-1) (%d)" % with_path["delay"])
+	# Relevé du 11/12 (6 runs) : 9, 9, 9, 8, 9, 8 à 150 ms et 5 % de pertes ; le début de la charge est vu
+	# chez l'hôte avec une image de retard quand un paquet se perd. On garde une marge d'une image de plus
+	# vers le bas ; avec une voie, toujours 12 : les deux cas restent bien distincts (au moins 1 image d'écart).
+	check(no_path["delay"] >= 8 and no_path["delay"] <= 11 and with_path["delay"] > no_path["delay"],
+		"Mage F4 : sans voie, tir lourd normal (10 images, -2/+1 avec pertes) et plus tôt qu'avec une voie (%d)" % no_path["delay"])
+	check(with_path["pa"] == "pyromancien" and no_path["pa"] == "",
+		"Mage F4 : l'invite recoit la voie de son Mage (%s), et plus rien sans voie (%s)" % [with_path["pa"], no_path["pa"]])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+## Un essai : règle la voie du Mage de l'invité (chez l'hôte), l'invité tape C C C T, l'hôte relève
+## ses tirs et l'image où la préparation du tir lourd commence.
+func _mage_f4_run(path: StringName) -> Dictionary:
+	var g := guest_hero()
+	g.progress_summary["path"] = path
+	place(g, 260.0, 1)
+	place(host_hero(), 600.0, -1)
+	var lag: float = net.sim_latency_ms / 500.0
+	await wait_s(0.8 + lag)
+	var r := {"bolts": 0, "heavies": 0, "delay": -1, "pa": "?"}
+	var seen: Dictionary = {}
+	var charge_frame: Array = [-1]
+	var heavy_frame: Array = [-1]
+	var watcher := func() -> void:
+		if not is_instance_valid(g):
+			return
+		if charge_frame[0] < 0 and g.act == Hero.Act.CHARGE:
+			charge_frame[0] = Engine.get_physics_frames()
+		for child: Node in g.get_parent().get_children():
+			if child is Projectile and not seen.has(child.get_instance_id()):
+				seen[child.get_instance_id()] = true
+				var p := child as Projectile
+				if p.info == null or p.info.source_slot != NetSync.GUEST_SLOT:
+					continue
+				if p.info.ability_id == &"mage_heavy":
+					r["heavies"] += 1
+					if heavy_frame[0] < 0:
+						heavy_frame[0] = Engine.get_physics_frames()
+				else:
+					r["bolts"] += 1
+	get_tree().physics_frame.connect(watcher)
+	var tap := {"attack_pressed": true, "attack_held": true}
+	c_play.rpc_id(net._guest_peer, [[0, tap], [15, tap], [30, tap], [40, {"heavy_pressed": true, "heavy_held": true}]])
+	await wait_s(1.5 + 2.0 * lag)
+	get_tree().physics_frame.disconnect(watcher)
+	if charge_frame[0] >= 0 and heavy_frame[0] >= 0:
+		r["delay"] = heavy_frame[0] - charge_frame[0]
+	var v := await report()
+	r["pa"] = str(v.get("mage_pa", "?"))
+	await wait_s(0.5)
+	return r
+
+
 ## T-16 : l'invité équipé (relique prise par ses commandes + une relique donnée) perd SEUL sa
 ## connexion ; la session continue chez l'hôte ; il revient avec son jeton : identité et inventaire
 ## identiques avant/après, vus de l'hôte ET de l'invité. (Deux instances invitées successives.)
@@ -2609,6 +2794,14 @@ func _host_j8_resume_2() -> void:
 # --- PNJ : vus par l'invité, conversation locale chez lui ---------------------------------------
 
 ## PNJ affichés ici : {id: [pieds, animation, réplique principale, reprises]}.
+## Voie du Mage reçue de l'hôte, lue chez l'invité (P04 B04).
+func _mage_remote_path() -> String:
+	var h := arena.hero_for_slot(NetSync.GUEST_SLOT)
+	if h == null or not h.kit is MageKit:
+		return ""
+	return String((h.kit as MageKit)._remote_path)
+
+
 func _npc_view() -> Dictionary:
 	var out: Dictionary = {}
 	for n: Node in arena.actors.get_children():
@@ -2687,15 +2880,25 @@ func _host_pnj() -> void:
 	var gx: float = gh.global_position.x
 	var hx: float = host_hero().global_position.x
 	var talking_seen: bool = false
+	var talking_frames: int = 0
+	var first_move: int = -1  # P04 · G06 : première image où l'invité bouge (diagnostic de l'échec rare)
 	for i: int in 40:
 		host_hero().intent.move = 1.0
 		if i == 10:
 			gh.velocity.x = 180.0  # poussée forcée : l'immobilisation est appliquée par la simulation de l'hôte
 		talking_seen = talking_seen or gh.intent.talking
+		talking_frames += 1 if gh.intent.talking else 0
 		await get_tree().physics_frame
+		if first_move < 0 and absf(gh.global_position.x - gx) >= 1.0:
+			first_move = i
 	host_hero().intent.move = 0.0
-	check(talking_seen and absf(gh.global_position.x - gx) < 1.0 and host_hero().global_position.x > hx + 5.0,
-		"%s : l'hote recoit le drapeau de conversation et immobilise le heros de l'invite (meme pousse) pendant qu'il se deplace" % label)
+	# Trois contrôles séparés (seuils inchangés) : le journal dit lequel casse quand l'échec rare revient.
+	check(talking_seen, "%s : l'hote recoit le drapeau de conversation de l'invite (%d images sur 40)" % [label, talking_frames])
+	check(absf(gh.global_position.x - gx) < 1.0,
+		"%s : l'hote immobilise le heros de l'invite, meme pousse (ecart %.2f px, 1re image en mouvement %d, drapeau %d/40)"
+		% [label, absf(gh.global_position.x - gx), first_move, talking_frames])
+	check(host_hero().global_position.x > hx + 5.0,
+		"%s : pendant ce temps l'hote se deplace (%.1f px)" % [label, host_hero().global_position.x - hx])
 	c_talk.rpc_id(net._guest_peer, "jump")
 	v = await report_until(func(view: Dictionary) -> bool:
 		var talk: Dictionary = view.get("talk", {})
@@ -2741,6 +2944,67 @@ func _host_pnj() -> void:
 		and not tv.is_empty() and dodges[0] == 0 and absf(gh.global_position.x - gx) < 1.0,
 		"%s : Rond ferme la boite de l'invite sans esquive chez l'hote (rouverte=%s, esquive disponible=%s, verrou tenu=%s, relachement applique=%s, esquives=%d, deplacement=%.2f)" %
 		[label, reopened, dodge_ready, held_locked, applied_release, dodges[0], gh.global_position.x - gx])
+	# P04 · G06 : après deux ouvertures et fermetures, aucun PNJ en double (ni chez l'hôte, ni chez l'invité).
+	v = await report()
+	var after: Dictionary = v.get("npcs", {})
+	check(_npc_view().size() == 3 and after.size() == 3,
+		"%s : toujours 3 PNJ apres les conversations, aucun en double (hote %d, invite %d)" % [label, _npc_view().size(), after.size()])
+	# P04 · G06 : taille des messages réseau au refuge (plus gros instantané envoyé), même seuil que les autres scénarios.
+	var hs: Dictionary = net.stats()
+	print("NET mesure %s : instantane moy %.0f o / max %d o" % [label, float(hs["snap_avg_bytes"]), int(hs["snap_max_bytes"])])
+	check(int(hs["snap_max_bytes"]) < 6000, "%s : plus gros instantane %d octets" % [label, int(hs["snap_max_bytes"])])
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+## P04 · G06 : l'invité perd la connexion en pleine conversation, puis revient avec son jeton.
+## Rien ne doit rester à moitié appliqué : héros de l'invité libre, aucune boîte ouverte, aucun PNJ en double.
+func _host_pnj_cut() -> void:
+	host_hero().use_device_input = false
+	var label: String = "PNJ coupure"
+	check(await wait_until(net.guest_connected, 20.0), "%s : invite connecte" % label)
+	await wait_s(1.0)
+	var vern: NpcActor = null
+	for n: Node in arena.actors.get_children():
+		if n is NpcActor and (n as NpcActor).npc_id == &"vernelle":
+			vern = n
+	check(vern != null, "%s : Vernelle est au refuge" % label)
+	if vern == null:
+		c_quit.rpc_id(net._guest_peer, 1)
+		_finish(1)
+		return
+	var gh := guest_hero()
+	gh.global_position = vern.global_position + Vector2(-16, 0)
+	gh.velocity = Vector2.ZERO
+	await wait_s(0.8 + net.sim_latency_ms / 400.0)
+	c_talk.rpc_id(net._guest_peer, "interact")
+	var talking := await wait_until(func() -> bool: return gh.intent.talking, 5.0)
+	check(talking, "%s : l'hote voit l'invite en conversation avant la coupure" % label)
+	var npcs_before: int = _npc_view().size()
+	# Coupure en pleine conversation.
+	c_quit.rpc_id(net._guest_peer, 0)
+	check(await wait_until(func() -> bool: return not net.guest_connected(), 15.0), "%s : l'hote detecte le depart de l'invite" % label)
+	check(guest_hero().absent, "%s : heros de l'invite hors jeu" % label)
+	check(not guest_hero().intent.talking, "%s : heros de l'invite parti, plus en conversation" % label)
+	check(not arena.npc_talk.is_open(), "%s : aucune boite ouverte chez l'hote" % label)
+	_write_marker("coupure")
+	check(await wait_until(net.guest_connected, 60.0), "%s : l'invite revient avec son jeton" % label)
+	await wait_s(1.0 + net.sim_latency_ms / 250.0)
+	gh = guest_hero()
+	var v: Dictionary = await report()
+	var tv: Dictionary = v.get("talk", {})
+	check(not gh.absent and not gh.intent.talking and not bool(tv.get("open", true)),
+		"%s : au retour, l'invite n'est plus en conversation et sa boite est fermee (ouverte=%s)" % [label, tv.get("open", "?")])
+	# Ses commandes passent de nouveau : il peut marcher.
+	var gx: float = gh.global_position.x
+	client_intent({"move": 1.0})
+	var moved := await wait_until(func() -> bool: return absf(gh.global_position.x - gx) > 5.0, 3.0)
+	client_intent({"move": 0.0})
+	check(moved, "%s : au retour, les commandes de l'invite passent (deplacement %.1f px)" % [label, gh.global_position.x - gx])
+	v = await report()
+	check(npcs_before > 0 and _npc_view().size() == npcs_before and (v.get("npcs", {}) as Dictionary).size() == npcs_before,
+		"%s : autant de PNJ qu'avant la coupure chez l'hote et chez l'invite, aucun en double (avant %d ; hote %d, invite %d)" % [label, npcs_before, _npc_view().size(), (v.get("npcs", {}) as Dictionary).size()])
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)
@@ -3111,6 +3375,11 @@ func c_coop_travel_plan_fault(enabled: bool) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func c_hold_organica_travel_reply() -> void:
+	arena.test_hold_organica_travel_reply = true
+
+
+@rpc("authority", "call_remote", "reliable")
 func c_coop_travel_walk(foot: Vector2, visit: int) -> void:
 	if arena._client_loading or arena.coop_travel_visit() != visit or not is_instance_valid(arena.local_hero()):
 		return
@@ -3147,9 +3416,14 @@ func _host_coop_biomes_lot3() -> void:
 ## Isole la validation des voyages du temps passé à parcourir les salles intermédiaires.
 ## Les portes suivent le maintien normal et les victoires passent par les dégâts et signaux du jeu.
 func _coop_travel_fixture_door(gate_id: StringName) -> bool:
+	# Sous forte latence, la porte s'ouvre parfois quelques images après la dernière victoire.
+	await wait_until(func() -> bool:
+		var waiting := arena.gate_by_id(gate_id)
+		return is_instance_valid(waiting) and waiting.is_open and waiting.visible, 5.0)
 	var gate := arena.gate_by_id(gate_id)
 	if not is_instance_valid(gate) or not gate.is_open or not gate.visible:
 		check(false, "Voyages V4 : porte ouverte %s" % gate_id)
+		_print_closed_gate(gate)
 		return false
 	var visit: int = arena.sector_version
 	var destination: StringName = gate.data["to"]
@@ -3157,6 +3431,17 @@ func _coop_travel_fixture_door(gate_id: StringName) -> bool:
 	_coop_travel_place(RunGraph.gate_foot(gate.data))
 	arena._process_gates(SectorGate.HOLD_TIME)
 	return await _coop_wait_crossing(destination, entry, visit)
+
+
+## H-17 : échec rare sous latence. Note l'état de la salle pour trouver la cause au prochain échec.
+func _print_closed_gate(gate: SectorGate) -> void:
+	var alive: Array[String] = []
+	for node: Node in arena.actors.get_children():
+		if is_instance_valid(node) and node is Enemy and not (node as Enemy).health.is_dead():
+			alive.append("%s %s" % [node.get_class(), node.name])
+	print("NET diag porte : existe=%s ouverte=%s visible=%s restants=%d résolue=%s rencontre=%s vivants=%s" % [
+		is_instance_valid(gate), is_instance_valid(gate) and gate.is_open, is_instance_valid(gate) and gate.visible,
+		arena._remaining, arena._resolved, arena.encounter, alive])
 
 
 func _coop_travel_place(foot: Vector2) -> void:
@@ -3656,7 +3941,9 @@ func _lot5_play_rewards() -> void:
 	var post: Vector2 = marked.get_meta(TestArena.ROOM_POST, marked.global_position)
 	marked.global_position = post
 	# Deux postes fixes et hors de portée l'un de l'autre. Le fantassin reste à l'est du pilier.
-	other.global_position = post + Vector2(130, 0)
+	# H-17 : à +130, l'attaquant se tenait à x = 474, dans la porte de l'autel (x 450 à 490) :
+	# les deux joueurs y restaient plus de 0,6 s et partaient dans la salle de l'autel (diag du 08/12).
+	other.global_position = post + Vector2(90, 0)
 	await get_tree().physics_frame
 	var host_gauge := host_hero().kit.soul_gauge()
 	var guest_gauge := guest_hero().kit.soul_gauge()
@@ -4216,3 +4503,1084 @@ func _final_lot5_check_announcement(expected: Dictionary, moment: String) -> voi
 				return false
 		return true)
 	check(not matching.is_empty(), "Final 5 : phase, coup, sens, zones, temps et PV identiques " + moment)
+
+func _host_organica_coop() -> void:
+	await _organica_coop_crossings()
+	await _lot7_finish()
+
+
+func _organica_coop_crossings() -> void:
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready and arena.organica_rooms and WorldGraph.extended_enabled(arena.run),
+		"Organica duo : essai activé au Refuge et invité connecté")
+	if not ready or not await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
+		return
+	arena.run["completed_biomes"] = [String(BiomeLayout.PUITS), String(BiomeLayout.CRETES), String(BiomeLayout.FORET)]
+	arena.run["biome"] = String(WorldGraph.FINAL_ID)
+	arena.run["boss_id"] = String(WorldGraph.FINAL_ID)
+	var entered := arena._travel_to_sector(BiomeLayout.FINAL_ROOM, "arrival")
+	var boss := arena.tier_boss as BossVeilleur
+	check(entered and is_instance_valid(boss), "Organica duo : Veilleur au seuil")
+	if not is_instance_valid(boss):
+		return
+	boss.receive_hit(DamageInfo.make(boss.health.hp, &"test_final"), null)
+	var victory := await wait_until(func() -> bool: return is_instance_valid(arena.hud.report_panel), 10.0)
+	check(victory, "Organica duo : bilan de la Retenue")
+	if not victory:
+		return
+	arena.hud.report_panel.close()
+	if not await _coop_cross(BiomeLayout.FINAL_EXIT, BiomeLayout.ORGANICA_WAITING, "arrival"):
+		return
+	var entry_room: int = arena.organica_state().entry_room()
+	var host_only := _organica_host_only_room()
+	# Fixture avant le seuil et avant la première méta de la salle : l'invité n'en sait rien.
+	arena.organica.observe(OrganicaState.MAP_HOST_SLOT, host_only)
+	var target := StringName("organica_%d" % entry_room)
+	var before_ack: Dictionary = {}
+	arena.sector_entered.connect(func(sector: StringName, _entry: String) -> void:
+		if sector == target:
+			(func() -> void:
+				if net._guest_gated():
+					var path := SaveStore.recovery_path(arena.save_dir)
+					before_ack["saved"] = SaveStore.read(path, "reprise")
+					host_hero().health.hp = maxi(1, host_hero().health.hp - 5)
+			).call_deferred(), CONNECT_ONE_SHOT)
+	if not await _coop_cross(&"organica_entree", target, "arrival"):
+		return
+	var pin := arena.current_gen.duplicate(true)
+	var visit := arena.sector_version
+	var token := net._guest_token
+	var room := TestArena._organica_room_id(target)
+	var checkpoint_path := SaveStore.recovery_path(arena.save_dir)
+	var saved := SaveStore.read(checkpoint_path, "reprise")
+	var checkpoint_bytes := FileAccess.get_file_as_string(checkpoint_path)
+	var pre_ack: Dictionary = before_ack.get("saved", {})
+	check(not pre_ack.is_empty() and _without_organica_guest_observation(pre_ack) == _without_organica_guest_observation(saved)
+		and pre_ack.get("heroes", {}).get(NetSync.HOST_SLOT, {}).get("hp", 0) > host_hero().health.hp,
+		"Organica duo : le premier ACK complète la carte sans capturer les dégâts survenus depuis le seuil")
+	var model: Dictionary = saved.get("run", {}).get(TestArena.ORGANICA_FIELD, {})
+	var memory: Dictionary = model.get("memory", {})
+	var host_anchor := arena.organica.safe_position(OrganicaState.MAP_HOST_SLOT)
+	var guest_anchor := arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT)
+	var anchors: Dictionary = model.get("positions", {})
+	check(host_anchor.get("room", -1) == room and guest_anchor.get("room", -1) == room
+		and anchors.get(OrganicaState.MAP_HOST_SLOT, {}) == host_anchor
+		and anchors.get(OrganicaState.MAP_GUEST_SLOT, {}) == guest_anchor,
+		"Organica duo : chaque place possède son appui confirmé dans la sauvegarde")
+	check(memory.get(OrganicaState.MAP_HOST_SLOT, {}).get("rooms", {}).has(room) \
+		and memory.get(OrganicaState.MAP_GUEST_SLOT, {}).get("rooms", {}).has(room),
+		"Organica duo : les deux observations d’entrée sont sauvegardées après confirmation")
+	check(memory.get(OrganicaState.MAP_HOST_SLOT, {}).get("rooms", {}).has(host_only)
+		and not memory.get(OrganicaState.MAP_GUEST_SLOT, {}).get("rooms", {}).has(host_only),
+		"Organica duo : deux cartes distinctes sont présentes sur disque avant la coupure")
+	await _check_organica_distinct_charts(room, host_only, visit)
+	# Modifier le combat vivant sans franchir de nouveau seuil.
+	var hp_at_entry: int = host_hero().health.hp
+	host_hero().health.hp = maxi(1, hp_at_entry - 7)
+	check(saved.get("sector") == BiomeLayout.ORGANICA_WAITING and arena._room_recovery_problem(saved) == "",
+		"Organica duo : reprise hôte validée au seuil avec le modèle conservé")
+	var held_gate: SectorGate = _first_organica_interior_gate()
+	var held_serial: int = -1
+	if held_gate != null:
+		c_hold_organica_travel_reply.rpc_id(net._guest_peer)
+		await wait_s(0.35)
+		held_serial = await _start_organica_gate_test(held_gate)
+	var pending_client := await report_until(func(v: Dictionary) -> bool:
+		return held_serial > 0 and v.get("organica_checked_serial", -1) == held_serial, 2.0)
+	check(not pending_client.is_empty() and arena._coop_travel_pending.get("id", -1) == held_serial,
+		"Organica duo : le client a reçu la préparation mais n'a pas répondu avant la coupure")
+	var cancellation := {}
+	var deadline: int = arena._coop_travel_pending.get("deadline", -1)
+	var record := func(serial: int, pending_visit: int, disconnected: bool) -> void:
+		cancellation.assign({"serial": serial, "visit": pending_visit, "cut": disconnected,
+			"time": Time.get_ticks_msec()})
+	arena.coop_travel_cancelled.connect(record, CONNECT_ONE_SHOT)
+	c_quit.rpc_id(net._guest_peer, 0)
+	var absent := await wait_until(func() -> bool:
+		return not net.guest_connected() and arena._coop_travel_pending.is_empty(), 15.0)
+	if arena.coop_travel_cancelled.is_connected(record):
+		arena.coop_travel_cancelled.disconnect(record)
+	check(absent and cancellation.get("cut", false) and cancellation.get("serial", -1) == held_serial
+		and cancellation.get("visit", -1) == visit and cancellation.get("time", deadline) < deadline
+		and arena.sector_version == visit and FileAccess.get_file_as_string(checkpoint_path) == checkpoint_bytes,
+		"Organica duo : la coupure annule le bon numéro avant l’échéance, sans visite ni écriture")
+	check(absent, "Organica duo : déconnexion observée")
+	var absent_foot: Vector2 = guest_hero().global_position
+	check(arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT) == guest_anchor,
+		"Organica duo : une coupure ne libère pas l'appui de l'invité")
+	_write_marker("organica_reconnexion")
+	var returned := await wait_until(_coop_confirmed, 20.0)
+	check(returned and net._guest_token == token and arena.current_gen == pin and arena.sector_version == visit,
+		"Organica duo : même visite et même terrain après le retour du même invité")
+	check(returned and arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT) == guest_anchor,
+		"Organica duo : le même invité retrouve son appui réservé")
+	check(returned and guest_hero().global_position.distance_to(absent_foot) <= 3.0,
+		"Organica duo : au retour, le héros invité retrouve physiquement l'appui de la coupure")
+	check(returned and host_hero().health.hp < hp_at_entry and not checkpoint_bytes.is_empty()
+		and FileAccess.get_file_as_string(checkpoint_path) == checkpoint_bytes,
+		"Organica duo : reconnexion en combat, le point de reprise reste identique octet pour octet")
+	if returned:
+		await _stash_organica_hall_offer()
+
+func _host_organica_resume() -> void:
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready and arena.recovered_from.get("sector") == BiomeLayout.ORGANICA_WAITING
+		and arena.encounter == BiomeLayout.ORGANICA_WAITING and arena.organica != null,
+		"Organica duo : redémarrage hôte, seuil restauré et invité confirmé")
+	if ready and arena.organica != null:
+		var saved := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+		var previous: Dictionary = saved.get("run", {}).get(TestArena.ORGANICA_FIELD, {})
+		check(not previous.is_empty() and previous == arena.organica.to_dict(),
+			"Organica duo : mêmes reçus et population au retour")
+		var room: int = arena.organica.entry_room()
+		var host_only := _organica_host_only_room()
+		await _check_organica_distinct_charts(room, host_only, arena.sector_version, true)
+		var target := StringName("organica_%d" % room)
+		if await _coop_cross(&"organica_entree", target, "arrival"):
+			await _check_organica_distinct_charts(room, host_only, arena.sector_version)
+			await _check_organica_heart_witnesses()
+			await _claim_organica_hall_offer()
+	await _lot7_finish()
+
+
+func _organica_host_only_room() -> int:
+	var plan: Dictionary = arena.organica.to_dict()["plan"]
+	# La salle du test d'offre est vue par les deux avant leur redémarrage.
+	for room: int in plan["rooms"].size():
+		if room != plan["entry"] and room != plan["exit"]:
+			return room
+	return -1
+
+
+func _without_organica_guest_observation(snapshot: Dictionary) -> Dictionary:
+	var copy := snapshot.duplicate(true)
+	var data: Dictionary = copy.get("run", {}).get(TestArena.ORGANICA_FIELD, {})
+	var memory: Dictionary = data.get("memory", {})
+	var positions: Dictionary = data.get("positions", {})
+	memory.erase(OrganicaState.MAP_GUEST_SLOT)
+	positions.erase(OrganicaState.MAP_GUEST_SLOT)
+	return copy
+
+
+func _check_organica_distinct_charts(room: int, host_only: int, visit: int, waiting: bool = false) -> void:
+	var current: int = -1 if waiting else room
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var chart: Dictionary = v.get("organica_chart", {})
+		return v.get("map", {}).get("sv", -1) == visit and chart.get("current", -2) == current \
+			and chart.get("rooms", {}).has(room) and not chart["rooms"].has(host_only) \
+			and not v.get("organica_model_leaked", true))
+	var host_map := arena.organica_chart_view()
+	check(host_map.get("rooms", {}).has(host_only) and host_map.get("rooms", {}).has(room)
+		and not view.is_empty(),
+		"Organica duo : deux cartes distinctes comparées sur la visite courante (%d)" % visit)
+
+
+func _check_organica_heart_witnesses() -> void:
+	var state: OrganicaState = arena.organica
+	var plan: Dictionary = state.to_dict()["plan"]
+	var heart_room := -1
+	for room: int in range(plan["rooms"].size()):
+		if state.standing_heart(room) != &"":
+			heart_room = room
+			break
+	check(heart_room >= 0, "Organica duo : cœur disponible pour la recette de carte")
+	if heart_room < 0:
+		return
+	var target := StringName("organica_%d" % heart_room)
+	# Installer une vraie salle hôte et sa réplique ; le chemin vers celle-ci n'est pas l'objet du test.
+	var travelled := arena._travel_to_sector(target, "arrival")
+	var ready := await wait_until(_coop_confirmed, 5.0)
+	check(travelled and ready and arena.encounter == target, "Organica duo : salle à cœur chargée par les deux pairs")
+	if not travelled or not ready:
+		return
+	var heart: OrganicaHeart = null
+	for node: Node in arena.actors.get_children():
+		if node is OrganicaHeart:
+			heart = node as OrganicaHeart
+			break
+	if not is_instance_valid(heart):
+		check(false, "Organica duo : cœur réel à détruire")
+		return
+	var visit: int = arena.sector_version
+	heart._die()
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var rooms: Dictionary = v.get("organica_chart", {}).get("rooms", {})
+		return v.get("map", {}).get("sv", -1) == visit and rooms.get(heart_room, {}).get("destroyed", false))
+	var host_rooms: Dictionary = arena.organica_chart_view().get("rooms", {})
+	check(not view.is_empty() and host_rooms.get(heart_room, {}).get("destroyed", false)
+		and arena.sector_version == visit,
+		"Organica duo : cœur brisé visible chez les deux témoins avant tout changement de salle")
+	await _check_organica_split_staging(heart_room)
+	await _check_organica_gate_transaction(heart_room)
+
+
+func _check_organica_split_staging(heart_room: int) -> void:
+	var gate: SectorGate
+	for candidate: SectorGate in arena.gates:
+		if candidate.is_open and candidate.visible and not candidate.contains(guest_hero()) \
+				and TestArena._organica_room_id(candidate.data["to"]) >= 0:
+			gate = candidate
+			break
+	check(is_instance_valid(gate), "Organica préparation : vrai seuil intérieur pour l’hôte seul")
+	if not is_instance_valid(gate):
+		return
+	var before_filter: Callable = arena.smoke_gate_filter
+	arena.smoke_gate_filter = func(_gate: StringName) -> bool: return false
+	var source: ArenaRoomContext = arena._room_context
+	var source_cells := source.level.get_children()
+	var source_actors := source.actors.get_children()
+	var source_gates := source.gates.duplicate()
+	var visit: int = source.visit
+	var before: Dictionary = await report()
+	host_hero().global_position = RunGraph.gate_foot(gate.data)
+	host_hero().velocity = Vector2.ZERO
+	var safe := arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT)
+	var checkpoint := SaveStore.recovery_path(arena.save_dir)
+	var bytes := FileAccess.get_file_as_string(checkpoint)
+	var disabled := arena.preview_organica_split(gate, NetSync.HOST_SLOT) == null
+	arena.organica_split_staging = true
+	var stage := arena.preview_organica_split(gate, NetSync.HOST_SLOT)
+	arena.organica_split_staging = false
+	check(disabled and stage != null and stage.retained == source and stage.destination != source
+		and stage.destination.sector == gate.data["to"] and stage.destination.definition.has("terrain")
+		and stage.destination.level == null and stage.destination.actors == null
+		and stage.mover_anchor.get("room") == TestArena._organica_room_id(gate.data["to"]),
+		"Organica préparation : essai coupé par défaut ; contexte cible distinct, encore non installé")
+	var after := await report()
+	var old_map: Dictionary = before.get("map", {})
+	var new_map: Dictionary = after.get("map", {})
+	check(stage != null and stage.contraction_deferred and stage.stationary_anchor == safe
+		and stage.retains_current_source(source, arena.organica) and arena._room_context == source
+		and arena.organica.pending_contraction() == heart_room and source.visit == visit
+		and source.level.get_children() == source_cells and source.actors.get_children() == source_actors
+		and source.gates == source_gates and not bytes.is_empty() and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica préparation : contraction différée ; terrain, acteurs, seuils et appui d’origine conservés")
+	check(not old_map.is_empty() and not new_map.is_empty() and old_map.get("sv") == visit and new_map.get("sv") == visit
+		and old_map.get("coop_geometry") == new_map.get("coop_geometry")
+		and old_map.get("gate_states") == new_map.get("gate_states") and before.get("enc") == after.get("enc")
+		and int(after.get("snaps", 0)) > int(before.get("snaps", 0)),
+		"Organica préparation : l’invité continue à recevoir la visite et la géométrie d’origine")
+	arena.smoke_gate_filter = before_filter
+
+
+func _first_organica_interior_gate() -> SectorGate:
+	for gate: SectorGate in arena.gates:
+		if gate.is_open and TestArena._organica_room_id(gate.data["to"]) >= 0:
+			return gate
+	return null
+
+
+func _start_organica_gate_test(gate: SectorGate) -> int:
+	if not is_instance_valid(gate):
+		return -1
+	_coop_travel_place(RunGraph.gate_foot(gate.data))
+	await wait_s(0.2)
+	if not is_instance_valid(gate):
+		return -1
+	gate.hold = 1.0
+	arena._take_gate(gate)
+	return int(arena._coop_travel_pending.get("id", -1))
+
+
+func _check_organica_gate_transaction(heart_room: int) -> void:
+	# La recette pilote les trois transactions avec de vrais messages ENet,
+	# mais ne laisse pas le maintien naturel lancer une quatrième demande.
+	var previous_filter := arena.smoke_gate_filter
+	arena.smoke_gate_filter = func(_gate: StringName) -> bool: return false
+	await _check_organica_gate_manual_steps(heart_room)
+	arena.smoke_gate_filter = previous_filter
+
+
+func _check_organica_gate_manual_steps(heart_room: int) -> void:
+	var gate := _first_organica_interior_gate()
+	check(gate != null, "Organica duo : vraie porte intérieure pour l'essai de contraction")
+	if gate == null:
+		return
+	var destination: StringName = gate.data["to"]
+	var entry: String = gate.data["entry"]
+	var origin: StringName = arena.encounter
+	var visit: int = arena.sector_version
+	var original_model := _organica_passage_state()
+	var original_room := BiomeRoomState.read(arena.run, origin).duplicate(true)
+	var checkpoint := SaveStore.recovery_path(arena.save_dir)
+	var bytes := FileAccess.get_file_as_string(checkpoint)
+	var replies: Dictionary = {}
+	var at_ack: Dictionary = {}
+	var record := func(serial: int, from_visit: int, ready: bool) -> void:
+		replies[serial] = {"visit": from_visit, "ready": ready}
+		if ready and arena.test_refuse_organica_commit_load:
+			at_ack[serial] = {"model": _organica_passage_state(),
+				"room": BiomeRoomState.read(arena.run, origin).duplicate(true),
+				"file": FileAccess.get_file_as_string(checkpoint)}
+	arena.coop_travel_checked.connect(record)
+	arena._add_reward(NetSync.HOST_SLOT, {"kind": &"bonus", "id": &"eclat_de_silex"}, OrganicaTerrain.ENTRY_FEET)
+	c_coop_travel_plan_fault.rpc_id(net._guest_peer, true)
+	await wait_s(0.35)
+	var serial := await _start_organica_gate_test(gate)
+	check(serial > 0 and arena.sector_version == visit and _organica_passage_state() == original_model
+		and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica duo : préparation réelle sans changement de visite, de contraction ni de sauvegarde")
+	var refused := await wait_until(func() -> bool:
+		return replies.get(serial, {}) == {"visit": visit, "ready": false} and arena._coop_travel_pending.is_empty(), 4.0)
+	check(refused and arena.sector_version == visit and arena.encounter == origin
+		and _organica_passage_state() == original_model and BiomeRoomState.read(arena.run, origin) == original_room
+		and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica duo : ready=false du bon numéro ; aucun changement de terrain, offres, visite ou reprise")
+
+	c_coop_travel_plan_fault.rpc_id(net._guest_peer, false)
+	await wait_s(0.35)
+	if not refused or not is_instance_valid(gate) or arena.sector_version != visit:
+		arena.coop_travel_checked.disconnect(record)
+		return
+	arena.test_refuse_organica_commit_load = true
+	var agreed := await _start_organica_gate_test(gate)
+	var rejected_after_ack := await wait_until(func() -> bool:
+		return replies.get(agreed, {}) == {"visit": visit, "ready": true} \
+			and arena._coop_travel_pending.is_empty() and not arena.test_refuse_organica_commit_load, 4.0)
+	var frozen: Dictionary = at_ack.get(agreed, {})
+	var exact: bool = rejected_after_ack and agreed == serial + 1 and arena._coop_travel_serial == agreed \
+		and arena.sector_version == visit and arena.encounter == origin and is_instance_valid(gate) \
+		and _organica_passage_state() == frozen.get("model", {}) \
+		and BiomeRoomState.read(arena.run, origin) == frozen.get("room", {}) \
+		and FileAccess.get_file_as_string(checkpoint) == frozen.get("file", "")
+	check(exact, "Organica duo : ready=true suivi d'un refus du chargeur ; retour arrière exact après l'accord")
+	arena.test_refuse_organica_commit_load = false
+	arena.coop_travel_checked.disconnect(record)
+	if not exact:
+		return
+
+	if not await _organica_wait_without_gate_contact(gate, agreed, visit, origin, checkpoint, frozen.get("file", "")):
+		return
+	var accepted := await _start_organica_gate_test(gate)
+	var crossed := await _coop_wait_crossing(destination, entry, visit)
+	var persisted := SaveStore.read(checkpoint, "reprise")
+	var model: Dictionary = persisted.get("run", {}).get(TestArena.ORGANICA_FIELD, {})
+	var applied: Array = model.get("applied", [])
+	var offers: Array = BiomeRoomState.read(arena.run, origin).get("offers", [])
+	var positions: Dictionary = model.get("positions", {})
+	var arrived_room := TestArena._organica_room_id(destination)
+	check(accepted == agreed + 1 and crossed and applied.size() == 1 and applied[0]["room"] == heart_room
+		and positions.get(OrganicaState.MAP_HOST_SLOT, {}).get("room", -1) == arrived_room
+		and positions.get(OrganicaState.MAP_GUEST_SLOT, {}).get("room", -1) == arrived_room,
+		"Organica duo : accord sur la vraie porte, un reçu et les deux appuis au seuil validé")
+	var relics := offers.filter(func(offer: Dictionary) -> bool: return offer.get("id") == &"eclat_de_silex")
+	check(crossed and relics.size() == 1, "Organica duo : une seule offre ramassable mémorisée après le passage")
+
+
+func _organica_wait_without_gate_contact(gate: SectorGate, serial: int, visit: int, origin: StringName,
+		checkpoint: String, expected_file: String) -> bool:
+	var destination := Vector2.INF
+	var spots := OrganicaRoomSpawner.standing_spots(arena.sector_def(), 32)
+	for foot: Vector2 in spots:
+		if arena.gates.all(func(g: SectorGate) -> bool: return not g.rect().grow(12.0).has_point(foot)):
+			destination = foot
+			break
+	check(destination.is_finite(), "Organica duo : appui hors de tous les seuils pour vérifier une relance tardive")
+	if not destination.is_finite():
+		return false
+	_coop_travel_place(destination)
+	var manual_filter: Callable = arena.smoke_gate_filter
+	arena.smoke_gate_filter = Callable()
+	await wait_s(SectorGate.HOLD_TIME + 0.2)
+	arena.smoke_gate_filter = manual_filter
+	var stable: bool = is_instance_valid(gate) and arena._coop_travel_serial == serial \
+		and arena.sector_version == visit and arena.encounter == origin and arena._coop_travel_pending.is_empty() \
+		and not expected_file.is_empty() and FileAccess.get_file_as_string(checkpoint) == expected_file
+	check(stable, "Organica duo : traitement naturel rétabli, hors seuil aucune relance tardive ni écriture")
+	return stable
+
+
+func _organica_passage_state() -> Dictionary:
+	var data := arena.organica.to_dict()
+	# Le combat continue pendant l'attente du réseau ; on compare le reçu, le plan,
+	# les appuis et la carte à l'instant de l'accord, pas les blessures du combat.
+	data.erase("monsters")
+	data.erase("heart_wounds")
+	return data
+
+
+const HALL_REWARD: StringName = &"boucle_de_garde"
+
+
+func _organica_exit_sector() -> StringName:
+	var plan: Dictionary = arena.organica.to_dict()["plan"]
+	return StringName("organica_%d" % plan["exit"])
+
+
+func _return_to_organica_hall() -> bool:
+	var gate := arena.gate_by_id(&"sortie")
+	var visit: int = arena.sector_version
+	var serial := await _start_organica_gate_test(gate)
+	return serial > 0 and await _coop_wait_crossing(BiomeLayout.ORGANICA_WAITING, "arrival", visit)
+
+
+func _stash_organica_hall_offer() -> void:
+	var sector := _organica_exit_sector()
+	if arena.encounter != sector and (not arena._travel_to_sector(sector, "arrival")
+			or not await wait_until(_coop_confirmed, 5.0)):
+		check(false, "Organica duo : arrivée à la salle de sortie avant fermeture de l'hôte")
+		return
+	arena._add_reward(NetSync.HOST_SLOT, {"kind": &"bonus", "id": HALL_REWARD}, arena.sector_def()["entries"]["arrival"])
+	var returned := await _return_to_organica_hall()
+	var saved := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+	var offers: Array = BiomeRoomState.read(saved.get("run", {}), sector).get("offers", [])
+	check(returned and saved.get("sector") == BiomeLayout.ORGANICA_WAITING
+		and offers.filter(func(offer: Dictionary) -> bool: return offer.get("id") == HALL_REWARD).size() == 1
+		and arena._room_recovery_problem(saved).is_empty(),
+		"Organica duo : vraie porte vers le hall, fichier de reprise valide avec une offre intacte")
+	if not saved.is_empty():
+		var copied := saved.duplicate(true)
+		var other: Dictionary = saved["run"].duplicate(true)
+		other["expedition"] += 1
+		var foreign_seed: int = hash([saved["world"]["world_seed"], other["expedition"], "organica"])
+		TestArena._stamp_organica_room_stock(other, OrganicaState.begin(foreign_seed))
+		copied["run"][BiomeRoomState.FIELD] = other[BiomeRoomState.FIELD]
+		check(arena._room_recovery_problem(saved).is_empty() and not arena._room_recovery_problem(copied).is_empty(),
+			"Organica duo : plan et seuil inchangés, mais registre étranger refusé par l’hôte")
+
+
+func _live_organica_hall_offers() -> Array[RewardPedestal]:
+	var offers: Array[RewardPedestal] = []
+	for node: Node in arena.actors.get_children():
+		var p := node as RewardPedestal
+		if p != null and p.offer_id == HALL_REWARD and p.owner_slot == NetSync.HOST_SLOT and not p.is_taken:
+			offers.append(p)
+	return offers
+
+
+func _claim_organica_hall_offer() -> void:
+	var sector := _organica_exit_sector()
+	if not arena._travel_to_sector(sector, "arrival") or not await wait_until(_coop_confirmed, 5.0):
+		check(false, "Organica duo : retour dans la salle d'offre après vrai redémarrage")
+		return
+	var offers := _live_organica_hall_offers()
+	check(offers.size() == 1, "Organica duo : exactement une offre ramassable après redémarrage au hall")
+	if offers.size() != 1:
+		return
+	var h := host_hero()
+	h.use_device_input = false
+	h.global_position = offers[0].global_position
+	h.velocity = Vector2.ZERO
+	var taken: Array[StringName] = []
+	offers[0].taken.connect(func(_slot: int, _kind: StringName, id: StringName, _replaced: StringName) -> void:
+		taken.append(id), CONNECT_ONE_SHOT)
+	h.intent.interact_held = true
+	var picked := await wait_until(func() -> bool: return taken.size() == 1, 2.0)
+	h.intent.interact_held = false
+	check(picked and taken == [HALL_REWARD] and h.stat_relics.count(HALL_REWARD) == 1,
+		"Organica duo : maintien Interagir sur le piédestal, une seule relique accordée")
+	# On quitte le processus sur le point EXACT écrit par la vraie porte,
+	# sans revisite ni écriture de recette avant le prochain démarrage.
+	var expected_visit: int = arena.sector_version + 1
+	var returned := await _return_to_organica_hall()
+	var saved := _organica_primary_hall_checkpoint(expected_visit)
+	check(returned and _organica_checkpoint_has_consumed_offer(saved, sector),
+		"Organica duo : point principal lisible au hall, bonne visite, relique portée et offre consommée")
+
+
+func _organica_primary_hall_checkpoint(expected_visit: int) -> Dictionary:
+	var saved := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+	if not SaveStore.last_error.is_empty() or saved.is_empty():
+		return {}  # ne pas accepter le secours ni un tableau vide par défaut
+	if saved.get("sector") != BiomeLayout.ORGANICA_WAITING or saved.get("sector_version", -1) != expected_visit \
+			or arena.encounter != BiomeLayout.ORGANICA_WAITING or arena.sector_version != expected_visit \
+			or not arena.recovery_problem(saved).is_empty():
+		return {}
+	return saved
+
+
+func _organica_checkpoint_has_consumed_offer(saved: Dictionary, sector: StringName) -> bool:
+	if saved.is_empty():
+		return false
+	var room := BiomeRoomState.read(saved["run"], sector)
+	var offers: Variant = room.get("offers")
+	var bonuses: Variant = saved["heroes"].get(NetSync.HOST_SLOT, {}).get("bonus")
+	return offers is Array and bonuses is Array and bonuses.count(HALL_REWARD) == 1 \
+		and offers.all(func(offer: Dictionary) -> bool: return offer.get("id") != HALL_REWARD)
+
+
+func _host_organica_consumed_resume() -> void:
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	var restored: bool = ready and arena.organica != null \
+		and arena.recovered_from.get("sector") == BiomeLayout.ORGANICA_WAITING
+	var sector := _organica_exit_sector() if restored else &""
+	var saved := _organica_primary_hall_checkpoint(arena.sector_version) if restored else {}
+	var same: bool = restored and _organica_checkpoint_has_consumed_offer(saved, sector) \
+		and host_hero().stat_relics.count(HALL_REWARD) == 1
+	check(same, "Organica duo : nouveau processus hôte et invité, reprise du bon point avec relique")
+	if same:
+		var revisited := arena._travel_to_sector(sector, "arrival") and await wait_until(_coop_confirmed, 5.0)
+		check(revisited and _live_organica_hall_offers().is_empty()
+			and host_hero().stat_relics.count(HALL_REWARD) == 1,
+			"Organica duo : après le redémarrage, la relique est portée une fois et le piédestal ne revient pas")
+	await _lot7_finish()
+
+func _host_organica_split_one() -> void:
+	await _exercise_organica_split_one()
+	SaveStore.test_count_write_path = ""
+	SaveStore.test_count_all_writes = false
+	await _lot7_finish()
+
+
+func _exercise_organica_split_one() -> void:
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready and net.guest_supports_organica_split() and arena.encounter == BiomeLayout.ORGANICA_WAITING
+		and arena.organica != null, "Organica séparation : hôte et invité sur la reprise commune, capacité négociée")
+	if not ready or arena.organica == null:
+		return
+	var model: OrganicaState = arena.organica
+	var first := StringName("organica_%d" % model.entry_room())
+	if not await _coop_cross(&"organica_entree", first, "arrival"):
+		return
+	var room_id: int = -1
+	var plan: Dictionary = model.to_dict()["plan"]
+	for room: int in plan["rooms"].size():
+		if model.standing_heart(room) != &"":
+			room_id = room
+			break
+	check(room_id >= 0, "Organica séparation : une salle intérieure peuplée est disponible")
+	if room_id < 0:
+		return
+	var sector := StringName("organica_%d" % room_id)
+	var entered: bool = arena._travel_to_sector(sector, "arrival") and await wait_until(_coop_confirmed, 5.0)
+	check(entered, "Organica séparation : salle de départ commune installée et confirmée")
+	if not entered:
+		return
+	var gate: SectorGate
+	for candidate: SectorGate in arena.gates:
+		if candidate.is_open and candidate.visible and not candidate.contains(guest_hero()) \
+				and arena._organica_split_solo_gate(candidate):
+			gate = candidate
+			break
+	var beast: OrganicaBeast
+	var heart: OrganicaHeart
+	for n: Node in arena.actors.get_children():
+		if n is OrganicaBeast:
+			beast = n
+		elif n is OrganicaHeart:
+			heart = n
+	check(is_instance_valid(gate) and is_instance_valid(beast) and is_instance_valid(heart),
+		"Organica séparation : vraie porte, cœur et monstre d’origine")
+	if not is_instance_valid(gate) or not is_instance_valid(beast) or not is_instance_valid(heart):
+		return
+	heart._die()  # la mutation n'est pas autorisée à déformer la salle occupée par l'invité
+	var destination: StringName = gate.data["to"]
+	var source: ArenaRoomContext = arena._room_context
+	var visit: int = source.visit
+	var terrain: Array[Node] = source.level.get_children()
+	var doors := source.gates.duplicate()
+	var checkpoint := SaveStore.recovery_path(arena.save_dir)
+	var bytes := FileAccess.get_file_as_string(checkpoint)
+	var anchor := model.safe_position(OrganicaState.MAP_GUEST_SLOT)
+	var recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
+	var profiles := await _stage_split_rewards(recipient)
+	var before := await report()
+	# Un vrai lot déjà préparé prend du retard dans le transport. Le pilote
+	# contourne uniquement le filtre d'émission de l'hôte pour prouver le
+	# second verrou (réception réelle du client), pas son écriture ou ACK.
+	var late_batch := net._coop_pending_batch(recipient)
+	var late_peer := net._guest_peer
+	var late_sent_in_split := [false]
+	get_tree().create_timer(1.8).timeout.connect(func() -> void:
+		if late_peer == net._guest_peer:
+			late_sent_in_split[0] = arena.organica_split_active()
+			net._rpc_guest_rewards.rpc_id(late_peer, {"coop_receipts_v4": late_batch}))
+	SaveStore.test_count_write_path = checkpoint
+	SaveStore.test_count_write_calls = 0
+	SaveStore.test_count_all_writes = true
+	SaveStore.test_all_write_calls = 0
+	var disk_before := _split_disk_fingerprints()
+	var exit_mode := _arg("--organica-split-exit", "")
+	host_hero().health.invulnerable_time = 8.0
+	host_hero().global_position = RunGraph.gate_foot(gate.data)
+	host_hero().velocity = Vector2.ZERO
+	var crossed := await wait_until(arena.organica_split_active, 4.0)
+	if not crossed:
+		print("NET séparation porte : ", gate.id(), " | ", host_hero().global_position, " | ", guest_hero().global_position,
+			" | appui ", anchor, " | ", model.pending_contraction())
+	check(crossed and arena._organica_split_destination.context.sector == destination
+		and arena._organica_split_destination.context.visit == visit + 1
+		and host_hero().get_world_2d() != guest_hero().get_world_2d()
+		and host_hero().get_parent() == arena._organica_split_destination.context.actors
+		and model.safe_position(OrganicaState.MAP_HOST_SLOT).get("room", -1) == TestArena._organica_room_id(destination),
+		"Organica séparation : la vraie porte déplace l’hôte seul dans une autre salle active")
+	if not crossed:
+		return
+	var after := await report_until(func(v: Dictionary) -> bool:
+		return v.get("heroes", {}).get(NetSync.HOST_SLOT, {}).get("ab", false) \
+			and v.get("map", {}).get("sv", -1) == visit)
+	var old_map: Dictionary = before.get("map", {})
+	var new_map: Dictionary = after.get("map", {})
+	check(not new_map.is_empty() and after.get("enc") == sector and old_map.get("coop_geometry") == new_map.get("coop_geometry")
+		and old_map.get("ident") == new_map.get("ident") and old_map.get("gate_states") == new_map.get("gate_states")
+		and not after.get("organica_model_leaked", true) and arena._room_context == source and arena.sector_version == visit,
+		"Organica séparation : l’invité garde sa visite, sa carte et ses portes, sans l’hôte dans sa pièce")
+	# Entrée de combat posée pour la recette, mais tir de Mage envoyé par le vrai canal invité.
+	var guest := guest_hero()
+	var guest_start := guest.global_position
+	var motion := -1.0 if guest_start.x > 260.0 else 1.0
+	client_intent({"move": motion})
+	var moving := await wait_until(func() -> bool: return absf(guest.global_position.x - guest_start.x) > 5.0, 3.0)
+	client_intent({"move": 0.0})
+	check(moving and guest.get_parent() == arena and guest.get_world_2d() == source.level.get_world_2d(),
+		"Organica séparation : les commandes de l’invité font toujours bouger son héros dans la salle d’origine")
+	var distant := OrganicaPopulation.create(&"anticorps", OrganicaBestiary.ORIGINEL, model.hostility(), -1)
+	arena._organica_split_destination.context.actors.add_child(distant)
+	distant.set_physics_process(false)
+	distant.set_meta(&"net_id", SPLIT_FOREIGN_ACTOR)
+	if exit_mode.is_empty():
+		await _guest_strikes_after_split(beast, distant)
+	arena.write_recovery("arrival")  # le lot ne remplace jamais le dernier seuil commun
+	check(is_instance_valid(beast) and beast.get_parent() == source.actors and source.level.get_children() == terrain
+		and source.gates == doors and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
+		and model.pending_contraction() == room_id and not bytes.is_empty()
+		and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica séparation : monstre, terrain, portes, appui et reprise d’origine conservés ; contraction différée")
+	net._coop_reward_retry_ms = 0  # aucun délai de fixture ne masque la suspension
+	c_split_reward_ack.rpc_id(net._guest_peer, false)
+	var during := await report_until(func(v: Dictionary) -> bool:
+		return v.get("split_hold_ack", true) == false and v.get("split_frozen_receives", 0) > 0)
+	check(late_sent_in_split[0] and net.organica_reward_fence_ready()
+		and during.get("split_rewards_frozen", false) and during.get("split_frozen_receives", 0) == 1
+		and during.get("split_profile_writes", -1) == before.get("split_profile_writes", -2)
+		and during.get("split_gain_acks", -1) == 0
+		and during.get("split_profile") == profiles.get("guest"),
+		"Organica gains : le vrai client reçoit le lot retardé sans écriture ni ACK du nouveau reçu")
+	await wait_s(0.35)  # laisse l'acquittement réel arriver à l'hôte
+	var pending := SaveStore.read(net._coop_reward_path, "gains_coop_v4").get("pending", {}) as Dictionary
+	check(not during.is_empty() and _split_profile() == profiles.get("host") \
+		and during.get("split_profile") == profiles.get("guest") \
+		and FileAccess.get_sha256(net._coop_reward_path) == profiles.get("gains") \
+		and pending.get(recipient, {}).has(SPLIT_PRIOR) and pending.get(recipient, {}).has(SPLIT_GUEST) \
+		and pending.get("host", {}).has(SPLIT_HOST),
+		"Organica séparation : profils et .gains inchangés malgré un lot en attente et un vrai reçu tardif")
+
+	var mounted := arena._organica_split_destination
+	var return_gate := mounted.return_gate
+	check(is_instance_valid(return_gate) and return_gate.data["to"] == sector \
+		and mounted.context.gates.filter(func(g: SectorGate) -> bool: return g.is_open) == [return_gate],
+		"Organica retour : seule la vraie porte vers le seuil commun est ouverte")
+	if not is_instance_valid(return_gate):
+		return
+	var host := host_hero()
+	if exit_mode == "mort":
+		# PV réduits pour le montage, sans invulnérabilité : l’attaque de
+		# l’anticorps réel doit traverser vent, physique, dégâts et mise à terre.
+		var attacker := distant as OrganicaAntibody
+		var hits_before := host.hits_taken
+		for enemy_fixture: Node in mounted.context.actors.get_children():
+			if enemy_fixture is Enemy and enemy_fixture != attacker:
+				enemy_fixture.set_physics_process(false)
+		host.health.hp = 1
+		host.health.invulnerable_time = 0.0
+		host.use_device_input = false
+		var safe_foot: Vector2 = model.safe_position(OrganicaState.MAP_HOST_SLOT).get("feet", host.global_position)
+		host.global_position = safe_foot
+		host.velocity = Vector2.ZERO
+		var side := 1.0
+		var space := host.get_world_2d().direct_space_state
+		var feet := safe_foot + Vector2(0, -6.0)
+		if not space.intersect_ray(PhysicsRayQueryParameters2D.create(feet, feet + Vector2(17, 0), Combat.WORLD_MASK)).is_empty():
+			side = -1.0
+		attacker.global_position = safe_foot + Vector2(side * 17.0, 0)
+		attacker.velocity = Vector2.ZERO
+		attacker.grace = 0.0
+		attacker.target = host
+		attacker.set_physics_process(true)
+		attacker.start_attack(attacker.strike)
+		var prompted := await wait_until(func() -> bool:
+			return (host.is_dead() and arena.pause_menu.visible and arena.pause_menu.to_menu
+				and arena.pause_menu.confirming), 6.0)
+		if not prompted:
+			print("NET diag mort : PV=", host.health.hp, ", touches=", host.hits_taken - hits_before,
+				", hôte=", host.global_position, ", anticorps=", attacker.global_position, ", phase=", attacker.phase)
+		check(prompted and host.hits_taken > hits_before and arena.organica_split_active()
+			and not arena.quit_is_abandon() and SaveStore.test_all_write_calls == 0
+			and _split_disk_fingerprints() == disk_before,
+			"Organica mort : vrai coup fatal sans invulnérabilité, sortie vers le menu proposée sans écriture")
+		if not prompted:
+			return
+		await _split_exit_to_menu("mort", disk_before, profiles)
+		return
+	var host_expected: Vector2 = source.definition["entries"][return_gate.data["entry"]]
+	var original_mount: WeakRef = weakref(mounted)
+	var original_level: WeakRef = weakref(mounted.context.level)
+	var original_beast: WeakRef = weakref(distant)
+	var source_world := source.level.get_world_2d()
+	var abandoned_position := host.global_position
+	# Isole la validation du seuil des coups aléatoires de la salle,
+	# sans neutraliser l'invité ni raccourcir la durée réelle du maintien.
+	host.health.invulnerable_time = 8.0
+	host.global_position = RunGraph.gate_foot(return_gate.data)
+	host.velocity = Vector2.ZERO
+	await wait_s(0.15)
+	var partial := return_gate.hold
+	host.global_position = abandoned_position
+	host.velocity = Vector2.ZERO
+	await wait_s(0.18)
+	check(partial > 0.0 and partial < 1.0 and return_gate.hold == 0.0 \
+		and arena.organica_split_active() and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica retour : sortir trop tôt annule le maintien sans écrire de reprise")
+
+	# Appui invité invalide pour la salle conservée : le vrai seuil doit refuser
+	# sans déplacer ni démonter personne. Rétablir l'appui légitime ensuite.
+	var host_pin := model.safe_position(OrganicaState.MAP_HOST_SLOT)
+	var bad_anchor := model.set_safe_position(OrganicaState.MAP_GUEST_SLOT, host_pin["room"], host_pin["feet"])
+	host.global_position = RunGraph.gate_foot(return_gate.data)
+	host.velocity = Vector2.ZERO
+	var refused := await wait_until(func() -> bool:
+		return arena.hud.banner.begins_with("Retour indisponible"), 2.0)
+	check(bad_anchor and refused and arena.organica_split_active() and host.get_world_2d() != source_world \
+		and model.safe_position(OrganicaState.MAP_HOST_SLOT) == host_pin \
+		and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica retour : un appui invité hors salle empêche le retour et l’écriture")
+	check(model.set_safe_position(OrganicaState.MAP_GUEST_SLOT, anchor["room"], anchor["feet"]),
+		"Organica retour : l’appui valide de l’invité est rétabli pour la traversée")
+	var cut_mode := _arg("--organica-split-cut", "")
+	var guest_before_cut := net._guest_peer
+	var travel_before_cut := arena._coop_travel_serial
+	if cut_mode != "":
+		guest.health.invulnerable_time = 12.0
+		host.health.invulnerable_time = 12.0
+		host.global_position = RunGraph.gate_foot(return_gate.data)
+		host.velocity = Vector2.ZERO
+		var holding := await wait_until(func() -> bool:
+			return return_gate.hold >= 0.18 and return_gate.hold < 0.5, 2.0)
+		if holding:
+			c_split_disconnect.rpc_id(guest_before_cut)
+		var cut := holding and await wait_until(func() -> bool: return not net.guest_connected(), 1.5)
+		check(cut and arena.organica_split_active() and guest.absent and arena.sector_version == visit
+			and SaveStore.test_count_write_calls == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
+			"Organica coupure : le vrai pair se coupe pendant le maintien, sans déplacement ni écriture")
+		if not cut or not arena.organica_split_active():
+			return
+		var feet_after_cut := guest.global_position
+		var reset := await wait_until(func() -> bool:
+			return arena._organica_split_return_offline and return_gate.hold < 0.10, 0.24)
+		check(reset, "Organica coupure : le maintien duo ne compte pas pour le retour de secours")
+		var test_offline_return := cut_mode == "secours" or exit_mode == "menu"
+		if test_offline_return:
+			var fallback := await wait_until(func() -> bool: return not arena.organica_split_active(),
+				TestArena.ORGANICA_SPLIT_OFFLINE_HOLD + 0.9)
+			check(fallback and guest.absent and guest.global_position == feet_after_cut
+				and host.get_world_2d() == source_world and host.global_position.distance_to(host_expected) < 6.0
+				and arena._room_context == source and arena.sector_version == visit
+				and original_mount.get_ref() == null and original_level.get_ref() == null
+				and original_beast.get_ref() == null and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
+				and SaveStore.test_count_write_calls == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
+				"Organica secours : l’hôte retrouve le seuil dans le délai prévu, invité réservé et reprise intacte")
+			if not fallback:
+				return
+			await wait_s(1.2)  # dépasse le cycle normal des renvois de gains
+			check(arena.organica_split_checkpoint_protected() and not arena.quit_is_abandon()
+				and SaveStore.test_all_write_calls == 0 and _split_disk_fingerprints() == disk_before,
+				"Organica secours : aucune écriture de profil, monde, file de gains ou reprise sans retour du pair")
+			if exit_mode == "menu":
+				arena.toggle_pause()
+				arena.pause_menu._btn_menu.pressed.emit()
+				await _split_exit_to_menu("secours", disk_before, profiles)
+				return
+		else:
+			# Annule volontairement le secours en quittant la zone : l’hôte
+			# choisit de rester séparé jusqu’au retour du partenaire.
+			host.global_position = abandoned_position
+			host.velocity = Vector2.ZERO
+			await wait_s(0.18)
+			check(arena.organica_split_active() and return_gate.hold == 0.0,
+				"Organica secours : quitter le seuil annule le retour de secours")
+		var refusals_before := net.refusals
+		_write_marker("place réservée")
+		var refused_other := await wait_until(func() -> bool: return net.refusals == refusals_before + 1, 10.0)
+		check(refused_other and not net.guest_connected() and guest == guest_hero() and guest.absent
+			and arena.organica_split_checkpoint_protected() and _split_disk_fingerprints() == disk_before,
+			"Organica réservation : un autre invité n’occupe pas la place et ne touche ni la reprise ni les gains")
+		var rejoined := await wait_until(_coop_confirmed, 16.0)
+		var after_join := await report_until(func(v: Dictionary) -> bool:
+			return v.get("map", {}).get("sv", -1) == visit and not v.get("organica_chart", {}).is_empty(), 5.0) if rejoined else {}
+		var after_map: Dictionary = after_join.get("map", {})
+		var host_seen: Dictionary = after_join.get("heroes", {}).get(NetSync.HOST_SLOT, {})
+		var client_foot: Vector2 = after_join.get("local_pos", Vector2.INF)
+		check(rejoined and net._guest_peer != guest_before_cut and guest == guest_hero() and not guest.absent
+			and arena.organica_split_active() == (cut_mode != "secours") and arena._room_context == source
+			and arena.sector_version == visit and guest.get_world_2d() == source_world
+			and client_foot.distance_to(feet_after_cut) < 24.0 and host_seen.has("ab")
+			and host_seen["ab"] == (cut_mode != "secours") and after_map.get("ident") == new_map.get("ident")
+			and after_map.get("coop_geometry") == new_map.get("coop_geometry")
+			and after_map.get("gate_states") == new_map.get("gate_states")
+			and after_join.get("organica_chart") == during.get("organica_chart")
+			and after_join.get("organica_checked_serial") == 0 and arena._coop_travel_serial == travel_before_cut
+			and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
+			and SaveStore.test_count_write_calls == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
+			"Organica reconnexion : même invité, position, carte, portes et visite sans rejouer le passage ni écrire")
+		if not rejoined:
+			return
+		if cut_mode == "secours":
+			await _check_split_rewards(recipient, profiles)
+			check(not arena.organica_split_checkpoint_protected() and not arena.quit_is_abandon()
+				and arena.quit_warning() == TestArena.ORGANICA_SPLIT_RECOVERY_WARNING,
+				"Organica secours : reconnecter l’invité dégèle les gains sans changer une confirmation de sortie sûre")
+			return
+
+	host.health.invulnerable_time = 8.0
+	host.global_position = RunGraph.gate_foot(return_gate.data)
+	host.velocity = Vector2.ZERO
+	# Un invité qui combat continue à bouger. Vérifier la continuité d'une
+	# trame à l'autre, pas l'immobilité sur toute la durée du retour.
+	var guest_track: Array[Vector2] = [guest.global_position]
+	var largest_step: Array[float] = [0.0]
+	var track_guest := func() -> void:
+		var now := guest.global_position
+		largest_step[0] = maxf(largest_step[0], now.distance_to(guest_track[0]))
+		guest_track[0] = now
+	get_tree().physics_frame.connect(track_guest)
+	var near_return := await wait_until(func() -> bool:
+		return arena.organica_split_active() and return_gate.hold >= 0.68, 2.0)
+	var delayed_tick: int = -1
+	if near_return:
+		var latency := net.sim_latency_ms
+		var loss := net.sim_loss
+		net.sim_latency_ms = 700
+		net.sim_loss = 0.0
+		net.send_snapshot()  # le vrai envoi ENet, avec sa fermeture et sa file de latence
+		delayed_tick = net._tick
+		net.sim_latency_ms = latency
+		net.sim_loss = loss
+		net.test_hold_snapshots(2800)  # laisse le vrai client appliquer ce tick avant le suivant
+	var returned := await wait_until(func() -> bool: return not arena.organica_split_active(), 3.0)
+	if not returned:
+		print("NET diag retour 67 : hôte ", host.global_position, " porte ", return_gate.rect(),
+			" progression ", return_gate.hold, " hôte debout ", not host.is_dead(),
+			" invité connecté ", net.guest_connected(), " bannière ", arena.hud.banner)
+	track_guest.call()  # comprend le dernier pas et le commit en différé
+	get_tree().physics_frame.disconnect(track_guest)
+	check(returned and host.get_parent() == arena and host.get_world_2d() == source_world \
+		and guest.get_world_2d() == source_world and host.global_position.distance_to(host_expected) < 6.0 \
+		and model.safe_position(OrganicaState.MAP_HOST_SLOT) == {"room": room_id, "feet": host_expected} \
+		and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor,
+		"Organica retour : les deux appuis sont valides et l’hôte retrouve la salle d’origine")
+	if not returned:
+		return
+	var delayed := await report_until(func(v: Dictionary) -> bool:
+		return v.get("split_tick", -1) == delayed_tick, 2.2) if delayed_tick >= 0 else {}
+	check(not delayed.is_empty() and delayed.get("heroes", {}).get(NetSync.HOST_SLOT, {}).get("ab") == true
+		and delayed.get("map", {}).get("sv") == visit,
+		"Organica retour : le vrai client applique après le retour le paquet retardé, avec hôte absent dans l’ancienne image")
+	net.test_hold_snapshots(0)
+	var returned_report := await report_until(func(v: Dictionary) -> bool:
+		var record: Dictionary = v.get("heroes", {}).get(NetSync.HOST_SLOT, {})
+		return record.has("ab") and not record["ab"] and v.get("map", {}).get("sv", -1) == visit)
+	var returned_map: Dictionary = returned_report.get("map", {})
+	check(not returned_map.is_empty() and returned_report.get("enc") == sector \
+		and returned_map.get("coop_geometry") == old_map.get("coop_geometry") \
+		and returned_map.get("ident") == old_map.get("ident") \
+		and returned_map.get("gate_states") == old_map.get("gate_states") \
+		and arena._room_context == source and arena.sector_version == visit \
+		and source.level.get_children() == terrain and source.gates == doors \
+		and is_instance_valid(beast) and beast.get_parent() == source.actors \
+		and largest_step[0] < 16.0 \
+		and model.pending_contraction() == room_id,
+		"Organica retour : l’invité revoit l’hôte sans changer de salle, de carte, de terrain ni de portes")
+	check(original_mount.get_ref() == null and original_level.get_ref() == null \
+		and original_beast.get_ref() == null and not arena.get_viewport().has_meta(&"organica_bench_target_world"),
+		"Organica retour : seuls le monde et les acteurs séparés sont démontés")
+	await wait_s(SectorGate.HOLD_TIME + 0.2)
+	var resumed := SaveStore.read(checkpoint, "reprise")
+	var saved_model: OrganicaState = OrganicaState.from_dict(resumed.get("run", {}).get(TestArena.ORGANICA_FIELD, {}))
+	check(SaveStore.test_count_write_calls == 1 and not arena.organica_split_active() and arena.sector_version == visit \
+		and FileAccess.get_file_as_string(checkpoint) != bytes \
+		and resumed.get("sector") == BiomeLayout.ORGANICA_WAITING and resumed.get("entry") == "arrival" \
+		and saved_model != null \
+		and saved_model.safe_position(OrganicaState.MAP_HOST_SLOT) == model.safe_position(OrganicaState.MAP_HOST_SLOT) \
+		and saved_model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor,
+		"Organica retour : un seul point de reprise commun, vérifié sur disque avec les deux appuis")
+
+
+	await _check_split_rewards(recipient, profiles)
+
+
+func _check_split_rewards(recipient: String, profiles: Dictionary) -> void:
+	var after_rewards := await report_until(func(v: Dictionary) -> bool:
+		return (v.get("split_profile", {}).get("guest", false)
+			and int(v.get("split_gain_acks", 0)) >= 1
+			and net._coop_pending_batch(recipient).is_empty()
+			and net._coop_pending_batch("host").is_empty()), 6.0)
+	var flushed := SaveStore.read(net._coop_reward_path, "gains_coop_v4").get("pending", {}) as Dictionary
+	check(not after_rewards.is_empty() and _split_profile().get("host", false) \
+		and int(_split_profile().get("xp", 0)) == int(profiles.get("host", {}).get("xp", 0)) + 7 \
+		and int(after_rewards.get("split_profile", {}).get("xp", 0)) == int(profiles.get("guest", {}).get("xp", 0)) + 9 \
+		and not after_rewards.get("split_rewards_frozen", true)
+		and not flushed.has(recipient) and not flushed.has("host"),
+		"Organica retour : le lot est renvoyé après dégel, les deux profils le reçoivent une fois")
+
+
+func _split_file_hashes(paths: Array[String]) -> Array[String]:
+	var hashes: Array[String] = []
+	for path: String in paths:
+		hashes.append(FileAccess.get_sha256(path) if FileAccess.file_exists(path) else "")
+	return hashes
+
+
+func _split_disk_paths() -> Array[String]:
+	var recovery := SaveStore.recovery_path(arena.save_dir)
+	return [recovery, recovery + ".bak", SaveStore.world_path(arena.save_dir),
+		arena.profile_path, net._coop_reward_path]
+
+
+func _split_disk_fingerprints() -> Array[String]:
+	return _split_file_hashes(_split_disk_paths())
+
+
+func _split_exit_to_menu(reason: String, before_disk: Array[String], profiles: Dictionary) -> void:
+	check(arena.pause_menu.visible and arena.pause_menu.confirming and arena.pause_menu.to_menu
+		and not arena.quit_is_abandon() and arena.quit_warning() == TestArena.ORGANICA_SPLIT_RECOVERY_WARNING,
+		"Organica sortie : la vraie confirmation annonce la reprise protégée, pas un abandon")
+	var tree := get_tree()
+	var paths := _split_disk_paths()
+	var before_passed := _passed
+	var before_failed := _failed
+	var xp_host: int = int(profiles.get("host", {}).get("xp", 0))
+	var xp_guest: int = int(profiles.get("guest", {}).get("xp", 0))
+	var marker := _arg("--marker", "")
+	# Après change_scene, l'ancien pilote et son arène sont détruits.
+	tree.scene_changed.connect(func() -> void:
+		var unchanged := true
+		for i: int in paths.size():
+			var found := FileAccess.get_sha256(paths[i]) if FileAccess.file_exists(paths[i]) else ""
+			unchanged = unchanged and found == before_disk[i]
+		var ok := tree.current_scene is MainMenu and unchanged and SaveStore.test_all_write_calls == 0
+		if ok:
+			var f := FileAccess.open(marker, FileAccess.WRITE)
+			if f != null:
+				f.store_string(JSON.stringify({"hash": before_disk[0], "host_xp": xp_host, "guest_xp": xp_guest}))
+				f.close()
+			else:
+				ok = false
+		SaveStore.test_count_all_writes = false
+		print("NET %s Organica %s : vrai retour au menu, sauvegardes identiques" % ["ok   " if ok else "ECHEC", reason])
+		print("NETRESULT: %d ok, %d echec(s)" % [before_passed + int(ok), before_failed + int(not ok)])
+		tree.quit(0 if ok and before_failed == 0 else 1), CONNECT_ONE_SHOT)
+	arena.pause_menu._btn_b.pressed.emit()
+	await tree.create_timer(5.0).timeout
+	check(false, "Organica sortie : le retour au menu n'a pas terminé son changement de scène")
+
+
+func _host_organica_split_exit_resume() -> void:
+	var evidence: Variant = JSON.parse_string(_arg("--resume-expect", ""))
+	var checkpoint := SaveStore.recovery_path(arena.save_dir)
+	var resumed := SaveStore.read(checkpoint, "reprise")
+	var sheltered := evidence is Dictionary and not net.guest_connected() and not arena.organica_split_active()
+	check(sheltered and arena.encounter == BiomeLayout.ORGANICA_WAITING and arena.organica != null
+		and resumed.get("guest_token", "") == net._guest_token and not net._guest_token.is_empty()
+		and FileAccess.get_sha256(checkpoint) == evidence.get("hash"),
+		"Organica relance : nouvel hôte au seuil commun avant toute reconnexion, octets et place conservés")
+	_write_marker("reprise lue avant l’invité")
+	var joined := await wait_until(_coop_confirmed, 25.0)
+	check(joined, "Organica relance : l’invité réservé retrouve le vrai hôte")
+	if joined and evidence is Dictionary:
+		await _check_split_rewards(net.coop_reward_recipient(NetSync.GUEST_SLOT),
+			{"host": {"xp": evidence.get("host_xp", -1)}, "guest": {"xp": evidence.get("guest_xp", -1)}})
+	await _lot7_finish()
+
+
+func _split_profile() -> Dictionary:
+	var path := arena.profile_path
+	if not FileAccess.file_exists(path):
+		return {}
+	var persisted := PlayerProfile.from_dict(SaveStore.read(path, PlayerProfile.KIND))
+	var id := &"mage" if net.is_client() else &"sabreur"
+	return {"disk": FileAccess.get_sha256(path), "xp": ProgressBook.hero(persisted.progress, id).get("xp", 0),
+		"host": persisted.coop_receipts.has(SPLIT_HOST), "guest": persisted.coop_receipts.has(SPLIT_GUEST),
+		"prior": persisted.coop_receipts.has(SPLIT_PRIOR)}
+
+
+func _stage_split_rewards(recipient: String) -> Dictionary:
+	c_split_reward_ack.rpc_id(net._guest_peer, true)
+	var hold := await report_until(func(v: Dictionary) -> bool: return v.get("split_hold_ack", false))
+	var first := net.queue_coop_profile_rewards({recipient: {SPLIT_PRIOR: {"hero":"mage", "xp":3}}})
+	var guest := await report_until(func(v: Dictionary) -> bool:
+		return v.get("split_profile", {}).get("prior", false))
+	var staged := net.queue_coop_profile_rewards({
+		"host": {SPLIT_HOST: {"hero":"sabreur", "xp":7}},
+		recipient: {SPLIT_GUEST: {"hero":"mage", "xp":9}}})
+	net._coop_reward_retry_ms = Time.get_ticks_msec() + 5000
+	check(not hold.is_empty() and first and staged and not guest.is_empty()
+		and net._coop_pending_batch(recipient).has(SPLIT_PRIOR),
+		"Organica gains : un ancien reçu retenu et deux gains en attente avant la séparation")
+	return {"host": _split_profile(), "guest": guest.get("split_profile", {}),
+		"gains": FileAccess.get_sha256(net._coop_reward_path)}
+
+
+func _guest_strikes_after_split(beast: OrganicaBeast, distant: OrganicaBeast) -> void:
+	if not is_instance_valid(beast):
+		check(false, "Organica séparation : monstre d’origine encore disponible pour un vrai tir")
+		return
+	var guest := guest_hero()
+	var anchor := arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT)
+	var foot: Vector2 = anchor.get("feet", guest.global_position)
+	guest.global_position = foot
+	guest.velocity = Vector2.ZERO
+	client_intent({"move": 0.0})
+	await wait_s(0.25)
+	var space := guest.get_world_2d().direct_space_state
+	var direction: float = 0.0
+	for dir: float in [1.0, -1.0]:
+		var aim_height := guest.global_position.y - 17.0
+		var point := Vector2(guest.global_position.x + 42.0 * dir, aim_height)
+		var query := PhysicsRayQueryParameters2D.create(
+			Vector2(guest.global_position.x + 10.0 * dir, aim_height), point, Combat.WORLD_MASK)
+		if space.intersect_ray(query).is_empty():
+			direction = dir
+			break
+	check(direction != 0.0, "Organica séparation : ligne de tir dégagée dans la salle d’origine")
+	if direction == 0.0:
+		return
+	beast.set_physics_process(false)
+	var muzzle_height: float = guest.global_position.y + MageKit.MUZZLE.y
+	beast.global_position = Vector2(guest.global_position.x + 35.0 * direction, muzzle_height + beast.body_size.y * 0.5)
+	beast.health.invulnerable_time = 0.0
+	# Un vrai trait invité consomme l'entaille du partenaire. Deux candidats
+	# aux coordonnées proches, mais seul celui de la même salle est autorisé.
+	beast.apply_status(&"entaille", Synergies.CUT_TIME, NetSync.HOST_SLOT)
+	var local := OrganicaPopulation.create(&"anticorps", OrganicaBestiary.ORIGINEL, arena.organica.hostility(), -1)
+	arena.actors.add_child(local)
+	local.set_physics_process(false)
+	local.global_position = beast.global_position + Vector2(26.0 * direction, 0)
+	distant.global_position = beast.global_position + Vector2(16.0 * direction, -8)
+	var local_point := local.global_position + Vector2(0, -local.body_size.y * 0.5)
+	var distant_point := distant.global_position + Vector2(0, -distant.body_size.y * 0.5)
+	var local_hp := local.health.hp
+	var distant_hp := distant.health.hp
+	guest.facing = int(direction)
+	var hits: Array[int] = []
+	var launched: Array[Vector2] = []
+	var receive := func(info: DamageInfo) -> void:
+		if info.source_slot == NetSync.GUEST_SLOT:
+			hits.append(info.amount)
+	var spawned := func(node: Node) -> void:
+		if node is Projectile and node.info != null and node.info.source_slot == NetSync.GUEST_SLOT:
+			launched.append(node.velocity)
+	beast.damaged.connect(receive)
+	arena.child_entered_tree.connect(spawned)
+	await get_tree().physics_frame
+	client_intent({"attack_pressed": true, "attack_held": true, "aim": Vector2(direction, 0)})
+	var fired := await wait_until(func() -> bool: return not hits.is_empty(), 2.5)
+	client_intent({"attack_pressed": false, "attack_held": false, "aim": Vector2.ZERO})
+	arena.child_entered_tree.disconnect(spawned)
+	if is_instance_valid(beast):
+		beast.damaged.disconnect(receive)
+		beast.set_physics_process(true)
+	if not fired:
+		print("NET diag combat 67 : tireur ", guest.data.hero_id, " à ", guest.global_position,
+			" santé=", guest.health.hp, " état=", guest.state, " proj=", launched,
+			" cible=", beast.global_position, " collision=", beast.collision_layer, " pv=", beast.health.hp)
+	check(fired and hits[0] > 0 and not launched.is_empty(),
+		"Organica séparation : un tir provenant du vrai client blesse le monstre d’origine")
+
+	var flash := await report_until(func(v: Dictionary) -> bool:
+		return (v.get("split_shards", []) as Array).any(func(pts: Array) -> bool: return pts.has(local_point)))
+	check(fired and local.health.hp < local_hp and distant.health.hp == distant_hp
+		and not flash.is_empty() and not flash.get("split_foreign_actor", true) \
+		and (flash.get("split_shards", []) as Array).all(
+			func(pts: Array) -> bool: return not pts.has(distant_point)),
+		"Organica séparation : éclat réel local reçu par l’invité, aucun dégât ni point visuel de l’autre salle")
+	local.queue_free()

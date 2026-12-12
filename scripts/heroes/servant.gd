@@ -33,6 +33,8 @@ var base_mult: float = 1.0
 var art: StringName = &""
 var species: StringName = &""
 var cat: Cat = Cat.NORMAL
+## Organica : stade de mutation gardé par le serviteur (-1 hors Organica).
+var organica_stage: int = -1
 var foe: Enemy
 var _rest: float = 0.0
 var _spawn_y: float = INF
@@ -72,6 +74,7 @@ func configure(corpse: Dictionary, slot: int) -> void:
 	cat = int(corpse["cat"]) as Cat
 	max_hp = maxi(1, roundi(int(corpse["hp"]) * HP_SHARE[cat]))
 	body_size = corpse.get("size", Vector2(16, 20))
+	organica_stage = int(corpse.get("stage", -1))
 	var ref: int = int(corpse.get("dmg", REF_DAMAGE[cat]))
 	strike = AttackSpec.make(&"servant_strike", &"melee", 0.3, 0.12, 0.35, maxi(1, roundi(ref * DMG_SHARE[cat])))
 	strike.knockback = Vector2(90, -40)
@@ -104,6 +107,15 @@ static func register_corpse(e: Enemy) -> void:
 	corpses.append({"pos": e.global_position, "parent": e.get_parent(), "art": e.art_id(), "species": (e as Beast).species if e is Beast else &"grunt",
 		"cat": cat_of(e), "hp": e.health.max_hp, "size": e.body_size, "dmg": ref_damage(e),
 		"until": Engine.get_physics_frames() + roundi(CORPSE_TIME * Engine.physics_ticks_per_second)})
+	if e is OrganicaBeast:
+		# Organica : le serviteur garde la mutation ; le même cadavre peut être mangé par un Dévoreur,
+		# alors les deux listes partagent un jeton pour qu'il ne serve qu'une fois.
+		corpses.back()["stage"] = (e as OrganicaBeast).stage
+		corpses.back()["token"] = e.get_instance_id()
+		var beast := e as OrganicaBeast
+		if beast.registry != null and beast.monster_id >= 0:
+			corpses.back()["registry"] = beast.registry
+			corpses.back()["monster_id"] = beast.monster_id
 
 
 ## Dégâts de référence de l'original : moyenne de ses attaques (AttackSpec) × son multiplicateur.
@@ -136,7 +148,16 @@ static func take_corpse(at: Vector2, reach: float) -> Dictionary:
 		return {}
 	var c: Dictionary = corpses[best]
 	corpses.remove_at(best)
+	if c.has("registry"):
+		(c["registry"] as OrganicaBestiary).raise_servant(int(c["monster_id"]))
+	if c.has("token"):
+		OrganicaCorpse.claim(c.get("parent") as Node if is_instance_valid(c.get("parent")) else null, int(c["token"]))
 	return c
+
+
+## Un cadavre d'Organica a été mangé : il ne peut plus être relevé.
+static func forget_corpse(token: int) -> void:
+	corpses.assign(corpses.filter(func(c: Dictionary) -> bool: return int(c.get("token", 0)) != token))
 
 
 static func _drop_expired() -> void:
@@ -222,7 +243,7 @@ func _follow_owner(delta: float) -> void:
 	var owner_hero: Hero = null
 	for n: Node in get_tree().get_nodes_in_group(&"heroes"):
 		var h := n as Hero
-		if h != null and h.player_slot == owner_slot:
+		if Combat.same_world(self, h) and h.player_slot == owner_slot:
 			owner_hero = h
 	if owner_hero == null:
 		velocity.x = move_toward(velocity.x, 0.0, 600.0 * delta)
@@ -240,7 +261,7 @@ func _nearest_foe() -> Enemy:
 	var best_d: float = DETECT
 	for n: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var e := n as Enemy
-		if e == null or not e.is_alive():
+		if not Combat.same_world(self, e) or not e.is_alive():
 			continue
 		var d: float = e.global_position.distance_to(global_position)
 		if d < best_d:
@@ -261,10 +282,10 @@ func _active_process(_delta: float) -> void:
 	var rect: Rect2 = telegraph_rects()[0]
 	for n: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var e := n as Enemy
-		if e == null or not e.is_alive() or _hit_targets.has(e) or not e.body_rect().intersects(rect):
+		if not Combat.same_world(self, e) or not e.is_alive() or _hit_targets.has(e) or not e.body_rect().intersects(rect):
 			continue
 		var mult: float = base_mult
-		if is_instance_valid(owner_hero) and owner_hero.kit is FaucheuseKit:
+		if Combat.same_world(self, owner_hero) and owner_hero.kit is FaucheuseKit:
 			mult *= (owner_hero.kit as FaucheuseKit).servant_damage_mult(owner_hero)
 		var info := DamageInfo.from_player(owner_slot, maxi(1, roundi(current.damage * mult)), &"servant_strike",
 			Vector2(current.knockback.x * (1 if e.global_position.x >= global_position.x else -1), current.knockback.y))

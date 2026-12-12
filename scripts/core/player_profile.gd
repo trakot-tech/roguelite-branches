@@ -31,6 +31,9 @@ var reaper_quest: Dictionary = {}
 ## Reçus V4 facultatifs. Les garder tant qu'un hôte peut renvoyer le gain.
 var coop_receipts: Dictionary = {}
 var retenue_note: bool = false
+## P04 · G07 (essai) : carnet personnel des repères (Carnet) et invites déjà montrées à ce profil.
+var carnet: Dictionary = {}
+var hints_seen: Array[String] = []
 
 
 ## Chemin du profil : dans le dossier de sauvegarde, à côté du monde. « Nouveau monde » l'épargne
@@ -71,7 +74,19 @@ func to_dict() -> Dictionary:
 		d["coop_receipts"] = coop_receipts.duplicate()
 	if retenue_note:
 		d["retenue_note"] = true
+	if not carnet.is_empty():
+		d["carnet"] = carnet.duplicate()
+	if not hints_seen.is_empty():
+		d["hints_seen"] = hints_seen.duplicate()
 	return d
+
+
+## P04 · G07 : vrai la première fois seulement (la clé n'est gardée que si elle n'est pas vide).
+func mark_hint(id: String) -> bool:
+	if id.is_empty() or hints_seen.has(id):
+		return false
+	hints_seen.append(id)
+	return true
 
 
 ## Lecture défensive : types invalides, techniques inconnues et doublons ignorés ; version future
@@ -98,6 +113,11 @@ static func from_dict(d: Dictionary) -> PlayerProfile:
 	var rq := ReaperQuest.from_dict(d.get("reaper_quest"))
 	if rq.souls_count() > 0 or rq.reaper_unlocked():
 		p.reaper_quest = rq.to_dict()
+	p.carnet = Carnet.sanitize(d.get("carnet", {}))
+	var seen: Variant = d.get("hints_seen", [])
+	for k: Variant in (seen if seen is Array else []):
+		if k is String and not k.is_empty() and k.length() <= 64 and not p.hints_seen.has(k):
+			p.hints_seen.append(k)
 	var receipts: Variant = d.get("coop_receipts", {})
 	if receipts is Dictionary:
 		for id: Variant in receipts:

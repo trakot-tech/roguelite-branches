@@ -217,7 +217,7 @@ func _action(hero: Hero) -> StringName:
 		if not _grounded(hero):
 			return &"air_attack"
 		# advance_combo a déjà avancé combo_step : le coup joué est le précédent.
-		return StringName("attack_%d" % (posmod(hero.combo_step - 1, SabreurKit.COMBO.size()) + 1))
+		return _combo_anim(hero.combo_step, SabreurKit.pilot_p04, SabreurKit.COMBO.size())
 	if kit is MageKit:
 		if hero.act == Hero.Act.PLUNGE or hero.act == Hero.Act.GUARD:
 			return &"zone_cast"
@@ -245,5 +245,16 @@ func _action(hero: Hero) -> StringName:
 				return &"attack_2"  # Crochet
 		if not _grounded(hero):
 			return &"air_attack"
-		return StringName("attack_%d" % (posmod(hero.combo_step - 1, FaucheuseKit.COMBO.size()) + 1))
+		return _combo_anim(hero.combo_step, FaucheuseKit.pilot_p04, FaucheuseKit.COMBO.size())
 	return &"idle"
+
+
+## Pose du coup de combo qui vient de partir (combo_step a déjà avancé). Essai P04 (4 coups) :
+## 1, 2, 1, puis la pose du coup final (attack_3) pour le 4e coup seulement.
+const PILOT_COMBO_ANIMS: Array[StringName] = [&"attack_1", &"attack_2", &"attack_1", &"attack_3"]
+
+
+static func _combo_anim(step_after: int, pilot: bool, native_size: int) -> StringName:
+	if pilot:
+		return PILOT_COMBO_ANIMS[posmod(step_after - 1, PILOT_COMBO_ANIMS.size())]
+	return StringName("attack_%d" % (posmod(step_after - 1, native_size) + 1))

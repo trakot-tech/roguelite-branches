@@ -18,6 +18,27 @@ const COMBO: Array[Dictionary] = [
 	{"pct": 1.45, "size": Vector2(57, 26), "lock": 0.30, "knockback": 160.0},
 ]
 const COMBO_WINDOW: float = 0.45
+## Production 04, lot B03 : essai des enchaînements CCCC et CTT de la Faucheuse de base. Coupé par défaut.
+## Mêmes règles que l'essai du Sabreur ; les coefficients restent ceux de STD (rang, jauge, pacte appliqués une fois par _d).
+static var pilot_p04: bool = false
+const PILOT_COMBO: Array[Dictionary] = [
+	{"pct": 1.0, "size": Vector2(45, 20), "lock": 12.0 / 60.0, "knockback": 40.0},
+	{"pct": 1.15, "size": Vector2(48, 20), "lock": 12.0 / 60.0, "knockback": 40.0},
+	{"pct": 1.0, "size": Vector2(48, 20), "lock": 13.0 / 60.0, "knockback": 40.0},
+	{"pct": 1.45, "size": Vector2(57, 26), "lock": 18.0 / 60.0, "knockback": 160.0},
+]
+## H3 (2e Guillotine de CTT) : 12 images de préparation, coefficient 2,0 (dossier P04).
+const PILOT_H3_WINDUP: float = 12.0 / 60.0
+## P04 · B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC devient le finisseur F4,
+## seulement si une voie de la Faucheuse est active. F4 = la Guillotine du jeu, préparée en 12 images.
+## Sans voie, T reste une Guillotine libre. Aucun nouvel effet, aucun nouveau dégât.
+static var pilot_b04: bool = false
+const PILOT_F4_WINDUP: float = 12.0 / 60.0
+const PILOT_H3_PCT: float = 2.0
+## Game Feel V2 · M05 (essai, coupé par défaut, seulement avec pilot_p04) : petit pas de 3 px en avant au départ
+## de la Guillotine non chargée, au sol. Même règle que le Sabreur (SabreurKit.step_forward) : arrêté par un mur, jamais au-dessus du vide.
+static var pilot_m05: bool = false
+const M05_HEAVY: float = 3.0
 const GROUND_MOVE_FACTOR: float = 0.25
 const AIR_HIT: Dictionary = {"pct": 1.15, "size": Vector2(51, 32), "lock": 0.22, "knockback": 60.0}
 ## Tranchant extérieur : le dernier tiers de la portée frappe plus fort.
@@ -371,7 +392,7 @@ func _tick_devourer(hero: Hero, delta: float) -> void:
 	var best_d: float = DEVOUR_REACH
 	for n: Node in hero.get_tree().get_nodes_in_group(&"enemies"):
 		var e := n as Enemy
-		if e == null or not e.is_alive():
+		if not Combat.same_world(hero, e) or not e.is_alive():
 			continue
 		var d: float = e.global_position.distance_to(hero.global_position)
 		if d < best_d:
@@ -464,6 +485,9 @@ func _reach(hero: Hero, size: Vector2) -> Vector2:
 var _linked_heavy: bool = false
 var _return_window: float = 0.0
 var _dash_exit_window: float = 0.0
+var _pilot_ct_window: float = 0.0
+var _pilot_h3: bool = false
+var _pilot_f4: bool = false
 
 
 func clear_links(hero: Hero = null) -> void:
@@ -472,6 +496,9 @@ func clear_links(hero: Hero = null) -> void:
 	_linked_heavy = false
 	_return_window = 0.0
 	_dash_exit_window = 0.0
+	_pilot_ct_window = 0.0
+	_pilot_h3 = false
+	_pilot_f4 = false
 
 
 func open_dash_exit() -> void:
@@ -481,12 +508,20 @@ func open_dash_exit() -> void:
 func tick_links(_hero: Hero, delta: float) -> void:
 	_return_window = maxf(0.0, _return_window - delta)
 	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
+	_pilot_ct_window = maxf(0.0, _pilot_ct_window - delta)
 
 
 func link_state() -> Dictionary:
-	if not _linked_heavy and _return_window <= 0.0 and _dash_exit_window <= 0.0:
+	if not _linked_heavy and _return_window <= 0.0 and _dash_exit_window <= 0.0 and _pilot_ct_window <= 0.0 and not _pilot_h3 \
+			and not _pilot_f4:
 		return _store_pose({})
-	return _store_pose({"linked": _linked_heavy, "return": _return_window, "exit": _dash_exit_window})
+	var state := {"linked": _linked_heavy, "return": _return_window, "exit": _dash_exit_window}
+	if _pilot_ct_window > 0.0 or _pilot_h3:
+		state["ct"] = _pilot_ct_window
+		state["h3"] = _pilot_h3
+	if _pilot_f4:
+		state["f4"] = true
+	return _store_pose(state)
 
 
 func restore_links(state: Dictionary) -> void:
@@ -497,6 +532,11 @@ func restore_links(state: Dictionary) -> void:
 	_linked_heavy = linked if linked is bool else false
 	_return_window = followup if followup is float else 0.0
 	_dash_exit_window = dash_exit if dash_exit is float else 0.0
+	var ct: Variant = state.get("ct", 0.0)
+	var h3: Variant = state.get("h3", false)
+	_pilot_ct_window = ct if ct is float else 0.0
+	_pilot_h3 = h3 if h3 is bool else false
+	_pilot_f4 = state.get("f4", false) == true
 
 
 func primary(hero: Hero) -> bool:
@@ -504,8 +544,9 @@ func primary(hero: Hero) -> bool:
 		return _riposte(hero)
 	var dash_exit: bool = _dash_exit_window > 0.0 and hero.intent.attack_pressed
 	var grounded: bool = hero.is_on_floor()
-	var step: int = COMBO.size() - 1 if _return_window > 0.0 else hero.combo_step
-	var hit: Dictionary = COMBO[step] if grounded and not dash_exit else AIR_HIT
+	var combo: Array[Dictionary] = PILOT_COMBO if pilot_p04 else COMBO
+	var step: int = combo.size() - 1 if _return_window > 0.0 else mini(hero.combo_step, combo.size() - 1)
+	var hit: Dictionary = combo[step] if grounded and not dash_exit else AIR_HIT
 	clear_links()
 	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 	var size: Vector2 = _reach(hero, hit["size"])
@@ -521,7 +562,7 @@ func primary(hero: Hero) -> bool:
 	if axis.y != 0.0:
 		knockback = axis * float(hit["knockback"])
 	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_moisson", knockback)
-	if grounded and not dash_exit and step == COMBO.size() - 1:
+	if grounded and not dash_exit and step == combo.size() - 1:
 		info.tag = &"finisher"
 	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY, axis, grip)
 	var pose: StringName = &""
@@ -535,7 +576,7 @@ func primary(hero: Hero) -> bool:
 	if grounded:
 		hero.combo_step = 0 if dash_exit else step
 		hero.lock(lock, GROUND_MOVE_FACTOR, pose)
-		hero.advance_combo(lock + COMBO_WINDOW + 0.035 * tier, COMBO.size())
+		hero.advance_combo(lock + COMBO_WINDOW + 0.035 * tier, combo.size())
 	else:
 		hero.lock(lock, 1.0, pose)
 		hero.reset_combo()
@@ -591,12 +632,20 @@ func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
 	var linked: bool = hero.combo_window_open()
+	var h3: bool = pilot_p04 and _pilot_ct_window > 0.0
+	var f4: bool = pilot_p04 and pilot_b04 and linked and hero.combo_step == 3 and _return_window <= 0.0 \
+		and ProgressDefs.active_path_of(hero) != &""
+	if pilot_p04:
+		# Essai P04 : seul C→T (H2) ouvre le retour lié et H3 ; après CC ou CCC, T est une Guillotine libre.
+		linked = linked and hero.combo_step == 1 and _return_window <= 0.0
 	clear_links()
 	if hero.is_on_floor():
 		if absf(hero.intent.move) > 0.2:
 			hero.facing = 1 if hero.intent.move > 0.0 else -1
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
-		_linked_heavy = linked
+		_linked_heavy = linked and not h3
+		_pilot_h3 = h3
+		_pilot_f4 = f4
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -604,6 +653,11 @@ func heavy(hero: Hero) -> bool:
 
 func _guillotine(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
+	if pilot_m05 and pilot_p04 and not charged:
+		SabreurKit.step_forward(hero, M05_HEAVY)
+	if _pilot_h3 and not charged:
+		hit = HEAVY_HIT.duplicate()
+		hit["pct"] = PILOT_H3_PCT
 	var size: Vector2 = hit["size"]
 	var center := Vector2(hero.facing * (4.0 + size.x / 2.0), -size.y / 2.0)
 	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
@@ -613,6 +667,8 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	_end_act(hero, hit, center, info)
 	if linked:
 		_return_window = recovery + COMBO_WINDOW
+		if pilot_p04 and not charged:
+			_pilot_ct_window = _return_window
 	_blood_wave(hero, size.x)
 
 
@@ -738,7 +794,8 @@ func tick_act(hero: Hero, delta: float) -> void:
 				return
 			if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 				Sfx.play(&"charged")
-			if hero.act_time >= CHARGE_MAX or (hero.act_time >= HEAVY_WINDUP and not hero.intent.heavy_held):
+			var windup: float = PILOT_H3_WINDUP if _pilot_h3 else (PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP)
+			if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
 				_guillotine(hero, hero.act_time >= CHARGE_TIME)
 		Hero.Act.PLUNGE:
 			if hero.is_on_floor():
@@ -759,7 +816,7 @@ static func enemies_in(hero: Hero, rect: Rect2) -> Array[Enemy]:
 	var out: Array[Enemy] = []
 	for node: Node in hero.get_tree().get_nodes_in_group(&"enemies"):
 		var e := node as Enemy
-		if e != null and e.is_alive() and e.body_rect().intersects(rect):
+		if Combat.same_world(hero, e) and e.is_alive() and e.body_rect().intersects(rect):
 			out.append(e)
 	return out
 

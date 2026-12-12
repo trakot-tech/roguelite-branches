@@ -1,0 +1,20 @@
+{
+  "explication": "Bornes d'équilibrage contrôlées automatiquement par le vérificateur du studio à chaque modification. Valeurs [D] du 07/12 (Claude), à confirmer en jeu [T].",
+  "bornes": [
+    {"nom": "PV de base d'un monstre d'Organica", "fichiers": "scripts/enemies/organica/*.gd",
+     "motif": "^\\s*max_hp = (?P<valeur>\\d+)\\s*$", "min": 10, "max": 120,
+     "pourquoi": "monstre ordinaire : 2 à 12 coups du Sabreur au stade Originel"},
+    {"nom": "dégâts d'une attaque de monstre d'Organica", "fichiers": "scripts/enemies/organica/*.gd",
+     "motif": "AttackSpec\\.make\\(&\"\\w+\", &\"\\w+\", [\\d.]+, [\\d.]+, [\\d.]+, (?P<valeur>\\d+)\\)", "min": 3, "max": 20,
+     "pourquoi": "un héros encaisse au moins 5 coups d'un monstre ordinaire avant de tomber"},
+    {"nom": "annonce d'une attaque de monstre d'Organica (secondes)", "fichiers": "scripts/enemies/organica/*.gd",
+     "motif": "AttackSpec\\.make\\(&\"\\w+\", &\"\\w+\", (?P<valeur>[\\d.]+),", "min": 0.3, "max": 1.5,
+     "pourquoi": "chaque attaque est annoncée assez tôt pour être évitée (pilier : lisibilité)"},
+    {"nom": "PV de base d'un cœur d'Organica", "fichiers": "scripts/enemies/organica_heart.gd",
+     "motif": "const BASE_HP: int = (?P<valeur>\\d+)", "min": 300, "max": 1200,
+     "pourquoi": "combat de cœur de 1 à 3 minutes"},
+    {"nom": "dégâts de base d'un cœur d'Organica", "fichiers": "scripts/enemies/organica_heart.gd",
+     "motif": "const BASE_(?:CONTRACTION|WAVE): int = (?P<valeur>\\d+)", "min": 5, "max": 25,
+     "pourquoi": "un cœur ne tue pas un héros en moins de 4 coups"}
+  ]
+}

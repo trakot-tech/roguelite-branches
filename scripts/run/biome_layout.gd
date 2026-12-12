@@ -931,12 +931,17 @@ static func coop_apply_geometry(def: Dictionary, raw: Variant, expected: String)
 ## Définition d'essai, avec un seuil fixe par voisin, même du côté fermé d'une valve.
 static func organica_room_def(room_id: int, plan: Dictionary, grid: TerrainGrid, variant_id: int) -> Dictionary:
 	var neighbors: Dictionary = {}
-	for link: Dictionary in plan["links"]:
+	var visible_links: Array[int] = []
+	var links: Array = plan["links"]
+	for link_id: int in range(links.size()):
+		var link: Dictionary = links[link_id]
 		var source: int = link["from"]
 		var target: int = link["to"]
 		if source == room_id:
+			visible_links.append(link_id)
 			neighbors[target] = true
 		elif target == room_id:
+			visible_links.append(link_id)
 			neighbors[source] = link["kind"] != &"valve"
 	var ids: Array = neighbors.keys()
 	ids.sort()
@@ -944,6 +949,7 @@ static func organica_room_def(room_id: int, plan: Dictionary, grid: TerrainGrid,
 	var entries: Dictionary = {"arrival": Vector2(412, 160)}
 	var gates: Array[Dictionary] = []
 	var exits: Array[Vector2] = []
+	var closed_valves: Array[Vector2] = []
 	for index: int in range(ids.size()):
 		var neighbor: int = ids[index]
 		var feet := Vector2(84 + 56 * index, 160)
@@ -954,6 +960,8 @@ static func organica_room_def(room_id: int, plan: Dictionary, grid: TerrainGrid,
 			gate["label"] = "Salle %d" % neighbor
 			gates.append(gate)
 			exits.append(feet)
+		else:
+			closed_valves.append(feet)
 	if room_id == plan["exit"]:
 		var feet := Vector2(444, 160)
 		gates.append(_passage(&"sortie", feet, &"sortie", "arrival"))
@@ -966,6 +974,7 @@ static func organica_room_def(room_id: int, plan: Dictionary, grid: TerrainGrid,
 		"solid": SectorBuilder.solid_rects(grid), "platforms": grid.one_way_rects(),
 		"hazards": grid.hazard_rects(), "fragile": [], "entries": entries, "gates": gates,
 		"exits": exits, "grunts": [], "lanceurs": [], "dummies": [], "trouvailles": [], "sources": [],
+		"organica_visible_links": visible_links, "organica_closed_valves": closed_valves,
 		"boss": null,
 	}
 	def["room_terrain"] = {"p": "organica:%d" % room_id, "v": 1, "passage": variant_id,

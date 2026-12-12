@@ -16,6 +16,11 @@ const CONFIRM_TIME: float = 0.8
 static var local_slot: int = 1
 
 var owner_slot: int = 1
+## Place 0 = coffre « libre » à deux : le premier joueur qui le prend le garde pour lui seul.
+## [D] 10/12 (Conseil) : avant, le coffre était toujours à l'hôte et l'invité ne pouvait jamais l'ouvrir.
+const FREE_SLOT: int = 0
+## Coffre libre : temps de maintien de chaque joueur (place -> secondes), tenu par l'hôte.
+var _holds: Dictionary = {}
 var offer_kind: StringName = &"relic"  # Reliques, techniques et améliorations d’expédition.
 var offer_id: StringName = &""
 var is_taken: bool = false
@@ -62,6 +67,9 @@ func _physics_process(delta: float) -> void:
 	queue_redraw()
 	if not active or is_taken:
 		return
+	if owner_slot == FREE_SLOT:
+		_process_free(delta)
+		return
 	var h := owner_hero()
 	if h == null or h.is_dead() or h.absent or not is_on_it(h):
 		selecting = false
@@ -91,6 +99,28 @@ func _physics_process(delta: float) -> void:
 			_grant(h, selection)
 	else:
 		hold = 0.0
+
+
+## Coffre libre : chaque joueur dessus remplit son propre compteur. Le premier à TAKE_TIME le prend ;
+## si deux finissent à la même image, celui qui a commencé le premier (compteur le plus haut), puis l'hôte.
+func _process_free(delta: float) -> void:
+	var winner: Hero = null
+	var best: float = -1.0
+	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
+		var h := node as Hero
+		if h == null:
+			continue
+		var on_it: bool = not h.is_dead() and not h.absent and is_on_it(h) and h.intent.interact_held
+		var time: float = float(_holds.get(h.player_slot, 0.0)) + delta if on_it else 0.0
+		_holds[h.player_slot] = time
+		if time >= TAKE_TIME and (time > best or (time == best and h.player_slot < winner.player_slot)):
+			winner = h
+			best = time
+	hold = 0.0
+	for time: float in _holds.values():
+		hold = maxf(hold, time)
+	if winner != null:
+		_grant(winner, -1)
 
 
 func _grant(h: Hero, replace_slot: int) -> void:
@@ -128,7 +158,7 @@ func _grant(h: Hero, replace_slot: int) -> void:
 			return
 	is_taken = true
 	Sfx.play(&"reward")
-	taken.emit(owner_slot, offer_kind, offer_id, destroyed)
+	taken.emit(h.player_slot if owner_slot == FREE_SLOT else owner_slot, offer_kind, offer_id, destroyed)
 	queue_free()
 
 
@@ -160,7 +190,7 @@ var _base: Texture2D  # référence gardée (sinon texture libérée = blanc)
 
 
 func _draw() -> void:
-	var mine: bool = owner_slot == local_slot
+	var mine: bool = owner_slot == local_slot or owner_slot == FREE_SLOT
 	var a: float = 1.0 if mine else 0.35
 	_base = SectorDecor.prop("reward_pedestal")
 	if _base != null:
@@ -173,7 +203,7 @@ func _draw() -> void:
 	var tint := Color(1, 1, 1, a)
 	var font := GameSettings.BODY_FONT
 	var font_size := GameSettings.FONT_NATIVE
-	var owner := owner_hero() if mine else null
+	var owner := _local_hero() if owner_slot == FREE_SLOT else owner_hero() if mine else null
 	var caption := offer_name() if (icon != null or offer_kind in [&"arme", &"coffre"]) and is_on_it(owner) else ""
 	var width := font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var left := -8.0 if caption.is_empty() else -roundf((width + 18.0) / 2.0)
@@ -188,13 +218,21 @@ func _draw() -> void:
 		var at := Vector2(left + 18.0, -12 + bob)
 		draw_string_outline(font, at, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color.BLACK)
 		draw_string(font, at, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, tint)
-	var tag := "J%d" % owner_slot
+	var tag := "Libre" if owner_slot == FREE_SLOT else "J%d" % owner_slot
 	var tag_width := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	draw_string(font, Vector2(-roundf(tag_width / 2.0), -25 + bob), tag,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, tint)
 	if hold > 0.0:
 		var total: float = CONFIRM_TIME if selecting else TAKE_TIME
 		draw_rect(Rect2(-10, 2, 20.0 * clampf(hold / total, 0.0, 1.0), 2), Color(1, 1, 1, 0.9))
+
+
+func _local_hero() -> Hero:
+	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
+		var h := node as Hero
+		if h != null and h.player_slot == local_slot:
+			return h
+	return null
 
 
 func net_type() -> StringName:

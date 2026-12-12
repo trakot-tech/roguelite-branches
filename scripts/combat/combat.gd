@@ -21,6 +21,20 @@ const THREAT_GROUP: StringName = &"threats"
 const NET_ENTITY_GROUP: StringName = &"net_entities"
 
 
+## Les coordonnées de deux SubViewport indépendants ne sont pas comparables.
+static func world_of(node: Node2D) -> World2D:
+	return node.get_world_2d() if is_instance_valid(node) and node.is_inside_tree() else null
+
+
+## Les parcours capturent leur monde une fois, puis lisent chaque candidat utile au plus une fois.
+static func in_world(reference: World2D, node: Node2D) -> bool:
+	return reference != null and world_of(node) == reference
+
+
+static func same_world(a: Node2D, b: Node2D) -> bool:
+	return in_world(world_of(a), b)
+
+
 ## `adjust` (facultatif, V3) : appelé pour chaque cible, retourne le coup à lui appliquer (ex. tranchant extérieur).
 static func hit_rect(source: Node2D, center: Vector2, size: Vector2, info: DamageInfo, mask: int = ENEMY_MASK, mastery_track: int = -1, adjust: Callable = Callable()) -> int:
 	var shape := RectangleShape2D.new()

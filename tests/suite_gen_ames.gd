@@ -94,10 +94,15 @@ func _expedition(arena: TestArena, departure: StringName, kind: StringName, appr
 	if not _cross(arena, previous, previous):
 		return false
 	var checkpoint := SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise")
+	var read_error := SaveStore.last_error
 	var saved_run: Variant = checkpoint.get("run", {})
-	t.check(saved_run is Dictionary and arena.recovery_problem(checkpoint).is_empty()
-		and BiomeRoomState.defeated(BiomeRoomState.read(saved_run, room), post),
-		"Âmes : le point de reprise suivant conserve la victoire de %s" % kind)
+	# Relevés séparés : reprise trop ancienne (écriture ratée), reprise refusée, ou victoire absente.
+	var fresh_checkpoint: bool = int(checkpoint.get("sector_version", -1)) == arena.sector_version
+	var problem: String = arena.recovery_problem(checkpoint)
+	var kept: bool = saved_run is Dictionary and BiomeRoomState.defeated(BiomeRoomState.read(saved_run, room), post)
+	t.check(fresh_checkpoint and problem.is_empty() and kept,
+		"Âmes : le point de reprise suivant conserve la victoire de %s (à jour %s, problème « %s », victoire %s, erreur « %s », journal %s)"
+		% [kind, fresh_checkpoint, problem, kept, read_error, arena.save_log.slice(-3)])
 	if not _cross(arena, room, room):
 		return false
 	t.check(arena.biome_miniboss == null, "Âmes : %s reste absent à la revisite après sa défaite" % kind)

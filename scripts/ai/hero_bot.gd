@@ -227,7 +227,7 @@ var _reward_tries: Dictionary = {}
 func _reward_step(delta: float) -> bool:
 	for node: Node in get_tree().get_nodes_in_group(&"pedestals"):
 		var p := node as RewardPedestal
-		if p == null or p.owner_slot != hero.player_slot or p.is_taken or p.refused or p.is_queued_for_deletion():
+		if p == null or (p.owner_slot != hero.player_slot and p.owner_slot != RewardPedestal.FREE_SLOT) or p.is_taken or p.refused or p.is_queued_for_deletion():
 			continue
 		if p.offer_kind == &"relic" and hero.loadout.is_full():
 			continue

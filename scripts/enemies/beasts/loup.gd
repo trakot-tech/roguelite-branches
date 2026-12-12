@@ -41,6 +41,25 @@ func _preferred_distance() -> float:
 	return 40.0 if _rest > 0.0 else 24.0
 
 
+## P04 · M06 [T] : en file, 76 px si le bond est possible, sinon 40 (jamais 52 : ni morsure ni bond).
+## Le choix ne change qu'après 20 images dans le nouvel état (pas d'oscillation).
+var _pinch_leap: bool = true
+var _pinch_leap_frames: int = 0
+
+
+func _pinch_distance() -> float:
+	var room: bool = target != null and free_run(1 if target.global_position.x >= global_position.x else -1, 80.0) >= 76.0
+	_pinch_leap_frames = _pinch_leap_frames + 1 if room != _pinch_leap else 0
+	if _pinch_leap_frames >= 20:
+		_pinch_leap = room
+		_pinch_leap_frames = 0
+	return 76.0 if _pinch_leap else 40.0
+
+
+func _pinch_reach() -> float:
+	return 28.0
+
+
 func _on_windup_start(spec: AttackSpec) -> void:
 	if spec == leap and target != null:
 		aim_point = Vector2(target.global_position.x, global_position.y)

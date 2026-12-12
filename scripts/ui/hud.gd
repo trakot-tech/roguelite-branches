@@ -28,6 +28,8 @@ var ping_ms: float = -1.0
 
 var encounter_name: String = ""
 var banner: String = ""
+## Message de CE joueur seulement (jamais envoyé à l'autre joueur), affiché sous la bannière.
+var local_notice: String = ""
 ## Conversation avec un PNJ ouverte (NpcTalk) : les consignes centrales s'effacent sous la boîte de dialogue.
 var dialogue_open: bool = false
 ## Début guidé (DebutGuide) : guide du Refuge en cours ; E8 = invites « prendre » / « boire » renforcées (plus grandes)
@@ -291,13 +293,13 @@ func _process(delta: float) -> void:
 	_run.text = "   ".join(parts)
 	if not corruption_text.is_empty():
 		_run.text += ("\n" if not _run.text.is_empty() else "") + corruption_text
-	_banner.text = banner
+	_banner.text = banner if local_notice.is_empty() else (local_notice if banner.is_empty() else banner + "\n" + local_notice)
 	var boss := _boss()
 	_boss_bar.visible = boss != null
 	_boss_label.visible = boss != null
 	if boss != null:
 		var title: String = boss.boss_title() if boss.has_method("boss_title") else "Boss provisoire"
-		_boss_label.text = "%s%s" % [title, "  —  phase 2" if int(boss.get("boss_phase")) == 2 else ""]
+		_boss_label.text = boss_label_text(boss, title)
 		_boss_bar.queue_redraw()
 	_set_icon_text(_loadout, _loadout_text() if is_instance_valid(hero) and hero.data != null else "")
 	_update_mastery(delta)
@@ -328,7 +330,7 @@ func _layout_messages(bottom: float) -> void:
 
 	_banner.position.y = maxf(150.0, bottom + 4.0)
 	var banner_bottom := _banner.position.y + _banner.get_minimum_size().y
-	_banner.visible = not banner.is_empty() and not is_instance_valid(report_panel) and banner_bottom <= limit
+	_banner.visible = not _banner.text.is_empty() and not is_instance_valid(report_panel) and banner_bottom <= limit
 	if _banner.visible:
 		bottom = banner_bottom
 
@@ -516,6 +518,22 @@ func _revive_text() -> String:
 	return ""
 
 
+## Nom du boss et sa phase. Un boss peut donner son propre texte avec phase_label().
+static func boss_label_text(boss: Enemy, title: String) -> String:
+	if boss.has_method("phase_label"):
+		var own: String = boss.phase_label()
+		return title if own.is_empty() else "%s  —  %s" % [title, own]
+	return "%s%s" % [title, "  —  phase 2" if int(boss.get("boss_phase")) == 2 else ""]
+
+
+## Traits sur la barre de vie aux seuils de phase (mi-vie par défaut).
+static func boss_bar_marks(boss: Enemy) -> Array[float]:
+	var marks: Array[float] = [0.5]
+	if boss.has_method("phase_marks"):
+		marks.assign(boss.phase_marks())
+	return marks
+
+
 func _draw_boss_bar() -> void:
 	var boss := _boss()
 	if boss == null:
@@ -523,7 +541,8 @@ func _draw_boss_bar() -> void:
 	var ratio: float = float(boss.health.hp) / float(boss.health.max_hp)
 	_boss_bar.draw_rect(Rect2(0, 0, BOSS_BAR_WIDTH, 6), Color(0, 0, 0, 0.75))
 	_boss_bar.draw_rect(Rect2(1, 1, (BOSS_BAR_WIDTH - 2.0) * ratio, 4), Color(0.75, 0.3, 0.8))
-	_boss_bar.draw_rect(Rect2(BOSS_BAR_WIDTH / 2.0, 0, 1, 6), Color(1, 1, 1, 0.6))
+	for mark: float in boss_bar_marks(boss):
+		_boss_bar.draw_rect(Rect2(BOSS_BAR_WIDTH * mark, 0, 1, 6), Color(1, 1, 1, 0.6))
 
 
 func _cd_text(cd: Cooldown) -> String:
@@ -557,7 +576,7 @@ func _loadout_text() -> String:
 func _reward_text() -> String:
 	for node: Node in get_tree().get_nodes_in_group(&"pedestals"):
 		var p := node as RewardPedestal
-		if p == null or p.owner_slot != hero.player_slot or not p.is_on_it(hero):
+		if p == null or (p.owner_slot != hero.player_slot and p.owner_slot != RewardPedestal.FREE_SLOT) or not p.is_on_it(hero):
 			continue
 		if p.offer_kind == &"coffre":
 			return "%s\n%s" % [p.offer_name(), InputHints.hold(&"interact", "ouvrir")]

@@ -111,6 +111,19 @@ var _guest_token: String = ""
 var _guest_coop_capable: bool = false
 var _guest_esprit_capable: bool = false
 var _guest_final_capable: bool = false
+var _guest_organica_capable: bool = false
+var _guest_organica_split_capable: bool = false
+# Barrière fiable : le client ferme ses écritures avant que le seuil
+# n'autorise la séparation. La file durable de l'hôte reste l'unique source.
+const SPLIT_REWARD_FENCE_TIMEOUT_MS: int = 2500
+var _split_fence_seq: int = 0
+var _split_fence_peer: int = 0
+var _split_fence_ack: bool = false
+var _split_fence_until: int = 0
+var _client_split_fence_seq: int = 0
+var _client_split_rewards_frozen: bool = false
+var test_split_frozen_receives: int = 0
+var test_profile_reward_acks: Dictionary = {}
 var guest_faucheuse_unlocked: bool = false
 var guest_techniques: Array[StringName] = []
 ## V2.5 : talents, voie et arme de l'invité (un résumé par héros, revalidé ici) ; récompenses en attente pour lui.
@@ -244,6 +257,8 @@ func join(address: String, port: int, token: String, hero_id: StringName) -> Err
 	_peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)  # identique des deux côtés
 	multiplayer.multiplayer_peer = _peer
 	last_snapshot_tick = -1
+	_client_split_fence_seq = 0
+	_client_split_rewards_frozen = false
 	_client_entities.clear()
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
@@ -296,6 +311,8 @@ func _on_peer_disconnected(id: int) -> void:
 	if id != _guest_peer:
 		return
 	_guest_peer = 0
+	_split_fence_peer = 0
+	_split_fence_ack = false
 	_reserve_left = RESERVE_TIME
 	if arena.coop_biomes_active:
 		_guest_ready_visit = -1
@@ -328,8 +345,12 @@ func _join_techniques() -> Array[StringName]:
 func _join_options() -> Dictionary:
 	if test_omit_coop_capability:
 		return {}
-	return {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true,
+	var options := {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
 		"faucheuse_unlocked": arena.profile != null and arena.profile.faucheuse_unlocked()}
+	if arena.net_config.get("organica_split_trial", false) == true:
+		options["organica_split"] = true
+		options["organica_split_reward_fence"] = true
+	return options
 
 
 func _on_connection_failed() -> void:
@@ -360,10 +381,18 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 				"coop_v4": options.get("coop_v4", false) == true,
 				"boss_esprit": options.get("boss_esprit", false) == true,
 				"boss_veilleur": options.get("boss_veilleur", false) == true,
+				"organica": options.get("organica", false) == true,
+				"organica_split": options.get("organica_split", false) == true,
+				"organica_split_reward_fence": options.get("organica_split_reward_fence", false) == true,
 				"faucheuse_unlocked": options.get("faucheuse_unlocked", null),
 			}
 		return
 	if _guest_peer != 0 and peer == _guest_peer:
+		if roster.has("organica_split_reward_ready"):
+			var seq: Variant = roster["organica_split_reward_ready"]
+			if peer == _split_fence_peer and seq is int and seq == _split_fence_seq:
+				_split_fence_ack = true
+			return
 		if arena.coop_biomes_active and roster.has("coop_reward_ack"):
 			var ids: Variant = roster.get("coop_reward_ack", [])
 			if ids is Array and ids.size() <= COOP_REWARD_BATCH:
@@ -389,6 +418,10 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		or (techniques is Dictionary and techniques.get("coop_v4", false) == true)
 	var esprit_capable: bool = options.get("boss_esprit", false) == true
 	var final_capable: bool = options.get("boss_veilleur", false) == true
+	# Relecture GPT de Floz (11/12) : capacité facultative, même protocole ; seules les salles d'Organica l'exigent.
+	var organica_capable: bool = options.get("organica", false) == true
+	var split_capable: bool = organica_capable and options.get("organica_split", false) == true \
+		and options.get("organica_split_reward_fence", false) == true
 	var refusal: String = ""
 	if protocol != PROTOCOL:
 		refusal = "Version incompatible (jeu hôte : protocole %d, invité : %d). Mettez les deux jeux à la même version." % [PROTOCOL, protocol]
@@ -398,8 +431,14 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		refusal = "Cette expédition V4 inclut le nouveau combat de l’Esprit. Mettez le jeu de l’invité à jour."
 	elif arena.coop_biomes_active and arena.encounter == BiomeLayout.FINAL_ROOM and not final_capable:
 		refusal = "La Retenue nécessite une mise à jour du jeu de l’invité."
+	elif arena.coop_biomes_active and arena.in_organica_rooms() and not organica_capable:
+		refusal = "Organica nécessite une mise à jour du jeu de l’invité."
 	elif not is_valid_token(token):
 		refusal = "Jeton invalide"
+	elif arena.organica_split_checkpoint_protected() and token != _guest_token:
+		refusal = "Place réservée au joueur déconnecté"
+	elif arena.organica_split_checkpoint_protected() and not split_capable:
+		refusal = "La place réservée nécessite l’option d’essai de séparation."
 	elif _guest_peer != 0 and token != _guest_token:
 		refusal = "Partie complète"
 	elif _guest_peer == 0 and _reserve_left >= 0.0 and token != _guest_token:
@@ -417,6 +456,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	_guest_coop_capable = capable
 	_guest_esprit_capable = esprit_capable
 	_guest_final_capable = final_capable
+	_guest_organica_capable = organica_capable
+	_guest_organica_split_capable = split_capable
 	guest_regional_loot = false
 	guest_techniques = PlayerProfile.network_techniques(techniques.get("techniques", []) if techniques is Dictionary else techniques)
 	_apply_guest_join_options(options, token == _guest_token)
@@ -434,6 +475,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		# Même jeton alors que l'ancienne connexion n'a pas encore expiré (plantage, Wi-Fi) :
 		# la nouvelle connexion reprend la place, l'ancienne est fermée.
 		var old: int = _guest_peer
+		_split_fence_peer = 0
+		_split_fence_ack = false
 		_guest_peer = 0
 		_disconnect_later(old)
 		returning = true
@@ -448,6 +491,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		arena._enforce_hero_locks()
 		guest_returned.emit(GUEST_SLOT)
 	else:
+		arena.forget_organica_guest_state()
 		_guest_token = token
 		guest_progress.clear()
 		arena.spawn_guest(_guest_starting_hero(hero_id))
@@ -487,6 +531,60 @@ func guest_supports_final() -> bool:
 	return guest_connected() and _guest_final_capable
 
 
+## L'invité sait reconstruire les salles d'Organica (capacité annoncée à la connexion).
+func guest_supports_organica() -> bool:
+	return guest_connected() and _guest_organica_capable
+
+
+func guest_supports_organica_split() -> bool:
+	return guest_connected() and _guest_organica_split_capable
+
+
+func begin_organica_reward_fence() -> void:
+	if not guest_supports_organica_split() or _split_fence_peer == _guest_peer:
+		return
+	_split_fence_seq += 1
+	_split_fence_peer = _guest_peer
+	_split_fence_ack = false
+	_split_fence_until = Time.get_ticks_msec() + SPLIT_REWARD_FENCE_TIMEOUT_MS
+	_rpc_guest_rewards.rpc_id(_split_fence_peer, {"organica_split_reward_fence": [_split_fence_seq, true]})
+
+
+func organica_reward_fence_ready() -> bool:
+	return _split_fence_peer != 0 and _split_fence_peer == _guest_peer and _split_fence_ack
+
+
+func organica_reward_fence_expired() -> bool:
+	return _split_fence_peer != 0 and not _split_fence_ack and Time.get_ticks_msec() >= _split_fence_until
+
+
+func end_organica_reward_fence() -> void:
+	var peer := _split_fence_peer
+	_split_fence_peer = 0
+	_split_fence_ack = false
+	if peer == 0 or peer != _guest_peer:
+		return
+	_rpc_guest_rewards.rpc_id(peer, {"organica_split_reward_fence": [_split_fence_seq, false]})
+	_coop_reward_retry_ms = 0
+	_send_guest_earned()
+	_flush_guest_rewards()
+
+
+func _client_set_organica_reward_fence(value: Variant) -> void:
+	if not arena.net_config.get("organica_split_trial", false) or not value is Array or value.size() != 2:
+		return
+	var seq: Variant = value[0]
+	var hold: Variant = value[1]
+	if not seq is int or not hold is bool or seq <= 0 or seq < _client_split_fence_seq:
+		return
+	if seq == _client_split_fence_seq and hold:
+		return  # ne rouvre jamais un gel que cette séquence a déjà levé
+	_client_split_fence_seq = seq
+	_client_split_rewards_frozen = hold
+	if hold:
+		_emit(func() -> void: _rpc_zz_clan_roster.rpc_id(1, {"organica_split_reward_ready": seq}), false)
+
+
 func _accept_guest(peer: int) -> void:
 	if arena.coop_biomes_active and is_instance_valid(arena.biome_merchant):
 		arena.biome_merchant.reset_hold(GUEST_SLOT)
@@ -495,6 +593,11 @@ func _accept_guest(peer: int) -> void:
 	if not arena._coop_travel_pending.is_empty():
 		arena._cancel_coop_travel("La place de l’invité a changé.")
 	_rpc_join_accepted.rpc_id(peer, GUEST_SLOT)
+	if arena.organica_split_checkpoint_protected():
+		# Une nouvelle instance repart sans gel local ; le même canal fiable
+		# ferme ses écritures avant tout nouvel envoi de gains.
+		_split_fence_peer = 0
+		begin_organica_reward_fence()
 	_send_guest_earned()
 	_flush_guest_rewards()
 	_sent_meta_hash = 0  # renvoyer les méta-données au nouvel invité
@@ -513,7 +616,7 @@ func grant_guest_techniques(ids: Array[StringName]) -> void:
 
 
 func _send_guest_earned() -> void:
-	if _guest_peer != 0 and not _guest_earned.is_empty():
+	if _guest_peer != 0 and _split_fence_peer == 0 and not arena.organica_split_checkpoint_protected() and not _guest_earned.is_empty():
 		_rpc_guest_earned.rpc_id(_guest_peer, _guest_earned)
 
 
@@ -604,7 +707,10 @@ func _guest_gated() -> bool:
 func _rpc_map_ready(visit: int) -> void:
 	if is_host() and multiplayer.get_remote_sender_id() == _guest_peer \
 			and (not arena.coop_biomes_active or visit == arena.sector_version):
+		var first_confirmation: bool = _guest_ready_visit != visit
 		_guest_ready_visit = visit
+		if first_confirmation and arena.coop_biomes_active and _guest_organica_capable:
+			arena.observe_organica_guest()
 
 
 ## Hôte : l'invité signale que son début guidé est actif (bit BIT_GUIDED de ses intentions, sans RPC nouveau).
@@ -1118,14 +1224,16 @@ func _collect_wire_stats() -> void:
 
 func build_snapshot() -> Dictionary:
 	_tick += 1
+	var scoped: bool = arena.organica_split_active()
 	var heroes: Array = []
 	for slot: int in arena.heroes:
 		var h := arena.hero_for_slot(slot)
 		if h != null:
-			heroes.append([slot, h.net_state()])
+			heroes.append([slot, arena.guest_organica_split_host_view() if scoped and slot == HOST_SLOT else h.net_state()])
 	var ents: Array = []
 	for node: Node in get_tree().get_nodes_in_group(ENTITY_GROUP):
-		if node.is_queued_for_deletion() or not arena.is_ancestor_of(node):
+		if node.is_queued_for_deletion() or not arena.is_ancestor_of(node) \
+				or (scoped and not arena.guest_organica_split_contains(node)):
 			continue
 		var id: int = node.get_meta(&"net_id", 0)
 		if id == 0:
@@ -1234,6 +1342,20 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"imprint": "res://scripts/world/imprint.gd",
 	&"heal_source": "res://scripts/world/heal_source.gd",
 	&"npc": "res://scripts/npc/npc_actor.gd",
+	# Organica (récit H-5) : les 10 espèces et les cœurs.
+	&"rampant": "res://scripts/enemies/organica/organica_crawler.gd",
+	&"oeil": "res://scripts/enemies/organica/organica_eye.gd",
+	&"gardien": "res://scripts/enemies/organica/organica_guardian.gd",
+	&"sangsue": "res://scripts/enemies/organica/organica_leech.gd",
+	&"anticorps": "res://scripts/enemies/organica/organica_antibody.gd",
+	&"gueule": "res://scripts/enemies/organica/organica_maw.gd",
+	&"assimile": "res://scripts/enemies/organica/organica_assimilated.gd",
+	&"genitrice": "res://scripts/enemies/organica/organica_brooder.gd",
+	&"tisseur": "res://scripts/enemies/organica/organica_weaver.gd",
+	&"devoreur": "res://scripts/enemies/organica/organica_devourer.gd",
+	&"organica_heart": "res://scripts/enemies/organica_heart.gd",
+	&"organica_primordial": "res://scripts/enemies/organica_primordial.gd",
+	&"organica_worm": "res://scripts/enemies/organica_worm_boss.gd",
 }
 
 
@@ -1479,6 +1601,11 @@ func queue_coop_profile_rewards(staged: Dictionary) -> bool:
 
 
 func _save_coop_reward_outbox() -> bool:
+	# La file durable et la distribution ne bougent pas durant la séparation.
+	# Un lot reçu sous le gel client n’est ni écrit ni acquitté. Il reste
+	# dans cette file et sera renvoyé après la réunion.
+	if arena.organica_split_checkpoint_protected():
+		return not _coop_reward_dirty
 	if _coop_reward_dirty:
 		# Une session sans dossier utilise la file en mémoire.
 		_coop_reward_dirty = not _coop_reward_path.is_empty() \
@@ -1498,7 +1625,7 @@ func _coop_pending_batch(recipient: String) -> Dictionary:
 
 
 func _pump_coop_profile_rewards(now: int) -> void:
-	if not arena.coop_biomes_active or now < _coop_reward_retry_ms \
+	if not arena.coop_biomes_active or arena.organica_split_checkpoint_protected() or now < _coop_reward_retry_ms \
 			or (_coop_reward_outbox.is_empty() and not _coop_reward_dirty):
 		return
 	_coop_reward_retry_ms = now + 1000
@@ -1508,16 +1635,18 @@ func _pump_coop_profile_rewards(now: int) -> void:
 	var local_batch := _coop_pending_batch("host")
 	if not local_batch.is_empty():
 		_ack_coop_profile_rewards("host", arena.commit_coop_profile_rewards(local_batch))
-	if _guest_peer != 0:
+	if _guest_peer != 0 and _split_fence_peer == 0:
 		var batch := _coop_pending_batch(coop_reward_recipient(GUEST_SLOT))
 		if not batch.is_empty():
 			var peer: int = _guest_peer
 			_emit(func() -> void:
-				if peer == _guest_peer:
+				if peer == _guest_peer and _split_fence_peer == 0 and not arena.organica_split_checkpoint_protected():
 					_rpc_guest_rewards.rpc_id(peer, {"coop_receipts_v4": batch}), false)
 
 
 func _ack_coop_profile_rewards(recipient: String, ids: Array) -> void:
+	if arena.organica_split_checkpoint_protected():
+		return  # on redemande le reçu distinct à la réunion, sans réécrire .gains
 	var pending: Variant = _coop_reward_outbox.get(recipient, {})
 	if not pending is Dictionary:
 		return
@@ -1532,11 +1661,19 @@ func _ack_coop_profile_rewards(recipient: String, ids: Array) -> void:
 func _receive_coop_profile_rewards(batch: Variant) -> void:
 	if not arena.coop_biomes_active or not batch is Dictionary or batch.size() > COOP_REWARD_BATCH:
 		return
+	if _client_split_rewards_frozen:
+		if arena.net_config.has("net_test"):
+			test_split_frozen_receives += 1
+		return  # aucun ACK : l'hôte garde le lot durable et le renverra
 	if arena.net_config.has("net_test"):
 		test_coop_reward_deliveries += 1
 	var ids := arena.commit_coop_profile_rewards(batch)
 	if not ids.is_empty() and not test_hold_coop_reward_ack:
-		_emit(func() -> void: _rpc_zz_clan_roster.rpc_id(1, {"coop_reward_ack": ids}), false)
+		_emit(func() -> void:
+			if arena.net_config.has("net_test"):
+				for id: String in ids:
+					test_profile_reward_acks[id] = int(test_profile_reward_acks.get(id, 0)) + 1
+			_rpc_zz_clan_roster.rpc_id(1, {"coop_reward_ack": ids}), false)
 
 
 ## Hôte : récompenses de l'invité regroupées par héros ; envoyées tout de suite s'il est là, sinon à son retour.
@@ -1554,7 +1691,7 @@ func queue_guest_rewards(hero_id: StringName, xp: int, gold: int, essence: int, 
 
 
 func _flush_guest_rewards() -> void:
-	if _guest_peer == 0 or _guest_rewards.is_empty():
+	if _guest_peer == 0 or _split_fence_peer != 0 or arena.organica_split_checkpoint_protected() or _guest_rewards.is_empty():
 		return
 	var payload: Dictionary = {}
 	for h: StringName in _guest_rewards:
@@ -1566,7 +1703,9 @@ func _flush_guest_rewards() -> void:
 @rpc("authority", "call_remote", "reliable")
 func _rpc_guest_rewards(raw: Variant) -> void:
 	if is_client() and local_slot == GUEST_SLOT and multiplayer.get_remote_sender_id() == 1:
-		if raw is Dictionary and raw.has("coop_receipts_v4"):
+		if raw is Dictionary and raw.has("organica_split_reward_fence"):
+			_client_set_organica_reward_fence(raw["organica_split_reward_fence"])
+		elif raw is Dictionary and raw.has("coop_receipts_v4"):
 			_receive_coop_profile_rewards(raw.get("coop_receipts_v4", {}))
 		else:
 			arena.save_guest_rewards(raw)

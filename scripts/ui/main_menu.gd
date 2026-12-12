@@ -60,12 +60,20 @@ var _puits_smoke: Dictionary = {}
 const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 
 
+# Une sortie protégée doit vraiment afficher le menu, même depuis un
+# lancement direct en ligne de commande. L’option n’est consommée qu’une fois.
+static var suppress_direct_launch_once: bool = false
+
+
 func _ready() -> void:
 	get_tree().auto_accept_quit = true
+	var suppress_launch := suppress_direct_launch_once
+	suppress_direct_launch_once = false
 	GameSettings.ensure_loaded()
+	CombatPreview.apply()
 	var cfg := _parse_args()
 	var trial_return: bool = cfg.get("coop_biomes_trial", false) and cfg.get("mode", "") == "client" and last_message != ""
-	if cfg.has("mode") and not trial_return and not (cfg.get("coop_biomes_trial", false) and cfg["mode"] == "host"
+	if not suppress_launch and cfg.has("mode") and not trial_return and not (cfg.get("coop_biomes_trial", false) and cfg["mode"] == "host"
 			and not cfg.has("recovery") and not cfg.has("net_test")
 			and SaveStore.recovery_exists(_coop_trial_dir(cfg, "host"))):
 		GameSettings.apply()  # lancement direct (raccourcis .bat) : volume et plein écran respectés
@@ -584,6 +592,8 @@ func _parse_args() -> Dictionary:
 			cfg["net_test_legacy_coop"] = true
 		elif arg == "--organica-trial":
 			cfg["organica_trial"] = true
+		elif arg == "--organica-split-trial":
+			cfg["organica_split_trial"] = true
 		elif arg == "--coop-biomes-trial":
 			cfg["coop_biomes_trial"] = true
 		elif arg == "--no-predict":
@@ -657,9 +667,12 @@ func _launch(cfg: Dictionary) -> void:
 	if bool(cfg.get("resume_menu_rooms", false)):
 		cfg.merge({"biomes": true, "biome_rooms": true}, true)
 	if cfg.get("organica_trial", false) == true:
-		if cfg.get("dev", false) == true and cfg.get("mode", "") == "solo":
+		var trial_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
+		if cfg.get("dev", false) == true and (cfg.get("mode", "") == "solo" or trial_host):
 			var trial_dir: String = cfg.get("save_dir", "")
 			cfg["save_dir"] = "user://organica_trial" if trial_dir.is_empty() else trial_dir + "_organica"
+			if trial_host:
+				cfg["coop_profile_path"] = String(cfg["save_dir"]).path_join("profil_coop_v4.sav")
 			cfg.get_or_add("recovery", "resume")
 		else:
 			cfg.erase("organica_trial")
@@ -762,6 +775,12 @@ func _start_arena(cfg: Dictionary) -> void:
 		return
 	var arena: TestArena = ARENA_SCENE.instantiate()
 	arena.net_config = cfg
+	# Relecture GPT de Floz (11/12) : l'essai solo (--dev) passe aussi la salle d'attente.
+	var organica_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
+	var organica_solo: bool = cfg.get("mode", "") == "solo" and cfg.get("dev", false) == true
+	arena.organica_rooms = cfg.get("organica_trial", false) == true and (organica_host or organica_solo)
+	arena.organica_split_trial = organica_host and arena.organica_rooms and cfg.get("dev", false) == true \
+		and cfg.get("organica_split_trial", false) == true
 	arena.start_encounter = cfg.get("encounter", SectorDefs.START)
 	# J8 : routes générées sur demande (--generated) ; par défaut et dans les scénarios de test, on garde
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.
