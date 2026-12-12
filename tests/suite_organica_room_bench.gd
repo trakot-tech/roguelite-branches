@@ -35,6 +35,8 @@ func run(t: Node) -> void:
 		and a.beast.target == a.hero and b.beast.target == b.hero,
 		"Banc Organica : le ciblage réel de chaque monstre ignore le héros étranger pourtant plus proche")
 
+	_check_nearby_callbacks(t, a, b)
+
 	var mark := OrganicaHostRoomBench.add_test_solid(a.context.level, Rect2(750, 90, 20, 20), false)
 	await t._frames(2)
 	var query := PhysicsRayQueryParameters2D.create(Vector2(740, 100), Vector2(780, 100), Combat.WORLD_MASK)
@@ -58,6 +60,85 @@ func run(t: Node) -> void:
 		"Banc Organica : démonter une salle libère ses nœuds, l’autre continue sa physique et son ciblage")
 	bench.queue_free()
 	await t._frames(1)
+
+
+func _check_nearby_callbacks(t: Node, a: OrganicaHostRoomBench.MountedRoom,
+		b: OrganicaHostRoomBench.MountedRoom) -> void:
+	var local := OrganicaPopulation.create(&"anticorps", OrganicaBestiary.ORIGINEL, OrganicaHostility.DORMANCE, 99)
+	a.context.actors.add_child(local)
+	var h_scene: PackedScene = preload("res://scenes/heroes/hero.tscn")
+	var near := h_scene.instantiate() as Hero
+	near.use_device_input = false
+	a.context.actors.add_child(near)
+	var a_hero_pos := a.hero.position
+	var b_hero_pos := b.hero.position
+	var a_beast_pos := a.beast.position
+	var b_beast_pos := b.beast.position
+	var a_species := a.beast.species
+	var b_species := b.beast.species
+	var at := Vector2(740, 100)
+	a.beast.position = at
+	b.beast.position = at + Vector2(3, 0)
+	local.position = at + Vector2(15, 0)
+	a.beast.species = &"loup"
+	b.beast.species = &"rat_geant"
+	local.species = &"rat_geant"
+	t.check(a.beast._find_prey() == local, "Banc Organica : la proie locale reste choisie face à une étrangère plus proche")
+
+	a.beast.target = a.hero
+	b.beast.target = a.hero  # témoin volontaire : même cible mais mauvais espace
+	b.beast.phase = Enemy.Phase.WINDUP
+	local.target = a.hero
+	local.phase = Enemy.Phase.ACTIVE
+	t.check(a.beast._active_ally() == local and b.beast._active_ally() == null,
+		"Banc Organica : l’allié qui attaque est cherché dans le bon espace")
+
+	a.hero.position = at
+	b.hero.position = at + Vector2(24, 0)
+	near.position = at + Vector2(150, 0)
+	var ignored := not a.beast._near_other_hero(a.hero, 1.0, 24.0)
+	near.position = b.hero.position
+	t.check(ignored and a.beast._near_other_hero(a.hero, 1.0, 24.0),
+		"Banc Organica : la tenaille ne tient compte que de l’autre héros du même espace")
+
+	b.beast.add_to_group(&"servants")
+	local.add_to_group(&"servants")
+	var local_hp := local.health.hp
+	var foreign_hp := b.beast.health.hp
+	a.beast.current = AttackSpec.make(&"banc_serviteur", &"melee", 0.0, 0.1, 0.0, 3)
+	a.beast.hit_heroes_in(Rect2(at - Vector2(4, 25), Vector2(44, 27)))
+	t.check(local.health.hp < local_hp and b.beast.health.hp == foreign_hp,
+		"Banc Organica : le même coup ne touche pas un serviteur qui est dans l’autre espace")
+	b.beast.remove_from_group(&"servants")
+
+	var maw := OrganicaPopulation.create(&"gueule", OrganicaBestiary.MUTE, OrganicaHostility.DORMANCE, 100) as OrganicaMaw
+	maw.position = at
+	a.context.actors.add_child(maw)
+	maw.facing = 1
+	maw.current = maw.tongue
+	a.hero.position = at + Vector2(28, 0)
+	b.hero.position = a.hero.position
+	a.hero.velocity = Vector2.ZERO
+	b.hero.velocity = Vector2.ZERO
+	a.hero.health.grant_invulnerability(1.0)
+	b.hero.health.grant_invulnerability(1.0)
+	maw._active_process(0.0)
+	t.check(a.hero.velocity.x < 0.0 and b.hero.velocity.x == 0.0,
+		"Banc Organica : la Gueule tire le héros local, jamais son homologue distant")
+
+	a.hero.position = a_hero_pos
+	b.hero.position = b_hero_pos
+	a.hero.velocity = Vector2.ZERO
+	b.hero.velocity = Vector2.ZERO
+	a.beast.position = a_beast_pos
+	b.beast.position = b_beast_pos
+	a.beast.species = a_species
+	b.beast.species = b_species
+	a.beast.current = null
+	b.beast.phase = Enemy.Phase.IDLE
+	for actor: Node in [near, maw, local]:
+		actor.get_parent().remove_child(actor)
+		actor.queue_free()
 
 
 func _ground_in_context(context: ArenaRoomContext) -> bool:

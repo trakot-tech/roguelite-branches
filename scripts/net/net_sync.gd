@@ -112,6 +112,7 @@ var _guest_coop_capable: bool = false
 var _guest_esprit_capable: bool = false
 var _guest_final_capable: bool = false
 var _guest_organica_capable: bool = false
+var _guest_organica_split_capable: bool = false
 var guest_faucheuse_unlocked: bool = false
 var guest_techniques: Array[StringName] = []
 ## V2.5 : talents, voie et arme de l'invité (un résumé par héros, revalidé ici) ; récompenses en attente pour lui.
@@ -329,8 +330,11 @@ func _join_techniques() -> Array[StringName]:
 func _join_options() -> Dictionary:
 	if test_omit_coop_capability:
 		return {}
-	return {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
+	var options := {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
 		"faucheuse_unlocked": arena.profile != null and arena.profile.faucheuse_unlocked()}
+	if arena.net_config.get("organica_split_trial", false) == true:
+		options["organica_split"] = true
+	return options
 
 
 func _on_connection_failed() -> void:
@@ -362,6 +366,7 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 				"boss_esprit": options.get("boss_esprit", false) == true,
 				"boss_veilleur": options.get("boss_veilleur", false) == true,
 				"organica": options.get("organica", false) == true,
+				"organica_split": options.get("organica_split", false) == true,
 				"faucheuse_unlocked": options.get("faucheuse_unlocked", null),
 			}
 		return
@@ -404,6 +409,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		refusal = "La Retenue nécessite une mise à jour du jeu de l’invité."
 	elif arena.coop_biomes_active and arena.in_organica_rooms() and not organica_capable:
 		refusal = "Organica nécessite une mise à jour du jeu de l’invité."
+	elif arena.organica_split_active():
+		refusal = "Reconnexion après séparation indisponible dans cet essai."
 	elif not is_valid_token(token):
 		refusal = "Jeton invalide"
 	elif _guest_peer != 0 and token != _guest_token:
@@ -424,6 +431,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	_guest_esprit_capable = esprit_capable
 	_guest_final_capable = final_capable
 	_guest_organica_capable = organica_capable
+	_guest_organica_split_capable = organica_capable and options.get("organica_split", false) == true
 	guest_regional_loot = false
 	guest_techniques = PlayerProfile.network_techniques(techniques.get("techniques", []) if techniques is Dictionary else techniques)
 	_apply_guest_join_options(options, token == _guest_token)
@@ -498,6 +506,10 @@ func guest_supports_final() -> bool:
 ## L'invité sait reconstruire les salles d'Organica (capacité annoncée à la connexion).
 func guest_supports_organica() -> bool:
 	return guest_connected() and _guest_organica_capable
+
+
+func guest_supports_organica_split() -> bool:
+	return guest_connected() and _guest_organica_split_capable
 
 
 func _accept_guest(peer: int) -> void:
@@ -1134,14 +1146,16 @@ func _collect_wire_stats() -> void:
 
 func build_snapshot() -> Dictionary:
 	_tick += 1
+	var scoped: bool = arena.organica_split_active()
 	var heroes: Array = []
 	for slot: int in arena.heroes:
 		var h := arena.hero_for_slot(slot)
 		if h != null:
-			heroes.append([slot, h.net_state()])
+			heroes.append([slot, arena.guest_organica_split_host_view() if scoped and slot == HOST_SLOT else h.net_state()])
 	var ents: Array = []
 	for node: Node in get_tree().get_nodes_in_group(ENTITY_GROUP):
-		if node.is_queued_for_deletion() or not arena.is_ancestor_of(node):
+		if node.is_queued_for_deletion() or not arena.is_ancestor_of(node) \
+				or (scoped and not arena.guest_organica_split_contains(node)):
 			continue
 		var id: int = node.get_meta(&"net_id", 0)
 		if id == 0:

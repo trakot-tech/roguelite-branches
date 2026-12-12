@@ -229,6 +229,14 @@ var biome_rooms_enabled: bool = false
 var organica_rooms: bool = false
 ## Préparation de séparation sans installation. Réservée au banc développeur.
 var organica_split_staging: bool = false
+## Essai réseau distinct, à un seul passage. Démarrage explicite hôte + invité.
+var organica_split_trial: bool = false
+var _organica_split_destination: OrganicaSplitDestination
+var _organica_split_pending: bool = false
+var _organica_split_gate: StringName = &""
+var _organica_split_hold: float = 0.0
+var _organica_split_host_view: Dictionary = {}
+var _organica_split_marked_viewport: bool = false
 ## Expédition d'Organica en cours (salles, monstres, cœurs). Recréée depuis la graine si besoin.
 var organica: OrganicaState
 var _organica_seed: int = 0
@@ -978,6 +986,8 @@ func load_encounter(id: StringName) -> void:
 ## Charge un secteur. Hôte/solo : géométrie, sorties, ennemis, et équipe placée à l'entrée.
 ## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
 func load_sector(id: StringName, entry: String = "", verified_room: Dictionary = {}) -> void:
+	if organica_split_active():
+		return  # aucun second seuil/repli ni sauvegarde depuis l'essai scindé
 	var geolier_test: bool = id == SectorDefs.GEOLIER_TEST
 	# Lot 5 : hôte en mode développeur ; l'invité suit la salle choisie par l'hôte.
 	if geolier_test and ((not dev_mode and not net.is_client()) \
@@ -3219,6 +3229,70 @@ func preview_organica_split(gate: SectorGate, moving_slot: int) -> OrganicaSplit
 		_organica_room_id(target), String(gate.data["entry"]), slot)
 
 
+func organica_split_active() -> bool:
+	return is_instance_valid(_organica_split_destination)
+
+
+## Vue de l'invité : le héros absent conserve sa dernière représentation de la
+## salle d'origine, invisible. Aucune position ni équipement de l'autre salle.
+func guest_organica_split_host_view() -> Dictionary:
+	return _organica_split_host_view
+
+
+func guest_organica_split_contains(node: Node) -> bool:
+	return node is Node2D and node.get_world_2d() == level.get_world_2d()
+
+
+func _organica_split_solo_gate(gate: SectorGate) -> bool:
+	return dev_mode and organica_split_trial and organica_rooms_on() and net.guest_supports_organica_split() \
+		and not _organica_split_pending and _organica_room_id(encounter) >= 0 \
+		and _organica_room_id(gate.data["to"]) >= 0 and organica != null \
+		and _organica_room_id(encounter) != organica.final_room() \
+		and _organica_room_id(gate.data["to"]) != organica.final_room()
+
+
+func _reset_organica_split_hold() -> void:
+	_organica_split_gate = &""
+	_organica_split_hold = 0.0
+
+
+func _commit_organica_split(gate_id: StringName, visit: int) -> void:
+	_organica_split_pending = false
+	_reset_organica_split_hold()
+	var gate := gate_by_id(gate_id)
+	if organica_split_active() or visit != sector_version or not is_instance_valid(gate) \
+			or not _organica_split_solo_gate(gate) or not _coop_team_ready():
+		return
+	var before := organica_split_staging
+	organica_split_staging = true
+	var stage := preview_organica_split(gate, NetSync.HOST_SLOT)
+	organica_split_staging = before
+	if stage == null or not stage.retains_current_source(_room_context, organica):
+		return
+	var mover := hero_for_slot(NetSync.HOST_SLOT)
+	var view := mover.net_state()
+	view["ab"] = true
+	view["v"] = Vector2.ZERO
+	var destination := OrganicaSplitDestination.new()
+	add_child(destination)
+	if not destination.mount(stage, organica, mover):
+		destination.queue_free()
+		return
+	_organica_split_destination = destination
+	_organica_split_host_view = view
+	if not get_viewport().has_meta(&"organica_bench_target_world"):
+		get_viewport().set_meta(&"organica_bench_target_world", true)
+		_organica_split_marked_viewport = true
+	for actor: Node in actors.get_children():
+		if actor is Enemy:
+			actor._isolated_target_world = true
+	for old_gate: SectorGate in gates:
+		old_gate.hold = 0.0
+	gate_hint = ""
+	hud.layer = maxi(hud.layer, 2)
+	hud.encounter_name = String(destination.context.definition["title"])
+
+
 ## Réutilise la préparation fiable V4 : la simulation reste dans la salle d'origine
 ## pendant que l'invité reconstruit le candidat. Aucun appui ni reçu ne sont alors validés.
 func _prepare_organica_gate(gate: SectorGate, destination: StringName, entry: String) -> void:
@@ -3580,11 +3654,15 @@ func _coop_team_ready() -> bool:
 
 ## Passage de groupe : toute l'équipe présente, debout, dans la même sortie ouverte.
 func _process_gates(delta: float) -> void:
+	if organica_split_active() or _organica_split_pending:
+		return
 	if coop_biomes_active and (_coop_gate_in_progress or _coop_travel_pending.has("organica_gate") or not _coop_team_ready()):
 		gate_hint = ""
+		_reset_organica_split_hold()
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
 		return
+	var split_gate_seen: bool = false
 	var team := present_heroes()
 	var down: Array[Hero] = team.filter(func(h: Hero) -> bool: return h.is_dead())
 	var hint: String = ""
@@ -3601,6 +3679,19 @@ func _process_gates(delta: float) -> void:
 			gate.hold = 0.0
 			continue
 		if inside.size() < team.size():
+			if not split_gate_seen and inside[0].player_slot == NetSync.HOST_SLOT and _organica_split_solo_gate(gate):
+				split_gate_seen = true
+				gate.hold = 0.0
+				# Le remplissage de cet essai n'est pas celui de la porte invitée.
+				if _organica_split_gate != gate.id():
+					_organica_split_gate = gate.id()
+					_organica_split_hold = 0.0
+				_organica_split_hold += delta
+				if _organica_split_hold >= SectorGate.HOLD_TIME:
+					_organica_split_pending = true
+					_commit_organica_split.call_deferred(gate.id(), sector_version)
+					return
+				continue
 			var waiting: int = inside[0].player_slot
 			var label: String = gate.data["label"]
 			hint = "J%d attend à la sortie — l'équipe part ensemble" % waiting if label.is_empty() \
@@ -3611,8 +3702,11 @@ func _process_gates(delta: float) -> void:
 		gate.queue_redraw()
 		if gate.hold >= 1.0:
 			gate_hint = ""
+			_reset_organica_split_hold()
 			_take_gate(gate)
 			return
+	if not split_gate_seen and _organica_split_gate != &"":
+		_reset_organica_split_hold()
 	gate_hint = hint
 
 
@@ -3667,6 +3761,9 @@ func _process(_delta: float) -> void:
 
 
 func _on_hero_died() -> void:
+	if organica_split_active():
+		hud.banner = "Héros à terre dans l’essai séparé. Le dernier seuil commun est conservé."
+		return
 	if (_resolved and not _room_won) or _is_remote_view() or (encounter == BiomeLayout.FINAL_ROOM and _final_confirmed(run)):
 		return
 	for h: Hero in present_heroes():
@@ -4462,6 +4559,8 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 ## Point de reprise technique à l'entrée d'un secteur d'expédition (hôte/solo seulement) :
 ## monde, épisode du conflit, route et chemin, inventaires — tous à CET instant.
 func write_recovery(entry: String) -> void:
+	if organica_split_active():
+		return  # la dernière reprise commune reste la référence
 	if save_dir == "" or _is_remote_view() or not _is_expedition_sector() or encounter == SectorDefs.START:
 		return
 	if not expedition_live():
@@ -5040,7 +5139,7 @@ func _discard_invalid_recovery(problem: String) -> void:
 
 ## Réécrit une partie du point de reprise (sans toucher à l'instant d'entrée du secteur).
 func _patch_recovery(patch: Callable, terminal_room: bool = false, durable_gold: bool = false) -> void:
-	if save_dir == "" or _is_remote_view():
+	if save_dir == "" or _is_remote_view() or organica_split_active():
 		return
 	var path: String = SaveStore.recovery_path(save_dir)
 	var snap := SaveStore.read(path, "reprise")
@@ -5762,6 +5861,8 @@ func _is_expedition_sector() -> bool:
 
 
 func quit_is_abandon() -> bool:
+	if organica_split_active():
+		return false
 	return not _is_remote_view() and expedition_live() \
 		and _is_expedition_sector() and encounter != SectorDefs.START and not _final_web_write \
 		and (WorldGraph.extended_enabled(run) or not _final_confirmed(run))
@@ -6068,6 +6169,8 @@ func _is_remote_view() -> bool:
 
 
 func _exit_tree() -> void:
+	if _organica_split_marked_viewport and get_viewport() != null:
+		get_viewport().remove_meta(&"organica_bench_target_world")
 	if Input.joy_connection_changed.is_connected(_on_joy_connection):
 		Input.joy_connection_changed.disconnect(_on_joy_connection)
 	_free_pregen()

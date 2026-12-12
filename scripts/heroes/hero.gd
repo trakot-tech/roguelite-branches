@@ -686,7 +686,7 @@ func find_downed_ally() -> Hero:
 	var best_d: float = REVIVE_RANGE
 	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 		var other := node as Hero
-		if other == null or other == self or not other.is_dead():
+		if other == null or other == self or not other.is_dead() or other.get_world_2d() != get_world_2d():
 			continue
 		var d: float = other.global_position.distance_to(global_position)
 		if d <= best_d:
@@ -713,7 +713,8 @@ func _process_reviving(delta: float) -> void:
 	velocity.y = minf(velocity.y + data.gravity * delta, data.max_fall_speed)
 	var target := _revive_target
 	var still_valid: bool = target != null and is_instance_valid(target) and target.is_dead() \
-		and not target.absent and target.global_position.distance_to(global_position) <= REVIVE_RANGE
+		and not target.absent and target.get_world_2d() == get_world_2d() \
+		and target.global_position.distance_to(global_position) <= REVIVE_RANGE
 	# Lâcher le bouton, bouger ou esquiver interrompt la réanimation (jauge remise à zéro).
 	if not still_valid or not intent.interact_held or absf(intent.move) > 0.5 or intent.dodge_pressed:
 		_cancel_revive()

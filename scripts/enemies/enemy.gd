@@ -302,7 +302,7 @@ func hit_heroes_in(rect: Rect2, parryable: bool = true) -> int:
 	# V3.3 : les serviteurs de la Faucheuse pris dans le coup sont touchés aussi (les ennemis ne les visent pas exprès).
 	for node: Node in get_tree().get_nodes_in_group(&"servants"):
 		var sv := node as Enemy
-		if sv != null and sv.is_alive() and not _hit_targets.has(sv) and sv.body_rect().intersects(rect) and _same_target_world(sv):
+		if sv != null and sv.is_alive() and not _hit_targets.has(sv) and sv.body_rect().intersects(rect) and (not _isolated_target_world or _same_target_world(sv)):
 			var skb := Vector2(current.knockback.x * (1 if sv.global_position.x >= global_position.x else -1), current.knockback.y)
 			if sv.receive_hit(DamageInfo.make(damage, current.id, skb, attack_element()), self):
 				_hit_targets[sv] = true
@@ -403,7 +403,7 @@ func _die() -> void:
 
 
 func _same_target_world(other: Node2D) -> bool:
-	return not _isolated_target_world or other.get_world_2d() == get_world_2d()
+	return other.get_world_2d() == get_world_2d()
 
 
 func _find_target() -> Hero:
@@ -411,7 +411,7 @@ func _find_target() -> Hero:
 	var best_dist: float = INF
 	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 		var hero := node as Hero
-		if hero == null or hero.is_dead() or not _same_target_world(hero):
+		if hero == null or hero.is_dead() or (_isolated_target_world and not _same_target_world(hero)):
 			continue
 		var d: float = hero.global_position.distance_to(global_position)
 		if d < best_dist:

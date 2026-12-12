@@ -584,6 +584,8 @@ func _parse_args() -> Dictionary:
 			cfg["net_test_legacy_coop"] = true
 		elif arg == "--organica-trial":
 			cfg["organica_trial"] = true
+		elif arg == "--organica-split-trial":
+			cfg["organica_split_trial"] = true
 		elif arg == "--coop-biomes-trial":
 			cfg["coop_biomes_trial"] = true
 		elif arg == "--no-predict":
@@ -769,6 +771,8 @@ func _start_arena(cfg: Dictionary) -> void:
 	var organica_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
 	var organica_solo: bool = cfg.get("mode", "") == "solo" and cfg.get("dev", false) == true
 	arena.organica_rooms = cfg.get("organica_trial", false) == true and (organica_host or organica_solo)
+	arena.organica_split_trial = organica_host and arena.organica_rooms and cfg.get("dev", false) == true \
+		and cfg.get("organica_split_trial", false) == true
 	arena.start_encounter = cfg.get("encounter", SectorDefs.START)
 	# J8 : routes générées sur demande (--generated) ; par défaut et dans les scénarios de test, on garde
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.

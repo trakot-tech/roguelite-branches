@@ -197,6 +197,8 @@ func _ready() -> void:
 			_host_organica_resume.call_deferred()
 		"organica_coop_consumed_resume":
 			_host_organica_consumed_resume.call_deferred()
+		"organica_split_one":
+			_host_organica_split_one.call_deferred()
 		"organica_coop":
 			_host_organica_coop.call_deferred()
 		"final_lot5":
@@ -4786,6 +4788,8 @@ func _check_organica_gate_manual_steps(heart_room: int) -> void:
 	if not exact:
 		return
 
+	if not await _organica_wait_without_gate_contact(gate, agreed, visit, origin, checkpoint, frozen.get("file", "")):
+		return
 	var accepted := await _start_organica_gate_test(gate)
 	var crossed := await _coop_wait_crossing(destination, entry, visit)
 	var persisted := SaveStore.read(checkpoint, "reprise")
@@ -4800,6 +4804,29 @@ func _check_organica_gate_manual_steps(heart_room: int) -> void:
 		"Organica duo : accord sur la vraie porte, un reçu et les deux appuis au seuil validé")
 	var relics := offers.filter(func(offer: Dictionary) -> bool: return offer.get("id") == &"eclat_de_silex")
 	check(crossed and relics.size() == 1, "Organica duo : une seule offre ramassable mémorisée après le passage")
+
+
+func _organica_wait_without_gate_contact(gate: SectorGate, serial: int, visit: int, origin: StringName,
+		checkpoint: String, expected_file: String) -> bool:
+	var destination := Vector2.INF
+	var spots := OrganicaRoomSpawner.standing_spots(arena.sector_def(), 32)
+	for foot: Vector2 in spots:
+		if arena.gates.all(func(g: SectorGate) -> bool: return not g.rect().grow(12.0).has_point(foot)):
+			destination = foot
+			break
+	check(destination.is_finite(), "Organica duo : appui hors de tous les seuils pour vérifier une relance tardive")
+	if not destination.is_finite():
+		return false
+	_coop_travel_place(destination)
+	var manual_filter: Callable = arena.smoke_gate_filter
+	arena.smoke_gate_filter = Callable()
+	await wait_s(SectorGate.HOLD_TIME + 0.2)
+	arena.smoke_gate_filter = manual_filter
+	var stable: bool = is_instance_valid(gate) and arena._coop_travel_serial == serial \
+		and arena.sector_version == visit and arena.encounter == origin and arena._coop_travel_pending.is_empty() \
+		and not expected_file.is_empty() and FileAccess.get_file_as_string(checkpoint) == expected_file
+	check(stable, "Organica duo : traitement naturel rétabli, hors seuil aucune relance tardive ni écriture")
+	return stable
 
 
 func _organica_passage_state() -> Dictionary:
@@ -4926,3 +4953,166 @@ func _host_organica_consumed_resume() -> void:
 			and host_hero().stat_relics.count(HALL_REWARD) == 1,
 			"Organica duo : après le redémarrage, la relique est portée une fois et le piédestal ne revient pas")
 	await _lot7_finish()
+
+func _host_organica_split_one() -> void:
+	await _exercise_organica_split_one()
+	await _lot7_finish()
+
+
+func _exercise_organica_split_one() -> void:
+	var ready := await wait_until(_coop_confirmed, 20.0)
+	check(ready and net.guest_supports_organica_split() and arena.encounter == BiomeLayout.ORGANICA_WAITING
+		and arena.organica != null, "Organica séparation : hôte et invité sur la reprise commune, capacité négociée")
+	if not ready or arena.organica == null:
+		return
+	var model: OrganicaState = arena.organica
+	var first := StringName("organica_%d" % model.entry_room())
+	if not await _coop_cross(&"organica_entree", first, "arrival"):
+		return
+	var room_id: int = -1
+	var plan: Dictionary = model.to_dict()["plan"]
+	for room: int in plan["rooms"].size():
+		if model.standing_heart(room) != &"":
+			room_id = room
+			break
+	check(room_id >= 0, "Organica séparation : une salle intérieure peuplée est disponible")
+	if room_id < 0:
+		return
+	var sector := StringName("organica_%d" % room_id)
+	var entered: bool = arena._travel_to_sector(sector, "arrival") and await wait_until(_coop_confirmed, 5.0)
+	check(entered, "Organica séparation : salle de départ commune installée et confirmée")
+	if not entered:
+		return
+	var gate: SectorGate
+	for candidate: SectorGate in arena.gates:
+		if candidate.is_open and candidate.visible and not candidate.contains(guest_hero()) \
+				and TestArena._organica_room_id(candidate.data["to"]) >= 0:
+			gate = candidate
+			break
+	var beast: OrganicaBeast
+	var heart: OrganicaHeart
+	for n: Node in arena.actors.get_children():
+		if n is OrganicaBeast:
+			beast = n
+		elif n is OrganicaHeart:
+			heart = n
+	check(is_instance_valid(gate) and is_instance_valid(beast) and is_instance_valid(heart),
+		"Organica séparation : vraie porte, cœur et monstre d’origine")
+	if not is_instance_valid(gate) or not is_instance_valid(beast) or not is_instance_valid(heart):
+		return
+	heart._die()  # la mutation n'est pas autorisée à déformer la salle occupée par l'invité
+	var destination: StringName = gate.data["to"]
+	var source: ArenaRoomContext = arena._room_context
+	var visit: int = source.visit
+	var terrain: Array[Node] = source.level.get_children()
+	var doors := source.gates.duplicate()
+	var checkpoint := SaveStore.recovery_path(arena.save_dir)
+	var bytes := FileAccess.get_file_as_string(checkpoint)
+	var anchor := model.safe_position(OrganicaState.MAP_GUEST_SLOT)
+	var before := await report()
+	host_hero().global_position = RunGraph.gate_foot(gate.data)
+	host_hero().velocity = Vector2.ZERO
+	var crossed := await wait_until(arena.organica_split_active, 4.0)
+	if not crossed:
+		print("NET séparation porte : ", gate.id(), " | ", host_hero().global_position, " | ", guest_hero().global_position,
+			" | appui ", anchor, " | ", model.pending_contraction())
+	check(crossed and arena._organica_split_destination.context.sector == destination
+		and arena._organica_split_destination.context.visit == visit + 1
+		and host_hero().get_world_2d() != guest_hero().get_world_2d()
+		and host_hero().get_parent() == arena._organica_split_destination.context.actors
+		and model.safe_position(OrganicaState.MAP_HOST_SLOT).get("room", -1) == TestArena._organica_room_id(destination),
+		"Organica séparation : la vraie porte déplace l’hôte seul dans une autre salle active")
+	if not crossed:
+		return
+	var after := await report_until(func(v: Dictionary) -> bool:
+		return v.get("heroes", {}).get(NetSync.HOST_SLOT, {}).get("ab", false) \
+			and v.get("map", {}).get("sv", -1) == visit)
+	var old_map: Dictionary = before.get("map", {})
+	var new_map: Dictionary = after.get("map", {})
+	check(not new_map.is_empty() and after.get("enc") == sector and old_map.get("coop_geometry") == new_map.get("coop_geometry")
+		and old_map.get("ident") == new_map.get("ident") and old_map.get("gate_states") == new_map.get("gate_states")
+		and not after.get("organica_model_leaked", true) and arena._room_context == source and arena.sector_version == visit,
+		"Organica séparation : l’invité garde sa visite, sa carte et ses portes, sans l’hôte dans sa pièce")
+	# Entrée de combat posée pour la recette, mais tir de Mage envoyé par le vrai canal invité.
+	var guest := guest_hero()
+	var guest_start := guest.global_position
+	var motion := -1.0 if guest_start.x > 260.0 else 1.0
+	client_intent({"move": motion})
+	var moving := await wait_until(func() -> bool: return absf(guest.global_position.x - guest_start.x) > 5.0, 3.0)
+	client_intent({"move": 0.0})
+	check(moving and guest.get_parent() == arena and guest.get_world_2d() == source.level.get_world_2d(),
+		"Organica séparation : les commandes de l’invité font toujours bouger son héros dans la salle d’origine")
+	await _guest_strikes_after_split(beast)
+	arena.write_recovery("arrival")  # le lot ne remplace jamais le dernier seuil commun
+	check(is_instance_valid(beast) and beast.get_parent() == source.actors and source.level.get_children() == terrain
+		and source.gates == doors and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
+		and model.pending_contraction() == room_id and not bytes.is_empty()
+		and FileAccess.get_file_as_string(checkpoint) == bytes,
+		"Organica séparation : monstre, terrain, portes, appui et reprise d’origine conservés ; contraction différée")
+	# L'entité de la salle distante ne peut pas appaître dans l'instantané invité.
+	var distant: OrganicaBeast
+	for n: Node in arena._organica_split_destination.context.actors.get_children():
+		if n is OrganicaBeast:
+			distant = n
+			break
+	if not is_instance_valid(distant):
+		distant = OrganicaPopulation.create(&"anticorps", OrganicaBestiary.ORIGINEL, model.hostility(), -1)
+		arena._organica_split_destination.context.actors.add_child(distant)
+	distant.set_meta(&"net_id", 920016)
+	var payload := net.build_snapshot()
+	check((payload["n"] as Array).all(func(entity: Array) -> bool: return entity[0] != 920016),
+		"Organica séparation : un monstre de la salle de l’hôte est absent des données envoyées à l’invité")
+
+func _guest_strikes_after_split(beast: OrganicaBeast) -> void:
+	if not is_instance_valid(beast):
+		check(false, "Organica séparation : monstre d’origine encore disponible pour un vrai tir")
+		return
+	var guest := guest_hero()
+	var anchor := arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT)
+	var foot: Vector2 = anchor.get("feet", guest.global_position)
+	guest.global_position = foot
+	guest.velocity = Vector2.ZERO
+	client_intent({"move": 0.0})
+	await wait_s(0.25)
+	var space := guest.get_world_2d().direct_space_state
+	var direction: float = 0.0
+	for dir: float in [1.0, -1.0]:
+		var aim_height := guest.global_position.y - 17.0
+		var point := Vector2(guest.global_position.x + 42.0 * dir, aim_height)
+		var query := PhysicsRayQueryParameters2D.create(
+			Vector2(guest.global_position.x + 10.0 * dir, aim_height), point, Combat.WORLD_MASK)
+		if space.intersect_ray(query).is_empty():
+			direction = dir
+			break
+	check(direction != 0.0, "Organica séparation : ligne de tir dégagée dans la salle d’origine")
+	if direction == 0.0:
+		return
+	beast.set_physics_process(false)
+	var muzzle_height: float = guest.global_position.y + MageKit.MUZZLE.y
+	beast.global_position = Vector2(guest.global_position.x + 35.0 * direction, muzzle_height + beast.body_size.y * 0.5)
+	beast.health.invulnerable_time = 0.0
+	guest.facing = int(direction)
+	var hits: Array[int] = []
+	var launched: Array[Vector2] = []
+	var receive := func(info: DamageInfo) -> void:
+		if info.source_slot == NetSync.GUEST_SLOT:
+			hits.append(info.amount)
+	var spawned := func(node: Node) -> void:
+		if node is Projectile and node.info != null and node.info.source_slot == NetSync.GUEST_SLOT:
+			launched.append(node.velocity)
+	beast.damaged.connect(receive)
+	arena.child_entered_tree.connect(spawned)
+	await get_tree().physics_frame
+	client_intent({"attack_pressed": true, "attack_held": true, "aim": Vector2(direction, 0)})
+	var fired := await wait_until(func() -> bool: return not hits.is_empty(), 2.5)
+	client_intent({"attack_pressed": false, "attack_held": false, "aim": Vector2.ZERO})
+	arena.child_entered_tree.disconnect(spawned)
+	if is_instance_valid(beast):
+		beast.damaged.disconnect(receive)
+		beast.set_physics_process(true)
+	if not fired:
+		print("NET diag combat 67 : tireur ", guest.data.hero_id, " à ", guest.global_position,
+			" santé=", guest.health.hp, " état=", guest.state, " proj=", launched,
+			" cible=", beast.global_position, " collision=", beast.collision_layer, " pv=", beast.health.hp)
+	check(fired and hits[0] > 0 and not launched.is_empty(),
+		"Organica séparation : un tir provenant du vrai client blesse le monstre d’origine")

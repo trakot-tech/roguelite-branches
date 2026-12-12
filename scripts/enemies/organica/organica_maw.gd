@@ -78,7 +78,7 @@ func _active_process(_delta: float) -> void:
 		var zone: Rect2 = tongue_rect()
 		for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 			var hero := node as Hero
-			if hero == null or hero.is_dead() or not hero._body_rect().intersects(zone) or not _same_target_world(hero):
+			if hero == null or hero.is_dead() or not hero._body_rect().intersects(zone) or (_isolated_target_world and not _same_target_world(hero)):
 				continue
 			hero.velocity.x = -facing * PULL
 		if hit_heroes_in(zone) > 0:

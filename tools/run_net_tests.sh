@@ -569,6 +569,14 @@ wait "$H"; HP=$?; wait "$C"; CP=$?
 grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT"/66_{reprise,prise_reprise}_hote.log
 verdict "Organica reprise après prise, hôte" "$HP"; verdict "Organica reprise après prise, invité" "$CP"
 
+echo "== Scénario 67 : Organica, un seul passage séparé de l’hôte derrière l’essai"
+run --host --bind=127.0.0.1 --port=24781 --hero=sabreur --net-test=organica_split_one --dev --organica-trial --organica-split-trial --coop-biomes-trial --resume --save-dir="$organica_save/hote" > "$OUT/67_split_hote.log" 2>&1 & H=$!
+sleep 1.5
+run --join=127.0.0.1 --port=24781 --hero=mage --token=jeton-66_organica --net-test=relay_client --organica-split-trial --coop-biomes-trial --save-dir="$organica_save/invite" > "$OUT/67_split_invite.log" 2>&1 & C=$!
+wait "$H"; HS=$?; wait "$C"; CS=$?
+grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT"/67_split_hote.log
+verdict "Organica séparation, hôte" "$HS"; verdict "Organica séparation, invité" "$CS"
+
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
 	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done
