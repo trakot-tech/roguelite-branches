@@ -43,6 +43,7 @@ func _ready() -> void:
 	if not arena.is_node_ready():
 		await arena.ready
 	net = arena.net
+	net.test_rescue_map_ack_delay_ms = int(_arg("--rescue-hold-map-ms", "0"))
 	if net.is_client() and arena.net_config.get("organica_split_trial", false):
 		SaveStore.test_count_write_path = arena.profile_path
 		SaveStore.test_count_write_calls = 0
@@ -85,6 +86,32 @@ func _ready() -> void:
 		# 9 : dernière version avant l’activation du Geôlier en coop.
 		net.test_protocol = int(_arg("--protocol", "99"))
 	match scenario:
+		"rescue_restart":
+			_verify_rescue_restart.call_deferred()
+		"rescue_full_peer":
+			# Fixture : le client ne ferme pas lui-même après le refus ; la
+			# fermeture observée doit venir du minuteur ENet de l’hôte.
+			for connection: Dictionary in net.join_refused.get_connections():
+				net.join_refused.disconnect(connection["callable"])
+			for connection: Dictionary in net.server_lost.get_connections():
+				net.server_lost.disconnect(connection["callable"])
+			net.join_refused.connect(func(reason: String) -> void:
+				if reason == "Partie complète":
+					set_meta("refus_verifie", true)
+				else:
+					_finish(1))
+			net.server_lost.connect(func() -> void:
+				print("NET ferme par hote OFF : refus=%s" % get_meta("refus_verifie", false))
+				net.close()  # le faux client de recette n’a pas le gestionnaire de fermeture UI
+				_finish(0 if get_meta("refus_verifie", false) else 1))
+		"rescue_late_peer":
+			net.join_refused.connect(func(reason: String) -> void:
+				print("NET secours tardif : %s" % reason)
+				_finish(0 if reason == TestArena.COOP_RESCUE_EXPIRED else 1))
+		"coop_rescue":
+			process_mode = Node.PROCESS_MODE_ALWAYS
+			_timeout = 150.0
+			_host_coop_rescue.call_deferred()
 		"core":
 			_host_core.call_deferred()
 		"disconnect":
@@ -466,6 +493,7 @@ func client_view() -> Dictionary:
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
 		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
 		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp(), "mage_pa": _mage_remote_path()}
+	view["rescue_frozen"] = net.client_rescue_frozen
 	if arena.net_config.get("organica_split_trial", false):
 		view["split_profile"] = _split_profile()
 		view["split_hold_ack"] = net.test_hold_coop_reward_ack
@@ -3241,6 +3269,353 @@ func _coop_cross(gate_id: StringName, target: StringName, entry: String) -> bool
 	_coop_host_door(gate_id)
 	_coop_guest_door(gate_id)
 	return await _coop_wait_crossing(target, entry, visit)
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_rescue_cut() -> void:
+	print("NET COUPURE SECOURS : invité interrompu")
+	OS.kill(OS.get_process_id())
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_rescue_duplicate_join() -> void:
+	net._rpc_request_join.rpc_id(1, NetSync.PROTOCOL, net._join_token, &"mage", net._join_techniques())
+
+
+func _verify_rescue_restart() -> void:
+	var path := SaveStore.recovery_path(arena.save_dir)
+	var closed := await wait_until(func() -> bool:
+		return (arena.encounter == SectorDefs.START
+			and not SaveStore.recovery_exists(arena.save_dir) and not FileAccess.file_exists(path + ".defaite")), 5.0)
+	check(closed, "Secours panne : nouveau processus, ancien seuil non rejouable, reçu purgé après clôture durable")
+	var persisted: Dictionary = SaveStore.read(SaveStore.world_path(arena.save_dir), "monde").get("world", {})
+	var exp: int = int(persisted.get("expeditions_started", -1))
+	var entries := WorldState._dicts(persisted.get("expedition_log")).filter(
+		func(e: Dictionary) -> bool: return e.get("expedition") == exp)
+	check(entries.size() == 1 and entries[0].get("outcome") == "abandon" and entries[0].get("volontaire") == true,
+		"Secours panne : exactement un abandon volontaire, pas une défaite inventée")
+	if not closed:
+		print("NET diagnostic relance : secteur=%s active=%s reprise=%s reçu=%s journal=%s" %
+			[arena.encounter, arena.expedition_live(), SaveStore.recovery_exists(arena.save_dir),
+			FileAccess.file_exists(path + ".defaite"), entries])
+	_finish(0 if _failed == 0 else 1)
+
+
+func _rescue_check_off_peers() -> void:
+	var former := net._guest_peer
+	var refusals := net.refusals
+	_write_marker("prêt au refus OFF")
+	var rejected := await wait_until(func() -> bool: return net.refusals == refusals + 1 and multiplayer.get_peers().size() == 1, 10.0)
+	check(rejected and net._guest_peer == former and not arena.coop_rescue_waiting(),
+		"Secours OFF : le pair étranger est réellement fermé sans toucher à la place actuelle")
+	_write_marker("prêt au remplacement OFF")
+	var replaced := await wait_until(func() -> bool:
+		return (_coop_confirmed() and net._guest_peer != former and not multiplayer.get_peers().has(former)), 12.0)
+	check(replaced and not arena.coop_rescue_waiting() and not get_tree().paused,
+		"Secours OFF : autre processus, même jeton, ancien pair physiquement fermé")
+	if replaced:
+		var peer := net._guest_peer
+		c_rescue_duplicate_join.rpc_id(peer)
+		await wait_s(0.65)
+		check(_coop_confirmed() and net._guest_peer == peer and net.refusals == refusals + 1,
+			"Secours OFF : doublon de connexion ignoré sans dégradation des capacités")
+
+
+func _rescue_count_defeats() -> int:
+	return arena.outcomes.filter(func(o: Dictionary) -> bool: return o.get("result") == "defeat").size()
+
+
+func _rescue_lethal(h: Hero) -> void:
+	h.health.invulnerable_time = 0.0
+	h.receive_hit(DamageInfo.make(h.health.max_hp + 5, &"recette_secours"), null)
+
+
+func _host_coop_rescue() -> void:
+	await _exercise_coop_rescue()
+	await _lot7_finish()
+
+
+func _exercise_coop_rescue() -> void:
+	arena.world.world_seed = 12345
+	if _arg("--rescue-case", "") == "abandon_fault":
+		var seed_ok := SaveStore.write(SaveStore.world_path(arena.save_dir), "monde", {"world": arena.world.to_dict()})
+		check(seed_ok, "Secours panne : monde du Refuge et prochain seuil de même graine")
+		if not seed_ok:
+			return
+	arena.auto_respawn = false  # lire l'issue et ses octets avant le bilan
+	var ready := await wait_until(_coop_confirmed, 18.0)
+	check(ready, "Secours : deux instances invité/hôte avec carte confirmée au Refuge")
+	if not ready or not await _coop_cross(&"exit_a", BiomeLayout.ENTRY, "arrival"):
+		return
+	var host := host_hero()
+	var guest := guest_hero()
+	var mode := _arg("--rescue-case", "expiry")
+	if mode == "replace_off":
+		await _rescue_check_off_peers()
+		return
+	var visit: int = arena.sector_version
+	var path := SaveStore.recovery_path(arena.save_dir)
+	var before := _split_disk_fingerprints()
+	var defeats := _rescue_count_defeats()
+	var on_disconnect: Array[int] = []
+	net.guest_left.connect(func(_slot: int) -> void: on_disconnect.append(Time.get_ticks_msec()))
+	# Un vrai ennemi et un projectile dont la durée de vie tomberait à zéro
+	# bien avant l’échéance. Le chronomètre est enfant de la salle, pas du HUD.
+	var enemy := Bestiary.create(&"mini_boss_puits")
+	enemy.position = host.position + Vector2(190.0, -75.0)
+	arena.actors.add_child(enemy)
+	# Témoin de phase de l’hôte seulement : ce mini-boss injecté dans la
+	# mauvaise salle n’a pas d’équivalent dans le registre du client.
+	enemy.remove_from_group(NetSync.ENTITY_GROUP)
+	var clock := Timer.new()
+	clock.wait_time = 30.0
+	clock.one_shot = true
+	arena.actors.add_child(clock)
+	clock.start()
+	if mode == "down":
+		_rescue_lethal(guest)
+		check(guest.is_dead() and not host.is_dead(), "Secours : l’invité était déjà à terre avant la coupure")
+	else:
+		_rescue_lethal(host)
+		check(host.is_dead() and not guest.is_dead() and not arena._resolved,
+			"Secours : hôte à terre, invité vivant, pas encore de défaite")
+	guest.health.invulnerable_time = 0.0
+	var peer := net._guest_peer
+	c_rescue_cut.rpc_id(peer)
+	var cut := await wait_until(func() -> bool: return not net.guest_connected(), 12.0)
+	check(cut and guest.absent, "Secours : l’hôte constate la vraie disparition du pair")
+	if not cut:
+		return
+	if mode in ["down", "off"]:
+		check(not arena.coop_rescue_waiting() and not get_tree().paused,
+			"Secours : aucun gel si essai OFF ou invité déjà à terre")
+		if mode == "down":
+			check(_rescue_count_defeats() == defeats, "Secours : l’hôte debout empêche toujours la défaite")
+			_rescue_lethal(host)
+		check(arena._resolved and _rescue_count_defeats() == defeats + 1
+			and SaveStore.read(path, "reprise").get("failed", false),
+			"Secours : la défaite normale reste immédiate et marquée une fois")
+		return
+	check(arena.coop_rescue_waiting() and get_tree().paused and not arena._resolved
+		and _rescue_count_defeats() == defeats and not SaveStore.read(path, "reprise").get("failed", false)
+		and _split_disk_fingerprints() == before,
+		"Secours : aucune défaite ni écriture de reprise pendant l’attente")
+	if not arena.coop_rescue_waiting():
+		return
+	var deadline := arena._coop_rescue_deadline_ms
+	check(on_disconnect.size() == 1 and abs(deadline - on_disconnect[0] - 60000) <= 25,
+		"Secours : échéance fixée à 60 000 ms de l’événement ENet")
+	var missile := Projectile.new()
+	missile.setup(Vector2(160, 0), DamageInfo.make(1, &"probe_secours"), 2.0, Color.WHITE)
+	missile.position = host.position + Vector2(30, -85)
+	arena.actors.add_child(missile)
+	var foot := guest.global_position
+	var enemy_foot := enemy.global_position
+	var phase := enemy.phase
+	var phase_time := enemy.phase_time
+	var clock_left := clock.time_left
+	var missile_foot := missile.global_position
+	var hp := host.health.hp
+	var reserve := net._reserve_left
+	# Laisser le vrai versement arriver à échéance pendant le gel. L’écriture
+	# est déjà bloquée par le candidat ; restaurer uniquement cette fixture.
+	const PROBE_GAIN := "recette-secours-gel"
+	var rewards_before := net._coop_reward_outbox.duplicate(true)
+	var retry_before := net._coop_reward_retry_ms
+	var dirty_before := net._coop_reward_dirty
+	var host_xp := _split_profile()
+	var staged := {"host": {PROBE_GAIN: {"hero": "sabreur", "xp": 7}}}
+	var queued := net.queue_coop_profile_rewards(staged)
+	# Retenir l’arrivée d’un remplaçant jusqu’à ce que l’hôte soit vraiment gelé.
+	_write_marker("attente confirmée")
+	await wait_s(2.4)
+	check(is_instance_valid(missile) and missile.global_position == missile_foot and missile.lifetime == 2.0
+		and enemy.global_position == enemy_foot and enemy.phase == phase and enemy.phase_time == phase_time
+		and clock.time_left == clock_left and host.health.hp == hp and _split_disk_fingerprints() == before,
+		"Secours : après 2,4 s, projectile, ennemi, phase, chrono, PV et fichiers sont figés")
+	check(not queued and net._coop_pending_batch("host").has(PROBE_GAIN)
+		and _split_profile() == host_xp and net._coop_reward_retry_ms == 0,
+		"Secours : un reçu prêt à verser n’est ni écrit, ni payé, ni consommé pendant le gel")
+	if mode != "return":
+		net._coop_reward_outbox = rewards_before
+		net._coop_reward_retry_ms = retry_before
+		net._coop_reward_dirty = dirty_before
+	var refused := await wait_until(func() -> bool: return net.refusals > 0, 8.0)
+	check(refused and not net.guest_connected() and net._reserve_left == reserve
+		and deadline == arena._coop_rescue_deadline_ms and arena.sector_version == visit,
+		"Secours : ENet accepte le dialogue mais refuse un autre jeton ; échéance et réserve inchangées")
+	if mode == "crash":
+		# Laisser l’autre pair recevoir le refus fiable avant de tuer l’hôte.
+		await wait_s(0.65)
+		if _failed == 0:
+			_write_marker(JSON.stringify({"crash": true, "recovery_sha256": FileAccess.get_sha256(path),
+				"world_sha256": FileAccess.get_sha256(SaveStore.world_path(arena.save_dir))}))
+			OS.kill(OS.get_process_id())
+		arena._end_coop_rescue()
+		return
+	if mode in ["abandon", "abandon_fault"]:
+		await wait_s(0.65)  # laisser sortir le refus fiable avant de fermer la recette
+		var h := arena.hud
+		check(h._rescue_panel.is_visible_in_tree() and h._rescue_start.text == "Abandonner"
+			and h._rescue_message.text.begins_with("Partenaire déconnecté – attente"),
+			"Secours : le panneau réel annonce la coupure et propose Abandonner")
+		h._rescue_start.pressed.emit()
+		check(h._rescue_cancel.has_focus() and h._rescue_cancel.text == "Annuler",
+			"Secours : la confirmation met Annuler en focus par défaut")
+		h._rescue_cancel.pressed.emit()
+		check(arena.coop_rescue_waiting() and get_tree().paused and not h._rescue_confirmation.visible
+			and deadline == arena._coop_rescue_deadline_ms and _split_disk_fingerprints() == before,
+			"Secours : Annuler ne modifie ni la fenêtre ni le disque")
+		var closes: int = arena.world.expedition_log.size()
+		var old_recovery := FileAccess.get_sha256(path)
+		if mode == "abandon_fault":
+			var world_tmp := SaveStore.world_path(arena.save_dir) + ".tmp"
+			check(DirAccess.make_dir_absolute(world_tmp) == OK and DirAccess.make_dir_absolute(path + ".tmp") == OK,
+				"Secours panne : obstacles réels à monde.sav et au principal de reprise")
+		h._rescue_start.pressed.emit()
+		h._rescue_confirm.pressed.emit()
+		arena._abandon_coop_rescue()  # clic/report doublé : pas de deuxième clôture
+		if mode == "abandon_fault":
+			var principal := SaveStore.read(path, "reprise")
+			var terminal := SaveStore.apply_recovery_defeat(path, principal)
+			check(not arena.coop_rescue_waiting() and not get_tree().paused and arena.encounter == SectorDefs.START
+				and FileAccess.get_sha256(path) == old_recovery and not principal.get("failed", false)
+				and terminal.get("failed", false) and terminal.get("rescue_abandon", false)
+				and FileAccess.file_exists(path + ".defaite"),
+				"Secours panne : reçu autonome, ancien fichier encore sain mais non rejouable")
+			return
+		check(not arena.coop_rescue_waiting() and not get_tree().paused and not h._rescue_panel.visible
+			and arena.encounter == SectorDefs.START and not SaveStore.recovery_exists(arena.save_dir)
+			and arena.world.expedition_log.size() == closes + 1 and arena.world.expedition_log.back().get("outcome") == "abandon",
+			"Secours : Abandonner confirmé lève le gel et clôture une seule fois")
+		return
+	if mode == "quit":
+		var closes: int = arena.world.expedition_log.size()
+		arena.quit_after_abandon = false
+		arena.request_quit()
+		check(arena.pause_menu.visible and arena.pause_menu._confirmed_quit_effect == &"abandon"
+			and arena.pause_menu._btn_a.has_focus(), "Secours : fermeture volontaire, confirmation d’abandon avec Annuler par défaut")
+		arena.pause_menu._btn_a.pressed.emit()
+		await wait_s(0.25)
+		check(arena.coop_rescue_waiting() and get_tree().paused and _split_disk_fingerprints() == before,
+			"Secours : annuler la fermeture ne dégèle pas la salle et n’écrit rien")
+		arena.request_quit()
+		arena.pause_menu._btn_b.pressed.emit()
+		check(not arena.coop_rescue_waiting() and not get_tree().paused
+			and arena.encounter == SectorDefs.START and not SaveStore.recovery_exists(arena.save_dir)
+			and arena.world.expedition_log.size() == closes + 1 and arena.world.expedition_log.back().get("outcome", "") == "abandon",
+			"Secours : fermeture confirmée déverrouille le moteur et clôt l’expédition en abandon")
+		return
+	if mode in ["return", "late"]:
+		# Fixture : exiger un registre de clan jamais reçu, pour que son
+		# arrivée soit capable de réécrire la reprise sans le gel.
+		arena._guest_roster_received = false
+		if mode == "return":
+			_write_marker("premier retour interrompu")
+			var first := await wait_until(net.guest_connected, 9.0)
+			check(first and net._guest_gated() and arena._coop_rescue_countdown_until == -1,
+				"Secours : premier retour accepté au transport mais carte en attente")
+			if not first:
+				return
+			var returning_peer := net._guest_peer
+			var refusal_count := net.refusals
+			c_rescue_duplicate_join.rpc_id(returning_peer)
+			await wait_s(0.7)
+			check(net._guest_peer == returning_peer and net.refusals == refusal_count and net._guest_gated()
+				and deadline == arena._coop_rescue_deadline_ms,
+				"Secours : doublon après acceptation ne change ni pair ni échéance")
+			c_rescue_cut.rpc_id(returning_peer)
+			var recut := await wait_until(func() -> bool: return not net.guest_connected(), 12.0)
+			check(recut and arena.coop_rescue_waiting() and get_tree().paused and not arena._resolved
+				and arena._coop_rescue_countdown_until == -1 and deadline == arena._coop_rescue_deadline_ms
+				and _split_disk_fingerprints() == before,
+				"Secours : recoupure avant ACK ne provoque ni défaite ni nouveau budget")
+			if not recut:
+				return
+		_write_marker("même jeton autorisé")
+		var accepted := await wait_until(net.guest_connected, 10.0)
+		if not accepted:
+			check(false, "Secours : le même jeton doit regagner le transport")
+			return
+		check(arena.coop_rescue_waiting() and net._guest_gated() and get_tree().paused
+			and arena._coop_rescue_countdown_until == -1 and guest.global_position == foot,
+			"Secours : même jeton accepté, même pied ; aucune reprise avant ACK de carte")
+		if mode == "late":
+			arena._coop_rescue_deadline_ms = Time.get_ticks_msec() + 750  # fixture : tester le bord séparément
+			var expired := await wait_until(func() -> bool: return not arena.coop_rescue_waiting(), 3.0)
+			check(expired and not get_tree().paused and not net.guest_connected() and guest.absent
+				and arena._resolved and _rescue_count_defeats() == defeats + 1
+				and SaveStore.read(path, "reprise").get("failed", false),
+				"Secours : même jeton sans carte à l’échéance ne masque pas l’unique défaite")
+			await wait_s(0.65)
+			return
+		await wait_s(0.55)
+		check(net._guest_gated() and arena._coop_rescue_countdown_until == -1 and not arena._resolved
+			and arena.hud._rescue_message.text.begins_with("Vérification de la carte"),
+			"Secours : carte volontairement retardée ; compteur de reprise pas encore lancé")
+		var started := await wait_until(func() -> bool: return arena._coop_rescue_countdown_until > 0, 9.0)
+		check(started and _coop_confirmed() and arena.hud._rescue_message.text == "Reprise dans 3"
+			and guest.health.invulnerable_time <= 0.0,
+			"Secours : preuve de carte puis 3, pas d’invulnérabilité de retour")
+		if not started:
+			return
+		var ready_at := arena._coop_rescue_countdown_until
+		var guest_view := await report()
+		check(guest_view.get("rescue_frozen", false) and guest_view.get("local_pos", Vector2.INF) == foot,
+			"Secours : le vrai client reçoit le gel, reste au pied exact et ne prédit pas")
+		check(net._rescue_roster_peer == net._guest_peer and not arena._guest_roster_received and _split_disk_fingerprints() == before,
+			"Secours : arrivée du vrai registre de clan différée sans écriture")
+		for digit: int in [2, 1]:
+			var seen := await wait_until(func() -> bool: return arena.hud._rescue_message.text == "Reprise dans %d" % digit, 1.55)
+			check(seen and get_tree().paused and guest.global_position == foot
+				and guest.health.invulnerable_time <= 0.0 and _split_disk_fingerprints() == before,
+				"Secours : %d affiché, simulation et disque toujours gelés" % digit)
+		var back := await wait_until(func() -> bool: return not arena.coop_rescue_waiting(), 2.0)
+		check(back and not get_tree().paused and Time.get_ticks_msec() >= ready_at
+			and Time.get_ticks_msec() - ready_at <= 150 and guest.health.invulnerable_time <= 0.0
+			and arena.sector_version == visit and guest.global_position.distance_to(foot) < 10.0
+			and _rescue_count_defeats() == defeats and not arena._resolved,
+			"Secours : dégel après 3 secondes monotones, sans défaite ni invulnérabilité")
+		if not back:
+			arena._end_coop_rescue()
+			return
+		var resumed := await report_until(func(v: Dictionary) -> bool: return not v.get("rescue_frozen", true), 2.0)
+		check(not resumed.is_empty() and arena._guest_roster_received and net._rescue_roster_peer == 0,
+			"Secours : le client confirme sa sortie de gel ; registre appliqué une fois")
+		var want_xp := int(host_xp.get("xp", 0)) + 7
+		var paid := await wait_until(func() -> bool: return not net._coop_pending_batch("host").has(PROBE_GAIN), 3.0)
+		check(paid and _profile_xp() == want_xp, "Secours : le vrai reçu en attente verse 7 XP une fois au dégel")
+		net.queue_coop_profile_rewards(staged)  # même ID, même gain déjà acquitté
+		var replayed := await wait_until(func() -> bool: return not net._coop_pending_batch("host").has(PROBE_GAIN), 3.0)
+		check(replayed and _profile_xp() == want_xp, "Secours : rejouer le reçu n’ajoute pas de XP")
+		guest.global_position = host.global_position + Vector2(16.0, 0.0)
+		guest.velocity = Vector2.ZERO
+		client_intent({"interact_held": true})
+		var revived := await wait_until(func() -> bool: return not host.is_dead(), Hero.REVIVE_TIME + 2.0)
+		client_intent({"interact_held": false})
+		check(revived and _rescue_count_defeats() == defeats, "Secours : l’invité relève vraiment l’hôte après son retour")
+		if not revived:
+			return
+		_rescue_lethal(host)
+		c_rescue_cut.rpc_id(net._guest_peer)
+		var cut_again := await wait_until(func() -> bool: return not net.guest_connected(), 12.0)
+		check(cut_again and not arena.coop_rescue_waiting() and arena._resolved and _rescue_count_defeats() == defeats + 1,
+			"Secours : la deuxième coupure dans la même visite ne rouvre pas de fenêtre")
+		return
+	# L’essai utilise le vrai délai, volontairement sous une échelle moteur
+	# différente. Le temps monotone ne doit pas suivre les secondes de jeu.
+	Engine.time_scale = 1.75
+	var ended := await wait_until(func() -> bool: return not arena.coop_rescue_waiting(), 65.0)
+	var measured := Time.get_ticks_msec() - deadline + 60_000
+	Engine.time_scale = 1.0
+	check(ended and measured >= 60000 and measured < 60500
+		and arena._resolved and _rescue_count_defeats() == defeats + 1 and not get_tree().paused
+		and arena.hud.banner == TestArena.COOP_RESCUE_EXPIRED
+		and SaveStore.read(path, "reprise").get("failed", false),
+		"Secours : expiration en %d ms réels et une seule issue durable" % measured)
+	arena._on_hero_died()
+	check(_rescue_count_defeats() == defeats + 1, "Secours : répéter le signal de défaite n’écrit pas une seconde issue")
+
 
 
 func _host_coop_biomes_lot2() -> void:

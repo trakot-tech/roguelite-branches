@@ -527,7 +527,7 @@ func _ready() -> void:
 				return
 			elif bool(snap.get("failed", false)):
 				# L'équipe était à terre au moment de la panne : la reprise ne peut pas effacer l'échec.
-				abandon_recovery(snap, "echec")
+				abandon_recovery(snap, _terminal_recovery_reason(snap))
 				return
 			elif String(net_config.get("recovery", "abandon")) == "resume":
 				restore_recovery(snap)
@@ -1019,6 +1019,8 @@ func load_encounter(id: StringName) -> void:
 ## Charge un secteur. Hôte/solo : géométrie, sorties, ennemis, et équipe placée à l'entrée.
 ## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
 func load_sector(id: StringName, entry: String = "", verified_room: Dictionary = {}) -> void:
+	if coop_rescue_waiting():
+		return
 	if organica_split_checkpoint_protected():
 		return  # seul le retour dédié au contexte conservé peut terminer la séparation
 	var geolier_test: bool = id == SectorDefs.GEOLIER_TEST
@@ -4112,7 +4114,9 @@ func _offer_organica_recovery_menu() -> void:
 	pause_menu.open_menu_confirmation()
 
 
-func _on_hero_died() -> void:
+func _on_hero_died(defeat_text: String = "Équipe à terre") -> void:
+	if coop_rescue_waiting():
+		return
 	if organica_split_checkpoint_protected():
 		var host := hero_for_slot(NetSync.HOST_SLOT)
 		if host != null and host.is_dead():
@@ -4131,7 +4135,7 @@ func _on_hero_died() -> void:
 	for h: Hero in present_heroes():
 		if not h.is_dead():
 			return  # Il reste quelqu'un debout : réanimation possible.
-	hud.banner = "Équipe à terre"
+	hud.banner = defeat_text
 	_final_pending = false
 	Sfx.play(&"defeat")
 	_room_won = false
@@ -5166,6 +5170,10 @@ func _restore_profile_rewards() -> void:
 ## Reprise refusée : l'expédition interrompue compte comme un ÉCHEC, avec ses conséquences (le
 ## monde du point de reprise, l'épisode résolu hors présence). Jamais un moyen d'effacer une
 ## expédition qui tourne mal. `reason` = "echec" si l'équipe était déjà à terre.
+static func _terminal_recovery_reason(snap: Dictionary) -> String:
+	return "abandon" if snap.get("rescue_abandon") == true else "echec"
+
+
 func abandon_recovery(snap: Dictionary, reason: String = "abandon") -> void:
 	world = _world_from_recovery(snap)
 	_merge_profile_into_world()
@@ -5186,6 +5194,8 @@ func abandon_recovery(snap: Dictionary, reason: String = "abandon") -> void:
 				"sector": String(snap["sector"]), "cause": "chute de l'équipe"}, true)
 			_fallen_this_run.append(entry)
 	_arrival_reason = reason
+	if snap.get("rescue_abandon") == true and reason == "abandon":
+		_voluntary_quit = true
 	save_log.append("reprise abandonnée (%s)" % reason)
 	load_sector(SectorDefs.START)
 
@@ -5277,10 +5287,10 @@ func _open_room_recovery(snap: Dictionary, resume: bool) -> void:
 	if bool(net_config.get("close_room_recovery", false)):
 		var failed: bool = snap.get("failed", false)
 		_voluntary_quit = not failed
-		abandon_recovery(snap, "echec" if failed else "abandon")
+		abandon_recovery(snap, _terminal_recovery_reason(snap) if failed else "abandon")
 		return
 	if snap.get("failed", false) == true:
-		abandon_recovery(snap, "echec")
+		abandon_recovery(snap, _terminal_recovery_reason(snap))
 		return
 	var problem := _room_recovery_problem(snap)
 	if not resume or problem != "":
@@ -5574,7 +5584,8 @@ func _terminal_room_recovery_matches(snap: Dictionary) -> bool:
 
 
 ## Réécrit une partie du point de reprise (sans toucher à l'instant d'entrée du secteur).
-func _patch_recovery(patch: Callable, terminal_defeat: bool = false, durable_gold: bool = false) -> void:
+func _patch_recovery(patch: Callable, terminal_defeat: bool = false, durable_gold: bool = false,
+		terminal_reason: String = "echec") -> void:
 	if save_dir == "" or _is_remote_view() or organica_split_checkpoint_protected():
 		return
 	var path: String = SaveStore.recovery_path(save_dir)
@@ -5584,7 +5595,7 @@ func _patch_recovery(patch: Callable, terminal_defeat: bool = false, durable_gol
 		# D'abord le reçu : le fichier principal peut être inutilisable, ou
 		# garder un secours antérieur à la défaite et à la visite en cours.
 		fallback = SaveStore.record_recovery_defeat(path, world.world_seed,
-			int(run.get("expedition", 0)), _fallen_this_run, run.get(SaveStore.DEFEAT_RUN_ID, ""))
+			int(run.get("expedition", 0)), _fallen_this_run, run.get(SaveStore.DEFEAT_RUN_ID, ""), terminal_reason)
 	var snap := SaveStore.read(path, "reprise")
 	if terminal_defeat and (not _recovery_matches_live_expedition(snap) \
 			or (_room_entry != "" and not _terminal_room_recovery_matches(snap))):
@@ -5852,11 +5863,144 @@ func spawn_guest(hero_id: StringName) -> Hero:
 	return h
 
 
+# Essai désactivé : pause de simulation dédiée à cette visite, jamais la pause
+# solo. Seuls réseau et HUD continuent ; aucun compteur de réservation utilisé.
+const COOP_RESCUE_WINDOW_MS := 60_000
+const COOP_RESCUE_COUNTDOWN_MS := 3_000
+const COOP_RESCUE_EXPIRED := "Ton partenaire n’est pas revenu à temps"
+var _coop_rescue_used_visit: int = -1
+var _coop_rescue_deadline_ms: int = -1
+var _coop_rescue_countdown_until: int = -1
+var _coop_rescue_countdown_peer: int = 0
+var _coop_rescue_net_mode: ProcessMode
+var _coop_rescue_hud_mode: ProcessMode
+
+
+func coop_rescue_waiting() -> bool:
+	return _coop_rescue_deadline_ms >= 0
+
+
+func _try_coop_rescue(guest: Hero) -> bool:
+	var tree := get_tree()
+	if (not net_config.get("coop_rescue_trial", false) or not net_config.get("coop_biomes_trial", false)
+			or not coop_biomes_active or not net.is_host()
+			or tree == null or tree.paused or _coop_rescue_used_visit == sector_version
+			or _resolved or _room_won or _final_pending or organica_split_checkpoint_protected()
+			or encounter == SectorDefs.START or not expedition_live()
+			or (encounter == BiomeLayout.FINAL_ROOM and _final_confirmed(run))):
+		return false
+	var host := hero_for_slot(NetSync.HOST_SLOT)
+	if host == null or not host.is_dead() or guest.absent or guest.is_dead():
+		return false
+	_coop_rescue_used_visit = sector_version
+	_coop_rescue_deadline_ms = Time.get_ticks_msec() + COOP_RESCUE_WINDOW_MS
+	_coop_rescue_net_mode = net.process_mode
+	_coop_rescue_hud_mode = hud.process_mode
+	# La pause du SceneTree fige aussi les serveurs physiques, contrairement à
+	# un simple retour de _physics_process (insuffisant pour projectiles/dangers).
+	net.process_mode = Node.PROCESS_MODE_ALWAYS
+	hud.process_mode = Node.PROCESS_MODE_ALWAYS
+	tree.process_frame.connect(_tick_coop_rescue)
+	if pause_menu != null and pause_menu.visible:
+		pause_menu.close() # le secours prend le focus, sans arrêter la fenêtre
+	hud.rescue_abandon_confirmed.connect(_abandon_coop_rescue)
+	_set_rescue_banner("Partenaire déconnecté – attente 1:00")
+	tree.paused = true
+	return true
+
+
+func _end_coop_rescue(returned: bool = false) -> void:
+	if not coop_rescue_waiting():
+		return
+	_coop_rescue_deadline_ms = -1
+	_coop_rescue_countdown_until = -1
+	_coop_rescue_countdown_peer = 0
+	var tree := get_tree()
+	if tree != null:
+		if tree.process_frame.is_connected(_tick_coop_rescue):
+			tree.process_frame.disconnect(_tick_coop_rescue)
+		tree.paused = false
+	net.process_mode = _coop_rescue_net_mode
+	hud.process_mode = _coop_rescue_hud_mode
+	if hud.rescue_abandon_confirmed.is_connected(_abandon_coop_rescue):
+		hud.rescue_abandon_confirmed.disconnect(_abandon_coop_rescue)
+	hud.hide_rescue_panel()
+	hud.banner = ""
+	net._finish_rescue_roster(returned)
+
+
+func _set_rescue_banner(message: String) -> void:
+	hud.banner = message  # l'invité reçoit la même consigne via la méta fiable
+	hud.show_rescue_panel(message)
+
+
+func _abandon_coop_rescue() -> void:
+	if not coop_rescue_waiting() or not quit_is_abandon():
+		return
+	_end_coop_rescue()  # le second signal ne peut plus clore la même expédition
+	_write_rescue_abandon()
+	_arrival_reason = "abandon"
+	_voluntary_quit = true
+	load_sector(SectorDefs.START)
+
+
+func _write_rescue_abandon() -> void:
+	# La voie indépendante doit être durable AVANT la clôture du monde. Si
+	# monde.sav ne passe pas, la relance clôture l’abandon sans inventer une chute.
+	_patch_recovery(func(s: Dictionary) -> void:
+		s["failed"] = true
+		s["rescue_abandon"] = true, true, false, "abandon")
+
+
+func _tick_coop_rescue() -> void:
+	if not coop_rescue_waiting():
+		return
+	var now := Time.get_ticks_msec()
+	var ready := _coop_team_ready()
+	if _coop_rescue_countdown_until >= 0:
+		# Une nouvelle génération de pair ou une autre coupure ne prolonge
+		# pas l'échéance initiale. Un nouvel ACK doit prouver la carte.
+		if not ready or net._guest_peer != _coop_rescue_countdown_peer:
+			_coop_rescue_countdown_until = -1
+			_coop_rescue_countdown_peer = 0
+		else:
+			var countdown_left := _coop_rescue_countdown_until - now
+			if countdown_left <= 0:
+				_end_coop_rescue(true)
+				if net.guest_supports_organica():
+					observe_organica_guest()
+				net._send_guest_earned()
+				net._flush_guest_rewards()
+			else:
+				_set_rescue_banner("Reprise dans %d" % ceili(countdown_left / 1000.0))
+			return
+	var left := _coop_rescue_deadline_ms - now
+	if left <= 0:
+		# Un pair présent sur le transport mais sans carte confirmée ne
+		# compte pas comme un héros debout lors du verdict.
+		net.expire_coop_rescue_join()
+		_end_coop_rescue()
+		_on_hero_died(COOP_RESCUE_EXPIRED)
+	elif ready:
+		_coop_rescue_countdown_peer = net._guest_peer
+		_coop_rescue_countdown_until = now + COOP_RESCUE_COUNTDOWN_MS
+		_set_rescue_banner("Reprise dans 3")
+	else:
+		var seconds := ceili(left / 1000.0)
+		var status := "Partenaire déconnecté – attente" if not net.guest_connected() else "Vérification de la carte"
+		_set_rescue_banner("%s %d:%02d" % [status, floori(seconds / 60.0), seconds % 60])
+
+
 func set_guest_absent(value: bool) -> void:
 	var h := hero_for_slot(NetSync.GUEST_SLOT)
 	if h == null:
 		return
+	# La décision voit l’état debout/à terre AVANT set_absent.
+	if value:
+		_try_coop_rescue(h)
 	h.set_absent(value)
+	if not value and coop_rescue_waiting():
+		return  # conserver le gel et remplacer la protection de retour par le 3-2-1
 	if value and coop_biomes_active:
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
@@ -6151,10 +6295,13 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 			heroes[slot] = h
 			created = true
 		# Héros local de l'invité : prédit (mouvement seul), les autres restent de simples affichages.
-		var local_predicted: bool = slot == local_slot and net.prediction_enabled
+		var local_predicted: bool = slot == local_slot and net.prediction_enabled and not net.client_rescue_frozen
 		if local_predicted and not h.predicted:
 			_make_predicted(h)
 			created = true
+		elif not local_predicted and h.predicted:
+			h.predicted = false
+			_make_display_only(h)
 		if slot == local_slot:
 			_watch_local_hero(h)
 		h.show_player_tag = true
@@ -6425,7 +6572,10 @@ func _open_pause(ask_quit: bool) -> void:
 
 func _on_pause_closed() -> void:
 	_pad_lost = false
-	get_tree().paused = false
+	if not coop_rescue_waiting():
+		get_tree().paused = false  # Annuler ne déverrouille pas le délai de secours.
+	else:
+		hud.focus_rescue_panel()
 	# Revue J7 : rendre les commandes un court instant APRÈS la fermeture (B ferme la pause et sert
 	# aussi à l'esquive : sans ce délai, la même pression déclencherait une esquive).
 	get_tree().create_timer(0.15, true).timeout.connect(func() -> void:
@@ -6451,9 +6601,13 @@ func _set_local_controls(enabled: bool) -> void:
 ## échec, ses conséquences sont appliquées et le monde est sauvegardé au refuge, le point de reprise
 ## effacé ; aucun PV ni objet n'est rendu. Ailleurs : fermeture simple. Puis le jeu se ferme.
 func confirm_voluntary_quit() -> void:
+	var rescue_abandon := coop_rescue_waiting()
+	_end_coop_rescue()
 	get_tree().paused = false
 	if quit_is_abandon():
-		_arrival_reason = "echec" if not _fallen_this_run.is_empty() else "abandon"
+		if rescue_abandon:
+			_write_rescue_abandon()
+		_arrival_reason = "echec" if not rescue_abandon and not _fallen_this_run.is_empty() else "abandon"
 		_voluntary_quit = _arrival_reason == "abandon"
 		load_sector(SectorDefs.START)
 		save_log.append("abandon volontaire (fermeture confirmée)")
@@ -6467,10 +6621,14 @@ func confirm_voluntary_quit() -> void:
 
 ## Retour au menu principal (même règle d'abandon que pour quitter ; l'hôte ferme sa session).
 func confirm_return_to_menu() -> void:
+	var rescue_abandon := coop_rescue_waiting()
+	_end_coop_rescue()
 	get_tree().paused = false
 	var protected_exit := _organica_split_quit_preserves_checkpoint()
 	if quit_is_abandon():
-		_arrival_reason = "echec" if not _fallen_this_run.is_empty() else "abandon"
+		if rescue_abandon:
+			_write_rescue_abandon()
+		_arrival_reason = "echec" if not rescue_abandon and not _fallen_this_run.is_empty() else "abandon"
 		_voluntary_quit = _arrival_reason == "abandon"
 		load_sector(SectorDefs.START)
 		save_log.append("abandon volontaire (retour au menu)")
@@ -6644,6 +6802,8 @@ func _is_remote_view() -> bool:
 
 
 func _exit_tree() -> void:
+	if coop_rescue_waiting() and get_tree().process_frame.is_connected(_tick_coop_rescue):
+		get_tree().process_frame.disconnect(_tick_coop_rescue)
 	if _organica_split_marked_viewport and get_viewport() != null:
 		get_viewport().remove_meta(&"organica_bench_target_world")
 	if Input.joy_connection_changed.is_connected(_on_joy_connection):

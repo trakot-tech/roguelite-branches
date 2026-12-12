@@ -843,4 +843,132 @@ fi
 echo "== Erreurs moteur éventuelles"
 grep -hE "SCRIPT ERROR|Parse Error" "$OUT"/*.log | sort | uniq -c | head -20
 if [ $FAIL -eq 0 ]; then echo "RÉSULTAT RÉSEAU : TOUT PASSE"; else echo "RÉSULTAT RÉSEAU : ÉCHECS"; fi
+echo "== Scénario 76 : secours de 60 s au premier décrochage du duo"
+run_coop_rescue() {
+	local mode=$1 port=$2 label="76_rescue_$1"
+	local root="$OUT/$label" flag=(--coop-rescue-trial)
+	local marker="$root/marker"
+	mkdir -p "$root"
+	rm -f "$marker"
+	if [ "$mode" = off ] || [ "$mode" = replace_off ]; then flag=(); fi
+	local common=(--coop-biomes-trial --lag=60 --loss=0.01)
+	local host=(--host --bind=127.0.0.1 --port="$port" --dev --hero=sabreur --save-dir="$root/hote"
+		--net-test=coop_rescue --rescue-case="$mode" --marker="$marker")
+	local guest=(--join=127.0.0.1 --port="$port" --hero=mage --token=jeton-rescue
+		--save-dir="$root/invite" --net-test=relay_client)
+	RUN_TIMEOUT=195 run "${host[@]}" "${common[@]}" "${flag[@]}" > "$OUT/${label}_hote.log" 2>&1 & local h=$!
+	sleep 1.6
+	if [ "$mode" = replace_off ]; then
+		run "${guest[@]}" "${common[@]}" --net-test=expect_host_loss > "$OUT/${label}_invite.log" 2>&1 & local old=$!
+		for _ in $(seq 1 80); do
+			grep -q 'prêt au refus OFF' "$marker" 2>/dev/null && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if grep -q 'prêt au refus OFF' "$marker" 2>/dev/null; then
+			run --join=127.0.0.1 --port="$port" --hero=mage --token=jeton-autre-rescue --net-test=rescue_full_peer 				--save-dir="$root/autre" "${common[@]}" > "$OUT/${label}_refus.log" 2>&1
+			verdict "Secours OFF : pair refusé fermé par l’hôte" "$?"
+		else verdict "Secours OFF : marqueur de refus absent" 1; fi
+		for _ in $(seq 1 80); do
+			grep -q 'prêt au remplacement OFF' "$marker" 2>/dev/null && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if grep -q 'prêt au remplacement OFF' "$marker" 2>/dev/null; then
+			run "${guest[@]}" "${common[@]}" --save-dir="$root/remplacant" > "$OUT/${label}_retour.log" 2>&1
+			verdict "Secours OFF : retour du même jeton" "$?"
+		else verdict "Secours OFF : marqueur de remplacement absent" 1; fi
+		wait "$old"; verdict "Secours OFF : ancien pair voit une fermeture de l’hôte" "$?"
+		wait "$h"; local hc=$?
+		grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
+		verdict "Secours OFF : hôte" "$hc"
+		return
+	fi
+	run "${guest[@]}" "${common[@]}" > "$OUT/${label}_invite.log" 2>&1
+	local c1=$?
+	if [ "$c1" -eq 137 ] && grep -q '^NET COUPURE SECOURS' "$OUT/${label}_invite.log"; then verdict "Secours $mode : vraie coupure invité" 0
+	else verdict "Secours $mode : vraie coupure invité ($c1)" 1; fi
+	if [ "$mode" != off ] && [ "$mode" != down ]; then
+		for _ in $(seq 1 80); do
+			[ -s "$marker" ] && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if [ -s "$marker" ]; then
+			run --join=127.0.0.1 --port="$port" --hero=mage --token=jeton-autre-rescue --net-test=client_refused \
+				--save-dir="$root/autre" "${common[@]}" > "$OUT/${label}_refus.log" 2>&1
+			verdict "Secours $mode : autre invité refusé" "$?"
+		else verdict "Secours $mode : marqueur de gel absent" 1; fi
+	fi
+	if [ "$mode" = return ]; then
+		for _ in $(seq 1 80); do
+			grep -q 'premier retour interrompu' "$marker" 2>/dev/null && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if grep -q 'premier retour interrompu' "$marker" 2>/dev/null; then
+			run "${guest[@]}" "${common[@]}" --rescue-hold-map-ms=9000 > "$OUT/${label}_retour_coupe.log" 2>&1
+			local cut_early=$?
+			if [ "$cut_early" -eq 137 ] && grep -q '^NET COUPURE SECOURS' "$OUT/${label}_retour_coupe.log"; then
+				verdict "Secours : vrai retour coupé avant l’ACK" 0
+			else verdict "Secours : vrai retour coupé avant l’ACK ($cut_early)" 1; fi
+		else verdict "Secours : marqueur de retour à interrompre absent" 1; fi
+	fi
+	if [ "$mode" = return ] || [ "$mode" = late ]; then
+		for _ in $(seq 1 80); do
+			grep -q 'même jeton autorisé' "$marker" 2>/dev/null && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if grep -q 'même jeton autorisé' "$marker" 2>/dev/null; then
+			local rejoin=(--rescue-hold-map-ms=1600)
+			if [ "$mode" = late ]; then rejoin=(--rescue-hold-map-ms=3500 --net-test=rescue_late_peer); fi
+			run "${guest[@]}" "${common[@]}" "${rejoin[@]}" > "$OUT/${label}_retour.log" 2>&1
+			local c2=$?
+			if [ "$mode" = late ]; then
+				verdict "Secours : refus et verdict si carte trop tardive" "$c2"
+			elif [ "$c2" -eq 137 ] && grep -q '^NET COUPURE SECOURS' "$OUT/${label}_retour.log"; then
+				verdict "Secours : vraie seconde coupure du même invité" 0
+			else verdict "Secours : seconde coupure du même invité ($c2)" 1; fi
+		else verdict "Secours : marqueur du retour absent" 1; fi
+	fi
+	wait "$h"; local hc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
+	if [ "$mode" = crash ]; then
+		local check_crash=1
+		if [ "$hc" -eq 137 ] && [ -s "$marker" ]; then
+			python3 - "$marker" "$root/hote" <<'PYCRASH'
+import hashlib, json, pathlib, sys
+meta = json.loads(pathlib.Path(sys.argv[1]).read_text())
+saved = pathlib.Path(sys.argv[2])
+assert meta["crash"] is True
+for n, k in [("reprise.sav", "recovery_sha256"), ("monde.sav", "world_sha256")]:
+    assert hashlib.sha256((saved / n).read_bytes()).hexdigest() == meta[k], n
+PYCRASH
+			check_crash=$?
+		fi
+		verdict "Secours : processus hôte tué, reprise et monde inchangés" "$check_crash"
+	else
+		verdict "Secours $mode : hôte" "$hc"
+	fi
+	if [ "$mode" = abandon_fault ] && [ "$hc" -eq 0 ]; then
+		rmdir -- "$root/hote/monde.sav.tmp" "$root/hote/reprise.sav.tmp"
+		verdict "Secours panne : obstacles retirés entre les deux processus" "$?"
+		run "${host[@]}" "${common[@]}" "${flag[@]}" --net-test=rescue_restart --resume > "$OUT/${label}_relance.log" 2>&1
+		local after=$?
+		grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_relance.log"
+		verdict "Secours panne : nouveau processus, abandon définitif" "$after"
+	fi
+}
+run_coop_rescue expiry 24811
+run_coop_rescue return 24812
+run_coop_rescue crash 24813
+run_coop_rescue quit 24814
+run_coop_rescue down 24815
+run_coop_rescue off 24816
+run_coop_rescue abandon 24817
+run_coop_rescue late 24818
+run_coop_rescue abandon_fault 24819
+run_coop_rescue replace_off 24820
+
 exit $FAIL

@@ -597,6 +597,8 @@ func _parse_args() -> Dictionary:
 			cfg["organica_split_trial"] = true
 		elif arg == "--organica-mirror-trial":
 			cfg["organica_mirror_trial"] = true
+		elif arg == "--coop-rescue-trial":
+			cfg["coop_rescue_trial"] = true
 		elif arg == "--coop-biomes-trial":
 			cfg["coop_biomes_trial"] = true
 		elif arg == "--no-predict":

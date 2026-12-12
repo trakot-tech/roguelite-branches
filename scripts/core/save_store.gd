@@ -249,11 +249,13 @@ static func _web_defeat_key(path: String, world_seed: int, expedition: int, run_
 ## Avant de toucher à la reprise, enregistrer l'issue par une voie indépendante.
 ## Sur le Web : la copie IDBFS possède son propre suivi ; vrai signifie reçu synchrone.
 static func record_recovery_defeat(path: String, world_seed: int, expedition: int,
-		fallen: Array[Dictionary], run_id: String = "") -> bool:
+		fallen: Array[Dictionary], run_id: String = "", outcome: String = "echec") -> bool:
 	if expedition <= 0 or not _defeat_run_id_valid(run_id):
 		return false
 	var marker := {"world_seed": world_seed, "expedition": expedition, DEFEAT_RUN_ID: run_id,
 		"fallen": fallen}
+	if outcome == "abandon":
+		marker["outcome"] = "abandon"
 	var receipt_path := path + ".defaite"
 	if _web_path(path):
 		# Ne pas confondre l'accusé d'un ancien reçu avec celui de cette écriture.
@@ -299,6 +301,8 @@ static func apply_recovery_defeat(path: String, snap: Dictionary) -> Dictionary:
 		var terminal := snap.duplicate(true)
 		terminal["failed"] = true
 		terminal["fallen_this_run"] = marker["fallen"]
+		if marker.get("outcome") == "abandon":
+			terminal["rescue_abandon"] = true
 		return terminal
 	return snap
 

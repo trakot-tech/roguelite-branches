@@ -17,6 +17,17 @@ const HEALTH_BAR_HEIGHT: float = 7.0
 const MASTERY_NOTICE_TIME: float = 2.2
 const RunMastery = Hero.RunMastery
 
+signal rescue_abandon_confirmed
+
+var _rescue_panel: PanelContainer
+var _rescue_message: Label
+var _rescue_prompt: Label
+var _rescue_start: Button
+var _rescue_cancel: Button
+var _rescue_confirm: Button
+var _rescue_confirmation: HBoxContainer
+
+
 @export var hero: Hero
 ## Partenaire en coop (null en solo).
 var partner: Hero
@@ -109,6 +120,105 @@ func _ready() -> void:
 	_reward.position = Vector2(20, 180)
 	_reward.size.x = 600
 	_reward.add_theme_color_override("default_color", Color(1.0, 0.92, 0.7))
+
+
+func show_rescue_panel(message: String) -> void:
+	if _rescue_panel == null:
+		_build_rescue_panel()
+	_rescue_message.text = message
+	if not _rescue_panel.visible:
+		_rescue_panel.show()
+		_set_rescue_confirmation(false)
+
+
+func hide_rescue_panel() -> void:
+	if _rescue_panel != null:
+		_rescue_panel.hide()
+
+
+func focus_rescue_panel() -> void:
+	if is_instance_valid(_rescue_panel) and _rescue_panel.visible:
+		(_rescue_cancel if _rescue_confirmation.visible else _rescue_start).grab_focus()
+
+
+func _rescue_label(text: String, size: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_override("font", GameSettings.BODY_FONT)
+	label.add_theme_font_size_override("font_size", GameSettings.font(size))
+	label.add_theme_color_override("font_color", Color.WHITE)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return label
+
+
+func _rescue_button(text: String) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size.y = 25.0
+	button.add_theme_font_size_override("font_size", GameSettings.font(14))
+	return button
+
+
+func _build_rescue_panel() -> void:
+	_rescue_panel = PanelContainer.new()
+	_rescue_panel.name = "CoopRescue"
+	_rescue_panel.position = Vector2(88, 154)
+	_rescue_panel.custom_minimum_size.x = 464
+	_rescue_panel.hide()
+	var frame := StyleBoxFlat.new()
+	frame.bg_color = Color(0.07, 0.07, 0.07)
+	frame.border_color = Color(0.82, 0.82, 0.82)
+	frame.set_border_width_all(2)
+	frame.set_content_margin_all(10.0)
+	_rescue_panel.add_theme_stylebox_override("panel", frame)
+	add_child(_rescue_panel)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 6)
+	_rescue_panel.add_child(rows)
+	var header := HBoxContainer.new()
+	header.alignment = BoxContainer.ALIGNMENT_CENTER
+	header.add_theme_constant_override("separation", 7)
+	rows.add_child(header)
+	# Pictogramme indépendant de la couleur, toujours lisible sans teinte.
+	var badge := PanelContainer.new()
+	badge.custom_minimum_size = Vector2(24, 24)
+	var ink := StyleBoxFlat.new()
+	ink.bg_color = Color(0.88, 0.88, 0.88)
+	ink.set_corner_radius_all(3)
+	badge.add_theme_stylebox_override("panel", ink)
+	header.add_child(badge)
+	var icon := _rescue_label("!", 18)
+	icon.add_theme_color_override("font_color", Color(0.05, 0.05, 0.05))
+	badge.add_child(icon)
+	_rescue_message = _rescue_label("", 16)
+	header.add_child(_rescue_message)
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	rows.add_child(actions)
+	_rescue_start = _rescue_button("Abandonner")
+	actions.add_child(_rescue_start)
+	_rescue_start.pressed.connect(func() -> void: _set_rescue_confirmation(true))
+	_rescue_prompt = _rescue_label("L’expédition comptera comme un échec.", 14)
+	rows.add_child(_rescue_prompt)
+	_rescue_confirmation = HBoxContainer.new()
+	_rescue_confirmation.alignment = BoxContainer.ALIGNMENT_CENTER
+	_rescue_confirmation.add_theme_constant_override("separation", 8)
+	rows.add_child(_rescue_confirmation)
+	_rescue_cancel = _rescue_button("Annuler")
+	_rescue_confirm = _rescue_button("Confirmer l’abandon")
+	_rescue_confirmation.add_child(_rescue_cancel)
+	_rescue_confirmation.add_child(_rescue_confirm)
+	_rescue_cancel.pressed.connect(func() -> void: _set_rescue_confirmation(false))
+	_rescue_confirm.pressed.connect(func() -> void:
+		if _rescue_panel.visible and _rescue_confirmation.visible:
+			rescue_abandon_confirmed.emit())
+
+
+func _set_rescue_confirmation(active: bool) -> void:
+	_rescue_start.visible = not active
+	_rescue_prompt.visible = active
+	_rescue_confirmation.visible = active
+	focus_rescue_panel()
 
 
 func _make_label(font_size: int) -> Label:
@@ -261,6 +371,13 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if (event.is_action_pressed("ui_cancel") and is_instance_valid(_rescue_panel) and _rescue_panel.visible
+			and _rescue_confirmation.visible):
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus != null and _rescue_panel.is_ancestor_of(focus):
+			_set_rescue_confirmation(false)
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("toggle_help"):
 		toggle_help()
 		get_viewport().set_input_as_handled()
@@ -330,7 +447,8 @@ func _layout_messages(bottom: float) -> void:
 
 	_banner.position.y = maxf(150.0, bottom + 4.0)
 	var banner_bottom := _banner.position.y + _banner.get_minimum_size().y
-	_banner.visible = not _banner.text.is_empty() and not is_instance_valid(report_panel) and banner_bottom <= limit
+	_banner.visible = (not _banner.text.is_empty() and not is_instance_valid(report_panel) and banner_bottom <= limit
+		and (not is_instance_valid(_rescue_panel) or not _rescue_panel.visible))
 	if _banner.visible:
 		bottom = banner_bottom
 
