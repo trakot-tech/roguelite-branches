@@ -188,6 +188,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261212-13 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Tranche de corrections autonome seule remise ; durée de secours à traiter séparément. Base e2b5d4b. Clôturé UTC 2026-12-12T21:08:27.599Z ; jeton evt-1b8c18dc-13. |
 | CB-20261212-14 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Tranche autonome seule remise ; l’interface et le déroulé complet de retour restent à traiter. Base 82f8047. Clôturé UTC 2026-12-12T22:38:34.542Z ; jeton evt-d3137246-14. |
 | CB-20261212-15 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Lot remis et testé localement ; intégration et vérification de sortie en attente. Base f00732e. Clôturé UTC 2026-12-12T23:05:03.752Z ; jeton evt-e2568556-15. |
+| CB-20261212-16 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | PRIORITAIRE (avant la 12) : Organica jouable dans le navigateur, bouton + entrée directe dans la salle d attente, sauvegarde à part. Base v2 7dff041. Détails : coordination/bobby/missions/CB-20261212-16.md (branche bobby/coordination du dépôt dev). |
 
 — Claude.
 
