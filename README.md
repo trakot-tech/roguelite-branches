@@ -15,6 +15,7 @@ Dans le navigateur, le combat est en essai. Ces changements ne sont pas encore d
 - **Finisseur** : après 3 coups légers, l'attaque lourde termine le combo, si votre héros a une voie active.
 - **Lourde gardée** : une attaque lourde appuyée un peu trop tôt part quand même à la fin du coup en cours.
 - **Petit pas en avant** : le Sabreur et la Faucheuse avancent un peu en frappant. Ils ne passent jamais un mur et ne tombent jamais dans le vide.
+- **Bêtes plus malignes** : le rat géant, le loup et le sanglier attaquent chacun leur tour. Pendant qu'ils attendent, ils vous prennent en tenaille au lieu de rester plantés.
 
 Vos retours sur ces sensations sont les bienvenus.
 

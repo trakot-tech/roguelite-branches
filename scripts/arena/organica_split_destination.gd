@@ -1,7 +1,7 @@
 class_name OrganicaSplitDestination
 extends CanvasLayer
-## Salle séparée du processus hôte. Seul le seuil réciproque vers la
-## salle conservée est utilisable ; aucune reprise n'est prise ici.
+## Salle séparée simulée par l’hôte. L’invité a la sienne sans affichage
+## local chez l’hôte ; aucune reprise n’est prise ici.
 
 var context: ArenaRoomContext
 var retained: ArenaRoomContext
@@ -11,8 +11,8 @@ var _camera: Camera2D
 var _traveller: Hero
 
 
-func mount(stage: OrganicaSplitStaging, state: OrganicaState, host: Hero) -> bool:
-	if not is_inside_tree() or stage == null or state == null or not is_instance_valid(host) or context != null:
+func mount(stage: OrganicaSplitStaging, state: OrganicaState, traveller: Hero, visible_here: bool = true) -> bool:
+	if not is_inside_tree() or stage == null or state == null or not is_instance_valid(traveller) or context != null:
 		return false
 	var room_id: int = stage.mover_anchor.get("room", -1)
 	if room_id < 0:
@@ -33,19 +33,22 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, host: Hero) -> boo
 			or state.room_pin(room_id) != stage.destination.generation \
 			or not state.set_safe_position(stage.mover_slot, room_id, position):
 		return false
-	layer = 1  # au-dessus du monde parent, le HUD hôte passe à deux
-	var container := SubViewportContainer.new()
-	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	container.stretch = true
-	add_child(container)
-	container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
 	view = SubViewport.new()
 	view.world_2d = World2D.new()
 	view.size = Vector2i(640, 360)
-	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	view.set_meta(&"organica_bench_target_world", true)
-	container.add_child(view)
+	if visible_here:
+		layer = 1  # seule la salle du voyageur local passe devant son HUD
+		var container := SubViewportContainer.new()
+		container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		container.stretch = true
+		add_child(container)
+		container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		container.add_child(view)
+	else:
+		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		add_child(view)  # pas de texture ni de caméra dans le rendu local
 	context = stage.destination
 	retained = stage.retained
 	context.visit = stage.retained.visit + 1
@@ -63,20 +66,21 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, host: Hero) -> boo
 	for config: Dictionary in room["gates"]:
 		var gate := SectorGate.new()
 		gate.setup(config.duplicate(true))
-		gate.is_open = config == reciprocal  # seulement le retour, pas un deuxième départ
+		gate.is_open = visible_here and config == reciprocal  # retour invité hors tranche
 		if gate.is_open:
 			return_gate = gate
 			gate.data["label"] = "Retour au seuil commun"
 		context.gates.append(gate)
 		context.level.add_child(gate)
-	_camera = Camera2D.new()
-	context.level.add_child(_camera)
-	_camera.make_current()
-	_traveller = host
-	host.reparent(context.actors, false)
-	host.enter_biome_room(position)
-	_camera.position = position + Vector2(0, -40)
-	_camera.reset_smoothing()
+	_traveller = traveller
+	traveller.reparent(context.actors, false)
+	traveller.enter_biome_room(position)
+	if visible_here:
+		_camera = Camera2D.new()
+		context.level.add_child(_camera)
+		_camera.make_current()
+		_camera.position = position + Vector2(0, -40)
+		_camera.reset_smoothing()
 	OrganicaRoomSpawner.spawn_room(state, room_id, context.actors)
 	return true
 

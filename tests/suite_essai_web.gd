@@ -26,6 +26,7 @@ func _read() -> Dictionary:
 		"mage_p04": MageKit.pilot_p04, "mage_b04": MageKit.pilot_b04,
 		"faucheuse_p04": FaucheuseKit.pilot_p04, "faucheuse_b04": FaucheuseKit.pilot_b04,
 		"faucheuse_m05": FaucheuseKit.pilot_m05,
+		"pression": EnemyTactics.pressure_pilot,
 	}
 
 
@@ -39,3 +40,4 @@ func _write(v: Dictionary) -> void:
 	FaucheuseKit.pilot_p04 = v["faucheuse_p04"]
 	FaucheuseKit.pilot_b04 = v["faucheuse_b04"]
 	FaucheuseKit.pilot_m05 = v["faucheuse_m05"]
+	EnemyTactics.pressure_pilot = v["pression"]

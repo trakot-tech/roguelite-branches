@@ -25,3 +25,5 @@ static func set_enabled(on: bool) -> void:
 	SabreurKit.pilot_m02 = on
 	SabreurKit.pilot_m03 = on
 	FaucheuseKit.pilot_m05 = on
+	# B05 / M06 : rat géant, loup et sanglier prennent leur tour et se placent en tenaille au lieu d'attendre.
+	EnemyTactics.pressure_pilot = on

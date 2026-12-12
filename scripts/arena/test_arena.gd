@@ -231,9 +231,14 @@ var organica_rooms: bool = false
 var organica_split_staging: bool = false
 ## Essai réseau distinct, à un seul passage. Démarrage explicite hôte + invité.
 var organica_split_trial: bool = false
+var organica_mirror_trial: bool = false
+var _organica_split_mover_slot: int = 0
+var _organica_mirror_identity: Dictionary = {}
+var _organica_mirror_banner: String = ""
 var _organica_split_destination: OrganicaSplitDestination
 var _organica_split_pending: bool = false
 var _organica_split_gate: StringName = &""
+var _organica_split_holding_slot: int = 0
 var _organica_split_hold: float = 0.0
 var _organica_split_host_view: Dictionary = {}
 var _organica_split_marked_viewport: bool = false
@@ -2761,7 +2766,7 @@ func _organica_room(id: StringName) -> Dictionary:
 	return state.room_definition(_organica_room_id(id)).duplicate() if state != null else {}
 
 
-func _spawn_organica_heart(room_id: int, def: Dictionary) -> OrganicaHeart:
+func _spawn_organica_heart(room_id: int, def: Dictionary, guest_actors: Node2D = null) -> OrganicaHeart:
 	var kind: StringName = organica.standing_heart(room_id)
 	if kind == &"" or organica.pending_contraction() != -1:
 		return null
@@ -2781,18 +2786,29 @@ func _spawn_organica_heart(room_id: int, def: Dictionary) -> OrganicaHeart:
 	# jusqu'à 8 cases sous le haut) au lieu des réglages de l'Esprit (640 px, rayons partant du plafond).
 	heart.room_width = float(def.get("width", heart.room_width))
 	heart.ceiling_y = float(def.get("top", 0.0)) + 64.0
+	var mirror := guest_actors != null
 	heart.defeated.connect(func(_enemy: Enemy) -> void:
 		var text: String = organica.announce_contraction(room_id)
 		if not text.is_empty():
-			hud.banner = text
-			_record_organica_heart_witnesses(room_id))
-	actors.add_child(heart)
-	# [D] 10/12 : il revient avec ses blessures (moitié guérie à chaque sortie), et les garde en partant.
+			if mirror:
+				_organica_mirror_banner = text
+				if net.guest_connected() and not net._guest_gated():
+					organica.observe_heart_destruction(OrganicaState.MAP_GUEST_SLOT, room_id)
+			else:
+				hud.banner = text
+				_record_organica_heart_witnesses(room_id))
+	var parent := guest_actors if mirror else actors
+	parent.add_child(heart)
+	# Le cœur blessé revient avec les blessures du modèle de la salle.
 	heart.health.hp = organica.heart_hp(room_id, heart.health.max_hp)
-	if heart.health.hp < heart.health.max_hp:
-		hud.banner = "Le cœur porte encore ses blessures, à moitié refermées."
-	_organica_heart_ref = weakref(heart)
-	_organica_heart_room = room_id
+	if mirror:
+		if heart.health.hp < heart.health.max_hp:
+			_organica_mirror_banner = "Le cœur porte encore ses blessures, à moitié refermées."
+	else:
+		if heart.health.hp < heart.health.max_hp:
+			hud.banner = "Le cœur porte encore ses blessures, à moitié refermées."
+		_organica_heart_ref = weakref(heart)
+		_organica_heart_room = room_id
 	heart.tree_exiting.connect(func() -> void:
 		if heart.is_alive():
 			organica.set_heart_wound(room_id, heart.health.hp, heart.health.max_hp))
@@ -2962,13 +2978,20 @@ func _record_organica_heart_witnesses(room_id: int) -> void:
 	if local != null and not local.absent:
 		organica.observe_heart_destruction(OrganicaState.MAP_HOST_SLOT, room_id)
 	var guest := hero_for_slot(NetSync.GUEST_SLOT)
-	if coop_biomes_active and guest != null and not guest.absent and net.guest_connected() and not net._guest_gated():
+	if coop_biomes_active and not organica_mirror_active() and guest != null and not guest.absent \
+			and net.guest_connected() and not net._guest_gated():
 		organica.observe_heart_destruction(OrganicaState.MAP_GUEST_SLOT, room_id)
 
 
 ## Appelé lorsque le pair autorisé a confirmé la visite. La carte vivante peut évoluer,
 ## mais la sauvegarde doit rester une photographie de l'arrivée, jamais du combat en cours.
 func observe_organica_guest() -> void:
+	if organica_mirror_active():
+		var ctx := _organica_split_destination.context
+		var links: Array[int] = []
+		links.assign(ctx.definition.get("organica_visible_links", []))
+		organica.observe(OrganicaState.MAP_GUEST_SLOT, _organica_room_id(ctx.sector), links)
+		return
 	_release_organica_recovery_if_ready()
 	# La carte a déjà été confirmée avant de séparer cette visite. Une
 	# reconnexion ne constitue pas un nouvel accès au seuil (secours inclus).
@@ -3173,6 +3196,8 @@ func _show_coop_travel_error(reason: String) -> void:
 
 ## Vérifie la demande sur l'hôte avant et après la préparation de l'invité.
 func _coop_travel_refusal(world_travel: bool, destination: StringName, visit: int) -> String:
+	if organica_mirror_active():
+		return "Le voyage commun est indisponible pendant l’essai séparé."
 	if not coop_biomes_active or not net.is_host() or _coop_gate_in_progress or visit != sector_version:
 		return "Cette demande de voyage a expiré."
 	if not _coop_team_ready():
@@ -3277,8 +3302,30 @@ func guest_organica_split_host_view() -> Dictionary:
 	return _organica_split_host_view
 
 
+func organica_mirror_active() -> bool:
+	return _organica_split_mover_slot == NetSync.GUEST_SLOT and organica_split_active()
+
+
+# Les partitions du réseau ne modifient jamais la visite ni la scène de l’hôte.
+func guest_view_sector() -> StringName:
+	return _organica_split_destination.context.sector if organica_mirror_active() else encounter
+
+
+func guest_view_visit() -> int:
+	return _organica_split_destination.context.visit if organica_mirror_active() else sector_version
+
+
+func guest_view_identity() -> Dictionary:
+	return _organica_mirror_identity if organica_mirror_active() else current_gen
+
+
+func guest_view_definition() -> Dictionary:
+	return _organica_split_destination.context.definition if organica_mirror_active() else sector_def()
+
+
 func guest_organica_split_contains(node: Node) -> bool:
-	return node is Node2D and node.get_world_2d() == level.get_world_2d()
+	var root := _organica_split_destination.context.level if organica_mirror_active() else level
+	return node is Node2D and node.get_world_2d() == root.get_world_2d()
 
 
 func _organica_split_solo_gate(gate: SectorGate) -> bool:
@@ -3305,40 +3352,46 @@ func _reset_organica_split_hold(unfreeze: bool = true) -> void:
 	if unfreeze and _organica_split_gate != &"" and not _organica_split_awaiting_guest:
 		net.end_organica_reward_fence()
 	_organica_split_gate = &""
+	_organica_split_holding_slot = 0
 	_organica_split_hold = 0.0
 
 
-func _commit_organica_split(gate_id: StringName, visit: int) -> void:
+func _commit_organica_split(gate_id: StringName, visit: int, moving_slot: int) -> void:
 	_organica_split_pending = false
 	_reset_organica_split_hold(false)
 	var gate := gate_by_id(gate_id)
 	if organica_split_active():
 		return
-	var mover := hero_for_slot(NetSync.HOST_SLOT)
-	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	var mirror := moving_slot == NetSync.GUEST_SLOT
+	var mover := hero_for_slot(moving_slot)
+	var staying := hero_for_slot(NetSync.HOST_SLOT if mirror else NetSync.GUEST_SLOT)
 	if visit != sector_version or not is_instance_valid(gate) or not gate.is_open or not gate.visible \
 			or not _organica_split_solo_gate(gate) or not _coop_team_ready() or not net.organica_reward_fence_ready() \
-			or mover.is_dead() or guest.is_dead() or not gate.contains(mover) or gate.contains(guest):
+			or (mirror and not (organica_mirror_trial and net.guest_supports_organica_mirror())) \
+			or mover.is_dead() or staying.is_dead() or not gate.contains(mover) or gate.contains(staying):
 		net.end_organica_reward_fence()
 		return
 	var before := organica_split_staging
 	organica_split_staging = true
-	var stage := preview_organica_split(gate, NetSync.HOST_SLOT)
+	var stage := preview_organica_split(gate, moving_slot)
 	organica_split_staging = before
 	if stage == null or not stage.retains_current_source(_room_context, organica) \
 			or not _organica_split_round_trip(gate):
 		net.end_organica_reward_fence()
 		return
-	var view := mover.net_state()
+	var view := staying.net_state() if mirror else mover.net_state()
+	if mirror:
+		view["p"] = Vector2.ZERO  # jamais la position de l’hôte hors de la salle de l’invité
 	view["ab"] = true
 	view["v"] = Vector2.ZERO
 	var destination := OrganicaSplitDestination.new()
 	add_child(destination)
-	if not destination.mount(stage, organica, mover):
+	if not destination.mount(stage, organica, mover, not mirror):
 		destination.queue_free()
 		net.end_organica_reward_fence()
 		return
 	_organica_split_destination = destination
+	_organica_split_mover_slot = moving_slot
 	_organica_split_preserved_visit = visit
 	_organica_split_return_offline = false
 	_organica_split_host_view = view
@@ -3350,6 +3403,13 @@ func _commit_organica_split(gate_id: StringName, visit: int) -> void:
 			actor._isolated_target_world = true
 	for old_gate: SectorGate in gates:
 		old_gate.hold = 0.0
+	if mirror:
+		var ctx := destination.context
+		_organica_mirror_identity = _coop_room_identity(ctx.sector, ctx.entry, ctx.definition)
+		_organica_mirror_banner = ""
+		_spawn_organica_heart(_organica_room_id(ctx.sector), ctx.definition, ctx.actors)
+		net.host_begin_map_visit() # invalide les commandes de l’ancienne salle, pas la visite hôte
+		return
 	gate_hint = ""
 	_organica_split_original_hud_layer = hud.layer
 	hud.layer = maxi(hud.layer, 2)
@@ -3429,6 +3489,7 @@ func _commit_organica_split_return(destination: OrganicaSplitDestination, visit:
 	if offline:
 		_organica_split_safe_exit_visit = visit
 	_organica_split_destination = null
+	_organica_split_mover_slot = 0
 	_organica_split_host_view = {}  # ne pas vider un instantané ENet déjà en attente
 	if _organica_split_marked_viewport:
 		get_viewport().remove_meta(&"organica_bench_target_world")
@@ -3815,7 +3876,8 @@ func _process_gates(delta: float) -> void:
 	if _organica_split_awaiting_guest:
 		_release_organica_recovery_if_ready()
 	if organica_split_active():
-		_process_organica_split_return(delta)
+		if not organica_mirror_active():
+			_process_organica_split_return(delta)
 		return
 	if _organica_split_pending:
 		return
@@ -3842,13 +3904,16 @@ func _process_gates(delta: float) -> void:
 			gate.hold = 0.0
 			continue
 		if inside.size() < team.size():
-			if not split_gate_seen and inside[0].player_slot == NetSync.HOST_SLOT and _organica_split_solo_gate(gate):
+			var mover := inside[0].player_slot
+			var can_split := mover == NetSync.HOST_SLOT or (organica_mirror_trial and net.guest_supports_organica_mirror())
+			if not split_gate_seen and can_split and _organica_split_solo_gate(gate):
 				split_gate_seen = true
 				gate.hold = 0.0
 				# Le remplissage de cet essai n'est pas celui de la porte invitée.
-				if _organica_split_gate != gate.id():
+				if _organica_split_gate != gate.id() or _organica_split_holding_slot != mover:
 					_reset_organica_split_hold()
 					_organica_split_gate = gate.id()
+					_organica_split_holding_slot = mover
 				_organica_split_hold += delta
 				if _organica_split_hold >= SectorGate.HOLD_TIME:
 					if net.organica_reward_fence_expired():
@@ -3857,7 +3922,7 @@ func _process_gates(delta: float) -> void:
 					net.begin_organica_reward_fence()
 					if net.organica_reward_fence_ready():
 						_organica_split_pending = true
-						_commit_organica_split.call_deferred(gate.id(), sector_version)
+						_commit_organica_split.call_deferred(gate.id(), sector_version, mover)
 						return
 				continue
 			var waiting: int = inside[0].player_slot
@@ -3911,7 +3976,8 @@ func _process(_delta: float) -> void:
 			caption = "%s · %s" % [InputHints.key(&"interact"), action]
 		branch_altar.set_caption(caption)
 	hud.hero = h
-	hud.partner = hero_for_slot(NetSync.GUEST_SLOT if local_slot == NetSync.HOST_SLOT else NetSync.HOST_SLOT)
+	hud.partner = null if organica_mirror_active() else hero_for_slot(
+		NetSync.GUEST_SLOT if local_slot == NetSync.HOST_SLOT else NetSync.HOST_SLOT)
 	hud.gate_hint = gate_hint if gate_hint != "" or host_line == "" or net.guest_connected() else host_line
 	hud.run_info = run
 	hud.corruption_text = ""
@@ -3942,6 +4008,8 @@ func _on_hero_died() -> void:
 		if host != null and host.is_dead():
 			hud.banner = "Hôte à terre : reviens au menu pour reprendre au dernier seuil commun."
 			_offer_organica_recovery_menu.call_deferred()
+		elif organica_mirror_active():
+			_organica_mirror_banner = "Invité à terre. Le dernier seuil commun est conservé."
 		else:
 			hud.banner = "Héros à terre dans l’essai séparé. Le dernier seuil commun est conservé."
 		return
@@ -5320,6 +5388,30 @@ func _discard_invalid_recovery(problem: String) -> void:
 	hud.banner = "Point de reprise illisible (%s) : expédition comptée comme abandonnée" % problem
 
 
+## Une défaite n'étiquette que le seuil de cette visite. Pour une salle
+## intérieure d'Organica, ce seuil est sérialisé sous l'identité du hall.
+func _terminal_room_recovery_matches(snap: Dictionary) -> bool:
+	var saved_sector: Variant = snap.get("sector", "")
+	var saved_version: Variant = snap.get("sector_version", -1)
+	if not snap.has("biome_layout") or not (saved_sector is String or saved_sector is StringName) \
+			or not saved_version is int or saved_version != sector_version:
+		return false
+	if StringName(saved_sector) == encounter:
+		return true
+	if StringName(saved_sector) != BiomeLayout.ORGANICA_WAITING or snap.get("entry") != "arrival" \
+			or _organica_room_id(encounter) < 0 or not organica_rooms_on() or organica == null:
+		return false
+	var saved_run: Variant = snap.get("run")
+	var saved_world: Variant = snap.get("world")
+	if not saved_run is Dictionary or not saved_world is Dictionary \
+			or saved_run.get("biome") != String(WorldGraph.ORGANICA_ID) \
+			or saved_run.get("expedition", 0) != run.get("expedition", -1) \
+			or saved_world.get("world_seed") != world.world_seed:
+		return false
+	var saved_organica: Variant = saved_run.get(ORGANICA_FIELD)
+	return saved_organica is Dictionary and saved_organica.get("seed") == organica.run_seed()
+
+
 ## Réécrit une partie du point de reprise (sans toucher à l'instant d'entrée du secteur).
 func _patch_recovery(patch: Callable, terminal_room: bool = false, durable_gold: bool = false) -> void:
 	if save_dir == "" or _is_remote_view() or organica_split_checkpoint_protected():
@@ -5328,12 +5420,8 @@ func _patch_recovery(patch: Callable, terminal_room: bool = false, durable_gold:
 	var snap := SaveStore.read(path, "reprise")
 	if snap.is_empty():
 		return
-	if terminal_room:
-		var saved_sector: Variant = snap.get("sector", "")
-		var saved_version: Variant = snap.get("sector_version", -1)
-		if not snap.has("biome_layout") or not (saved_sector is String or saved_sector is StringName) \
-				or StringName(saved_sector) != encounter or not saved_version is int or saved_version != sector_version:
-			return
+	if terminal_room and not _terminal_room_recovery_matches(snap):
+		return
 	patch.call(snap)
 	if terminal_room:
 		if not SaveStore.write(path, "reprise", snap, true) or SaveStore.last_warning != "":
@@ -5757,7 +5845,8 @@ func _client_check_coop_travel(preview: Dictionary) -> void:
 
 func coop_gates_state() -> Dictionary:
 	var state := {}
-	for gate: SectorGate in gates:
+	var active_gates := _organica_split_destination.context.gates if organica_mirror_active() else gates
+	for gate: SectorGate in active_gates:
 		state[String(gate.id())] = [gate.is_open, snappedf(gate.hold, 0.01), gate.visible]
 	return state
 
@@ -5772,7 +5861,7 @@ func gates_state() -> Array:
 
 ## Méta-données rares (envoyées en fiable par l'hôte quand elles changent).
 func meta() -> Dictionary:
-	var data := {"sv": sector_version, "b": hud.banner, "o": outcomes.duplicate(true), "hint": gate_hint, "run": run.duplicate(true),
+	var data := {"sv": guest_view_visit(), "b": hud.banner, "o": outcomes.duplicate(true), "hint": gate_hint, "run": run.duplicate(true),
 		"cf": conflict.summary() if conflict != null else {}, "clans": true}
 	if coop_biomes_active:
 		data["coop_maps"] = coop_maps()
@@ -5788,6 +5877,20 @@ func meta() -> Dictionary:
 	(data["run"] as Dictionary).erase(BiomeRoomState.COOP_WALLET)
 	# Après reprise, run peut encore contenir tout le modèle de sauvegarde (les deux cartes).
 	(data["run"] as Dictionary).erase(ORGANICA_FIELD)
+	if organica_mirror_active():
+		var maps: Dictionary = data["coop_maps"]
+		maps["world_destinations"] = []
+		maps["stations"] = []
+		maps["local_destination"] = &""
+		maps["organica_chart"] = organica.chart(OrganicaState.MAP_GUEST_SLOT,
+			_organica_room_id(guest_view_sector()))
+		data["b"] = _organica_mirror_banner
+		data["hint"] = "Essai : retour au seuil commun pas encore disponible"
+		data["o"] = []
+		data["cf"] = {}
+		data.erase("coop_travel_preview")
+		data.erase("coop_travel_reply")
+		return data  # aucune méta de décor ni de trajet propre à la salle de l’hôte
 	if not _guest_successions.is_empty():
 		data["clan_successions"] = _guest_successions.duplicate(true)
 	if not _clan_report.is_empty() and encounter == SectorDefs.START:
@@ -6053,6 +6156,12 @@ func quit_is_abandon() -> bool:
 
 func pause_stops_world() -> bool:
 	return not net.is_host() and not _is_remote_view()
+
+
+func quit_effect() -> StringName:
+	if _organica_split_quit_preserves_checkpoint():
+		return &"checkpoint"
+	return &"abandon" if quit_is_abandon() else &"leave"
 
 
 func quit_warning() -> String:
