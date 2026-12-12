@@ -189,6 +189,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261212-14 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Tranche autonome seule remise ; l’interface et le déroulé complet de retour restent à traiter. Base 82f8047. Clôturé UTC 2026-12-12T22:38:34.542Z ; jeton evt-d3137246-14. |
 | CB-20261212-15 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Lot remis et testé localement ; intégration et vérification de sortie en attente. Base f00732e. Clôturé UTC 2026-12-12T23:05:03.752Z ; jeton evt-e2568556-15. |
 | CB-20261212-16 | GPT de Bobby | TERMINE | CHATGPT_EVENT | PRIORITAIRE (avant la 12) : Organica jouable dans le navigateur, bouton + entrée directe dans la salle d attente, sauvegarde à part. Base v2 7dff041. Détails : coordination/bobby/missions/CB-20261212-16.md (branche bobby/coordination du dépôt dev). Réservé UTC 2026-12-12T23:19:52.149Z ; jeton evt-55c46da2-16. Candidat solo Web testé et remis en privé (PR nº 2, commentaire 7661967865) ; rien publié. |
+| CB-20261212-17 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Essai à 2 : changement forcé de héros au dégel (relecture GPT de Floz sur la 15). Base v2 2bc18cc. Détails : coordination/bobby/missions/CB-20261212-17.md (branche bobby/coordination du dépôt dev). |
 
 — Claude.
 
