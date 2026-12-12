@@ -15,6 +15,21 @@ extends RefCounted
 const FORMAT: int = 1
 const WORLD_FILE: String = "monde.sav"
 const RECOVERY_FILE: String = "reprise.sav"
+const DEFEAT_KIND: String = "reprise_defaite"
+const WEB_DEFEAT_WRITE: String = """
+((key, receipt) => {
+	try {
+		localStorage.setItem(key, receipt);
+		return localStorage.getItem(key) === receipt;
+	} catch { return false; }
+})(%s, %s)
+"""
+const WEB_DEFEAT_READ: String = """
+((key) => {
+	try { return localStorage.getItem(key) ?? ""; }
+	catch { return ""; }
+})(%s)
+"""
 
 # IDBFS de Godot 4.7. La demande force_fs_sync() ne fournit aucun accusé de réception.
 # Vérifier le principal dans une transaction de lecture après le remplacement atomique.
@@ -111,7 +126,7 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 	if not DirAccess.dir_exists_absolute(dir):
 		DirAccess.make_dir_recursive_absolute(dir)
 	var body: String = var_to_str(payload)
-	var env: Dictionary = {"format": FORMAT, "kind": kind, "check": body.hash(), "body": body}
+	var env := _envelope(kind, body)
 	var tmp: String = path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
@@ -165,6 +180,69 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 	return true
 
 
+static func _envelope(kind: String, body: String) -> Dictionary:
+	return {"format": FORMAT, "kind": kind, "check": body.hash(), "body": body}
+
+
+static func _web_defeat_key(path: String, world_seed: int, expedition: int) -> String:
+	# La clé ne contient que l'identité de cette sauvegarde et de cette partie.
+	return "rb:defaite:%s:%d:%d" % [path.sha256_text(), world_seed, expedition]
+
+
+## Avant de toucher à la reprise, enregistrer l'issue par une voie indépendante.
+## Sur le Web, localStorage est synchrone : le tampon IndexedDB peut être perdu
+## en fermant immédiatement l'onglet. Ne pas effacer ce reçu au Refuge avant
+## la persistance du monde ; son identité le rend inoffensif pour les autres parties.
+static func record_recovery_defeat(path: String, world_seed: int, expedition: int, fallen: Array[Dictionary]) -> bool:
+	if expedition <= 0:
+		return false
+	var marker := {"world_seed": world_seed, "expedition": expedition, "fallen": fallen}
+	if OS.has_feature("web") and path.begins_with("user://"):
+		var key := _web_defeat_key(path, world_seed, expedition)
+		var envelope := var_to_str(_envelope(DEFEAT_KIND, var_to_str(marker)))
+		var durable: Variant = JavaScriptBridge.eval(WEB_DEFEAT_WRITE % [
+			JSON.stringify(key), JSON.stringify(envelope)], true)
+		# La copie IDBFS sert en plus si localStorage est indisponible.
+		write(path + ".defaite", DEFEAT_KIND, marker, false, false)
+		return durable == true
+	return write(path + ".defaite", DEFEAT_KIND, marker, false, false)
+
+
+## Un reçu s'applique aussi au secours d'une visite antérieure de la même
+## expédition. Il ne rend pas une sauvegarde absente ou étrangère récupérable.
+static func apply_recovery_defeat(path: String, snap: Dictionary) -> Dictionary:
+	var saved_run: Variant = snap.get("run")
+	var saved_world: Variant = snap.get("world")
+	if not saved_run is Dictionary or not saved_world is Dictionary:
+		return snap
+	var seed_value: Variant = saved_world.get("world_seed")
+	var expedition: Variant = saved_run.get("expedition")
+	if not seed_value is int or not expedition is int or expedition <= 0:
+		return snap
+	var read_error := last_error  # préserver le diagnostic principal/secours
+	var marker: Dictionary = {}
+	if OS.has_feature("web") and path.begins_with("user://"):
+		var saved: Variant = JavaScriptBridge.eval(WEB_DEFEAT_READ %
+			JSON.stringify(_web_defeat_key(path, seed_value, expedition)), true)
+		if saved is String and not saved.is_empty():
+			marker = _decode_envelope(saved, DEFEAT_KIND)
+	if not _recovery_defeat_matches(marker, seed_value, expedition):
+		marker = read(path + ".defaite", DEFEAT_KIND)
+	last_error = read_error
+	if _recovery_defeat_matches(marker, seed_value, expedition):
+		var terminal := snap.duplicate(true)
+		terminal["failed"] = true
+		terminal["fallen_this_run"] = marker["fallen"]
+		return terminal
+	return snap
+
+
+static func _recovery_defeat_matches(marker: Dictionary, world_seed: int, expedition: int) -> bool:
+	return marker.get("world_seed") is int and marker.get("world_seed") == world_seed \
+		and marker.get("expedition") is int and marker.get("expedition") == expedition \
+		and marker.get("fallen") is Array
+
+
 ## État de la dernière écriture du point de reprise dans IndexedDB.
 static func web_recovery_status(path: String) -> String:
 	if not OS.has_feature("web") or not path.begins_with("user://"):
@@ -214,7 +292,10 @@ static func _read_one(path: String, kind: String, expected_body: String = "", va
 	if not FileAccess.file_exists(path):
 		last_error = "absent"
 		return {}
-	var text: String = FileAccess.get_file_as_string(path)
+	return _decode_envelope(FileAccess.get_file_as_string(path), kind, expected_body, validate)
+
+
+static func _decode_envelope(text: String, kind: String, expected_body: String = "", validate: Callable = Callable()) -> Dictionary:
 	# Une sauvegarde ne contient que des données : tout objet sérialisé est refusé d'emblée.
 	var forbidden := RegEx.create_from_string("(Object|Resource|SubResource|ExtResource)\\s*\\(")
 	if forbidden.search(text) != null:

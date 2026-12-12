@@ -570,7 +570,7 @@ grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT"/66_{reprise,prise_reprise}_hote.log
 verdict "Organica reprise après prise, hôte" "$HP"; verdict "Organica reprise après prise, invité" "$CP"
 
 # Chaque cas repart du même seuil, jamais de la sauvegarde du cas précédent.
-for split_case in reconnect secours menu mort mirror mirror_grid mirror_legacy ordinary_quit ordinary_death terminal_depart; do
+for split_case in reconnect secours menu mort mirror mirror_grid mirror_legacy mirror_death ordinary_quit ordinary_death terminal_depart; do
 	mkdir -p "$organica_save/$split_case"
 	cp -a "$organica_save/hote_organica" "$organica_save/invite" "$organica_save/$split_case/" || exit 1
 done
@@ -667,7 +667,7 @@ run_split_exit menu 24784 70_split_menu
 echo "== Scénario 71 : Organica, vrai hôte à terre, sortie protégée puis reprise des gains par le menu"
 run_split_exit mort 24786 71_split_mort
 
-echo "== Scénario 72 : Organica, porte solo de l’invité, deux salles simulées par l’hôte"
+echo "== Scénario 72 : Organica, aller-retour solo de l’invité et protection si mise à terre"
 run_mirror() {
 	local mode=$1 port=$2 label=$3 root="$organica_save/$1"
 	mkdir -p "$root"
@@ -676,6 +676,8 @@ run_mirror() {
 	if [ "$mode" = mirror_legacy ]; then
 		host_flags+=(--mirror-legacy)
 		guest_flags=()
+	elif [ "$mode" = mirror_death ]; then
+		host_flags+=(--mirror-death)
 	elif [ "$mode" = mirror_grid ]; then
 		host_flags+=(--diverge)
 		guest_flags+=(--diverge)
@@ -691,6 +693,7 @@ run_mirror() {
 run_mirror mirror 24788 72_mirror
 run_mirror mirror_grid 24789 72_mirror_grille
 run_mirror mirror_legacy 24790 72_mirror_ancien
+run_mirror mirror_death 24795 72_mirror_chute
 
 echo "== Scénario 73 : Organica à deux, abandon et défaite ordinaires (essais séparés désactivés)"
 run_organica_ordinary_exit() {
@@ -718,13 +721,14 @@ run_terminal_solo() {
 		--script res://tests/organica_terminal_solo.gd -- "$@"
 }
 run_organica_terminal() {
-	local mode=$1 port=$2 label=$3 root="$organica_save/$1"
+	local mode=$1 port=$2 label=$3 root="$organica_save/$1" fault=${4:-}
 	local save_dir="$root/hote" marker="$OUT/$3_preuve"
 	mkdir -p "$root"
 	rm -f "$marker"
 	local opts=(--hero=sabreur --dev --organica-trial --save-dir="$save_dir" --marker="$marker")
 	local first second invite=0 launch=run
-	if [ "$mode" = terminal_solo ]; then
+	if [ -n "$fault" ]; then opts+=(--terminal-fault="$fault"); fi
+	if [[ "$mode" == terminal_solo* ]]; then
 		opts+=(--terminal-solo)
 		launch=run_terminal_solo
 		"$launch" "${opts[@]}" --terminal-fixture="$organica_save/terminal_depart/hote_organica" \
@@ -741,6 +745,10 @@ run_organica_terminal() {
 		wait "$c"; invite=$?
 	fi
 	grep -E "^NET (ok|ECHEC|COUPURE)|NETRESULT" "$OUT/${label}_coupure.log"
+	if [ "$fault" = foreign ]; then
+		verdict "Organica $mode, sauvegarde substituée intacte" "$first"
+		return
+	fi
 	if [ "$first" -ne 137 ] || [ ! -s "$marker" ]; then
 		verdict "Organica $mode, vraie coupure avant Refuge (code $first)" 1
 		return
@@ -758,6 +766,13 @@ run_organica_terminal() {
 }
 run_organica_terminal terminal_solo 24793 74_terminal_solo
 run_organica_terminal terminal_coop 24794 74_terminal_coop
+echo "== Scénario 75 : défaite avec panne du principal, secours ancien ou reprise étrangère"
+run_organica_terminal terminal_solo_tmp 24796 75_terminal_solo_tmp tmp
+run_organica_terminal terminal_coop_tmp 24797 75_terminal_coop_tmp tmp
+run_organica_terminal terminal_solo_backup 24798 75_terminal_solo_backup backup
+run_organica_terminal terminal_coop_backup 24799 75_terminal_coop_backup backup
+run_organica_terminal terminal_solo_foreign 24800 75_reprise_etrangere foreign
+
 
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"

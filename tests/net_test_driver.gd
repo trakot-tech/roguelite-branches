@@ -5061,6 +5061,13 @@ func _organica_terminal_cut() -> void:
 	if not ready or arena.organica == null:
 		await _lot7_finish()
 		return
+	var fault := _arg("--terminal-fault", "")
+	var path := SaveStore.recovery_path(arena.save_dir)
+	if fault == "foreign":
+		await _check_foreign_terminal_recovery(path)
+		await _lot7_finish()
+		return
+	var prior := SaveStore.read(path, "reprise")
 	var model := arena.organica
 	var interior := &""
 	for room: int in model.to_dict()["plan"]["rooms"].size():
@@ -5077,7 +5084,6 @@ func _organica_terminal_cut() -> void:
 	if not entered:
 		await _lot7_finish()
 		return
-	var path := SaveStore.recovery_path(arena.save_dir)
 	var before := SaveStore.read(path, "reprise")
 	var healthy := arena.recovery_problem(before)
 	check(healthy.is_empty(), "Organica défaite/coupure : reprise saine avant la défaite (%s)" % healthy)
@@ -5100,6 +5106,26 @@ func _organica_terminal_cut() -> void:
 		and not arena._terminal_room_recovery_matches(wrong_model)
 		and not arena._terminal_room_recovery_matches(wrong_expedition),
 		"Organica défaite/coupure : jamais de défaite sur une ancienne visite, un autre biome ou un autre modèle")
+	var injected := true
+	if fault == "tmp":
+		injected = DirAccess.make_dir_absolute(path + ".tmp") == OK
+	elif fault == "backup":
+		injected = not prior.is_empty() and prior.get("sector_version", -1) < arena.sector_version \
+			and SaveStore.write(path + ".bak", "reprise", prior) \
+			and DirAccess.make_dir_absolute(path + ".bak.tmp") == OK
+	if fault == "backup" and injected:
+		# La première tentative nettoie un .bak.tmp vide ; le conserver
+		# non vide bloque aussi la deuxième, réservée à l’issue terminale.
+		var block := FileAccess.open(path + ".bak.tmp/fixture", FileAccess.WRITE)
+		injected = block != null
+		if block != null:
+			block.store_string("obstacle de test")
+			block.close()
+	if not fault.is_empty():
+		check(injected, "Organica défaite/coupure : panne réelle de fichier injectée (%s)" % fault)
+		if not injected:
+			await _lot7_finish()
+			return
 	var host := host_hero()
 	var guest := guest_hero()
 	var beast := _mirror_first_beast(arena.actors)
@@ -5111,14 +5137,30 @@ func _organica_terminal_cut() -> void:
 			"Organica défaite/coupure : l’hôte à terre seul ne modifie pas la reprise")
 		guest.health.invulnerable_time = 0.0
 		guest.receive_hit(DamageInfo.make(guest.health.max_hp + 1, &"recette_defaite_organica"), beast)
-	var after := SaveStore.read(path, "reprise")
+	if fault == "backup":
+		# Le secours antérieur n'a pas pu être rafraîchi ; le principal
+		# devient illisible avant la vraie fermeture du processus.
+		var damaged := FileAccess.open(path, FileAccess.WRITE)
+		if damaged == null:
+			check(false, "Organica défaite/coupure : corruption de fixture impossible")
+			await _lot7_finish()
+			return
+		damaged.store_string("principal illisible (recette)")
+		damaged.close()
+	var raw := SaveStore.read(path, "reprise")
+	var expected := prior if fault == "backup" else before
+	if not fault.is_empty():
+		check(raw == expected and not raw.get("failed", false)
+			and (fault != "backup" or SaveStore.last_error.contains("secours")),
+			"Organica défaite/coupure : le fichier relu est bien encore antérieur à la défaite")
+	var after := SaveStore.apply_recovery_defeat(path, raw)
 	var preserved := after.duplicate(true)
 	preserved.erase("failed")
 	preserved.erase("fallen_this_run")
 	var fallen: Array = after.get("fallen_this_run", [])
 	var slots: Array = fallen.map(func(e: Dictionary) -> int: return int(e.get("slot", 0)))
 	check(arena.encounter == interior and arena._respawn_timer > 0.0 and after.get("failed", false)
-		and preserved == before and slots.has(NetSync.HOST_SLOT) and (solo or slots.has(NetSync.GUEST_SLOT))
+		and preserved == expected and slots.has(NetSync.HOST_SLOT) and (solo or slots.has(NetSync.GUEST_SLOT))
 		and fallen.all(func(e: Dictionary) -> bool: return (e.get("sector") == String(interior)
 			and e.get("cause") == "recette_defaite_organica")),
 		"Organica défaite/coupure : défaite et héros tombés déjà écrits ; le reste du seuil est inchangé")
@@ -5132,6 +5174,35 @@ func _organica_terminal_cut() -> void:
 		return
 	print("NET COUPURE ORGANICA : processus arrêté dans la salle ", arena.encounter)
 	OS.kill(OS.get_process_id())
+
+
+func _check_foreign_terminal_recovery(path: String) -> void:
+	var original := SaveStore.read(path, "reprise")
+	var foreign := original.duplicate(true)
+	var foreign_run: Dictionary = foreign.get("run", {})
+	var new_exp := int(foreign_run.get("expedition", 0)) + 1
+	foreign_run["expedition"] = new_exp
+	var foreign_world: Dictionary = foreign.get("world", {})
+	foreign_world["expeditions_started"] = new_exp
+	var wrong_seed := original.duplicate(true)
+	wrong_seed["world"]["world_seed"] = arena.world.world_seed + 1
+	var setup: bool = original.get("sector") == arena.encounter and original.get("sector_version") == arena.sector_version \
+		and arena._terminal_room_recovery_matches(original) and SaveStore.write(path, "reprise", foreign, true)
+	check(setup, "Reprise étrangère : fichier substitué avec le même secteur et la même visite")
+	if not setup:
+		return
+	var main_hash := FileAccess.get_sha256(path)
+	var backup_hash := FileAccess.get_sha256(path + ".bak")
+	host_hero().health.invulnerable_time = 0.0
+	host_hero().receive_hit(DamageInfo.make(host_hero().health.max_hp + 1, &"recette_reprise_etrangere"), null)
+	var raw := SaveStore.read(path, "reprise")
+	var other_seed := SaveStore.apply_recovery_defeat(path, wrong_seed)
+	check(host_hero().is_dead() and arena._respawn_timer > 0.0 and raw == foreign
+		and FileAccess.get_sha256(path) == main_hash and FileAccess.get_sha256(path + ".bak") == backup_hash
+		and not arena._terminal_room_recovery_matches(foreign) and not arena._terminal_room_recovery_matches(wrong_seed)
+		and not SaveStore.apply_recovery_defeat(path, raw).get("failed", false) and not other_seed.get("failed", false)
+		and SaveStore.apply_recovery_defeat(path, original).get("failed", false),
+		"Reprise étrangère : ni fichier, ni secours, ni superposition modifiés pour une autre expédition ou graine")
 
 
 func _organica_terminal_resume() -> void:
@@ -5196,6 +5267,7 @@ func _exercise_organica_ordinary_exit() -> void:
 
 func _host_organica_mirror_one() -> void:
 	await _exercise_organica_mirror_one()
+	SaveStore.test_count_write_path = ""
 	SaveStore.test_count_all_writes = false
 	await _lot7_finish()
 
@@ -5251,11 +5323,11 @@ func _exercise_organica_mirror_one() -> void:
 	var before := await report()
 	host.health.invulnerable_time = 30.0
 	guest.health.invulnerable_time = 30.0
-	guest.velocity = Vector2.ZERO
-	guest.global_position = RunGraph.gate_foot(gate.data)
 	var legacy := _has_arg("--mirror-legacy")
 	check(net.guest_supports_organica_mirror() != legacy, "Organica miroir : capacité explicite du client négociée")
 	if legacy:
+		guest.velocity = Vector2.ZERO
+		guest.global_position = RunGraph.gate_foot(gate.data)
 		await wait_s(SectorGate.HOLD_TIME + 1.0)
 		var client := await report()
 		check(not arena.organica_split_active() and arena._room_context == source and host.get_world_2d() == source_world
@@ -5263,6 +5335,12 @@ func _exercise_organica_mirror_one() -> void:
 			and client.get("map", {}).get("ident") == before.get("map", {}).get("ident")
 			and not client.get("split_rewards_frozen", true), "Organica miroir : client ordinaire, pas de séparation ni gel")
 		return
+	var collapse := _has_arg("--mirror-death")
+	var recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
+	var profiles := await _stage_split_rewards(recipient) if not collapse else {}
+	var remote_before := await report()
+	guest.velocity = Vector2.ZERO
+	guest.global_position = RunGraph.gate_foot(gate.data)
 	var disk_before := _split_disk_fingerprints()
 	SaveStore.test_all_write_calls = 0
 	SaveStore.test_count_all_writes = true
@@ -5335,6 +5413,165 @@ func _exercise_organica_mirror_one() -> void:
 		and loaded.get("split_rewards_frozen", false) and SaveStore.test_all_write_calls == 0
 		and _split_disk_fingerprints() == disk_before,
 		"Organica miroir : scène, portes et caméra de départ intactes ; gains gelés et seuil commun inchangé")
+
+	if collapse:
+		await _check_organica_mirror_death(mount, disk_before, remote_before)
+	else:
+		net._coop_reward_retry_ms = 0  # aucun délai de fixture ne masque le gel
+		c_split_reward_ack.rpc_id(net._guest_peer, false)
+		await _check_organica_mirror_return(mount, disk_before, profiles, recipient, before.get("map", {}))
+
+
+func _check_organica_mirror_death(mount: OrganicaSplitDestination,
+		disk_before: Array[String], remote_before: Dictionary) -> void:
+	var guest := guest_hero()
+	var host := host_hero()
+	var beast := _mirror_first_beast(mount.context.actors)
+	check(is_instance_valid(beast) and is_instance_valid(mount.return_gate), "Organica chute : ennemi et porte de la salle distante")
+	if not is_instance_valid(beast) or not is_instance_valid(mount.return_gate):
+		return
+	# Vraie chute par le chemin PV → signal d’arène, dans le monde autoritaire de l’invité.
+	guest.health.invulnerable_time = 0.0
+	guest.receive_hit(DamageInfo.make(guest.health.max_hp + 1, &"recette_chute_miroir"), beast)
+	guest.global_position = RunGraph.gate_foot(mount.return_gate.data)
+	var view := await report_until(func(v: Dictionary) -> bool:
+		return v.get("heroes", {}).get(NetSync.GUEST_SLOT, {}).get("s") == Hero.State.DEAD \
+			and String(v.get("banner", "")).contains("dernier seuil commun"))
+	await wait_s(SectorGate.HOLD_TIME + 0.15)
+	check(guest.is_dead() and not host.is_dead() and arena.organica_mirror_active()
+		and _coop_confirmed() and arena._respawn_timer < 0.0 and mount.return_gate.hold == 0.0
+		and not view.is_empty() and view.get("split_rewards_frozen", false)
+		and view.get("split_profile") == remote_before.get("split_profile"),
+		"Organica chute : invité seul à terre, ni passage ni défaite d’équipe ni dégel des gains")
+	check(arena.hud.banner == TestArena.ORGANICA_MIRROR_GUEST_DOWN_HINT
+		and not arena.pause_menu.visible and not arena.quit_is_abandon()
+		and arena.quit_warning() == TestArena.ORGANICA_SPLIT_RECOVERY_WARNING
+		and SaveStore.test_all_write_calls == 0 and _split_disk_fingerprints() == disk_before,
+		"Organica chute : l’hôte voit comment reprendre, sans sortie forcée ; sauvegarde inchangée")
+	arena.toggle_pause()
+	arena.pause_menu._btn_menu.pressed.emit()
+	check(arena.pause_menu._confirmed_quit_effect == &"checkpoint"
+		and not arena.pause_menu._btn_b.text.contains("Abandonner"),
+		"Organica chute : le chemin indiqué propose une sortie protégée, pas un abandon")
+	arena.pause_menu.close()
+
+
+func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before: Array[String],
+		profiles: Dictionary, recipient: String, origin_map: Dictionary) -> void:
+	var guest := guest_hero()
+	var host := host_hero()
+	var source := arena._room_context
+	var source_world := host.get_world_2d()
+	var doors := source.gates.duplicate()
+	var terrain := source.level.get_children()
+	var host_anchor := arena.organica.safe_position(OrganicaState.MAP_HOST_SLOT)
+	var checkpoint := SaveStore.recovery_path(arena.save_dir)
+	var guest_visit := mount.context.visit
+	var joined_visit := guest_visit + 1
+	var gate := mount.return_gate
+	check(is_instance_valid(gate) and gate.data["to"] == source.sector
+		and mount.context.gates.filter(func(g: SectorGate) -> bool: return g.is_open) == [gate],
+		"Organica miroir retour : seule la vraie porte vers l’hôte est ouverte")
+	if not is_instance_valid(gate):
+		return
+	var expected := arena._organica_split_return_foot(mount, host, OrganicaState.MAP_HOST_SLOT)
+	check(expected.is_finite(), "Organica miroir retour : appui d’arrivée valide dans la salle conservée")
+	if not expected.is_finite():
+		return
+	var old_mount: WeakRef = weakref(mount)
+	var old_level: WeakRef = weakref(mount.context.level)
+	var safe_guest := guest.global_position
+	guest.global_position = RunGraph.gate_foot(gate.data)
+	guest.velocity = Vector2.ZERO
+	var started := await wait_until(func() -> bool: return gate.hold >= 0.25, 2.0)
+	guest.global_position = safe_guest
+	guest.velocity = Vector2.ZERO
+	await wait_s(0.25)
+	check(started and arena.organica_mirror_active() and gate.hold == 0.0
+		and SaveStore.test_all_write_calls == 0,
+		"Organica miroir retour : sortir du seuil annule le maintien")
+	if not arena.organica_mirror_active():
+		return
+	guest.global_position = RunGraph.gate_foot(gate.data)
+	guest.velocity = Vector2.ZERO
+	host.health.invulnerable_time = 10.0
+	guest.health.invulnerable_time = 10.0
+	var near_return := await wait_until(func() -> bool: return is_instance_valid(gate) and gate.hold >= 0.58, 2.0)
+	check(near_return, "Organica miroir retour : maintien accepté après une nouvelle entrée")
+	if not near_return:
+		return
+	var old_snapshot := net.build_snapshot()
+	var host_track: Array[Vector2] = [host.global_position]
+	var largest_step: Array[float] = [0.0]
+	var track_host := func() -> void:
+		largest_step[0] = maxf(largest_step[0], host.global_position.distance_to(host_track[0]))
+		host_track[0] = host.global_position
+	get_tree().physics_frame.connect(track_host)
+	SaveStore.test_count_write_path = checkpoint
+	SaveStore.test_count_write_calls = 0
+	net.test_hold_snapshots(1850)
+	var returned := await wait_until(func() -> bool: return not arena.organica_mirror_active(), 2.0)
+	track_host.call()
+	get_tree().physics_frame.disconnect(track_host)
+	check(returned and arena.sector_version == joined_visit and source.visit == joined_visit
+		and arena._room_context == source and host.get_world_2d() == source_world
+		and guest.get_world_2d() == source_world and guest.get_parent() == arena
+		and guest.global_position.distance_to(expected) < 8.0 and largest_step[0] < 16.0
+		and old_mount.get_ref() == null and old_level.get_ref() == null
+		and source.level.get_children() == terrain and source.gates == doors and arena.camera.is_current(),
+		"Organica miroir retour : seul l’invité change de monde ; la scène et la caméra hôte restent en place")
+	var early := await report()
+	check(returned and arena._organica_mirror_reunion_pending and arena.organica_split_checkpoint_protected()
+		and net._guest_gated() and early.get("map", {}).get("sv", -1) == guest_visit
+		and early.get("split_rewards_frozen", false) and early.get("split_profile") == profiles.get("guest")
+		and SaveStore.test_all_write_calls == 0 and _split_disk_fingerprints() == disk_before,
+		"Organica miroir retour : le vrai invité voit encore sa salle, aucune écriture ni gain avant sa confirmation")
+	net.test_hold_snapshots(0)
+	if not returned:
+		return
+	var arrived := await report_until(func(v: Dictionary) -> bool:
+		return (v.get("enc") == source.sector and v.get("map", {}).get("sv", -1) == joined_visit
+			and not v.get("map", {}).get("loading", true) and _coop_confirmed()), 6.0)
+	var new_map: Dictionary = arrived.get("map", {})
+	var host_view: Dictionary = arrived.get("heroes", {}).get(NetSync.HOST_SLOT, {})
+	check(not arrived.is_empty() and new_map.get("ident") == origin_map.get("ident")
+		and new_map.get("coop_geometry") == origin_map.get("coop_geometry")
+		and new_map.get("gate_states") == origin_map.get("gate_states") and not host_view.get("ab", true)
+		and not arena.organica_split_checkpoint_protected(),
+		"Organica miroir retour : même terrain commun et hôte visible à la nouvelle visite monotone")
+	net._rpc_snapshot.rpc_id(net._guest_peer, old_snapshot)
+	await wait_s(0.35)
+	var after_late := await report()
+	check(after_late.get("enc") == source.sector and after_late.get("map", {}).get("sv", -1) == joined_visit,
+		"Organica miroir retour : un paquet de l’ancienne salle n’annule pas la visite confirmée")
+	await _check_split_rewards(recipient, profiles)
+	var saved := SaveStore.read(checkpoint, "reprise")
+	var stored := OrganicaState.from_dict(saved.get("run", {}).get(TestArena.ORGANICA_FIELD, {}))
+	check(SaveStore.test_count_write_calls == 1 and saved.get("sector") == BiomeLayout.ORGANICA_WAITING
+		and saved.get("sector_version") == joined_visit and stored != null
+		and stored.safe_position(OrganicaState.MAP_HOST_SLOT) == host_anchor
+		and stored.safe_position(OrganicaState.MAP_GUEST_SLOT) == {
+			"room": TestArena._organica_room_id(source.sector), "feet": expected},
+		"Organica miroir retour : une seule reprise commune avec les deux appuis corrects")
+	# Une fois la reprise unique vérifiée, une vraie porte commune doit
+	# encore pouvoir annoncer V+3. Aucun numéro ne revient à la visite V.
+	var onward: SectorGate
+	for candidate: SectorGate in arena.gates:
+		if candidate.is_open and candidate.visible and candidate.data.get("to") == old_snapshot["e"]:
+			onward = candidate
+			break
+	check(is_instance_valid(onward), "Organica miroir retour : un passage commun reste possible")
+	if is_instance_valid(onward):
+		var next_sector: StringName = onward.data["to"]
+		var next_entry: String = onward.data["entry"]
+		var next_foot := RunGraph.gate_foot(onward.data)
+		host.global_position = next_foot
+		guest.global_position = next_foot
+		host.velocity = Vector2.ZERO
+		guest.velocity = Vector2.ZERO
+		await _coop_wait_crossing(next_sector, next_entry, joined_visit)
+
+
 
 
 func _mirror_first_beast(parent: Node2D) -> OrganicaBeast:
