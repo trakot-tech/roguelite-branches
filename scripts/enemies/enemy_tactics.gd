@@ -51,18 +51,19 @@ static func melee_busy_on(hero: Hero, except: Enemy, include_recovery: bool = tr
 	if hero == null:
 		return 0
 	var body := _hero_rect(hero)
+	var world := Combat.world_of(hero)
 	for node: Node in hero.get_tree().get_nodes_in_group(&"enemies"):
 		var e := node as Enemy
-		if not Combat.same_world(hero, e) or e == except or not e.is_alive() or not (e is Grunt or is_pilot(e)):
+		if e == null or e == except or not (e is Grunt or is_pilot(e)) or not e.is_alive():
 			continue
 		# [D] 11/12 Conseil : une bête pilote libère la file dès sa récupération (les grunts gardent la règle J7).
 		var busy: bool = e.phase == Enemy.Phase.WINDUP or e.phase == Enemy.Phase.ACTIVE \
 			or (include_recovery and e.phase == Enemy.Phase.RECOVERY and not is_pilot(e))
-		if not busy:
+		if not busy or not Combat.in_world(world, e):
 			continue
 		if e.target == hero or _zone_covers(e, body):
 			n += 1
-		elif is_pilot(e) and e.target != null and _side_by_side(e.target, hero):
+		elif is_pilot(e) and Combat.in_world(world, e.target) and _side_by_side(e.target, hero):
 			n += 1  # B05 : deux héros côte à côte comptent comme une seule cible (la zone peut tourner vers l'autre)
 	return n
 
@@ -71,8 +72,10 @@ static func melee_busy_on(hero: Hero, except: Enemy, include_recovery: bool = tr
 ## fenêtre [de, à] secondes ?
 static func other_threat_hits(hero: Hero, from_t: float, to_t: float, except: Node) -> bool:
 	var body := _hero_rect(hero).grow(6.0)
+	var world := Combat.world_of(hero)
 	for node: Node in hero.get_tree().get_nodes_in_group(Combat.THREAT_GROUP):
-		if not Combat.same_world(hero, node as Node2D) or node == except or node is Grunt or is_pilot(node) or not node.has_method("get_threats"):
+		if node == except or node is Grunt or is_pilot(node) or not node.has_method("get_threats") \
+				or not Combat.in_world(world, node as Node2D):
 			continue
 		for th: Dictionary in node.get_threats():
 			var t: float = float(th.get("time_to_hit", 99.0))
@@ -134,9 +137,10 @@ static func _crosses_busy_hero(attacker: Beast, hero: Hero, spec: AttackSpec = n
 	# Une charge continue loin derrière sa cible (relevé du 11/12 : le sanglier visait J2 et traversait J1).
 	# +24 px : la zone de la charge dépasse son point d'arrivée d'une demi-largeur de corps, et le héros a la sienne.
 	var reach: float = maxf(absf(to - from) + 40.0, attacker.lane_reach(spec) + 24.0 if spec != null and attacker.lane_reach(spec) > 0.0 else 0.0)
+	var world := Combat.world_of(attacker)
 	for node: Node in attacker.get_tree().get_nodes_in_group(&"heroes"):
 		var other := node as Hero
-		if not Combat.same_world(attacker, other) or other == hero or absf(other.global_position.y - attacker.global_position.y) > 40.0:
+		if other == hero or not Combat.in_world(world, other) or absf(other.global_position.y - attacker.global_position.y) > 40.0:
 			continue
 		var along: float = (other.global_position.x - from) * dir
 		if along > 0.0 and along <= reach and melee_busy_on(other, attacker) >= MAX_MELEE_PER_HERO:
@@ -151,10 +155,11 @@ static func turn_free(attacker: Beast) -> bool:
 		return true
 	if melee_busy_on(hero, attacker) >= MAX_MELEE_PER_HERO:
 		return false
+	var world := Combat.world_of(attacker)
 	for node: Node in attacker.get_tree().get_nodes_in_group(&"enemies"):
 		var b := node as Beast
-		if Combat.same_world(attacker, b) and b != attacker and b.is_alive() and is_pilot(b) and b.target == hero \
-				and b.pressure_wait > attacker.pressure_wait:
+		if b != null and b != attacker and is_pilot(b) and b.is_alive() and b.target == hero \
+				and b.pressure_wait > attacker.pressure_wait and Combat.in_world(world, b):
 			return false
 	return true
 
@@ -167,11 +172,12 @@ static func hero_under_melee_threat(hero: Hero) -> bool:
 ## Alerte : les grunts voisins (même hauteur) accourent vers ce héros pendant ALERT_TIME.
 static func alert_allies(src: Enemy, hero: Hero) -> int:
 	var n: int = 0
-	if not Combat.same_world(src, hero):
+	var world := Combat.world_of(src)
+	if not Combat.in_world(world, hero):
 		return 0
 	for node: Node in src.get_tree().get_nodes_in_group(&"enemies"):
 		var g := node as Grunt
-		if not Combat.same_world(src, g) or g == src or not g.is_alive():
+		if g == null or g == src or not g.is_alive() or not Combat.in_world(world, g):
 			continue
 		var d: Vector2 = g.global_position - src.global_position
 		if absf(d.x) <= ALERT_RADIUS and absf(d.y) <= ALERT_HEIGHT and g.alerted_until < g._clock + 0.5:
@@ -182,11 +188,12 @@ static func alert_allies(src: Enemy, hero: Hero) -> int:
 
 ## Allié affaibli, tout proche, menacé par ce héros (candidat à la garde) ?
 static func weak_ally_near(guard: Enemy, hero: Hero) -> Enemy:
-	if not Combat.same_world(guard, hero):
+	var world := Combat.world_of(guard)
+	if not Combat.in_world(world, hero):
 		return null
 	for node: Node in guard.get_tree().get_nodes_in_group(&"enemies"):
 		var a := node as Grunt
-		if not Combat.same_world(guard, a) or a == guard or not a.is_alive():
+		if a == null or a == guard or not a.is_alive() or not Combat.in_world(world, a):
 			continue
 		if float(a.health.hp) > float(a.health.max_hp) * GUARD_ALLY_HP:
 			continue
@@ -199,9 +206,10 @@ static func weak_ally_near(guard: Enemy, hero: Hero) -> Enemy:
 
 ## Un gardien couvre-t-il cette cible contre un coup venant de `from_x` ? (il se tient entre les deux)
 static func covered_by_guard(target: Grunt, from_x: float) -> bool:
+	var world := Combat.world_of(target)
 	for node: Node in target.get_tree().get_nodes_in_group(&"enemies"):
 		var g := node as Grunt
-		if not Combat.same_world(target, g) or g == target or not g.is_alive() or not g.is_guarding():
+		if g == null or g == target or not g.is_alive() or not g.is_guarding() or not Combat.in_world(world, g):
 			continue
 		if absf(g.global_position.y - target.global_position.y) > 20.0:
 			continue
@@ -214,7 +222,9 @@ static func covered_by_guard(target: Grunt, from_x: float) -> bool:
 
 ## Coup brise-garde (V2.2) : baisse la garde de la cible et de ses gardiens tout proches.
 static func break_guard(target: Grunt) -> void:
+	var world := Combat.world_of(target)
 	for node: Node in target.get_tree().get_nodes_in_group(&"enemies"):
 		var g := node as Grunt
-		if Combat.same_world(target, g) and g.is_guarding() and (g == target or g.global_position.distance_to(target.global_position) <= GUARD_RANGE):
+		if g != null and g.is_guarding() and Combat.in_world(world, g) \
+				and (g == target or g.global_position.distance_to(target.global_position) <= GUARD_RANGE):
 			g.guard_until = -1.0

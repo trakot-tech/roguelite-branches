@@ -74,8 +74,11 @@ const WEB_RECOVERY_CHECK: String = """
 static var last_error: String = ""
 ## Avertissement non bloquant de la dernière écriture (ex. copie de secours impossible) : "" = aucun.
 static var last_warning: String = ""
-## Instrumentation du pilote : aucun journal ni effet de bord par défaut.
-static var test_on_write: Callable
+## Compteur opt-in du pilote réseau, limité au chemin testé.
+static var test_count_write_path: String = ""
+static var test_count_write_calls: int = 0
+static var test_count_all_writes: bool = false
+static var test_all_write_calls: int = 0
 
 
 static func world_path(dir: String) -> String:
@@ -99,8 +102,10 @@ static func recovery_exists(dir: String) -> bool:
 ## Une réparation depuis le secours protège cette copie pendant le remplacement.
 ## Le filtre facultatif contrôle aussi l’état du principal avant sa copie en secours.
 static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false, keep_previous: bool = true, validate: Callable = Callable()) -> bool:
-	if test_on_write.is_valid():
-		test_on_write.call(path, kind)
+	if test_count_all_writes:
+		test_all_write_calls += 1
+	if not test_count_write_path.is_empty() and path == test_count_write_path:
+		test_count_write_calls += 1
 	last_warning = ""
 	var dir: String = path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(dir):

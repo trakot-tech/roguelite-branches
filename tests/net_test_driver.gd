@@ -43,6 +43,9 @@ func _ready() -> void:
 	if not arena.is_node_ready():
 		await arena.ready
 	net = arena.net
+	if net.is_client() and arena.net_config.get("organica_split_trial", false):
+		SaveStore.test_count_write_path = arena.profile_path
+		SaveStore.test_count_write_calls = 0
 	var measure := _has_arg("--recette-trames")
 	set_process(measure)
 	if measure:
@@ -199,6 +202,8 @@ func _ready() -> void:
 			_host_organica_consumed_resume.call_deferred()
 		"organica_split_one":
 			_host_organica_split_one.call_deferred()
+		"organica_split_exit_resume":
+			_host_organica_split_exit_resume.call_deferred()
 		"organica_coop":
 			_host_organica_coop.call_deferred()
 		"final_lot5":
@@ -306,6 +311,8 @@ func wait_until(cond: Callable, timeout: float) -> bool:
 
 
 func _finish(code: int) -> void:
+	if net.is_client() and arena.net_config.get("organica_split_trial", false):
+		SaveStore.test_count_write_path = ""
 	if _has_arg("--recette-trames"):
 		for chief: StringName in [&"chef_puits", &"chef_cretes"]:
 			var probe: RecetteTrames = _frame_samples.get(chief, RecetteTrames.new())
@@ -355,11 +362,13 @@ func c_intent(fields: Dictionary) -> void:
 func c_split_disconnect() -> void:
 	if not net.is_client() or not _has_arg("--organica-split-cut"):
 		return
-	# Un vrai pair ENet annonce sa déconnexion ; aucun état hôte n'est muté
-	# par le pilote. Sans annonce, l'hôte ne la voit qu'à l'expiration ENet.
-	net._peer.disconnect_peer(1)
-	net._peer.host.flush()
-	await wait_s(0.35)
+	# Ferme le vrai pair ENet hors de son callback réseau. Ne laisse pas
+	# l'ancien client continuer à émettre entre disconnect_peer et close.
+	_close_split_test_peer.call_deferred()
+
+
+func _close_split_test_peer() -> void:
+	net.close()
 	_finish(0)
 
 
@@ -447,6 +456,10 @@ func client_view() -> Dictionary:
 		view["split_profile"] = _split_profile()
 		view["split_hold_ack"] = net.test_hold_coop_reward_ack
 		view["split_tick"] = net.last_snapshot_tick
+		view["split_frozen_receives"] = net.test_split_frozen_receives
+		view["split_rewards_frozen"] = net._client_split_rewards_frozen
+		view["split_profile_writes"] = SaveStore.test_count_write_calls
+		view["split_gain_acks"] = int(net.test_profile_reward_acks.get(SPLIT_GUEST, 0))
 		view["split_shards"] = _split_shards_seen.duplicate(true)
 		view["split_foreign_actor"] = _split_foreign_actor_seen
 	if arena.encounter == BiomeLayout.CRETES_BOSS:
@@ -5004,7 +5017,8 @@ func _host_organica_consumed_resume() -> void:
 
 func _host_organica_split_one() -> void:
 	await _exercise_organica_split_one()
-	SaveStore.test_on_write = Callable()
+	SaveStore.test_count_write_path = ""
+	SaveStore.test_count_all_writes = false
 	await _lot7_finish()
 
 
@@ -5061,10 +5075,22 @@ func _exercise_organica_split_one() -> void:
 	var recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
 	var profiles := await _stage_split_rewards(recipient)
 	var before := await report()
-	var writes := [0]
-	SaveStore.test_on_write = func(path: String, kind: String) -> void:
-		if path == checkpoint and kind == "reprise":
-			writes[0] += 1
+	# Un vrai lot déjà préparé prend du retard dans le transport. Le pilote
+	# contourne uniquement le filtre d'émission de l'hôte pour prouver le
+	# second verrou (réception réelle du client), pas son écriture ou ACK.
+	var late_batch := net._coop_pending_batch(recipient)
+	var late_peer := net._guest_peer
+	var late_sent_in_split := [false]
+	get_tree().create_timer(1.8).timeout.connect(func() -> void:
+		if late_peer == net._guest_peer:
+			late_sent_in_split[0] = arena.organica_split_active()
+			net._rpc_guest_rewards.rpc_id(late_peer, {"coop_receipts_v4": late_batch}))
+	SaveStore.test_count_write_path = checkpoint
+	SaveStore.test_count_write_calls = 0
+	SaveStore.test_count_all_writes = true
+	SaveStore.test_all_write_calls = 0
+	var disk_before := _split_disk_fingerprints()
+	var exit_mode := _arg("--organica-split-exit", "")
 	host_hero().health.invulnerable_time = 8.0
 	host_hero().global_position = RunGraph.gate_foot(gate.data)
 	host_hero().velocity = Vector2.ZERO
@@ -5102,7 +5128,8 @@ func _exercise_organica_split_one() -> void:
 	arena._organica_split_destination.context.actors.add_child(distant)
 	distant.set_physics_process(false)
 	distant.set_meta(&"net_id", SPLIT_FOREIGN_ACTOR)
-	await _guest_strikes_after_split(beast, distant)
+	if exit_mode.is_empty():
+		await _guest_strikes_after_split(beast, distant)
 	arena.write_recovery("arrival")  # le lot ne remplace jamais le dernier seuil commun
 	check(is_instance_valid(beast) and beast.get_parent() == source.actors and source.level.get_children() == terrain
 		and source.gates == doors and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
@@ -5111,7 +5138,14 @@ func _exercise_organica_split_one() -> void:
 		"Organica séparation : monstre, terrain, portes, appui et reprise d’origine conservés ; contraction différée")
 	net._coop_reward_retry_ms = 0  # aucun délai de fixture ne masque la suspension
 	c_split_reward_ack.rpc_id(net._guest_peer, false)
-	var during := await report_until(func(v: Dictionary) -> bool: return v.get("split_hold_ack", true) == false)
+	var during := await report_until(func(v: Dictionary) -> bool:
+		return v.get("split_hold_ack", true) == false and v.get("split_frozen_receives", 0) > 0)
+	check(late_sent_in_split[0] and net.organica_reward_fence_ready()
+		and during.get("split_rewards_frozen", false) and during.get("split_frozen_receives", 0) == 1
+		and during.get("split_profile_writes", -1) == before.get("split_profile_writes", -2)
+		and during.get("split_gain_acks", -1) == 0
+		and during.get("split_profile") == profiles.get("guest"),
+		"Organica gains : le vrai client reçoit le lot retardé sans écriture ni ACK du nouveau reçu")
 	await wait_s(0.35)  # laisse l'acquittement réel arriver à l'hôte
 	var pending := SaveStore.read(net._coop_reward_path, "gains_coop_v4").get("pending", {}) as Dictionary
 	check(not during.is_empty() and _split_profile() == profiles.get("host") \
@@ -5129,6 +5163,45 @@ func _exercise_organica_split_one() -> void:
 	if not is_instance_valid(return_gate):
 		return
 	var host := host_hero()
+	if exit_mode == "mort":
+		# PV réduits pour le montage, sans invulnérabilité : l’attaque de
+		# l’anticorps réel doit traverser vent, physique, dégâts et mise à terre.
+		var attacker := distant as OrganicaAntibody
+		var hits_before := host.hits_taken
+		for enemy_fixture: Node in mounted.context.actors.get_children():
+			if enemy_fixture is Enemy and enemy_fixture != attacker:
+				enemy_fixture.set_physics_process(false)
+		host.health.hp = 1
+		host.health.invulnerable_time = 0.0
+		host.use_device_input = false
+		var safe_foot: Vector2 = model.safe_position(OrganicaState.MAP_HOST_SLOT).get("feet", host.global_position)
+		host.global_position = safe_foot
+		host.velocity = Vector2.ZERO
+		var side := 1.0
+		var space := host.get_world_2d().direct_space_state
+		var feet := safe_foot + Vector2(0, -6.0)
+		if not space.intersect_ray(PhysicsRayQueryParameters2D.create(feet, feet + Vector2(17, 0), Combat.WORLD_MASK)).is_empty():
+			side = -1.0
+		attacker.global_position = safe_foot + Vector2(side * 17.0, 0)
+		attacker.velocity = Vector2.ZERO
+		attacker.grace = 0.0
+		attacker.target = host
+		attacker.set_physics_process(true)
+		attacker.start_attack(attacker.strike)
+		var prompted := await wait_until(func() -> bool:
+			return (host.is_dead() and arena.pause_menu.visible and arena.pause_menu.to_menu
+				and arena.pause_menu.confirming), 6.0)
+		if not prompted:
+			print("NET diag mort : PV=", host.health.hp, ", touches=", host.hits_taken - hits_before,
+				", hôte=", host.global_position, ", anticorps=", attacker.global_position, ", phase=", attacker.phase)
+		check(prompted and host.hits_taken > hits_before and arena.organica_split_active()
+			and not arena.quit_is_abandon() and SaveStore.test_all_write_calls == 0
+			and _split_disk_fingerprints() == disk_before,
+			"Organica mort : vrai coup fatal sans invulnérabilité, sortie vers le menu proposée sans écriture")
+		if not prompted:
+			return
+		await _split_exit_to_menu("mort", disk_before, profiles)
+		return
 	var host_expected: Vector2 = source.definition["entries"][return_gate.data["entry"]]
 	var original_mount: WeakRef = weakref(mounted)
 	var original_level: WeakRef = weakref(mounted.context.level)
@@ -5177,7 +5250,7 @@ func _exercise_organica_split_one() -> void:
 			c_split_disconnect.rpc_id(guest_before_cut)
 		var cut := holding and await wait_until(func() -> bool: return not net.guest_connected(), 1.5)
 		check(cut and arena.organica_split_active() and guest.absent and arena.sector_version == visit
-			and writes[0] == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
+			and SaveStore.test_count_write_calls == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
 			"Organica coupure : le vrai pair se coupe pendant le maintien, sans déplacement ni écriture")
 		if not cut or not arena.organica_split_active():
 			return
@@ -5185,7 +5258,8 @@ func _exercise_organica_split_one() -> void:
 		var reset := await wait_until(func() -> bool:
 			return arena._organica_split_return_offline and return_gate.hold < 0.10, 0.24)
 		check(reset, "Organica coupure : le maintien duo ne compte pas pour le retour de secours")
-		if cut_mode == "secours":
+		var test_offline_return := cut_mode == "secours" or exit_mode == "menu"
+		if test_offline_return:
 			var fallback := await wait_until(func() -> bool: return not arena.organica_split_active(),
 				TestArena.ORGANICA_SPLIT_OFFLINE_HOLD + 0.9)
 			check(fallback and guest.absent and guest.global_position == feet_after_cut
@@ -5193,9 +5267,18 @@ func _exercise_organica_split_one() -> void:
 				and arena._room_context == source and arena.sector_version == visit
 				and original_mount.get_ref() == null and original_level.get_ref() == null
 				and original_beast.get_ref() == null and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
-				and writes[0] == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
+				and SaveStore.test_count_write_calls == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
 				"Organica secours : l’hôte retrouve le seuil dans le délai prévu, invité réservé et reprise intacte")
 			if not fallback:
+				return
+			await wait_s(1.2)  # dépasse le cycle normal des renvois de gains
+			check(arena.organica_split_checkpoint_protected() and not arena.quit_is_abandon()
+				and SaveStore.test_all_write_calls == 0 and _split_disk_fingerprints() == disk_before,
+				"Organica secours : aucune écriture de profil, monde, file de gains ou reprise sans retour du pair")
+			if exit_mode == "menu":
+				arena.toggle_pause()
+				arena.pause_menu._btn_menu.pressed.emit()
+				await _split_exit_to_menu("secours", disk_before, profiles)
 				return
 		else:
 			# Annule volontairement le secours en quittant la zone : l’hôte
@@ -5205,7 +5288,12 @@ func _exercise_organica_split_one() -> void:
 			await wait_s(0.18)
 			check(arena.organica_split_active() and return_gate.hold == 0.0,
 				"Organica secours : quitter le seuil annule le retour de secours")
-		_write_marker("reconnexion après coupure")
+		var refusals_before := net.refusals
+		_write_marker("place réservée")
+		var refused_other := await wait_until(func() -> bool: return net.refusals == refusals_before + 1, 10.0)
+		check(refused_other and not net.guest_connected() and guest == guest_hero() and guest.absent
+			and arena.organica_split_checkpoint_protected() and _split_disk_fingerprints() == disk_before,
+			"Organica réservation : un autre invité n’occupe pas la place et ne touche ni la reprise ni les gains")
 		var rejoined := await wait_until(_coop_confirmed, 16.0)
 		var after_join := await report_until(func(v: Dictionary) -> bool:
 			return v.get("map", {}).get("sv", -1) == visit and not v.get("organica_chart", {}).is_empty(), 5.0) if rejoined else {}
@@ -5222,9 +5310,15 @@ func _exercise_organica_split_one() -> void:
 			and after_join.get("organica_chart") == during.get("organica_chart")
 			and after_join.get("organica_checked_serial") == 0 and arena._coop_travel_serial == travel_before_cut
 			and model.safe_position(OrganicaState.MAP_GUEST_SLOT) == anchor
-			and writes[0] == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
+			and SaveStore.test_count_write_calls == 0 and FileAccess.get_file_as_string(checkpoint) == bytes,
 			"Organica reconnexion : même invité, position, carte, portes et visite sans rejouer le passage ni écrire")
-		if not rejoined or cut_mode == "secours":
+		if not rejoined:
+			return
+		if cut_mode == "secours":
+			await _check_split_rewards(recipient, profiles)
+			check(not arena.organica_split_checkpoint_protected() and not arena.quit_is_abandon()
+				and arena.quit_warning() == TestArena.ORGANICA_SPLIT_RECOVERY_WARNING,
+				"Organica secours : reconnecter l’invité dégèle les gains sans changer une confirmation de sortie sûre")
 			return
 
 	host.health.invulnerable_time = 8.0
@@ -5251,7 +5345,7 @@ func _exercise_organica_split_one() -> void:
 		delayed_tick = net._tick
 		net.sim_latency_ms = latency
 		net.sim_loss = loss
-		net.test_hold_snapshots(1900)  # laisse le vrai client appliquer ce tick avant le suivant
+		net.test_hold_snapshots(2800)  # laisse le vrai client appliquer ce tick avant le suivant
 	var returned := await wait_until(func() -> bool: return not arena.organica_split_active(), 3.0)
 	if not returned:
 		print("NET diag retour 67 : hôte ", host.global_position, " porte ", return_gate.rect(),
@@ -5267,7 +5361,7 @@ func _exercise_organica_split_one() -> void:
 	if not returned:
 		return
 	var delayed := await report_until(func(v: Dictionary) -> bool:
-		return v.get("split_tick", -1) == delayed_tick, 1.1) if delayed_tick >= 0 else {}
+		return v.get("split_tick", -1) == delayed_tick, 2.2) if delayed_tick >= 0 else {}
 	check(not delayed.is_empty() and delayed.get("heroes", {}).get(NetSync.HOST_SLOT, {}).get("ab") == true
 		and delayed.get("map", {}).get("sv") == visit,
 		"Organica retour : le vrai client applique après le retour le paquet retardé, avec hôte absent dans l’ancienne image")
@@ -5292,7 +5386,7 @@ func _exercise_organica_split_one() -> void:
 	await wait_s(SectorGate.HOLD_TIME + 0.2)
 	var resumed := SaveStore.read(checkpoint, "reprise")
 	var saved_model: OrganicaState = OrganicaState.from_dict(resumed.get("run", {}).get(TestArena.ORGANICA_FIELD, {}))
-	check(writes[0] == 1 and not arena.organica_split_active() and arena.sector_version == visit \
+	check(SaveStore.test_count_write_calls == 1 and not arena.organica_split_active() and arena.sector_version == visit \
 		and FileAccess.get_file_as_string(checkpoint) != bytes \
 		and resumed.get("sector") == BiomeLayout.ORGANICA_WAITING and resumed.get("entry") == "arrival" \
 		and saved_model != null \
@@ -5301,16 +5395,91 @@ func _exercise_organica_split_one() -> void:
 		"Organica retour : un seul point de reprise commun, vérifié sur disque avec les deux appuis")
 
 
+	await _check_split_rewards(recipient, profiles)
+
+
+func _check_split_rewards(recipient: String, profiles: Dictionary) -> void:
 	var after_rewards := await report_until(func(v: Dictionary) -> bool:
 		return (v.get("split_profile", {}).get("guest", false)
+			and int(v.get("split_gain_acks", 0)) >= 1
 			and net._coop_pending_batch(recipient).is_empty()
 			and net._coop_pending_batch("host").is_empty()), 6.0)
 	var flushed := SaveStore.read(net._coop_reward_path, "gains_coop_v4").get("pending", {}) as Dictionary
 	check(not after_rewards.is_empty() and _split_profile().get("host", false) \
 		and int(_split_profile().get("xp", 0)) == int(profiles.get("host", {}).get("xp", 0)) + 7 \
 		and int(after_rewards.get("split_profile", {}).get("xp", 0)) == int(profiles.get("guest", {}).get("xp", 0)) + 9 \
+		and not after_rewards.get("split_rewards_frozen", true)
 		and not flushed.has(recipient) and not flushed.has("host"),
-		"Organica retour : les deux profils reçoivent le lot une fois, l’ancien reçu n’est pas compté deux fois")
+		"Organica retour : le lot est renvoyé après dégel, les deux profils le reçoivent une fois")
+
+
+func _split_file_hashes(paths: Array[String]) -> Array[String]:
+	var hashes: Array[String] = []
+	for path: String in paths:
+		hashes.append(FileAccess.get_sha256(path) if FileAccess.file_exists(path) else "")
+	return hashes
+
+
+func _split_disk_paths() -> Array[String]:
+	var recovery := SaveStore.recovery_path(arena.save_dir)
+	return [recovery, recovery + ".bak", SaveStore.world_path(arena.save_dir),
+		arena.profile_path, net._coop_reward_path]
+
+
+func _split_disk_fingerprints() -> Array[String]:
+	return _split_file_hashes(_split_disk_paths())
+
+
+func _split_exit_to_menu(reason: String, before_disk: Array[String], profiles: Dictionary) -> void:
+	check(arena.pause_menu.visible and arena.pause_menu.confirming and arena.pause_menu.to_menu
+		and not arena.quit_is_abandon() and arena.quit_warning() == TestArena.ORGANICA_SPLIT_RECOVERY_WARNING,
+		"Organica sortie : la vraie confirmation annonce la reprise protégée, pas un abandon")
+	var tree := get_tree()
+	var paths := _split_disk_paths()
+	var before_passed := _passed
+	var before_failed := _failed
+	var xp_host: int = int(profiles.get("host", {}).get("xp", 0))
+	var xp_guest: int = int(profiles.get("guest", {}).get("xp", 0))
+	var marker := _arg("--marker", "")
+	# Après change_scene, l'ancien pilote et son arène sont détruits.
+	tree.scene_changed.connect(func() -> void:
+		var unchanged := true
+		for i: int in paths.size():
+			var found := FileAccess.get_sha256(paths[i]) if FileAccess.file_exists(paths[i]) else ""
+			unchanged = unchanged and found == before_disk[i]
+		var ok := tree.current_scene is MainMenu and unchanged and SaveStore.test_all_write_calls == 0
+		if ok:
+			var f := FileAccess.open(marker, FileAccess.WRITE)
+			if f != null:
+				f.store_string(JSON.stringify({"hash": before_disk[0], "host_xp": xp_host, "guest_xp": xp_guest}))
+				f.close()
+			else:
+				ok = false
+		SaveStore.test_count_all_writes = false
+		print("NET %s Organica %s : vrai retour au menu, sauvegardes identiques" % ["ok   " if ok else "ECHEC", reason])
+		print("NETRESULT: %d ok, %d echec(s)" % [before_passed + int(ok), before_failed + int(not ok)])
+		tree.quit(0 if ok and before_failed == 0 else 1), CONNECT_ONE_SHOT)
+	arena.pause_menu._btn_b.pressed.emit()
+	await tree.create_timer(5.0).timeout
+	check(false, "Organica sortie : le retour au menu n'a pas terminé son changement de scène")
+
+
+func _host_organica_split_exit_resume() -> void:
+	var evidence: Variant = JSON.parse_string(_arg("--resume-expect", ""))
+	var checkpoint := SaveStore.recovery_path(arena.save_dir)
+	var resumed := SaveStore.read(checkpoint, "reprise")
+	var sheltered := evidence is Dictionary and not net.guest_connected() and not arena.organica_split_active()
+	check(sheltered and arena.encounter == BiomeLayout.ORGANICA_WAITING and arena.organica != null
+		and resumed.get("guest_token", "") == net._guest_token and not net._guest_token.is_empty()
+		and FileAccess.get_sha256(checkpoint) == evidence.get("hash"),
+		"Organica relance : nouvel hôte au seuil commun avant toute reconnexion, octets et place conservés")
+	_write_marker("reprise lue avant l’invité")
+	var joined := await wait_until(_coop_confirmed, 25.0)
+	check(joined, "Organica relance : l’invité réservé retrouve le vrai hôte")
+	if joined and evidence is Dictionary:
+		await _check_split_rewards(net.coop_reward_recipient(NetSync.GUEST_SLOT),
+			{"host": {"xp": evidence.get("host_xp", -1)}, "guest": {"xp": evidence.get("guest_xp", -1)}})
+	await _lot7_finish()
 
 
 func _split_profile() -> Dictionary:

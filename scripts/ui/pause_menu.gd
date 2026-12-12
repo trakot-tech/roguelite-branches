@@ -124,9 +124,7 @@ func _ready() -> void:
 	_btn_b.pressed.connect(_on_b)
 	_btn_opt.pressed.connect(_show_options)
 	_btn_help.pressed.connect(_show_help)
-	_btn_menu.pressed.connect(func() -> void:
-		to_menu = true
-		_show_confirm())
+	_btn_menu.pressed.connect(open_menu_confirmation)
 	# Options (J7) : volume, son coupé, plein écran… sans quitter la partie.
 	_options = OptionsPanel.new()
 	_options.visible = false
@@ -146,6 +144,12 @@ func open(ask_quit: bool) -> void:
 		_show_confirm()
 	else:
 		_show_pause()
+
+
+func open_menu_confirmation() -> void:
+	visible = true
+	to_menu = true
+	_show_confirm()
 
 
 func close() -> void:

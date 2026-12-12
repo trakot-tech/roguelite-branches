@@ -194,13 +194,14 @@ func _find_prey() -> Enemy:
 		return null
 	var best: Enemy = null
 	var best_d: float = detect_range
+	var world := Combat.world_of(self) if _isolated_target_world else null
 	for node: Node in get_tree().get_nodes_in_group(&"enemies") + get_tree().get_nodes_in_group(&"faction_units"):
 		var e := node as Enemy
-		if e == null or e == self or not e.is_alive() or (_isolated_target_world and not _same_target_world(e)):
+		if e == null or e == self or not e.is_alive():
 			continue
 		var b := e as Beast
 		var wanted: bool = (b != null and kinds.has(b.species)) or (corrupt and e is FactionUnit)
-		if not wanted:
+		if not wanted or (_isolated_target_world and not Combat.in_world(world, e)):
 			continue
 		var d: float = absf(e.global_position.x - global_position.x)
 		if d < best_d and absf(e.global_position.y - global_position.y) <= vertical_range:
@@ -365,9 +366,10 @@ func _pinch_choice(own_side: float) -> float:
 
 ## Autre bête pilote qui prépare ou porte un coup sur le même héros.
 func _active_ally() -> Enemy:
+	var world := Combat.world_of(self) if _isolated_target_world else null
 	for node: Node in get_tree().get_nodes_in_group(&"enemies"):
 		var e := node as Enemy
-		if e != null and e != self and e.is_alive() and e.target == target and (e.phase == Phase.WINDUP or e.phase == Phase.ACTIVE) and (not _isolated_target_world or _same_target_world(e)):
+		if e != null and e != self and e.is_alive() and e.target == target and (e.phase == Phase.WINDUP or e.phase == Phase.ACTIVE) and (not _isolated_target_world or Combat.in_world(world, e)):
 			return e
 	return null
 
@@ -396,9 +398,11 @@ func _pinch_side_clear(hero: Node2D, side: float) -> bool:
 ## Vrai si un autre héros est à moins de PINCER_CLEAR px du point d'attente de ce côté.
 func _near_other_hero(hero: Node2D, side: float, dist: float) -> bool:
 	var spot: float = hero.global_position.x + side * dist
+	var world := Combat.world_of(self) if _isolated_target_world else null
 	for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 		var h := node as Node2D
-		if h != null and h != hero and absf(h.global_position.x - spot) < PINCER_CLEAR and (not _isolated_target_world or _same_target_world(h)):
+		if h != null and h != hero and (not _isolated_target_world or Combat.in_world(world, h)) \
+				and absf(h.global_position.x - spot) < PINCER_CLEAR:
 			return true
 	return false
 

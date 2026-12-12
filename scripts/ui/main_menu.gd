@@ -60,12 +60,19 @@ var _puits_smoke: Dictionary = {}
 const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 
 
+# Une sortie protégée doit vraiment afficher le menu, même depuis un
+# lancement direct en ligne de commande. L’option n’est consommée qu’une fois.
+static var suppress_direct_launch_once: bool = false
+
+
 func _ready() -> void:
 	get_tree().auto_accept_quit = true
+	var suppress_launch := suppress_direct_launch_once
+	suppress_direct_launch_once = false
 	GameSettings.ensure_loaded()
 	var cfg := _parse_args()
 	var trial_return: bool = cfg.get("coop_biomes_trial", false) and cfg.get("mode", "") == "client" and last_message != ""
-	if cfg.has("mode") and not trial_return and not (cfg.get("coop_biomes_trial", false) and cfg["mode"] == "host"
+	if not suppress_launch and cfg.has("mode") and not trial_return and not (cfg.get("coop_biomes_trial", false) and cfg["mode"] == "host"
 			and not cfg.has("recovery") and not cfg.has("net_test")
 			and SaveStore.recovery_exists(_coop_trial_dir(cfg, "host"))):
 		GameSettings.apply()  # lancement direct (raccourcis .bat) : volume et plein écran respectés

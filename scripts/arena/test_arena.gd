@@ -243,6 +243,11 @@ const ORGANICA_SPLIT_OFFLINE_HINT := "Invité déconnecté : reste au seuil pour
 var _organica_split_return_pending: bool = false
 var _organica_split_return_offline: bool = false
 var _organica_split_preserved_visit: int = -1
+# Après le secours, la salle est commune mais pas encore la session : aucune
+# progression persistante avant le retour confirmé de la place réservée.
+var _organica_split_awaiting_guest: bool = false
+var _organica_split_safe_exit_visit: int = -1
+const ORGANICA_SPLIT_RECOVERY_WARNING := "La dernière reprise commune et les gains déjà enregistrés sont conservés. Les actions depuis ce seuil ne sont pas sauvegardées."
 var _organica_split_original_hud_layer: int = 0
 ## Expédition d'Organica en cours (salles, monstres, cœurs). Recréée depuis la graine si besoin.
 var organica: OrganicaState
@@ -993,7 +998,7 @@ func load_encounter(id: StringName) -> void:
 ## Charge un secteur. Hôte/solo : géométrie, sorties, ennemis, et équipe placée à l'entrée.
 ## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
 func load_sector(id: StringName, entry: String = "", verified_room: Dictionary = {}) -> void:
-	if organica_split_active():
+	if organica_split_checkpoint_protected():
 		return  # seul le retour dédié au contexte conservé peut terminer la séparation
 	var geolier_test: bool = id == SectorDefs.GEOLIER_TEST
 	# Lot 5 : hôte en mode développeur ; l'invité suit la salle choisie par l'hôte.
@@ -2964,6 +2969,7 @@ func _record_organica_heart_witnesses(room_id: int) -> void:
 ## Appelé lorsque le pair autorisé a confirmé la visite. La carte vivante peut évoluer,
 ## mais la sauvegarde doit rester une photographie de l'arrivée, jamais du combat en cours.
 func observe_organica_guest() -> void:
+	_release_organica_recovery_if_ready()
 	# La carte a déjà été confirmée avant de séparer cette visite. Une
 	# reconnexion ne constitue pas un nouvel accès au seuil (secours inclus).
 	if organica == null or sector_version == _organica_split_preserved_visit:
@@ -3242,6 +3248,29 @@ func organica_split_active() -> bool:
 	return is_instance_valid(_organica_split_destination)
 
 
+## Ne pas confondre emplacement physique et possibilité de clore le seuil.
+func organica_split_checkpoint_protected() -> bool:
+	return _organica_split_awaiting_guest or organica_split_active()
+
+
+func _organica_split_quit_preserves_checkpoint() -> bool:
+	# La carte peut être confirmée pendant que l’hôte lit la confirmation.
+	# La promesse d’une sortie sûre vaut jusqu’au prochain seuil commun.
+	return organica_split_checkpoint_protected() or _organica_split_safe_exit_visit == sector_version
+
+
+func _release_organica_recovery_if_ready() -> void:
+	if not _organica_split_awaiting_guest or sector_version != _organica_split_preserved_visit \
+			or not _coop_team_ready():
+		return
+	var host := hero_for_slot(NetSync.HOST_SLOT)
+	if host.is_dead():
+		return  # la confirmation du menu reste protégée si l’hôte est à terre
+	_organica_split_awaiting_guest = false
+	net.end_organica_reward_fence()
+
+
+
 ## Vue de l'invité : le héros absent conserve sa dernière représentation de la
 ## salle d'origine, invisible. Aucune position ni équipement de l'autre salle.
 func guest_organica_split_host_view() -> Dictionary:
@@ -3272,17 +3301,25 @@ func _organica_split_round_trip(gate: SectorGate, validate_foot: bool = true) ->
 	return false
 
 
-func _reset_organica_split_hold() -> void:
+func _reset_organica_split_hold(unfreeze: bool = true) -> void:
+	if unfreeze and _organica_split_gate != &"" and not _organica_split_awaiting_guest:
+		net.end_organica_reward_fence()
 	_organica_split_gate = &""
 	_organica_split_hold = 0.0
 
 
 func _commit_organica_split(gate_id: StringName, visit: int) -> void:
 	_organica_split_pending = false
-	_reset_organica_split_hold()
+	_reset_organica_split_hold(false)
 	var gate := gate_by_id(gate_id)
-	if organica_split_active() or visit != sector_version or not is_instance_valid(gate) \
-			or not _organica_split_solo_gate(gate) or not _coop_team_ready():
+	if organica_split_active():
+		return
+	var mover := hero_for_slot(NetSync.HOST_SLOT)
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	if visit != sector_version or not is_instance_valid(gate) or not gate.is_open or not gate.visible \
+			or not _organica_split_solo_gate(gate) or not _coop_team_ready() or not net.organica_reward_fence_ready() \
+			or mover.is_dead() or guest.is_dead() or not gate.contains(mover) or gate.contains(guest):
+		net.end_organica_reward_fence()
 		return
 	var before := organica_split_staging
 	organica_split_staging = true
@@ -3290,8 +3327,8 @@ func _commit_organica_split(gate_id: StringName, visit: int) -> void:
 	organica_split_staging = before
 	if stage == null or not stage.retains_current_source(_room_context, organica) \
 			or not _organica_split_round_trip(gate):
+		net.end_organica_reward_fence()
 		return
-	var mover := hero_for_slot(NetSync.HOST_SLOT)
 	var view := mover.net_state()
 	view["ab"] = true
 	view["v"] = Vector2.ZERO
@@ -3299,6 +3336,7 @@ func _commit_organica_split(gate_id: StringName, visit: int) -> void:
 	add_child(destination)
 	if not destination.mount(stage, organica, mover):
 		destination.queue_free()
+		net.end_organica_reward_fence()
 		return
 	_organica_split_destination = destination
 	_organica_split_preserved_visit = visit
@@ -3387,6 +3425,9 @@ func _commit_organica_split_return(destination: OrganicaSplitDestination, visit:
 	# seulement le monde qu'on quitte, avant de photographier ses blessures.
 	destination.release_traveller(host, self, foot)
 	destination.free()
+	_organica_split_awaiting_guest = offline
+	if offline:
+		_organica_split_safe_exit_visit = visit
 	_organica_split_destination = null
 	_organica_split_host_view = {}  # ne pas vider un instantané ENet déjà en attente
 	if _organica_split_marked_viewport:
@@ -3403,12 +3444,11 @@ func _commit_organica_split_return(destination: OrganicaSplitDestination, visit:
 	camera.reset_smoothing()
 	gate_hint = ""
 	if offline:
-		hud.banner = "Retour au seuil commun. Dernière reprise conservée."
+		hud.banner = "Retour au seuil commun. Reprise et gains en attente du retour de l’invité."
 	else:
 		# Le format de reprise habituel d'Organica reste celui du hall commun.
 		write_recovery(_room_entry)
-		net._send_guest_earned()
-		net._flush_guest_rewards()
+	net.end_organica_reward_fence()
 
 
 ## Réutilise la préparation fiable V4 : la simulation reste dans la salle d'origine
@@ -3772,6 +3812,8 @@ func _coop_team_ready() -> bool:
 
 ## Passage de groupe : toute l'équipe présente, debout, dans la même sortie ouverte.
 func _process_gates(delta: float) -> void:
+	if _organica_split_awaiting_guest:
+		_release_organica_recovery_if_ready()
 	if organica_split_active():
 		_process_organica_split_return(delta)
 		return
@@ -3805,13 +3847,18 @@ func _process_gates(delta: float) -> void:
 				gate.hold = 0.0
 				# Le remplissage de cet essai n'est pas celui de la porte invitée.
 				if _organica_split_gate != gate.id():
+					_reset_organica_split_hold()
 					_organica_split_gate = gate.id()
-					_organica_split_hold = 0.0
 				_organica_split_hold += delta
 				if _organica_split_hold >= SectorGate.HOLD_TIME:
-					_organica_split_pending = true
-					_commit_organica_split.call_deferred(gate.id(), sector_version)
-					return
+					if net.organica_reward_fence_expired():
+						_reset_organica_split_hold()
+						continue
+					net.begin_organica_reward_fence()
+					if net.organica_reward_fence_ready():
+						_organica_split_pending = true
+						_commit_organica_split.call_deferred(gate.id(), sector_version)
+						return
 				continue
 			var waiting: int = inside[0].player_slot
 			var label: String = gate.data["label"]
@@ -3881,9 +3928,22 @@ func _process(_delta: float) -> void:
 		g.queue_redraw()
 
 
+func _offer_organica_recovery_menu() -> void:
+	var host := hero_for_slot(NetSync.HOST_SLOT)
+	if not organica_split_checkpoint_protected() or host == null or not host.is_dead():
+		return
+	_open_pause(false)
+	pause_menu.open_menu_confirmation()
+
+
 func _on_hero_died() -> void:
-	if organica_split_active():
-		hud.banner = "Héros à terre dans l’essai séparé. Le dernier seuil commun est conservé."
+	if organica_split_checkpoint_protected():
+		var host := hero_for_slot(NetSync.HOST_SLOT)
+		if host != null and host.is_dead():
+			hud.banner = "Hôte à terre : reviens au menu pour reprendre au dernier seuil commun."
+			_offer_organica_recovery_menu.call_deferred()
+		else:
+			hud.banner = "Héros à terre dans l’essai séparé. Le dernier seuil commun est conservé."
 		return
 	if (_resolved and not _room_won) or _is_remote_view() or (encounter == BiomeLayout.FINAL_ROOM and _final_confirmed(run)):
 		return
@@ -4589,6 +4649,8 @@ func _note_save_problem(text: String) -> void:
 
 ## Vrai si le monde ET le profil sont écrits (la reprise technique ne s'efface qu'alors).
 func _save_world() -> bool:
+	if organica_split_checkpoint_protected():
+		return false
 	if save_dir == "" or _is_remote_view():
 		return true
 	var closing_rooms := run.has("rooms_visited")
@@ -4680,7 +4742,7 @@ func apply_hero_snapshot(h: Hero, s: Dictionary) -> void:
 ## Point de reprise technique à l'entrée d'un secteur d'expédition (hôte/solo seulement) :
 ## monde, épisode du conflit, route et chemin, inventaires — tous à CET instant.
 func write_recovery(entry: String) -> void:
-	if organica_split_active():
+	if organica_split_checkpoint_protected():
 		return  # la dernière reprise commune reste la référence
 	if save_dir == "" or _is_remote_view() or not _is_expedition_sector() or encounter == SectorDefs.START:
 		return
@@ -5260,7 +5322,7 @@ func _discard_invalid_recovery(problem: String) -> void:
 
 ## Réécrit une partie du point de reprise (sans toucher à l'instant d'entrée du secteur).
 func _patch_recovery(patch: Callable, terminal_room: bool = false, durable_gold: bool = false) -> void:
-	if save_dir == "" or _is_remote_view() or organica_split_active():
+	if save_dir == "" or _is_remote_view() or organica_split_checkpoint_protected():
 		return
 	var path: String = SaveStore.recovery_path(save_dir)
 	var snap := SaveStore.read(path, "reprise")
@@ -5982,7 +6044,7 @@ func _is_expedition_sector() -> bool:
 
 
 func quit_is_abandon() -> bool:
-	if organica_split_active():
+	if _organica_split_quit_preserves_checkpoint():
 		return false
 	return not _is_remote_view() and expedition_live() \
 		and _is_expedition_sector() and encounter != SectorDefs.START and not _final_web_write \
@@ -5994,6 +6056,8 @@ func pause_stops_world() -> bool:
 
 
 func quit_warning() -> String:
+	if _organica_split_quit_preserves_checkpoint():
+		return ORGANICA_SPLIT_RECOVERY_WARNING
 	if quit_is_abandon():
 		return "Quitter maintenant ABANDONNE l'expédition : elle comptera comme un échec (conséquences du conflit appliquées, reliques et objets de l'expédition perdus). Le monde sera sauvegardé. Une simple pause, elle, ne compte jamais comme un abandon."
 	if _is_remote_view():
@@ -6118,6 +6182,7 @@ func confirm_voluntary_quit() -> void:
 ## Retour au menu principal (même règle d'abandon que pour quitter ; l'hôte ferme sa session).
 func confirm_return_to_menu() -> void:
 	get_tree().paused = false
+	var protected_exit := _organica_split_quit_preserves_checkpoint()
 	if quit_is_abandon():
 		_arrival_reason = "echec" if not _fallen_this_run.is_empty() else "abandon"
 		_voluntary_quit = _arrival_reason == "abandon"
@@ -6127,6 +6192,9 @@ func confirm_return_to_menu() -> void:
 		session_log.close("retour au menu")
 	net.close()
 	if quit_after_abandon:
+		if protected_exit:
+			MainMenu.suppress_direct_launch_once = true
+			MainMenu.last_message = "Dernier seuil commun d’Organica conservé."
 		get_tree().change_scene_to_file(MENU_SCENE)
 		queue_free()
 
@@ -6457,7 +6525,7 @@ func _recover_coop_threshold_rewards(snap: Dictionary) -> bool:
 
 
 func _patch_coop_threshold_rewards() -> bool:
-	if save_dir.is_empty() or organica_split_active():
+	if save_dir.is_empty() or organica_split_checkpoint_protected():
 		return false
 	var path := SaveStore.recovery_path(save_dir)
 	var snap := SaveStore.read(path, "reprise")

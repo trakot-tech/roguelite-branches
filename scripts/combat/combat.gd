@@ -22,9 +22,17 @@ const NET_ENTITY_GROUP: StringName = &"net_entities"
 
 
 ## Les coordonnées de deux SubViewport indépendants ne sont pas comparables.
+static func world_of(node: Node2D) -> World2D:
+	return node.get_world_2d() if is_instance_valid(node) and node.is_inside_tree() else null
+
+
+## Les parcours capturent leur monde une fois, puis lisent chaque candidat utile au plus une fois.
+static func in_world(reference: World2D, node: Node2D) -> bool:
+	return reference != null and world_of(node) == reference
+
+
 static func same_world(a: Node2D, b: Node2D) -> bool:
-	return is_instance_valid(a) and is_instance_valid(b) and a.is_inside_tree() and b.is_inside_tree() \
-		and a.get_world_2d() == b.get_world_2d()
+	return in_world(world_of(a), b)
 
 
 ## `adjust` (facultatif, V3) : appelé pour chaque cible, retourne le coup à lui appliquer (ex. tranchant extérieur).

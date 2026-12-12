@@ -98,14 +98,15 @@ static func _detonate(enemy: Enemy, hero: Hero, mult: float, origin: StringName)
 static func _shatter(enemy: Enemy, hero: Hero, mult: float) -> bool:
 	var origin := enemy.global_position + Vector2(0, -enemy.body_size.y / 2.0)
 	var others: Array[Enemy] = []
+	var world := Combat.world_of(enemy)
 	for n: Node in enemy.get_tree().get_nodes_in_group(&"enemies") + enemy.get_tree().get_nodes_in_group(&"faction_units"):
 		var e := n as Enemy
-		if not Combat.same_world(enemy, e):
+		if e == null or e == enemy or not e.is_alive():
 			continue
 		# Les éclats ne visent jamais un combattant que l'équipe n'a pas engagé (aucun dégât indirect gratuit).
 		if e is FactionUnit and not (e as FactionUnit).accepts_indirect_damage():
 			continue
-		if e != null and e != enemy and e.is_alive() and e.global_position.distance_to(enemy.global_position) <= SHARD_RANGE:
+		if Combat.in_world(world, e) and e.global_position.distance_to(enemy.global_position) <= SHARD_RANGE:
 			others.append(e)
 	others.sort_custom(func(a: Enemy, b: Enemy) -> bool: return a.global_position.distance_to(enemy.global_position) < b.global_position.distance_to(enemy.global_position))
 	var count: int = 3 if hero.loadout.has(&"sceau_cooperation") else 2
