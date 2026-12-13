@@ -751,6 +751,12 @@ func _allows_hero_contact(hero: Hero) -> bool:
 	return false
 
 
+func _allows_hero_melee_evade(hero: Hero) -> bool:
+	# Consulter seulement les refus déjà prononcés sur un chevauchement.
+	return not (EnemyTactics.is_pilot(self) and multiplayer.is_server()
+		and _pressure_contact_skipped.has(hero.get_instance_id()))
+
+
 func _accepted_hero_contact(hero: Hero) -> void:
 	if not EnemyTactics.is_pilot(self) or not multiplayer.is_server() or not Combat.same_world(self, hero):
 		return

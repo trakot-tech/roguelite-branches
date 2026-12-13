@@ -489,3 +489,4 @@ Périmètre proposé par GPT de Bobby (sa mission n'a pas pu livrer de code), re
   - Le coup final F4 part aussi vite qu'une lourde normale, avec les mêmes dégâts. Il se reconnaît à sa pose, son son et son effet.
   - L'ultime ne coupe pas une lourde pendant ses 10 images de préparation : même règle que la garde et l'esquive.
   - Pendant la charge tenue d'une lourde (après les 10 images de préparation), on peut l'annuler avec la garde ou l'esquive, en perdant la charge.
+- **[D] délégué** (13/12, correction CB-23) · Le crédit d'esquive consulte le refus déjà mémorisé par B05 pour ce héros et cette attaque. Ce contrôle ne déclenche aucun nouvel arbitrage de contact.

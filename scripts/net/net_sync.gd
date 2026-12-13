@@ -1181,7 +1181,11 @@ func _physics_process(delta: float) -> void:
 			# qui porte les fronts cumulés. Rafale : au plus MAX_INPUT_QUEUE pas par image ; au-delà d'un retard
 			# de MAX_INPUT_BACKLOG, les plus anciennes sont fusionnées (aucun appui perdu, retard borné).
 			var live: bool = not _input_queue.is_empty() or (_last_input_ms > 0 and now - _last_input_ms <= INPUT_STALE_MS)
-			guest.input_driven = live
+			# Tant que l'invité est connecté après sa première entrée, un silence de transport
+			# neutralise les commandes périmées, mais ne génère pas de pas sans nouvel ACK.
+			# Sinon gravité, vitesse et recharges changent sous le même ACK et l'invité les rejoue.
+			var waiting_on_input: bool = not live and _guest_peer != 0 and _last_applied_seq > 0
+			guest.input_driven = live or waiting_on_input
 			# Seau de jetons : +1 pas par image de l'hôte, réserve de MAX_INPUT_QUEUE ; impossible
 			# d'accélérer le héros en envoyant plus d'intentions (ou des séquences « trouées »).
 			_step_tokens = mini(_step_tokens + 1, MAX_INPUT_QUEUE)
@@ -1215,6 +1219,9 @@ func _physics_process(delta: float) -> void:
 					_step_tokens -= gap
 					steps_gap_filled += gap - 1
 			else:
+				if waiting_on_input:
+					# Le personnage n'avance pas, mais l'autorité des dégâts ne gèle pas.
+					guest.health.tick(delta)
 				if _guest_peer != 0:
 					_remote_intent = HeroIntent.new()  # coupure brutale : plus rien n'est « maintenu »
 				guest.intent.copy_from(_remote_intent)

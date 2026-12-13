@@ -42,8 +42,10 @@ func run(t: Node) -> void:
 	t.check(fresh["legal"] and _labels(fresh["hits"][0]) == ["A", "B"] and fresh["hits"][0][1]["tick"] > 53
 		and not fresh["skipped_a_hero"], "P1 : seul ce coup est annulé ; la nouvelle morsure de la même bête porte")
 	await _dodge_credit(t, true)
+	await _dodge_credit(t, true, true)
 	EnemyTactics.pressure_pilot = false
 	await _dodge_credit(t, false)
+	await _dodge_credit(t, false, true)
 	EnemyTactics.pressure_pilot = old
 
 
@@ -139,7 +141,7 @@ func _run_pair(t: Node, name: String, delay: int, converge: bool,
 
 ## Deux vraies zones de mêlée et premier dégât réel. La fixture retire uniquement
 ## l'invulnérabilité du dégât précédent pour isoler l'arbitrage dans ses 21 images.
-func _dodge_credit(t: Node, pilot: bool) -> void:
+func _dodge_credit(t: Node, pilot: bool, overlap_first: bool = false) -> void:
 	var world: Node2D = t._make_world()
 	var mage: Hero = t._spawn_hero(world, MAGE, 120.0)
 	var a: RatGeant = Bestiary.create(&"rat_geant") as RatGeant
@@ -161,23 +163,42 @@ func _dodge_credit(t: Node, pilot: bool) -> void:
 	var stamp_ok: bool = stamp.is_empty() if not pilot else (
 		stamp.size() == 3 and stamp[0] == world.get_world_2d().get_instance_id()
 		and stamp[1] == a.get_instance_id() and stamp[2] == Engine.get_physics_frames())
-	mage.health.invulnerable_time = 0.0
-	mage.intent.move = 1.0
-	var dodged := mage.try_dodge()
 	var zone: Rect2 = b.telegraph_rects()[0]
 	var origin_hit := mage._body_rect().intersects(zone)
 	var tick_hit := Engine.get_physics_frames()
-	for i: int in 6:
-		if not mage._body_rect().intersects(zone):
-			break
-		mage._physics_process(DT)
+	if overlap_first:
+		b._enter_active()
+		# Avec B05 coupé, les i-frames isolent le crédit sans ajouter de dégât.
+		mage.health.invulnerable_time = 1.0
+		b._active_process(DT)
+		t.check(origin_hit and mage.health.hp == start_hp - 4
+			and b._pressure_contact_skipped.has(mage.get_instance_id()) == pilot,
+			"CB23 B05 %s : première image active en chevauchement" % pilot)
+	mage.health.invulnerable_time = 0.0
+	mage.intent.move = 1.0
+	var dodged := mage.try_dodge()
+	if overlap_first:
+		# Poser la sortie pour comparer exactement deux images actives successives.
+		mage.position.x += zone.size.x * 2.0
 		await t.get_tree().physics_frame
+	else:
+		for i: int in 6:
+			if not mage._body_rect().intersects(zone):
+				break
+			mage._physics_process(DT)
+			await t.get_tree().physics_frame
 	var no_overlap := not mage._body_rect().intersects(zone)
 	var still_dodging := mage.state == Hero.State.DODGE
 	var gap := Engine.get_physics_frames() - tick_hit
 	var kit := mage.kit as MageKit
 	var no_bonus_before := mage.perfect_dodges == 0 and kit._perfect_dodge_window == 0.0
-	var hit_b := b.hit_heroes_in(zone)
+	var hit_b := 0
+	if overlap_first:
+		t.check(gap == 1 and b.phase == Enemy.Phase.ACTIVE,
+			"CB23 B05 %s : même morsure à l'image suivante" % pilot)
+		b._active_process(DT)
+	else:
+		hit_b = b.hit_heroes_in(zone)
 	var bonus := kit._perfect_dodge_window
 	var count := mage.perfect_dodges
 	b.hit_heroes_in(zone)
@@ -185,10 +206,13 @@ func _dodge_credit(t: Node, pilot: bool) -> void:
 		"CB23 B05 %s : vrai premier contact distinct, pas de dégâts ajoutés" % pilot)
 	t.check(dodged and no_bonus_before and origin_hit and no_overlap and still_dodging
 		and gap > 0 and gap < EnemyTactics.PRESSURE_RIPOSTE_FRAMES and hit_b == 0,
-		"CB23 B05 %s : départ dans la zone, sortie physique en esquive avant 21 images" % pilot)
-	t.check(count == 1 and bonus > 0.0 and mage.perfect_dodges == 1
+		"CB23 B05 %s : départ dans la zone, sortie en esquive avant 21 images" % pilot)
+	var expected_count := 0 if pilot and overlap_first else 1
+	t.check(count == expected_count and (bonus > 0.0) == (expected_count == 1)
+		and mage.perfect_dodges == expected_count
 		and kit._perfect_dodge_window == bonus and mage.get_meta(Beast.PRESSURE_CONTACT_META, []) == stamp,
-		"CB23 B05 %s : crédit et lien Mage une fois, registre de contacts inchangé" % pilot)
+		"CB23 B05 %s, chevauchement préalable %s : %d crédit et lien Mage correspondant, registre inchangé"
+		% [pilot, overlap_first, expected_count])
 	print("CB23EVADE ", JSON.stringify({"pilot": pilot, "gap": gap, "credit": count,
 		"kit": bonus, "hp": mage.health.hp, "origin": origin_hit, "clear": no_overlap}))
 	await t._cleanup(world)

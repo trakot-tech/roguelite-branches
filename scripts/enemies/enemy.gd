@@ -309,17 +309,22 @@ func hit_heroes_in(rect: Rect2, parryable: bool = true) -> int:
 			var skb := Vector2(current.knockback.x * (1 if sv.global_position.x >= global_position.x else -1), current.knockback.y)
 			if sv.receive_hit(DamageInfo.make(damage, current.id, skb, attack_element()), self):
 				_hit_targets[sv] = true
-	# L’arbitrage des contacts ne s’applique pas à une sortie réelle de la zone.
+	# Une sortie réelle reste éligible tant que le coup n'a pas déjà été refusé.
 	if damage > 0:
 		for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 			var hero := node as Hero
-			if hero != null and hero.get_world_2d() == get_world_2d() and not _hit_targets.has(hero):
+			if hero != null and hero.get_world_2d() == get_world_2d() and not _hit_targets.has(hero) \
+					and _allows_hero_melee_evade(hero):
 				hero.check_melee_evade(rect)
 	return hits
 
 
 ## Les autres ennemis gardent exactement leur chemin de dégâts.
 func _allows_hero_contact(_hero: Hero) -> bool:
+	return true
+
+
+func _allows_hero_melee_evade(_hero: Hero) -> bool:
 	return true
 
 
