@@ -92,10 +92,6 @@ var solid_layer: TileMapLayer
 var _tileset: TileSet
 var _source_id: int = 0
 var _organica_source_id: int = -1
-var _bowel_atlas := false
-var _bowel_world_cell := Vector2i.ZERO
-const BOWEL_ATLAS = preload("res://scripts/terrain/organica_flesh_atlas.gd")
-const BOWEL_TILES := "res://art/environment/organica/bowel_tiles.png"
 static var _tileset_cache: Dictionary = {}
 static var _source_cache: Dictionary = {}
 static var _organica_source_cache: Dictionary = {}
@@ -110,8 +106,8 @@ var atlas_is_painted: bool = false
 static var _palette_cache: Dictionary = {}
 
 
-func build(p_grid: TerrainGrid, organica_tiles: bool = false, world_offset: Vector2 = Vector2.ZERO) -> void:
-	build_begin(p_grid, organica_tiles, world_offset)
+func build(p_grid: TerrainGrid, organica_tiles: bool = false) -> void:
+	build_begin(p_grid, organica_tiles)
 	while not build_step(1 << 60):
 		pass
 
@@ -126,9 +122,8 @@ var _stage: int = ST_TALUS
 var _cursor: int = 0
 
 
-func build_begin(p_grid: TerrainGrid, organica_tiles: bool = false, world_offset: Vector2 = Vector2.ZERO) -> void:
+func build_begin(p_grid: TerrainGrid, organica_tiles: bool = false) -> void:
 	grid = p_grid
-	_bowel_world_cell = Vector2i(((world_offset + grid.origin) / float(T)).floor())
 	palette = PALETTES.get(grid.style, PALETTES[&"escarpement"])
 	for c: Node in get_children():
 		c.queue_free()
@@ -136,9 +131,8 @@ func build_begin(p_grid: TerrainGrid, organica_tiles: bool = false, world_offset
 	var key: String = "%s|%s" % [grid.style, "p" if painted_enabled and painted_texture(grid.style) != null else "g"]
 	var painted: Texture2D = painted_texture(grid.style) if painted_enabled else null
 	var foreground := _organica_texture() if organica_tiles and painted_enabled else null
-	_bowel_atlas = BOWEL_ATLAS.supports(foreground)
 	if foreground != null:
-		key += "|bowel" if _bowel_atlas else "|organica"
+		key += "|organica"
 	_organica_source_id = -1
 	if painted != null:
 		palette = _palette_from_atlas(palette, painted)
@@ -149,7 +143,7 @@ func build_begin(p_grid: TerrainGrid, organica_tiles: bool = false, world_offset
 	else:
 		_tileset = _make_tileset(painted)
 		if foreground != null:
-			_organica_source_id = _tileset.add_source(BOWEL_ATLAS.make_source(foreground)) if _bowel_atlas else _add_organica_source(_tileset, foreground)
+			_organica_source_id = _add_organica_source(_tileset, foreground)
 			_organica_source_cache[key] = _organica_source_id
 		_tileset_cache[key] = _tileset
 		_source_cache[key] = _source_id
@@ -198,9 +192,6 @@ func build_begin(p_grid: TerrainGrid, organica_tiles: bool = false, world_offset
 
 
 static func _organica_texture() -> Texture2D:
-	var detailed := ResourceLoader.load(BOWEL_TILES, "Texture2D") as Texture2D if ResourceLoader.exists(BOWEL_TILES, "Texture2D") else null
-	if BOWEL_ATLAS.supports(detailed):
-		return detailed
 	if not ResourceLoader.exists(ORGANICA_TILES):
 		return null
 	var tex := load(ORGANICA_TILES) as Texture2D
@@ -304,13 +295,6 @@ func _paint_cell(x: int, y: int, erase: bool = true) -> void:
 		back_layer.erase_cell(c)
 		solid_layer.erase_cell(c)
 	var cell: int = grid.get_cell(x, y)
-	if _bowel_atlas and _organica_source_id >= 0:
-		var role := BOWEL_ATLAS.exposed_role(cell == TerrainGrid.SOLID, cell == TerrainGrid.ONE_WAY,
-			grid.in_bounds(x, y - 1) and not grid.is_solid(x, y - 1),
-			grid.in_bounds(x, y + 1) and not grid.is_solid(x, y + 1))
-		if role >= 0:
-			solid_layer.set_cell(c, _organica_source_id, BOWEL_ATLAS.atlas_cell(_bowel_world_cell + c, role))
-		return
 	if cell != TerrainGrid.SOLID:
 		var sup: int = grid.get_support(x, y)
 		if sup == TerrainGrid.SUPPORT_PILLAR:

@@ -100,10 +100,5 @@ func _draw_species(col: Color) -> void:
 	var half: float = body_size.x / 2.0
 	draw_colored_polygon(PackedVector2Array([Vector2(0, -body_size.y), Vector2(half, -body_size.y / 2.0),
 		Vector2(0, 0), Vector2(-half, -body_size.y / 2.0)]), col)
-	_draw_pilot_live_cue()
-
-
-func _draw_pilot_live_cue() -> void:
-	var half: float = body_size.x / 2.0
 	if shield_up:
 		draw_arc(Vector2(0, -body_size.y / 2.0), half + 4.0, 0.0, TAU, 16, Color("#c3b5f5"), 1.5)

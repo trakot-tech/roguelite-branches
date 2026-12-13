@@ -133,17 +133,6 @@ func contains_standing_pair(host: Hero, guest: Hero) -> bool:
 
 func _ready() -> void:
 	z_index = -1
-	if data.get("block_portal", &"") == &"valve":
-		var tex := SectorDecor.texture(&"organica", "bowel_valve")
-		if tex != null and tex.get_size() == Vector2(48, 60):
-			var cartilage := Sprite2D.new()
-			cartilage.name = "ValveBowelArt"
-			cartilage.texture = tex
-			var r := rect()
-			cartilage.position = Vector2(r.get_center().x, r.end.y - 30.0)
-			cartilage.z_index = -10
-			cartilage.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			add_child(cartilage)
 	if id() == &"to_lair":
 		add_child(DecorDresser.build_vanne_marker(rect()))
 	if _dirty_redraw:

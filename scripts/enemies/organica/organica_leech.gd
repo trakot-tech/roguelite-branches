@@ -82,10 +82,5 @@ func _draw_species(col: Color) -> void:
 	var half: float = body_size.x / 2.0
 	draw_rect(Rect2(-half, -body_size.y, body_size.x, body_size.y), col)
 	draw_circle(Vector2(facing * half, -body_size.y / 2.0), 4.0, Color("#a13c49"))
-	_draw_pilot_live_cue()
-
-
-func _draw_pilot_live_cue() -> void:
-	var half: float = body_size.x / 2.0
 	if stage >= OrganicaBestiary.ABOMINATION:
 		draw_arc(Vector2(0, -body_size.y / 2.0), half + 4.0, 0.0, TAU, 16, Color("#d26b70"), 1.0)

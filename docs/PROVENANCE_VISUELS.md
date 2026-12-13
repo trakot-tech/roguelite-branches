@@ -53,14 +53,6 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/enemies/lanceur/lanceur_sheet.png.import` | Fiche d’import Godot de `enemies/lanceur/lanceur_sheet.png` | Métadonnées |
 | `art/enemies/lanceur/lanceur_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/lanceur/lanceur_sheet_mask.png.import` | Fiche d’import Godot de `enemies/lanceur/lanceur_sheet_mask.png` | Métadonnées |
-| `art/enemies/organica/anticorps.png` | Génération ChatGPT / ImageGen · silhouettes et cycles pilotes · docs/ORGANICA_PILOTE_BOYAUX.md | [CC BY 4.0](../art/LICENSE.md) |
-| `art/enemies/organica/anticorps.png.import` | Fiche d’import Godot de `enemies/organica/anticorps.png` | Métadonnées |
-| `art/enemies/organica/gardien.png` | Génération ChatGPT / ImageGen · silhouettes et cycles pilotes · docs/ORGANICA_PILOTE_BOYAUX.md | [CC BY 4.0](../art/LICENSE.md) |
-| `art/enemies/organica/gardien.png.import` | Fiche d’import Godot de `enemies/organica/gardien.png` | Métadonnées |
-| `art/enemies/organica/parasite.png` | Génération ChatGPT / ImageGen · silhouettes et cycles pilotes · docs/ORGANICA_PILOTE_BOYAUX.md | [CC BY 4.0](../art/LICENSE.md) |
-| `art/enemies/organica/parasite.png.import` | Fiche d’import Godot de `enemies/organica/parasite.png` | Métadonnées |
-| `art/enemies/organica/sangsue.png` | Génération ChatGPT / ImageGen · silhouettes et cycles pilotes · docs/ORGANICA_PILOTE_BOYAUX.md | [CC BY 4.0](../art/LICENSE.md) |
-| `art/enemies/organica/sangsue.png.import` | Fiche d’import Godot de `enemies/organica/sangsue.png` | Métadonnées |
 | `art/environment/STYLE.md` | Documentation du dépôt | Documentation |
 | `art/environment/TERRAIN_J8.md` | Documentation du dépôt | Documentation |
 | `art/environment/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
@@ -131,14 +123,6 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/environment/escarpement/terrain_j8.png.import` | Fiche d’import Godot de `environment/escarpement/terrain_j8.png` | Métadonnées |
 | `art/environment/escarpement/tiles.png` | Dessin procédural · tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/escarpement/tiles.png.import` | Fiche d’import Godot de `environment/escarpement/tiles.png` | Métadonnées |
-| `art/environment/organica/bowel_far.png` | Génération ChatGPT / ImageGen · pilote Organica, préparation pixel art · docs/ORGANICA_PILOTE_BOYAUX.md | [CC BY 4.0](../art/LICENSE.md) |
-| `art/environment/organica/bowel_far.png.import` | Fiche d’import Godot de `environment/organica/bowel_far.png` | Métadonnées |
-| `art/environment/organica/bowel_mid.png` | Génération ChatGPT / ImageGen · pilote Organica, préparation pixel art · docs/ORGANICA_PILOTE_BOYAUX.md | [CC BY 4.0](../art/LICENSE.md) |
-| `art/environment/organica/bowel_mid.png.import` | Fiche d’import Godot de `environment/organica/bowel_mid.png` | Métadonnées |
-| `art/environment/organica/bowel_tiles.png` | Génération ChatGPT / ImageGen · pilote Organica, préparation pixel art · docs/ORGANICA_PILOTE_BOYAUX.md | [CC BY 4.0](../art/LICENSE.md) |
-| `art/environment/organica/bowel_tiles.png.import` | Fiche d’import Godot de `environment/organica/bowel_tiles.png` | Métadonnées |
-| `art/environment/organica/bowel_valve.png` | Génération ChatGPT / ImageGen · pilote Organica, préparation pixel art · docs/ORGANICA_PILOTE_BOYAUX.md | [CC BY 4.0](../art/LICENSE.md) |
-| `art/environment/organica/bowel_valve.png.import` | Fiche d’import Godot de `environment/organica/bowel_valve.png` | Métadonnées |
 | `art/environment/organica/far.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/organica/far.png.import` | Fiche d’import Godot de `environment/organica/far.png` | Métadonnées |
 | `art/environment/organica/heart.png` | Génération ChatGPT / ImageGen → tools/gen_organica_art.py | [CC BY 4.0](../art/LICENSE.md) |

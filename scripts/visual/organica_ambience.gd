@@ -128,25 +128,17 @@ var _screen_camera: Camera2D
 var _far_art: Texture2D
 var _mid_art: Texture2D
 var _art_tick := -1
-var _bowel_pilot := false
 var _art_shift := Vector2.ZERO
 
 
 static func mount_art(where: Node, camera: Camera2D) -> OrganicaAmbience:
 	var far := SectorDecor.texture(ORGANICA_PLACE, "far")
 	var mid := SectorDecor.texture(ORGANICA_PLACE, "mid")
-	var blood_far := SectorDecor.texture(ORGANICA_PLACE, "bowel_far")
-	var blood_mid := SectorDecor.texture(ORGANICA_PLACE, "bowel_mid")
-	var bowel := blood_far != null and blood_mid != null and blood_far.get_size() == ART_VIEW and blood_mid.get_size() == ART_VIEW
-	if bowel:
-		far = blood_far
-		mid = blood_mid
 	if far == null or mid == null or far.get_size() != ART_VIEW or mid.get_size() != ART_VIEW:
 		return null
 	var visual := OrganicaAmbience.new()
 	visual.name = "OrganicaHabillage"
 	visual._far_art = far
-	visual._bowel_pilot = bowel
 	visual._mid_art = mid
 	visual._screen_camera = camera
 	visual.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -198,15 +190,7 @@ func _draw_somatic_signs(anchor: Vector2, step: int) -> void:
 		for p: Vector2 in route:
 			points.append(anchor + p)
 		draw_polyline(points, Color("#301b2c"), width + 2.0)
-		var route_width := width
-		var art_color := ART_ARTERY[step]
-		if _bowel_pilot:
-			var t := float(_art_tick) * 0.1
-			var fx := GameSettings.effects_scale()
-			route_width = bowel_width(step, t, i, fx)
-			art_color = art_color.lerp(Color("#80424c"), 0.22 * fx *
-				(0.5 - 0.5 * cos(t * 0.8 - float(i) * 0.63)))
-		draw_polyline(points, art_color, route_width)
+		draw_polyline(points, ART_ARTERY[step], width)
 	if step < 2:
 		return
 	# Os mats, dans la voûte peinte uniquement (pas de collision ni zone d’attaque).
@@ -217,15 +201,3 @@ func _draw_somatic_signs(anchor: Vector2, step: int) -> void:
 			rib + Vector2(4, depth - 7), rib + Vector2(-3, depth), rib + Vector2(-5, depth - 5)])
 		draw_colored_polygon(points, ART_BONE_SHADE)
 		draw_line(rib + Vector2(2, 1), rib + Vector2(-1, depth - 3), ART_BONE, 2.0)
-
-
-## Battement double, puis repos. Une seconde onde lente et de petites pulsations
-## déphasées changent la veine, jamais le terrain ou le télégraphe.
-static func bowel_width(step: int, elapsed: float, branch: int, effects: float) -> float:
-	var period := 3.8 - 0.37 * float(step)
-	var t := fposmod(elapsed - float(branch) * 0.070, period)
-	var first := exp(-pow((t - 0.28) / 0.13, 2.0))
-	var second := 0.63 * exp(-pow((t - 0.66) / 0.18, 2.0))
-	var travelling := 0.5 - 0.5 * cos(elapsed * 1.15 - float(branch) * 0.72)
-	var local := 0.5 - 0.5 * cos(elapsed * (1.45 + float(branch) * 0.08) - float(branch) * 2.3)
-	return float([1, 2, 3, 5][step]) + effects * (first + second + 0.60 * travelling + 0.28 * local)

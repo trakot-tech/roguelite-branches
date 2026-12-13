@@ -9,8 +9,6 @@ OUT = ROOT / "docs/PROVENANCE_VISUELS.md"
 CC = "[CC BY 4.0](../art/LICENSE.md)"
 IMAGEGEN = "Génération ChatGPT / ImageGen"
 RULES = [
-    (r"environment/organica/bowel_(far|mid|tiles|valve)\.png", IMAGEGEN + " · pilote Organica, préparation pixel art · docs/ORGANICA_PILOTE_BOYAUX.md"),
-    (r"enemies/organica/(anticorps|gardien|parasite|sangsue)\.png", IMAGEGEN + " · silhouettes et cycles pilotes · docs/ORGANICA_PILOTE_BOYAUX.md"),
     (r"fonts/_sources/.*\.txt", "Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md"),
     (r"fonts/taille_deau_(texte|titres)\.ttf", "Police Taille d’Eau · tools/gen_polices.py"),
     (r"environment/_sources/decor_.*\.json", "Recette de découpe · tools/gen_decor.py"),
