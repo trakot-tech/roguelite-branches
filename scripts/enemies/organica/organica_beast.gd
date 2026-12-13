@@ -110,6 +110,46 @@ func leaves_corpse() -> bool:
 	return corpse_on_death
 
 
+## Affichage pilote, exclusivement les quatre planches présentes.
+static var _pilot_textures: Dictionary = {}
+
+
+func draw_body_art() -> bool:
+	var key: StringName = kind if kind != &"" else ( &"parasite" if species == &"rampant" else species)
+	if not SpriteArt.enabled or key not in [&"parasite", &"gardien", &"anticorps", &"sangsue"]:
+		return super()
+	if not _pilot_textures.has(key):
+		var path := "res://art/enemies/organica/%s.png" % key
+		_pilot_textures[key] = ResourceLoader.load(path, "Texture2D") as Texture2D if ResourceLoader.exists(path) else null
+	var tex: Texture2D = _pilot_textures[key]
+	if tex == null or tex.get_size() != Vector2(512, 192):
+		return super()
+	var time := SpriteArt.now()
+	var walking := phase == Phase.IDLE and absf(velocity.x) >= 5.0
+	var effect := GameSettings.effects_scale()
+	var column := (4 if walking else 0) + posmod(floori(time * (8.0 if walking else 4.0)), 4)
+	if phase == Phase.DEAD or (not walking and effect <= 0.0):
+		column = 0
+	_anim_xf = _anim_transform()
+	draw_set_transform_matrix(_anim_xf)
+	var size := 0.64 if key == &"parasite" and body_size.is_equal_approx(Vector2(10,7)) else 1.0
+	var tint := Color.WHITE if not intangible else Color(1.0,1.0,1.0,0.35)
+	var dest := Rect2(-32.0 * size, -58.0 * size, float(facing) * 64.0 * size, 64.0 * size)
+	draw_texture_rect_region(tex, dest, Rect2(column * 64, clampi(stage, 0, 2) * 64, 64, 64), tint, false, true)
+	if phase != Phase.DEAD and _flash > 0.0 and effect > 0.0:
+		draw_rect(Rect2(Vector2(-body_size.x * 0.5, -body_size.y), body_size).grow(1.0),
+			GameSettings.flash_color(body_color), false, 1.0)
+	_draw_pilot_live_cue()
+	super._draw_variant()
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	_draw_corruption_sign()
+	return true
+
+
+func _draw_pilot_live_cue() -> void:
+	pass
+
+
 ## Signe du stade, commun aux 10 espèces : 2 pics d'os quand il est Muté ;
 ## 4 pics et un contour violet en Abomination. On lit le danger d'un coup d'œil.
 func _draw_variant() -> void:
