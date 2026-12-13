@@ -804,6 +804,8 @@ func _block_gate_data(room: int, original: Dictionary, offset: Vector2, other_ro
 	gate_def["rect"] = world_rect
 	gate_def["block_room"] = room
 	gate_def["block_portal"] = kind
+	if kind == &"shortcut":
+		gate_def["block_art_mirror"] = room > _organica_room_id(original.get("to", &""))
 	if other_room:
 		gate_def["id"] = StringName("bloc_%d_%s" % [room, String(gate_def["id"])])
 	match kind:
@@ -839,6 +841,24 @@ func _block_valve_label(feet: Vector2, parent: Node, in_block: bool) -> Label:
 	valve_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	valve_label.position = feet + Vector2(-36, -44)
 	valve_label.add_theme_font_size_override("font_size", GameSettings.font(11))
+	if in_block:
+		var texture := SectorDecor.texture(&"organica", "bowel_shut")
+		if texture != null and texture.get_size() == Vector2(48,64):
+			valve_label.text = "Valve · interdit"
+			var font_size := 17 if GameSettings.text_scale() > 1.0 else 9
+			var width := valve_label.get_theme_font("font").get_string_size(valve_label.text,
+				HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size).x
+			valve_label.position = feet + Vector2(roundf(-width * 0.5), -53)
+			valve_label.add_theme_font_size_override("font_size", font_size)
+			valve_label.add_theme_constant_override("outline_size", 2)
+			valve_label.add_theme_color_override("font_outline_color", Color("#160d17"))
+			var marker := Sprite2D.new()
+			marker.name = "ValveBowelShut"
+			marker.texture = texture
+			marker.position = feet - valve_label.position + Vector2(0,-31)
+			marker.z_index = -11
+			marker.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			valve_label.add_child(marker)
 	parent.add_child(valve_label)
 	return valve_label
 

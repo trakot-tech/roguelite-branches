@@ -58,6 +58,20 @@ const BEAT_POSES: Array[int] = [0, 1, 2, 0, 1, 3, 2, 0]
 const BEAT_ENDS: Array[float] = [0.18, 0.26, 0.36, 0.51, 0.59, 0.70, 0.82]
 static var _beat_asset_looked_up := false
 static var _beat_asset: Texture2D
+const BEAT_VARIANTS := "res://art/environment/organica/hearts/"
+const NERVE_FX := "res://art/environment/organica/hearts/fx_nerve.png"
+const VARIANT_SCAR_FIT := {
+	&"blinde": Vector3(0.7, 0.75, 0.09),
+	&"corrosif": Vector3(0.7, 0.59, 0.12),
+	&"immunitaire": Vector3(0.7, 0.75, 0.09),
+	&"mutant": Vector3(0.74, 0.71, 0.09),
+	&"nerveux": Vector3(0.7, 0.63, 0.15),
+	&"symbiotique": Vector3(0.58, 0.67, 0.18),
+}
+static var _beat_variants: Dictionary = {}
+static var _nerve_fx_checked := false
+static var _nerve_fx: Texture2D
+
 
 
 static func _beat_frame(seconds: float) -> int:
@@ -81,6 +95,9 @@ static func _beat_sheet_compatible(texture: Texture2D) -> bool:
 func _block_beat_texture() -> Texture2D:
 	if not (block_visible_scars or organica_beat_art) or not SpriteArt.enabled:
 		return null
+	var variant_texture := _get_beat_variant(kind)
+	if variant_texture != null:
+		return variant_texture
 	if not _beat_asset_looked_up:
 		_beat_asset_looked_up = true
 		if ResourceLoader.exists(BEAT_SHEET, "Texture2D"):
@@ -88,6 +105,23 @@ func _block_beat_texture() -> Texture2D:
 			if _beat_sheet_compatible(texture):
 				_beat_asset = texture
 	return _beat_asset
+
+
+static func _get_beat_variant(requested: StringName) -> Texture2D:
+	if not VARIANT_SCAR_FIT.has(requested):
+		return null
+	if not _beat_variants.has(requested):
+		var path := "%s%s.png" % [BEAT_VARIANTS, requested]
+		var texture := ResourceLoader.load(path, "Texture2D") as Texture2D if ResourceLoader.exists(path, "Texture2D") else null
+		_beat_variants[requested] = texture if _beat_sheet_compatible(texture) else null
+	return _beat_variants[requested] as Texture2D
+
+
+func _painted_scar_point(p: Vector2) -> Vector2:
+	var fit: Vector3 = VARIANT_SCAR_FIT.get(kind, Vector3.ZERO)
+	if fit == Vector3.ZERO or _get_beat_variant(kind) == null:
+		return atlas_scar_point(p)
+	return p * Vector2(fit.x, fit.y) + Vector2(0, fit.z)
 
 
 ## À appeler avant l'ajout à la scène : les PV sont fixés au premier _ready.
@@ -314,11 +348,49 @@ func _draw_simple_body() -> float:
 		else:
 			# Garde le repère d'ouverture sans repeindre le sprite en blanc.
 			draw_arc(center, radius * 0.45, 0.0, TAU, 22, Color("#e6d9bd"), 1.5)
+	if atlas != null:
+		_draw_armor_emphasis(center, radius)
 	if block_visible_scars:
 		_draw_block_scars(center, radius, atlas != null)
 	else:
 		_draw_scars(center, radius, atlas != null)
 	return center.y - radius
+
+
+## L'armure affichée dépend du trait réel : pas de fausse armure du Mutant.
+## Les plaques du sprite restent mates ; l'ouverture ajoute deux repères clairs
+## à l'extérieur des fissures lorsque le calcul existant laisse entrer un coup.
+func _draw_armor_emphasis(center: Vector2, radius: float) -> void:
+	if net_type() != &"organica_heart" or not has_trait(&"blinde") or phase == Phase.DEAD:
+		return
+	var open := armor_open()
+	if not open and kind != &"mutant":
+		return
+	var c := Color("#d1b3a5") if open else Color("#8c7880")
+	for side: int in [-1, 1]:
+		var f := float(side)
+		var x := radius * f * (0.88 if open else 0.69)
+		var y := 2.0 if open else 0.0
+		draw_polyline(PackedVector2Array([center + Vector2(x - f * 4.0, y - 6.0),
+			center + Vector2(x + f * 1.0, y - 2.0), center + Vector2(x + f * 2.0, y + 3.0)]), c, 2.0)
+
+
+func _draw_telegraphs() -> void:
+	super()
+	# Ne remplace jamais l'annonce rouge. Cette texture existe uniquement pendant
+	# la décharge réelle et est rognée aux limites déjà simulées.
+	if net_type() != &"organica_heart" or phase != Phase.ACTIVE or current != shoots or not has_trait(&"nerveux") or not SpriteArt.enabled:
+		return
+	if not _nerve_fx_checked:
+		_nerve_fx_checked = true
+		if ResourceLoader.exists(NERVE_FX, "Texture2D"):
+			_nerve_fx = ResourceLoader.load(NERVE_FX, "Texture2D") as Texture2D
+	if _nerve_fx == null or _nerve_fx.get_size() != Vector2(24, 80):
+		return
+	for rect: Rect2 in telegraph_rects():
+		var ink := Rect2(to_local(rect.position), rect.size).grow(-2.0)
+		if ink.has_area():
+			draw_texture_rect(_nerve_fx, ink, false, Color(1.0,1.0,1.0,0.68))
 
 
 ## [D] 10/12 (Conseil) : la blessure se voit. Une fissure par palier franchi (75, 50, 25 % de vie).
@@ -351,7 +423,7 @@ func _draw_scars(center: Vector2, radius: float, painted: bool = false) -> void:
 	for index: int in scar_tier(health.hp, health.max_hp):
 		var line := PackedVector2Array()
 		for point: Vector2 in SCARS[index]:
-			line.append(center + (atlas_scar_point(point) if painted else point) * radius)
+			line.append(center + (_painted_scar_point(point) if painted else point) * radius)
 		draw_polyline(line, Color("#1a0a10"), 2.0)
 
 
@@ -387,7 +459,7 @@ func _draw_block_scars(center: Vector2, radius: float, painted: bool = false) ->
 		for stroke: Array in BLOCK_SCAR_SHAPES[index]:
 			var line := PackedVector2Array()
 			for point: Vector2 in stroke:
-				line.append(center + (atlas_scar_point(point) if painted else point) * radius)
+				line.append(center + (_painted_scar_point(point) if painted else point) * radius)
 			draw_polyline(line, BLOCK_SCAR_LIP, width + (1.8 if painted else 2.4), false)
 			draw_polyline(line, BLOCK_SCAR_CLEFT, width, false)
 

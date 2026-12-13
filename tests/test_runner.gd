@@ -322,6 +322,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_organica_lot6.gd")
 	print("--- Organica, lot 7 (les 6 autres cœurs) ---")
 	await _suite("res://tests/suite_organica_lot7.gd")
+	await _suite("res://tests/suite_cb45_organica_heart_art.gd")
 	print("--- Organica, lot 8 (mutations et serviteurs) ---")
 	await _suite("res://tests/suite_organica_lot8.gd")
 	print("--- Organica, lot 9 (espèces en combat) ---")
@@ -332,6 +333,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_organica_lot10.gd")
 	print("--- Organica, lot 11 (Ver originel) ---")
 	await _suite("res://tests/suite_organica_lot11.gd")
+	await _suite("res://tests/suite_cb45_organica_fate_art.gd")
 	await _suite("res://tests/suite_organica_worm_boss.gd")
 	print("--- Organica, lot 13 (combat à trois et sorties) ---")
 	await _suite("res://tests/suite_organica_lot13.gd")
@@ -404,6 +406,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_cb43_organica_terrain_art.gd")
 	await _suite("res://tests/suite_cb43_organica_heart_sprite.gd")
 	await _suite("res://tests/suite_cb43_organica_ambience.gd")
+	await _suite("res://tests/suite_cb45_organica_passages.gd")
+	await _suite("res://tests/suite_cb44_organica_beast_atlas.gd")
 
 
 # --- Aides ----------------------------------------------------------------

@@ -169,7 +169,7 @@ func _walk_seam(t: Node, arena: TestArena, mount: OrganicaBlockMount) -> void:
 		and camera_box == Vector4i(arena.camera.limit_left, arena.camera.limit_top, arena.camera.limit_right, arena.camera.limit_bottom),
 		"CB35 4b : marche physique et changement de zone sans recharge de secteur ni saut caméra")
 	t.check(arena.gates.all(func(g: SectorGate) -> bool:
-		return arena._block_keeps_portal(into, g.data)),
+		return arena._block_portal_kind(into, g.data) != &""),
 		"CB35 4b : les anciens liens ordinaires ne sont plus des portes à bouton")
 	if mount.model.room_definition(into).is_empty():
 		t.check(mount.seen_corridors.has(into) and arena.hud.encounter_name == "Organica · Couloir",

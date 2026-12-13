@@ -110,6 +110,104 @@ func leaves_corpse() -> bool:
 	return corpse_on_death
 
 
+## Atlas visuels, 3 stades × (4 cases repos + 4 cases marche). Aucun état d'art
+## n'entre dans la simulation : le stade et la vélocité sont déjà autoritaires.
+const VISUAL_BIG_ATTACKS: Array[StringName] = [
+	&"gardien_coup", &"rampant_bond", &"oeil_rayon", &"gueule_langue", &"sangsue_trait", &"sangsue_zone",
+]
+static var _visual_textures: Dictionary = {}
+
+
+func _visual_species() -> StringName:
+	if OrganicaBestiary.SPECIES.has(kind):
+		return kind
+	# Les petits et l'ancien type d'entité répliqué conservent le nom « rampant ».
+	if species == &"rampant":
+		return &"parasite"
+	return species if OrganicaBestiary.SPECIES.has(species) else &""
+
+
+func _visual_atlas() -> Texture2D:
+	var key := _visual_species()
+	if not SpriteArt.enabled or key == &"":
+		return null
+	if not _visual_textures.has(key):
+		var path := "res://art/enemies/organica/%s.png" % key
+		_visual_textures[key] = ResourceLoader.load(path, "Texture2D") as Texture2D if ResourceLoader.exists(path) else null
+	var tex: Texture2D = _visual_textures[key]
+	return tex if tex != null and tex.get_size() == Vector2(512, 192) else null
+
+
+static func _visual_source(mutation: int, moving: bool, elapsed: float) -> Rect2:
+	var speed := 8.0 if moving else 4.0
+	var clock := fposmod(maxf(0.0, elapsed), 4.0 / speed) if is_finite(elapsed) else 0.0
+	var col := (4 if moving else 0) + floori(clock * speed)
+	return Rect2(col * 64, clampi(mutation, 0, 2) * 64, 64, 64)
+
+
+static func _visual_dest(scale: Vector2, look_left: bool) -> Rect2:
+	return Rect2(Vector2(-32, -58) * scale, Vector2(-64 if look_left else 64, 64) * scale)
+
+
+static func _visual_big_attack(id: StringName) -> bool:
+	return id in VISUAL_BIG_ATTACKS
+
+
+func _visual_size() -> Vector2:
+	if _visual_species() == &"parasite" and body_size.is_equal_approx(Vector2(10, 7)):
+		return Vector2.ONE * 0.64
+	return Vector2.ONE
+
+
+func draw_body_art() -> bool:
+	var texture := _visual_atlas()
+	if texture == null:
+		return super()
+	var walking := phase == Phase.IDLE and absf(velocity.x) >= 5.0
+	var effects := GameSettings.effects_scale()
+	var time := SpriteArt.now() if phase != Phase.DEAD and (walking or effects > 0) else 0.0
+	_anim_xf = _anim_transform()
+	if phase == Phase.WINDUP and current != null and effects > 0:
+		# Accent de silhouette : braqué en arrière pour la morsure, ramassé pour
+		# le bond, dressé pour les prises d'élan. Ne touche jamais les zones actives.
+		var strength := windup_progress() * effects
+		match _visual_species():
+			&"parasite", &"anticorps":
+				_anim_xf = _anim_xf * Transform2D(0.0, Vector2(1.0 + 0.12 * strength, 1.0 - 0.18 * strength), 0.0, Vector2.ZERO)
+			&"gueule", &"sangsue":
+				_anim_xf = _anim_xf * Transform2D(0.0, Vector2(1.0 - 0.08 * strength, 1.0 + 0.16 * strength), 0.0, Vector2.ZERO)
+			&"gardien":
+				_anim_xf = _anim_xf * Transform2D(0.0, Vector2(1.0, 1.0 + 0.09 * strength), 0.0, Vector2.ZERO)
+	draw_set_transform_matrix(_anim_xf)
+	var tint := Color.WHITE if not intangible else Color(1.0, 1.0, 1.0, 0.35)
+	if variant == Variant.CORROMPU:
+		tint = tint.lerp(Color(0.7, 0.45, 0.85, tint.a), 0.35)
+	draw_texture_rect_region(texture, _visual_dest(_visual_size(), facing < 0),
+		_visual_source(stage, walking, time), tint, false, true)
+	if phase != Phase.DEAD and _flash > 0.0 and effects > 0.0:
+		draw_rect(Rect2(Vector2(-body_size.x * 0.5, -body_size.y), body_size).grow(1.0),
+			GameSettings.flash_color(body_color), false, 1.0)
+	_draw_pilot_live_cue()
+	super._draw_variant() # signes hérités, pas de cadres/pics procéduraux de mutation en plus
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	_draw_corruption_sign()
+	if phase == Phase.WINDUP and current != null and _visual_big_attack(current.id) and windup_progress() < 0.36:
+		# Courtes parenthèses mates autour du haut du corps. Le vrai contour,
+		# l'alerte usuelle et sa durée suivent Enemy._draw sans changement.
+		var edge := GameSettings.warn_edge()
+		var at := -body_size.y - 7.0
+		var half := body_size.x * 0.5 + 2.0
+		for side: int in [-1, 1]:
+			var x := half * side
+			draw_polyline(PackedVector2Array([Vector2(x - 3.0 * side, at - 2.0),
+				Vector2(x, at), Vector2(x, at + 3.0)]), edge, 1.0)
+	return true
+
+
+func _draw_pilot_live_cue() -> void:
+	pass
+
+
 ## Signe du stade, commun aux 10 espèces : 2 pics d'os quand il est Muté ;
 ## 4 pics et un contour violet en Abomination. On lit le danger d'un coup d'œil.
 func _draw_variant() -> void:

@@ -136,6 +136,11 @@ func telegraph_rects() -> Array[Rect2]:
 func _draw_species(col: Color) -> void:
 	var center := Vector2(0, -body_size.y / 2.0)
 	draw_circle(center, body_size.x / 2.0, col)
+	_draw_pilot_live_cue()
+
+
+func _draw_pilot_live_cue() -> void:
+	var center := Vector2(0, -body_size.y / 2.0)
 	for other in links:
 		if is_instance_valid(other):
 			draw_line(center, to_local((other as Enemy).global_position) + Vector2(0, -6), Color("#c3b5f5", 0.7), 1.0)

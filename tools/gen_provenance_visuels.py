@@ -9,6 +9,7 @@ OUT = ROOT / "docs/PROVENANCE_VISUELS.md"
 CC = "[CC BY 4.0](../art/LICENSE.md)"
 IMAGEGEN = "Génération ChatGPT / ImageGen"
 RULES = [
+    (r"enemies/organica/(_sources/)?(anticorps|assimile|devoreur|gardien|genitrice|gueule|oeil|parasite|sangsue|tisseur)\.png", IMAGEGEN + " → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md"),
     (r"fonts/_sources/.*\.txt", "Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md"),
     (r"fonts/taille_deau_(texte|titres)\.ttf", "Police Taille d’Eau · tools/gen_polices.py"),
     (r"environment/_sources/decor_.*\.json", "Recette de découpe · tools/gen_decor.py"),
@@ -18,7 +19,9 @@ RULES = [
     (r"environment/_sources/decor_(basses_terres|carrefour|escarpement|refuge|repaire)\.png",
      "Planches de découpe · 49a7e17, tools/gen_decor.py · génération initiale à confirmer"),
     (r"environment/_sources/organica_(far|mid|heart)\.png", IMAGEGEN + " · docs/ORGANICA_HABILLAGE_LOT1.md"),
+    (r"environment/organica/bowel_(far|mid|tiles|valve|shut|shortcut|exit)\.png", IMAGEGEN + " · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md"),
     (r"environment/organica/heart\.png", IMAGEGEN + " → tools/gen_organica_art.py"),
+    (r"environment/organica/hearts/(nerveux|blinde|corrosif|immunitaire|symbiotique|mutant|fx_acid|fx_nerve)\.png", IMAGEGEN + " · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md"),
     (r"environment/[^/]+/tiles\.png", "Dessin procédural · tools/gen_environment.py"),
     (r"environment/(title|[^/]+/(far|mid))\.png", IMAGEGEN + " → tools/gen_environment.py"),
     (r"environment/[^/]+/terrain_j8\.png", IMAGEGEN + " → tools/gen_terrain_atlas.py"),

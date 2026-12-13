@@ -133,6 +133,22 @@ func contains_standing_pair(host: Hero, guest: Hero) -> bool:
 
 func _ready() -> void:
 	z_index = -1
+	var role: StringName = data.get("block_portal", &"")
+	var kind: String = {&"valve":"bowel_valve", &"shortcut":"bowel_shortcut", &"exit":"bowel_exit"}.get(role, "")
+	if not kind.is_empty():
+		var tex := SectorDecor.texture(&"organica", kind)
+		var fits := tex != null and (tex.get_size() == Vector2(48,64) or
+			(role == &"valve" and tex.get_size() == Vector2(48,60)))
+		if fits:
+			var cartilage := Sprite2D.new()
+			cartilage.name = "ValveBowelArt" if role == &"valve" else "PortalBowelArt"
+			cartilage.texture = tex
+			var r := rect()
+			cartilage.position = Vector2(r.get_center().x, r.end.y + (1.0 if tex.get_height() == 64 else 0.0) - tex.get_height() * 0.5)
+			cartilage.flip_h = data.get("block_art_mirror", false) == true
+			cartilage.z_index = -10
+			cartilage.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			add_child(cartilage)
 	if id() == &"to_lair":
 		add_child(DecorDresser.build_vanne_marker(rect()))
 	if _dirty_redraw:
@@ -163,6 +179,9 @@ func _draw() -> void:
 	if not label.is_empty():
 		var font: Font = GameSettings.TITLE_FONT
 		var font_size: int = GameSettings.FONT_NATIVE
+		if has_node("ValveBowelArt"):
+			label = "Valve" if is_open else "Valve · interdit"
+			font_size = 17 if GameSettings.text_scale() > 1.0 else 9
 		var w: float = _label_width(font, label, font_size)
 		var pos := Vector2(roundf(r.get_center().x - w / 2.0), roundf(r.position.y - 8.0))
 		draw_string_outline(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color.BLACK)
