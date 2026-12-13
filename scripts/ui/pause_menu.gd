@@ -153,6 +153,10 @@ func open_menu_confirmation() -> void:
 	_show_confirm()
 
 
+func confirms_checkpoint_exit() -> bool:
+	return visible and confirming and _confirmed_quit_effect == &"checkpoint"
+
+
 func close() -> void:
 	_hide_biome_map()
 	_hide_world_map()
@@ -518,10 +522,12 @@ func _show_confirm() -> void:
 	_confirmed_quit_effect = arena.quit_effect()
 	_text.text = arena.quit_warning()
 	_btn_a.text = "Annuler (continuer à jouer)"
-	if to_menu:
-		_btn_b.text = "Menu principal" if not arena.quit_is_abandon() else "Abandonner l'expédition et revenir au menu"
+	if _confirmed_quit_effect == &"checkpoint":
+		_btn_b.text = "Conserver le seuil et revenir au menu" if to_menu else "Conserver le seuil et quitter"
+	elif to_menu:
+		_btn_b.text = "Abandonner l'expédition et revenir au menu" if _confirmed_quit_effect == &"abandon" else "Menu principal"
 	else:
-		_btn_b.text = "Quitter" if not arena.quit_is_abandon() else "Quitter et abandonner l'expédition"
+		_btn_b.text = "Quitter et abandonner l'expédition" if _confirmed_quit_effect == &"abandon" else "Quitter"
 	_btn_a.grab_focus()  # la touche de validation par défaut ANNULE : pas d'abandon par réflexe
 
 

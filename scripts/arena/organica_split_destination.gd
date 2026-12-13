@@ -66,7 +66,7 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, traveller: Hero, v
 	for config: Dictionary in room["gates"]:
 		var gate := SectorGate.new()
 		gate.setup(config.duplicate(true))
-		gate.is_open = visible_here and config == reciprocal  # retour invité hors tranche
+		gate.is_open = config == reciprocal  # pas de deuxième départ depuis la salle séparée
 		if gate.is_open:
 			return_gate = gate
 			gate.data["label"] = "Retour au seuil commun"
@@ -85,10 +85,10 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, traveller: Hero, v
 	return true
 
 
-func contains_return(host: Hero) -> bool:
-	return is_instance_valid(host) and host == _traveller and not host.is_dead() and not host.absent \
+func contains_return(traveller: Hero) -> bool:
+	return is_instance_valid(traveller) and traveller == _traveller and not traveller.is_dead() and not traveller.absent \
 		and is_instance_valid(return_gate) and return_gate.visible and return_gate.is_open \
-		and host.get_world_2d() == view.world_2d and return_gate.contains(host)
+		and traveller.get_world_2d() == view.world_2d and return_gate.contains(traveller)
 
 
 ## Appelé en différé, hors du pas physique. Le héros survit au démontage ;

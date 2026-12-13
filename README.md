@@ -19,6 +19,15 @@ Dans le navigateur, le combat est en essai. Ces changements ne sont pas encore d
 
 Vos retours sur ces sensations sont les bienvenus.
 
+### Essai : Organica, la région vivante
+
+Dans le menu du navigateur, le bouton **« Essayer Organica (solo, essai) »** mène tout droit dans le hall d'Organica, sans finir le reste du jeu.
+
+- **Ce qu'on peut faire** : passer les portes, explorer des salles qui changent à chaque essai, combattre les monstres d'Organica et consulter la carte. En quittant, on garde l'avancée de l'essai, et on reprend dans le hall d'Organica.
+- **Ce qui n'est pas encore là** : le boss d'Organica et les fins. Les monstres utilisent des dessins provisoires.
+- **Difficulté** : Organica est prévue pour la fin d'une expédition. Avec un héros neuf, elle peut être rude : dites-nous si vous mourez trop vite.
+- **Sauvegarde à part** : l'essai a son propre dossier. Votre partie normale n'est jamais touchée.
+
 La version navigateur se joue **en solo**. La coop en ligne à deux, avec un hôte et un invité, existe dans le projet mais n'est pas disponible dans un navigateur. Les sauvegardes restent dans le navigateur, sauf en navigation privée, qui les efface : un message vous prévient dans ce cas.
 
 ## 💾 Version PC (coop en ligne à deux)

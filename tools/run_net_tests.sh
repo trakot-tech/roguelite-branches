@@ -570,7 +570,7 @@ grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT"/66_{reprise,prise_reprise}_hote.log
 verdict "Organica reprise après prise, hôte" "$HP"; verdict "Organica reprise après prise, invité" "$CP"
 
 # Chaque cas repart du même seuil, jamais de la sauvegarde du cas précédent.
-for split_case in reconnect secours menu mort mirror mirror_grid mirror_legacy ordinary_quit ordinary_death terminal_depart; do
+for split_case in reconnect secours menu mort mirror mirror_grid mirror_legacy mirror_death mirror_retry mirror_retry_host mirror_retry_guest mirror_retry_menu ordinary_quit ordinary_death terminal_depart; do
 	mkdir -p "$organica_save/$split_case"
 	cp -a "$organica_save/hote_organica" "$organica_save/invite" "$organica_save/$split_case/" || exit 1
 done
@@ -667,7 +667,7 @@ run_split_exit menu 24784 70_split_menu
 echo "== Scénario 71 : Organica, vrai hôte à terre, sortie protégée puis reprise des gains par le menu"
 run_split_exit mort 24786 71_split_mort
 
-echo "== Scénario 72 : Organica, porte solo de l’invité, deux salles simulées par l’hôte"
+echo "== Scénario 72 : Organica, aller-retour solo de l’invité et protection si mise à terre"
 run_mirror() {
 	local mode=$1 port=$2 label=$3 root="$organica_save/$1"
 	mkdir -p "$root"
@@ -676,6 +676,8 @@ run_mirror() {
 	if [ "$mode" = mirror_legacy ]; then
 		host_flags+=(--mirror-legacy)
 		guest_flags=()
+	elif [ "$mode" = mirror_death ]; then
+		host_flags+=(--mirror-death)
 	elif [ "$mode" = mirror_grid ]; then
 		host_flags+=(--diverge)
 		guest_flags+=(--diverge)
@@ -691,6 +693,69 @@ run_mirror() {
 run_mirror mirror 24788 72_mirror
 run_mirror mirror_grid 24789 72_mirror_grille
 run_mirror mirror_legacy 24790 72_mirror_ancien
+run_mirror mirror_death 24795 72_mirror_chute
+
+run_mirror_retry() {
+	local mode=$1 port=$2 label=$3 root="$organica_save/mirror_retry"
+	if [ "$mode" != continue ]; then root="$root${mode:+_$mode}"; fi
+	local marker="$OUT/${label}_seuil"
+	rm -f "$marker"
+	local flags=(--organica-split-trial --organica-mirror-trial --coop-biomes-trial --lag=80 --loss=0.02)
+	local host=(--host --bind=127.0.0.1 --port="$port" --hero=sabreur --dev --organica-trial
+		--resume --save-dir="$root/hote" --marker="$marker")
+	local guest=(--join=127.0.0.1 --port="$port" --hero=mage --token=jeton-66_organica
+		--save-dir="$root/invite")
+	local scenario=relay_client crash=()
+	if [ "$mode" = host ] || [ "$mode" = menu ]; then scenario=expect_host_loss; fi
+	if [ "$mode" = guest ]; then crash=(--mirror-guest-crash); fi
+	run "${host[@]}" "${flags[@]}" --net-test=organica_mirror_one --mirror-retry="$mode" > "$OUT/${label}_hote.log" 2>&1 & local h=$!
+	sleep 1.5
+	run "${guest[@]}" "${flags[@]}" --net-test="$scenario" "${crash[@]}" > "$OUT/${label}_invite.log" 2>&1 & local c=$!
+	local hc cc
+	if [ "$mode" = guest ]; then
+		wait "$c"; cc=$?
+		if [ "$cc" -eq 137 ] && grep -q '^NET COUPURE ORGANICA : invité arrêté' "$OUT/${label}_invite.log"; then
+			verdict "Organica nouvel essai : vraie coupure invité avant ACK" 0
+		else
+			verdict "Organica nouvel essai : vraie coupure invité avant ACK (code $cc)" 1
+		fi
+		for _ in $(seq 1 60); do
+			[ -s "$marker" ] && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if [ ! -s "$marker" ]; then
+			wait "$h"
+			grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
+			verdict "Organica nouvel essai : coupure de l’invité constatée par l’hôte" 1
+			return
+		fi
+		run "${guest[@]}" "${flags[@]}" --net-test=relay_client > "$OUT/${label}_reprise_invite.log" 2>&1 & c=$!
+	fi
+	wait "$h"; hc=$?; wait "$c"; cc=$?
+	grep -E "^NET (ok|ECHEC|COUPURE)|NETRESULT" "$OUT/${label}_hote.log"
+	verdict "Organica nouvel essai $mode : invité" "$cc"
+	if [ "$mode" != host ]; then
+		verdict "Organica nouvel essai $mode : hôte" "$hc"
+		return
+	fi
+	if [ "$hc" -ne 137 ] || [ ! -s "$marker" ]; then
+		verdict "Organica nouvel essai : vraie coupure hôte après écriture (code $hc)" 1
+		return
+	fi
+	verdict "Organica nouvel essai : vraie coupure hôte après écriture" 0
+	run "${host[@]}" "${flags[@]}" --net-test=organica_mirror_restarted > "$OUT/${label}_reprise_hote.log" 2>&1 & h=$!
+	sleep 1.5
+	run "${guest[@]}" "${flags[@]}" --net-test=relay_client > "$OUT/${label}_reprise_invite.log" 2>&1 & c=$!
+	wait "$h"; hc=$?; wait "$c"; cc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_reprise_hote.log"
+	verdict "Organica nouvel essai : hôte relancé" "$hc"
+	verdict "Organica nouvel essai : invité du nouvel hôte" "$cc"
+}
+run_mirror_retry continue 24801 72_mirror_retry
+run_mirror_retry host 24802 72_mirror_retry_hote
+run_mirror_retry guest 24803 72_mirror_retry_invite
+run_mirror_retry menu 24808 72_mirror_retry_menu
 
 echo "== Scénario 73 : Organica à deux, abandon et défaite ordinaires (essais séparés désactivés)"
 run_organica_ordinary_exit() {
@@ -718,13 +783,14 @@ run_terminal_solo() {
 		--script res://tests/organica_terminal_solo.gd -- "$@"
 }
 run_organica_terminal() {
-	local mode=$1 port=$2 label=$3 root="$organica_save/$1"
+	local mode=$1 port=$2 label=$3 root="$organica_save/$1" fault=${4:-}
 	local save_dir="$root/hote" marker="$OUT/$3_preuve"
 	mkdir -p "$root"
 	rm -f "$marker"
 	local opts=(--hero=sabreur --dev --organica-trial --save-dir="$save_dir" --marker="$marker")
 	local first second invite=0 launch=run
-	if [ "$mode" = terminal_solo ]; then
+	if [ -n "$fault" ]; then opts+=(--terminal-fault="$fault"); fi
+	if [[ "$mode" == terminal_solo* ]]; then
 		opts+=(--terminal-solo)
 		launch=run_terminal_solo
 		"$launch" "${opts[@]}" --terminal-fixture="$organica_save/terminal_depart/hote_organica" \
@@ -741,6 +807,10 @@ run_organica_terminal() {
 		wait "$c"; invite=$?
 	fi
 	grep -E "^NET (ok|ECHEC|COUPURE)|NETRESULT" "$OUT/${label}_coupure.log"
+	if [ "$fault" = foreign ]; then
+		verdict "Organica $mode, sauvegarde substituée intacte" "$first"
+		return
+	fi
 	if [ "$first" -ne 137 ] || [ ! -s "$marker" ]; then
 		verdict "Organica $mode, vraie coupure avant Refuge (code $first)" 1
 		return
@@ -758,6 +828,13 @@ run_organica_terminal() {
 }
 run_organica_terminal terminal_solo 24793 74_terminal_solo
 run_organica_terminal terminal_coop 24794 74_terminal_coop
+echo "== Scénario 75 : défaite avec panne du principal, secours ancien ou reprise étrangère"
+run_organica_terminal terminal_solo_tmp 24796 75_terminal_solo_tmp tmp
+run_organica_terminal terminal_coop_tmp 24797 75_terminal_coop_tmp tmp
+run_organica_terminal terminal_solo_backup 24798 75_terminal_solo_backup backup
+run_organica_terminal terminal_coop_backup 24799 75_terminal_coop_backup backup
+run_organica_terminal terminal_solo_foreign 24800 75_reprise_etrangere foreign
+
 
 if [ $FAIL -ne 0 ]; then
 	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
@@ -766,4 +843,132 @@ fi
 echo "== Erreurs moteur éventuelles"
 grep -hE "SCRIPT ERROR|Parse Error" "$OUT"/*.log | sort | uniq -c | head -20
 if [ $FAIL -eq 0 ]; then echo "RÉSULTAT RÉSEAU : TOUT PASSE"; else echo "RÉSULTAT RÉSEAU : ÉCHECS"; fi
+echo "== Scénario 76 : secours de 60 s au premier décrochage du duo"
+run_coop_rescue() {
+	local mode=$1 port=$2 label="76_rescue_$1"
+	local root="$OUT/$label" flag=(--coop-rescue-trial)
+	local marker="$root/marker"
+	mkdir -p "$root"
+	rm -f "$marker"
+	if [ "$mode" = off ] || [ "$mode" = replace_off ]; then flag=(); fi
+	local common=(--coop-biomes-trial --lag=60 --loss=0.01)
+	local host=(--host --bind=127.0.0.1 --port="$port" --dev --hero=sabreur --save-dir="$root/hote"
+		--net-test=coop_rescue --rescue-case="$mode" --marker="$marker")
+	local guest=(--join=127.0.0.1 --port="$port" --hero=mage --token=jeton-rescue
+		--save-dir="$root/invite" --net-test=relay_client)
+	RUN_TIMEOUT=195 run "${host[@]}" "${common[@]}" "${flag[@]}" > "$OUT/${label}_hote.log" 2>&1 & local h=$!
+	sleep 1.6
+	if [ "$mode" = replace_off ]; then
+		run "${guest[@]}" "${common[@]}" --net-test=expect_host_loss > "$OUT/${label}_invite.log" 2>&1 & local old=$!
+		for _ in $(seq 1 80); do
+			grep -q 'prêt au refus OFF' "$marker" 2>/dev/null && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if grep -q 'prêt au refus OFF' "$marker" 2>/dev/null; then
+			run --join=127.0.0.1 --port="$port" --hero=mage --token=jeton-autre-rescue --net-test=rescue_full_peer 				--save-dir="$root/autre" "${common[@]}" > "$OUT/${label}_refus.log" 2>&1
+			verdict "Secours OFF : pair refusé fermé par l’hôte" "$?"
+		else verdict "Secours OFF : marqueur de refus absent" 1; fi
+		for _ in $(seq 1 80); do
+			grep -q 'prêt au remplacement OFF' "$marker" 2>/dev/null && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if grep -q 'prêt au remplacement OFF' "$marker" 2>/dev/null; then
+			run "${guest[@]}" "${common[@]}" --save-dir="$root/remplacant" > "$OUT/${label}_retour.log" 2>&1
+			verdict "Secours OFF : retour du même jeton" "$?"
+		else verdict "Secours OFF : marqueur de remplacement absent" 1; fi
+		wait "$old"; verdict "Secours OFF : ancien pair voit une fermeture de l’hôte" "$?"
+		wait "$h"; local hc=$?
+		grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
+		verdict "Secours OFF : hôte" "$hc"
+		return
+	fi
+	run "${guest[@]}" "${common[@]}" > "$OUT/${label}_invite.log" 2>&1
+	local c1=$?
+	if [ "$c1" -eq 137 ] && grep -q '^NET COUPURE SECOURS' "$OUT/${label}_invite.log"; then verdict "Secours $mode : vraie coupure invité" 0
+	else verdict "Secours $mode : vraie coupure invité ($c1)" 1; fi
+	if [ "$mode" != off ] && [ "$mode" != down ]; then
+		for _ in $(seq 1 80); do
+			[ -s "$marker" ] && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if [ -s "$marker" ]; then
+			run --join=127.0.0.1 --port="$port" --hero=mage --token=jeton-autre-rescue --net-test=client_refused \
+				--save-dir="$root/autre" "${common[@]}" > "$OUT/${label}_refus.log" 2>&1
+			verdict "Secours $mode : autre invité refusé" "$?"
+		else verdict "Secours $mode : marqueur de gel absent" 1; fi
+	fi
+	if [ "$mode" = return ]; then
+		for _ in $(seq 1 80); do
+			grep -q 'premier retour interrompu' "$marker" 2>/dev/null && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if grep -q 'premier retour interrompu' "$marker" 2>/dev/null; then
+			run "${guest[@]}" "${common[@]}" --rescue-hold-map-ms=9000 > "$OUT/${label}_retour_coupe.log" 2>&1
+			local cut_early=$?
+			if [ "$cut_early" -eq 137 ] && grep -q '^NET COUPURE SECOURS' "$OUT/${label}_retour_coupe.log"; then
+				verdict "Secours : vrai retour coupé avant l’ACK" 0
+			else verdict "Secours : vrai retour coupé avant l’ACK ($cut_early)" 1; fi
+		else verdict "Secours : marqueur de retour à interrompre absent" 1; fi
+	fi
+	if [ "$mode" = return ] || [ "$mode" = late ]; then
+		for _ in $(seq 1 80); do
+			grep -q 'même jeton autorisé' "$marker" 2>/dev/null && break
+			kill -0 "$h" 2>/dev/null || break
+			sleep 0.2
+		done
+		if grep -q 'même jeton autorisé' "$marker" 2>/dev/null; then
+			local rejoin=(--rescue-hold-map-ms=1600)
+			if [ "$mode" = late ]; then rejoin=(--rescue-hold-map-ms=3500 --net-test=rescue_late_peer); fi
+			run "${guest[@]}" "${common[@]}" "${rejoin[@]}" > "$OUT/${label}_retour.log" 2>&1
+			local c2=$?
+			if [ "$mode" = late ]; then
+				verdict "Secours : refus et verdict si carte trop tardive" "$c2"
+			elif [ "$c2" -eq 137 ] && grep -q '^NET COUPURE SECOURS' "$OUT/${label}_retour.log"; then
+				verdict "Secours : vraie seconde coupure du même invité" 0
+			else verdict "Secours : seconde coupure du même invité ($c2)" 1; fi
+		else verdict "Secours : marqueur du retour absent" 1; fi
+	fi
+	wait "$h"; local hc=$?
+	grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_hote.log"
+	if [ "$mode" = crash ]; then
+		local check_crash=1
+		if [ "$hc" -eq 137 ] && [ -s "$marker" ]; then
+			python3 - "$marker" "$root/hote" <<'PYCRASH'
+import hashlib, json, pathlib, sys
+meta = json.loads(pathlib.Path(sys.argv[1]).read_text())
+saved = pathlib.Path(sys.argv[2])
+assert meta["crash"] is True
+for n, k in [("reprise.sav", "recovery_sha256"), ("monde.sav", "world_sha256")]:
+    assert hashlib.sha256((saved / n).read_bytes()).hexdigest() == meta[k], n
+PYCRASH
+			check_crash=$?
+		fi
+		verdict "Secours : processus hôte tué, reprise et monde inchangés" "$check_crash"
+	else
+		verdict "Secours $mode : hôte" "$hc"
+	fi
+	if [ "$mode" = abandon_fault ] && [ "$hc" -eq 0 ]; then
+		rmdir -- "$root/hote/monde.sav.tmp" "$root/hote/reprise.sav.tmp"
+		verdict "Secours panne : obstacles retirés entre les deux processus" "$?"
+		run "${host[@]}" "${common[@]}" "${flag[@]}" --net-test=rescue_restart --resume > "$OUT/${label}_relance.log" 2>&1
+		local after=$?
+		grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/${label}_relance.log"
+		verdict "Secours panne : nouveau processus, abandon définitif" "$after"
+	fi
+}
+run_coop_rescue expiry 24811
+run_coop_rescue return 24812
+run_coop_rescue crash 24813
+run_coop_rescue quit 24814
+run_coop_rescue down 24815
+run_coop_rescue off 24816
+run_coop_rescue abandon 24817
+run_coop_rescue late 24818
+run_coop_rescue abandon_fault 24819
+run_coop_rescue replace_off 24820
+
 exit $FAIL

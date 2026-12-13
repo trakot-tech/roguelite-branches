@@ -15,13 +15,48 @@ extends RefCounted
 const FORMAT: int = 1
 const WORLD_FILE: String = "monde.sav"
 const RECOVERY_FILE: String = "reprise.sav"
+const DEFEAT_KIND: String = "reprise_defaite"
+const DEFEAT_RUN_ID: String = "defeat_run_id"
+static var _web_defeat_purges: Dictionary = {}
+static var _web_defeat_next_sync_ms: int = 0
+const WEB_DEFEAT_WRITE: String = """
+((key, receipt) => {
+	try {
+		localStorage.setItem(key, receipt);
+		return localStorage.getItem(key) === receipt;
+	} catch { return false; }
+})(%s, %s)
+"""
+const WEB_DEFEAT_READ: String = """
+((key) => {
+	try { return localStorage.getItem(key) ?? ""; }
+	catch { return ""; }
+})(%s)
+"""
+
+const WEB_DEFEAT_REMOVE: String = """
+((key) => {
+	try { localStorage.removeItem(key); }
+	catch {}
+})(%s)
+"""
 
 # IDBFS de Godot 4.7. La demande force_fs_sync() ne fournit aucun accusé de réception.
 # Vérifier le principal dans une transaction de lecture après le remplacement atomique.
 const WEB_RECOVERY_CHECK: String = """
-((path, expected) => {
-	const previous = window.__rbRecoverySync;
-	if (previous) previous.cancel();
+((path, spec) => {
+	const {expected, absent = [], also = {}, background = false, write_receipt = false} =
+		typeof spec === "string" ? {expected: spec} : spec;
+	// Existing checks outside the Organica Web preview stay unchanged.
+	const preview = path.slice(0, path.lastIndexOf("/")).endsWith("/organica_web");
+	// IDBFS can return a signed Wasm view. Compare the raw octets (e.g. UTF-8 accents).
+	const matchesBytes = (contents, expected) => {
+		const actual = preview && ArrayBuffer.isView(contents)
+			? new Uint8Array(contents.buffer, contents.byteOffset, contents.byteLength) : contents;
+		return actual?.length === expected.length && expected.every((byte, i) => byte === actual[i]);
+	};
+	const states = (window.__rbFileSync ??= new Map());
+	states.get(path)?.cancel();
 	const warnBeforeLeaving = event => {
 		event.preventDefault();
 		event.returnValue = "";
@@ -33,9 +68,10 @@ const WEB_RECOVERY_CHECK: String = """
 		window.removeEventListener("beforeunload", warnBeforeLeaving);
 	};
 	const write = {path, status: "pending", cancel: () => finish("superseded")};
-	window.__rbRecoverySync = write;
-	window.addEventListener("beforeunload", warnBeforeLeaving);
-	const timeout = setTimeout(() => finish("failed"), 10000);
+	states.set(path, write);
+	if (path.endsWith("/reprise.sav")) window.__rbRecoverySync = write;
+	if (!background) window.addEventListener("beforeunload", warnBeforeLeaving);
+	const timeout = setTimeout(() => finish("failed"), write_receipt ? 20000 : 10000);
 	(async () => {
 		let db;
 		try {
@@ -46,15 +82,34 @@ const WEB_RECOVERY_CHECK: String = """
 				request.onsuccess = () => resolve(request.result);
 			});
 			const bytes = new TextEncoder().encode(expected);
+			if (write_receipt && write.status === "pending") {
+				// Le fichier existe déjà dans la FS de Godot. Le dépôt direct
+				// évite de perdre le sync du reçu derrière un autre sync en vol.
+				const contents = await new Promise((resolve, reject) => {
+					const tx = db.transaction("FILE_DATA", "readwrite");
+					const store = tx.objectStore("FILE_DATA");
+					store.put({timestamp: new Date(), mode: 0o100644, contents: bytes}, path);
+					const verify = store.get(path);
+					tx.oncomplete = () => resolve(verify.result?.contents);
+					tx.onabort = () => reject(tx.error);
+				});
+				finish(matchesBytes(contents, bytes) ? "confirmed" : "failed");
+				return;
+			}
 			while (write.status === "pending") {
 				const entry = await new Promise((resolve, reject) => {
 					const tx = db.transaction("FILE_DATA");
-					const read = tx.objectStore("FILE_DATA").get(path);
-					tx.oncomplete = () => resolve(read.result);
+					const store = tx.objectStore("FILE_DATA");
+					const read = store.get(path);
+					const missing = absent.map(file => store.get(file));
+					const companions = Object.entries(also).map(([file, value]) => [store.get(file), new TextEncoder().encode(value)]);
+					const matches = ([request, expected]) => matchesBytes(request.result?.contents, expected);
+					tx.oncomplete = () => resolve(missing.every(entry => entry.result === undefined) && companions.every(matches)
+						? read.result : undefined);
 					tx.onabort = () => reject(tx.error);
 				});
 				const contents = entry?.contents;
-				if (contents?.length === bytes.length && bytes.every((byte, i) => byte === contents[i])) {
+				if (matchesBytes(contents, bytes)) {
 					finish("confirmed");
 					break;
 				}
@@ -77,6 +132,8 @@ static var last_warning: String = ""
 ## Compteur opt-in du pilote réseau, limité au chemin testé.
 static var test_count_write_path: String = ""
 static var test_count_write_calls: int = 0
+static var test_track_write_ticks: bool = false
+static var test_write_ticks: Array[int] = []
 static var test_count_all_writes: bool = false
 static var test_all_write_calls: int = 0
 
@@ -106,12 +163,14 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 		test_all_write_calls += 1
 	if not test_count_write_path.is_empty() and path == test_count_write_path:
 		test_count_write_calls += 1
+		if test_track_write_ticks:
+			test_write_ticks.append(Time.get_ticks_msec())
 	last_warning = ""
 	var dir: String = path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(dir):
 		DirAccess.make_dir_recursive_absolute(dir)
 	var body: String = var_to_str(payload)
-	var env: Dictionary = {"format": FORMAT, "kind": kind, "check": body.hash(), "body": body}
+	var env := _envelope(kind, body)
 	var tmp: String = path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
@@ -156,23 +215,248 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 	if OS.has_feature("web") and path.begins_with("user://"):
 		# Demander la persistance du fichier final après le remplacement et le secours.
 		JavaScriptBridge.force_fs_sync()
-		if kind == "reprise":
-			JavaScriptBridge.eval(WEB_RECOVERY_CHECK % [
-				JSON.stringify(ProjectSettings.globalize_path(path)),
-				JSON.stringify(FileAccess.get_file_as_string(path)),
-			], true)
+		if kind == "reprise" or kind == DEFEAT_KIND:
+			_web_check_file(path, FileAccess.get_file_as_string(path))
 	last_error = ""
 	return true
 
 
-## État de la dernière écriture du point de reprise dans IndexedDB.
+static func _envelope(kind: String, body: String) -> Dictionary:
+	return {"format": FORMAT, "kind": kind, "check": body.hash(), "body": body}
+
+
+static func new_defeat_run_id() -> String:
+	# Ni le monde ni le compteur (que peut ramener un .bak) ne servent de nonce.
+	var bytes := Crypto.new().generate_random_bytes(16)
+	assert(bytes.size() == 16)
+	return bytes.hex_encode()
+
+
+static func _defeat_run_id_valid(run_id: Variant) -> bool:
+	# Le format vide reste réservé aux sauvegardes antérieures, sans nonce.
+	if not run_id is String:
+		return false
+	if run_id == "":
+		return true
+	if run_id.length() != 32:
+		return false
+	for i: int in run_id.length():
+		if not run_id.substr(i, 1) in "0123456789abcdef":
+			return false
+	return true
+
+
+static func same_defeat_run(a: Variant, b: Variant) -> bool:
+	return a is String and b is String and a == b
+
+
+static func _web_defeat_key(path: String, world_seed: int, expedition: int, run_id: String) -> String:
+	var scope := "rb:defaite:%s:%d:%d" % [path.sha256_text(), world_seed, expedition]
+	return scope if run_id.is_empty() else scope + ":" + run_id
+
+
+## Avant de toucher à la reprise, enregistrer l'issue par une voie indépendante.
+## Sur le Web : la copie IDBFS possède son propre suivi ; vrai signifie reçu synchrone.
+static func record_recovery_defeat(path: String, world_seed: int, expedition: int,
+		fallen: Array[Dictionary], run_id: String = "", outcome: String = "echec") -> bool:
+	if expedition <= 0 or not _defeat_run_id_valid(run_id):
+		return false
+	var marker := {"world_seed": world_seed, "expedition": expedition, DEFEAT_RUN_ID: run_id,
+		"fallen": fallen}
+	if outcome == "abandon":
+		marker["outcome"] = "abandon"
+	var receipt_path := path + ".defaite"
+	if _web_path(path):
+		# Ne pas confondre l'accusé d'un ancien reçu avec celui de cette écriture.
+		cancel_web_recovery_check(receipt_path)
+		var key := _web_defeat_key(path, world_seed, expedition, run_id)
+		var envelope := var_to_str(_envelope(DEFEAT_KIND, var_to_str(marker)))
+		# Le pont Web peut rendre le booléen JS sous forme d'entier.
+		var expression := WEB_DEFEAT_WRITE % [JSON.stringify(key), JSON.stringify(envelope)]
+		var durable: Variant = JavaScriptBridge.eval("(%s) ? 'confirmed' : 'failed'" % expression, true)
+		var ok := write(receipt_path, DEFEAT_KIND, marker, false, false)
+		if durable is String and durable == "confirmed":
+			return true
+		if ok:
+			_web_check_file(receipt_path, {"expected": FileAccess.get_file_as_string(receipt_path),
+				"write_receipt": true})
+		return false
+	return write(receipt_path, DEFEAT_KIND, marker, false, false)
+
+
+## Un reçu s'applique aussi au secours d'une visite antérieure de la même
+## expédition. Il ne rend pas une sauvegarde absente ou étrangère récupérable.
+static func apply_recovery_defeat(path: String, snap: Dictionary) -> Dictionary:
+	var saved_run: Variant = snap.get("run")
+	var saved_world: Variant = snap.get("world")
+	if not saved_run is Dictionary or not saved_world is Dictionary:
+		return snap
+	var seed_value: Variant = saved_world.get("world_seed")
+	var expedition: Variant = saved_run.get("expedition")
+	var run_id: Variant = saved_run.get(DEFEAT_RUN_ID, "")
+	if not seed_value is int or not expedition is int or expedition <= 0 or not _defeat_run_id_valid(run_id):
+		return snap
+	var read_error := last_error  # préserver le diagnostic principal/secours
+	var marker: Dictionary = {}
+	if _web_path(path):
+		var saved: Variant = JavaScriptBridge.eval(WEB_DEFEAT_READ %
+			JSON.stringify(_web_defeat_key(path, seed_value, expedition, run_id)), true)
+		if saved is String and not saved.is_empty():
+			marker = _decode_envelope(saved, DEFEAT_KIND)
+	if not _recovery_defeat_matches(marker, seed_value, expedition, run_id):
+		marker = read(path + ".defaite", DEFEAT_KIND)
+	last_error = read_error
+	if _recovery_defeat_matches(marker, seed_value, expedition, run_id):
+		var terminal := snap.duplicate(true)
+		terminal["failed"] = true
+		terminal["fallen_this_run"] = marker["fallen"]
+		if marker.get("outcome") == "abandon":
+			terminal["rescue_abandon"] = true
+		return terminal
+	return snap
+
+
+static func _recovery_defeat_matches(marker: Dictionary, world_seed: int, expedition: int,
+		run_id: String) -> bool:
+	return marker.get("world_seed") is int and marker.get("world_seed") == world_seed \
+		and marker.get("expedition") is int and marker.get("expedition") == expedition \
+		and same_defeat_run(marker.get(DEFEAT_RUN_ID, ""), run_id) and marker.get("fallen") is Array
+
+
+static func _web_path(path: String) -> bool:
+	return OS.has_feature("web") and path.begins_with("user://")
+
+
+static func _web_check_file(path: String, spec: Variant) -> void:
+	JavaScriptBridge.eval(WEB_RECOVERY_CHECK % [
+		JSON.stringify(ProjectSettings.globalize_path(path)), JSON.stringify(spec)], true)
+
+
+## État de la dernière écriture de ce fichier dans IndexedDB, distinct des autres.
 static func web_recovery_status(path: String) -> String:
-	if not OS.has_feature("web") or not path.begins_with("user://"):
+	if not _web_path(path):
 		return ""
 	var status: Variant = JavaScriptBridge.eval(
-		"window.__rbRecoverySync?.path === %s ? window.__rbRecoverySync.status : ''" %
-		JSON.stringify(ProjectSettings.globalize_path(path)), true)
+		"window.__rbFileSync?.get(%s)?.status ?? ''" % JSON.stringify(ProjectSettings.globalize_path(path)), true)
 	return String(status) if status is String else "failed"
+
+
+static func cancel_web_recovery_check(path: String) -> void:
+	if _web_path(path):
+		JavaScriptBridge.eval("((path) => {const files = window.__rbFileSync; if (files) { files.get(path)?.cancel(); files.delete(path); }})(%s)" %
+			JSON.stringify(ProjectSettings.globalize_path(path)), true)
+
+
+## Sur Web, une transaction doit voir le monde clos et l’ancienne reprise absente.
+## L’essai qui enchaîne deux expéditions peut prouver à la place une nouvelle reprise distincte.
+static func retire_closed_defeat(path: String, world_pathname: String, world_seed: int,
+		expedition: int, run_id: String, replacement_id: String = "") -> void:
+	if expedition <= 0 or not _defeat_run_id_valid(run_id) or not FileAccess.file_exists(world_pathname):
+		return
+	var read_error := last_error
+	var absent: Array[String] = []
+	var also := {}
+	if replacement_id == "":
+		if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak"):
+			return
+		absent.assign([ProjectSettings.globalize_path(path), ProjectSettings.globalize_path(path) + ".bak"])
+	else:
+		if not _web_path(path) or replacement_id == run_id or not _defeat_run_id_valid(replacement_id):
+			return
+		# Chaque fichier encore présent doit appartenir à la nouvelle expédition, pas au reçu clos.
+		for candidate: String in [path, path + ".bak"]:
+			if candidate != path and not FileAccess.file_exists(candidate):
+				absent.append(ProjectSettings.globalize_path(candidate))
+				continue
+			var snap := _read_one(candidate, "reprise")
+			last_error = read_error
+			if (not snap.get("run") is Dictionary or snap["run"].get(DEFEAT_RUN_ID) != replacement_id
+					or not snap.get("world") is Dictionary or snap["world"].get("world_seed") != world_seed
+					or snap.get("failed", false) != false):
+				return
+			also[ProjectSettings.globalize_path(candidate)] = FileAccess.get_file_as_string(candidate)
+
+	var side_path := path + ".defaite"
+	var has_receipt := FileAccess.file_exists(side_path) \
+		and _recovery_defeat_matches(read(side_path, DEFEAT_KIND), world_seed, expedition, run_id)
+	if not has_receipt and _web_path(path):
+		var raw: Variant = JavaScriptBridge.eval(WEB_DEFEAT_READ % JSON.stringify(
+			_web_defeat_key(path, world_seed, expedition, run_id)), true)
+		has_receipt = raw is String and not raw.is_empty() \
+			and _recovery_defeat_matches(_decode_envelope(raw, DEFEAT_KIND), world_seed, expedition, run_id)
+	var closed := has_receipt and _world_has_defeat_closure(world_pathname, world_seed, expedition, run_id)
+	last_error = read_error
+	if not closed:
+		return
+	if not _web_path(path):
+		_remove_closed_defeat(path, world_seed, expedition, run_id)
+		return
+	_web_defeat_purges[path] = {"world_path": world_pathname, "world_seed": world_seed,
+		"expedition": expedition, DEFEAT_RUN_ID: run_id}
+	_web_check_file(world_pathname, {"expected": FileAccess.get_file_as_string(world_pathname),
+		"absent": absent, "also": also, "background": true})
+	JavaScriptBridge.force_fs_sync()
+
+
+## Une fermeture avant le nettoyage asynchrone ne perd pas le reçu. Au
+## prochain démarrage, retenter seulement si le monde clôturé est encore présent.
+static func retire_orphaned_defeat(path: String, world_pathname: String, replacement_id: String = "") -> void:
+	var read_error := last_error
+	var marker := read(path + ".defaite", DEFEAT_KIND)
+	last_error = read_error
+	if marker.get("world_seed") is int and marker.get("expedition") is int \
+			and _defeat_run_id_valid(marker.get(DEFEAT_RUN_ID, "")):
+		retire_closed_defeat(path, world_pathname, marker["world_seed"],
+			marker["expedition"], marker.get(DEFEAT_RUN_ID, ""), replacement_id)
+
+
+static func _world_has_defeat_closure(path: String, seed_value: int, expedition: int, run_id: String) -> bool:
+	# La copie de secours est utile en lecture, mais ne prouve pas l'issue de cette écriture.
+	var saved: Variant = _read_one(path, "monde").get("world")
+	if not saved is Dictionary or not saved.get("world_seed") is int or saved["world_seed"] != seed_value:
+		return false
+	var history: Variant = saved.get("expedition_log", [])
+	if not history is Array:
+		return false
+	return history.any(func(e: Variant) -> bool: return e is Dictionary \
+		and e.get("expedition") is int and e["expedition"] == expedition \
+		and same_defeat_run(e.get(DEFEAT_RUN_ID, ""), run_id))
+
+
+## La vérification traverse les changements d'arène ; ne jamais supprimer sur timeout.
+static func pump_closed_defeat_purges() -> void:
+	for path: String in _web_defeat_purges.keys():
+		var entry: Dictionary = _web_defeat_purges[path]
+		var status := web_recovery_status(entry["world_path"])
+		if status == "pending":
+			retry_web_defeat_sync()
+			continue
+		_web_defeat_purges.erase(path)
+		if status == "confirmed":
+			_remove_closed_defeat(path, entry["world_seed"], entry["expedition"], entry[DEFEAT_RUN_ID])
+
+
+## Godot n'enfile pas forcément un nouveau sync demandé pendant son sync
+## précédent. Relancer à cadence bornée uniquement pendant cette vérification.
+static func retry_web_defeat_sync() -> void:
+	var now := Time.get_ticks_msec()
+	if OS.has_feature("web") and now >= _web_defeat_next_sync_ms:
+		_web_defeat_next_sync_ms = now + 1000
+		JavaScriptBridge.force_fs_sync()
+
+
+static func _remove_closed_defeat(path: String, seed_value: int, expedition: int, run_id: String) -> void:
+	var receipt_path := path + ".defaite"
+	var previous_error := last_error
+	# Ne jamais effacer le fichier d'une autre expédition entre-temps.
+	if _recovery_defeat_matches(read(receipt_path, DEFEAT_KIND), seed_value, expedition, run_id):
+		clear(receipt_path)
+		if _web_path(receipt_path):
+			JavaScriptBridge.force_fs_sync()
+	last_error = previous_error
+	if _web_path(path):
+		JavaScriptBridge.eval(WEB_DEFEAT_REMOVE % JSON.stringify(
+			_web_defeat_key(path, seed_value, expedition, run_id)), true)
 
 
 ## Copie `path` en `.bak` via un temporaire vérifié (le secours existant reste intact en cas d'échec).
@@ -214,7 +498,10 @@ static func _read_one(path: String, kind: String, expected_body: String = "", va
 	if not FileAccess.file_exists(path):
 		last_error = "absent"
 		return {}
-	var text: String = FileAccess.get_file_as_string(path)
+	return _decode_envelope(FileAccess.get_file_as_string(path), kind, expected_body, validate)
+
+
+static func _decode_envelope(text: String, kind: String, expected_body: String = "", validate: Callable = Callable()) -> Dictionary:
 	# Une sauvegarde ne contient que des données : tout objet sérialisé est refusé d'emblée.
 	var forbidden := RegEx.create_from_string("(Object|Resource|SubResource|ExtResource)\\s*\\(")
 	if forbidden.search(text) != null:
@@ -250,9 +537,7 @@ static func clear(path: String) -> void:
 	for p: String in [path, path + ".tmp", path + ".bak", path + ".bak.tmp", path + ".rest.tmp"]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(p)
-	if OS.has_feature("web") and path.begins_with("user://"):
-		JavaScriptBridge.eval("if (window.__rbRecoverySync?.path === %s) window.__rbRecoverySync.cancel()" %
-			JSON.stringify(ProjectSettings.globalize_path(path)), true)
+	cancel_web_recovery_check(path)
 
 
 ## « Nouveau monde » (J7) : ARCHIVE le monde actuel (monde, reprise, copies de secours) dans
