@@ -21,6 +21,9 @@ on:
         required: false
         default: ""
 
+permissions:
+  contents: read
+
 env:
   GODOT_VERSION: "4.7.2"
 
@@ -59,9 +62,17 @@ jobs:
       - name: Importer les ressources
         run: timeout 900 godot --headless --path . --import || true
       - name: Captures
+        env:
+          SCENE: ${{ inputs.scene }}
+          CAPTURE_ARGS: ${{ inputs.args }}
         run: |
+          scene_pattern='^res://[a-zA-Z0-9_./-]+\.tscn$'
+          args_pattern='^[a-zA-Z0-9_./= -]*$'
+          [[ "$SCENE" =~ $scene_pattern ]] || { echo "Scène de capture invalide." >&2; exit 1; }
+          [[ "$CAPTURE_ARGS" =~ $args_pattern ]] || { echo "Arguments de capture invalides." >&2; exit 1; }
+          IFS=' ' read -r -a capture_args <<< "$CAPTURE_ARGS"
           mkdir -p out/shots
-          XDG_DATA_HOME=$PWD/out/data timeout 1500 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --display-driver x11 --rendering-driver opengl3 --audio-driver Dummy --fixed-fps 60 "${{ inputs.scene }}" -- --out=$PWD/out/shots ${{ inputs.args }} 2>&1 | tail -40
+          XDG_DATA_HOME=$PWD/out/data timeout 1500 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --display-driver x11 --rendering-driver opengl3 --audio-driver Dummy --fixed-fps 60 "$SCENE" -- "--out=$PWD/out/shots" "${capture_args[@]}" 2>&1 | tail -40
           ls out/shots | head -50
       - uses: actions/upload-artifact@v4
         with:

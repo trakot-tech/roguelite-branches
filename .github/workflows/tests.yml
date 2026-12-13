@@ -10,6 +10,9 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   GODOT_VERSION: "4.7.2"
 

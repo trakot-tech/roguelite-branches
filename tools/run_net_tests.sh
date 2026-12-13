@@ -289,7 +289,7 @@ wait_net_signal() {
 	done
 }
 
-if net_group a 37 38; then
+if net_group b 37 38; then
 echo "== Scénario 37 : l'hôte protocole 10 refuse les protocoles 3, 4 et 9"
 RUN_TIMEOUT=360 run --host --bind=127.0.0.1 --port=24735 --hero=sabreur --net-test=j8_previous > "$OUT/37_hote.log" 2>&1 & H=$!
 if wait_net_signal "$H" "$OUT/37_hote.log" "NET info : hote pret"; then
@@ -891,7 +891,7 @@ run_organica_terminal terminal_solo_foreign 24800 75_reprise_etrangere foreign
 
 fi
 
-if net_group a 76; then
+if net_group b 76; then
 echo "== Scénario 76 : secours de 60 s au premier décrochage du duo"
 run_coop_rescue() {
 	local mode=$1 port=$2 label="76_rescue_$1"

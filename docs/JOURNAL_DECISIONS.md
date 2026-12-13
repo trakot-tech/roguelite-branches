@@ -460,7 +460,7 @@ Périmètre proposé par GPT de Bobby (sa mission n'a pas pu livrer de code), re
 
 ## Tests GitHub en parallèle (13/12)
 
-- **[D] délégué** · Le groupe A exécute les scénarios 1 à 45 (dont 12b et 12c), 60 à 62 et 76, avec les modes de secours `hero_lock` et `menu`. Le groupe B exécute 46 à 59 et 63 à 75. Les cas Organica gardent ainsi les sauvegardes produites au scénario 66. Les durées sont à comparer sur GitHub Actions.
+- **[D] délégué** · Après le run GitHub 49081992129 (A 32 min, B 13 min), les scénarios longs 37, 38 et 76 passent dans B. A exécute 1 à 36 (dont 12b et 12c), 39 à 45 et 60 à 62. B exécute 37 à 38, 46 à 59 et 63 à 76, avec les modes de secours `hero_lock` et `menu`. Les scénarios Organica 66 à 75 gardent leurs sauvegardes communes. Cible de 22 à 23 min par groupe à vérifier sur GitHub Actions.
 
 ## Audit complet du 13/12 et décisions du Conseil
 

@@ -8,6 +8,7 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | Fichier | Origine | Licence ou type |
 | --- | --- | --- |
 | `art/LICENSE.md` | Documentation du dépôt | Documentation |
+| `art/enemies/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/enemies/_sources/atlas.png` | Génération ChatGPT / ImageGen · 5c14699 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/esprit.png` | Génération ChatGPT / ImageGen · docs/ESPRIT_LOT2_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/geolier.png` | Génération ChatGPT / ImageGen · docs/GEOLIER_POSES_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
@@ -146,12 +147,14 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/environment/title.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/title.png.import` | Fiche d’import Godot de `environment/title.png` | Métadonnées |
 | `art/fonts/POLICES.md` | Documentation du dépôt | Documentation |
+| `art/fonts/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/fonts/_sources/texte.txt` | Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/_sources/titres.txt` | Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/taille_deau_texte.ttf` | Police Taille d’Eau · tools/gen_polices.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/taille_deau_texte.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_texte.ttf` | Métadonnées |
 | `art/fonts/taille_deau_titres.ttf` | Police Taille d’Eau · tools/gen_polices.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/taille_deau_titres.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_titres.ttf` | Métadonnées |
+| `art/heroes/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/heroes/_sources/faucheuse/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/heroes/_sources/faucheuse/poses_v4.png` | Génération ChatGPT / ImageGen · docs/POSES_FAUCHEUSE_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_sources/faucheuse/voies.png` | Génération ChatGPT / ImageGen · motifs détourés → tools/gen_faucheuse_voies.py | [CC BY 4.0](../art/LICENSE.md) |
