@@ -1,5 +1,7 @@
 class_name OrganicaBestiary
 extends RefCounted
+
+signal monster_defeated(id: int)
 ## Monstres d'Organica (lot 8) : identité, stade de mutation et devenir du corps.
 ## Un monstre mute selon ses propres actions (déclencheur de son espèce), mais
 ## l'hostilité de la région plafonne son stade. Une mutation n'est jamais perdue.
@@ -136,6 +138,7 @@ func kill(id: int) -> bool:
 		return false
 	_monsters[id]["fate"] = DEAD
 	_wounds.erase(id)
+	monster_defeated.emit(id)
 	return true
 
 

@@ -35,6 +35,8 @@ func run(t: Node) -> void:
 			if not _valid_cell(grid):
 				issues.append("anchor/grid %s %d" % [cell, seed_value])
 				continue
+			if not _supports_are_anchored(grid, index["openings"][cell].has(Vector2i.DOWN)):
+				issues.append("appui flottant %s %d" % [cell, seed_value])
 			for dir: Vector2i in OrganicaGridLayout.DIRECTIONS:
 				var has_link := witness.has(_edge_key(cell, cell + dir))
 				if has_link:
@@ -61,7 +63,7 @@ func run(t: Node) -> void:
 		t.check(local_results["aller"] and local_results["retour"],
 			"CB35 4b · %s traverse les deux vrais bords latéraux en marchant" % data.hero_id)
 		t.check(local_results["monte"] and local_results["descend"] and local_results["sain"],
-			"CB35 4b · %s monte avec sauts de base et redescend sans dégât avec bas+saut (%s)" % [data.hero_id, local_results])
+			"CB38 · %s monte deux puits par les appuis ancrés et redescend sans dégât (%s)" % [data.hero_id, local_results])
 
 
 func _edge_key(a: Vector2i, b: Vector2i) -> Vector4i:
@@ -103,6 +105,36 @@ func _valid_cell(grid: TerrainGrid) -> bool:
 	return grid.get_cell(foot.x, foot.y) == TerrainGrid.SOLID and grid.get_cell(foot.x, foot.y - 4) == TerrainGrid.AIR
 
 
+func _supports_are_anchored(grid: TerrainGrid, bridge: bool) -> bool:
+	# La roche entière doit appartenir à un massif relié au cadre. Les seules
+	# surfaces traversables sont au y=160 et rejoignent la roche des deux côtés.
+	var seen := {}
+	var pending: Array[Vector2i] = []
+	for y: int in grid.height:
+		for x: int in grid.width:
+			if (x in [0, grid.width - 1] or y in [0, grid.height - 1]) and grid.is_solid(x, y):
+				var at := Vector2i(x, y)
+				seen[at] = true
+				pending.append(at)
+	while not pending.is_empty():
+		var a: Vector2i = pending.pop_back()
+		for d: Vector2i in OrganicaGridLayout.DIRECTIONS:
+			var b := a + d
+			if grid.in_bounds(b.x, b.y) and not seen.has(b) and grid.get_cell(b.x, b.y) == TerrainGrid.SOLID:
+				seen[b] = true
+				pending.append(b)
+	for y: int in grid.height:
+		for x: int in grid.width:
+			var value := grid.get_cell(x, y)
+			if value == TerrainGrid.SOLID and not seen.has(Vector2i(x, y)):
+				return false
+			if value == TerrainGrid.ONE_WAY and (not bridge or y != 20 or x < 27 or x >= 37):
+				return false
+	if bridge:
+		return grid.is_solid(26, 20) and grid.is_solid(37, 20)
+	return true
+
+
 func _exact_face(grid: TerrainGrid, dir: Vector2i, linked: bool) -> bool:
 	if dir.x != 0:
 		for y: int in range(26):
@@ -124,13 +156,20 @@ func _pair(dir: Vector2i, internal: bool = false) -> Dictionary:
 		"links": [{"kind": &"artery", "from": 0, "to": 1, "corridor_id": -1, "path": [Vector2i.ZERO, dir]}]})
 
 
-func _install(parent: Node2D, dir: Vector2i) -> void:
-	var index := _pair(dir)
-	for cell: Vector2i in [Vector2i.ZERO, dir]:
+func _install(parent: Node2D, dir: Vector2i, count: int = 2) -> void:
+	var layout := {"ok": true, "rooms": [], "links": []}
+	for i: int in count:
+		layout["rooms"].append({"id": i, "cells": [dir * i]})
+		if i > 0:
+			layout["links"].append({"kind": &"artery", "from": i - 1, "to": i,
+				"corridor_id": -1, "path": [dir * (i - 1), dir * i]})
+	var index := Geometry.compile(layout)
+	for i: int in count:
+		var cell := dir * i
 		var chunk := Node2D.new()
 		chunk.position = Geometry.cell_origin(cell)
 		parent.add_child(chunk)
-		var g := Geometry.cell_grid(index, cell, 3 if cell == dir else 0)
+		var g := Geometry.cell_grid(index, cell, posmod(i + 1, 4))
 		for r: Rect2 in g.merged_rects(TerrainGrid.SOLID):
 			_add_block(chunk, r, false)
 		for r: Rect2 in g.one_way_rects():
@@ -182,36 +221,43 @@ func _run_hero(t: Node, data: HeroData) -> Dictionary:
 
 	var vertical := Node2D.new()
 	t.add_child(vertical)
-	_install(vertical, Vector2i.DOWN)
+	_install(vertical, Vector2i.DOWN, 3)
 	var shaft_x := 256.0
-	var climber := _new_hero(vertical, data, Geometry.safe_feet() + Geometry.cell_origin(Vector2i.DOWN))
+	var climber := _new_hero(vertical, data, Geometry.safe_feet() + Geometry.cell_origin(Vector2i.DOWN * 2))
 	await t._frames(3)
 	var before_hp := climber.health.hp
 	var reached_shaft := await _walk_to(t, climber, shaft_x)
-	var leaps := 0
-	while climber.position.y > 161.0 and leaps < 7:
-		if not await _jump_until_rest(t, climber, false):
+	var positions: Array[Vector2] = []
+	var ascent := reached_shaft
+	for offset_y: int in [208, 0]:
+		var steps: Array[Vector2] = [Vector2(272, 328 + offset_y), Vector2(240, 280 + offset_y),
+			Vector2(272, 232 + offset_y), Vector2(240, 192 + offset_y), Vector2(256, 160 + offset_y)]
+		for goal: Vector2 in steps:
+			var reached := await _leap_to(t, climber, goal)
+			positions.append(climber.position)
+			ascent = ascent and reached
+			if not reached:
+				break
+		if not ascent:
 			break
-		leaps += 1
-	var ascent := reached_shaft and climber.is_on_floor() and absf(climber.position.y - 160) < 1.0
-	# Le haut de la montée débouche sur du sol utilisable des deux côtés.
-	var upper_left := await _walk_to(t, climber, Geometry.safe_feet().x)
-	var upper_right := await _walk_to(t, climber, 320.0)
-	var returned_to_shaft := await _walk_to(t, climber, shaft_x)
-	ascent = ascent and upper_left and upper_right and returned_to_shaft
-	var drops := 0
-	while climber.position.y < 367.0 and drops < 7:
-		if not await _jump_until_rest(t, climber, true):
-			break
-		drops += 1
+	var descent := false
+	if ascent:
+		var upper_left := await _walk_to(t, climber, Geometry.safe_feet().x)
+		var upper_right := await _walk_to(t, climber, 320.0)
+		var returned_to_shaft := await _walk_to(t, climber, shaft_x)
+		ascent = ascent and upper_left and upper_right and returned_to_shaft
+		var drops := 0
+		for expected_y: float in [368.0, 576.0]:
+			if not await _drop_in_axis(t, climber, expected_y):
+				break
+			drops += 1
+		var arrived := await _walk_to(t, climber, Geometry.safe_feet().x)
+		descent = drops == 2 and arrived
 	var end_y := climber.position.y
-	var descent := climber.is_on_floor() and absf(end_y - 368) < 1.0
-	var arrived := await _walk_to(t, climber, Geometry.safe_feet().x)
-	descent = descent and arrived
 	var safe := climber.health.hp == before_hp
 	await t._cleanup(vertical)
 	return {"aller": outbound, "retour": inbound, "monte": ascent, "descend": descent,
-		"sain": safe, "sauts": leaps, "descentes": drops, "pieds_fin_y": end_y}
+		"sain": safe, "appuis": positions, "pieds_fin_y": end_y}
 
 
 func _walk_to(t: Node, h: Hero, x: float) -> bool:
@@ -226,18 +272,34 @@ func _walk_to(t: Node, h: Hero, x: float) -> bool:
 	return false
 
 
-func _jump_until_rest(t: Node, h: Hero, down: bool) -> bool:
-	var before := h.position.y
-	h.intent.aim.y = 1.0 if down else 0.0
+func _leap_to(t: Node, h: Hero, target: Vector2) -> bool:
+	h.intent.aim.y = 0.0
 	h.intent.jump_pressed = true
-	h.intent.jump_held = not down
-	await t.get_tree().physics_frame
-	await t.get_tree().physics_frame
-	h.intent.jump_pressed = false
-	for i: int in 90:
+	h.intent.jump_held = true
+	h.intent.move = 0.0
+	var cleared_lip := false
+	for i: int in 85:
 		await t.get_tree().physics_frame
-		if h.is_on_floor() and absf(h.position.y - before) > 4.0:
+		# Quitter l'aplomb du rebord de départ puis aborder la prochaine corniche par son nez.
+		cleared_lip = cleared_lip or h.position.y <= target.y - 2.0
+		var waypoint := target.x if cleared_lip else 256.0
+		h.intent.move = clampf((waypoint - h.position.x) / 8.0, -1.0, 1.0)
+		if i > 3 and h.is_on_floor():
+			h.intent.move = 0.0
 			h.intent.jump_held = false
-			return true
+			return absf(h.position.y - target.y) < 1.0 and absf(h.position.x - target.x) < 12.0
+	h.intent.move = 0.0
 	h.intent.jump_held = false
+	return false
+
+
+func _drop_in_axis(t: Node, h: Hero, target_y: float) -> bool:
+	h.intent.aim.y = 1.0
+	h.intent.jump_pressed = true
+	h.intent.jump_held = false
+	h.intent.move = 0.0
+	for i: int in 100:
+		await t.get_tree().physics_frame
+		if i > 3 and h.is_on_floor():
+			return absf(h.position.y - target_y) < 1.0
 	return false

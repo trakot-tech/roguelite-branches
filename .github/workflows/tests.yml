@@ -74,7 +74,7 @@ jobs:
           # Objets restés en mémoire à la fermeture : diagnostic non bloquant.
           XDG_DATA_HOME=$PWD/out/data_mem timeout 300 godot --verbose --headless --path . --fixed-fps 60 res://tests/test_runner.tscn -- --only=res://tests/suite_manette_menus.gd > out/memoire.log 2>&1 || true
       - name: Mesurer le bloc Organica (sans rendu)
-        if: matrix.lot == 'hors-ligne'
+        if: ${{ !cancelled() && matrix.lot == 'hors-ligne' }}
         timeout-minutes: 5
         run: |
           mkdir -p out

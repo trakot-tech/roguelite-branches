@@ -45,7 +45,7 @@ static func project(layout: Dictionary, chart: Dictionary, current_visible_links
 	var observed: Variant = chart.get("block_corridors")
 	if observed is Dictionary:
 		for id: Variant in observed:
-			if id is int and id >= 0 and id < layout_rooms.size() and layout_rooms[id]["corridor"]:
+			if id is int and id >= 0 and id < layout_rooms.size() and layout_rooms[id]["corridor"] and observed[id] == true:
 				var cells: Array[Vector2i] = layout_rooms[id]["cells"]
 				rooms.append({"id": id, "cells": cells.duplicate(), "current": id == current, "exit": false})
 
@@ -71,7 +71,12 @@ static func project(layout: Dictionary, chart: Dictionary, current_visible_links
 				_add_portal(portals, room_anchors[a], kind, false)
 				_add_portal(portals, room_anchors[b], kind, false)
 			else:
-				passages.append({"cells": link["path"].duplicate(), "corridor": link["corridor_id"] >= 0})
+				var corridor: int = link["corridor_id"]
+				# En bloc, deux salles atteintes par une autre route ne découvrent
+				# pas le couloir généré entre elles.
+				if corridor >= 0 and observed is Dictionary and observed.get(corridor, false) != true:
+					continue
+				passages.append({"cells": link["path"].duplicate(), "corridor": corridor >= 0})
 
 	# Un seuil réellement visible de la salle actuelle, mais sans trajet mémorisé,
 	# donne un indice local seulement. Aucun numéro, position distante ni couloir

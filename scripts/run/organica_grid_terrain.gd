@@ -11,8 +11,13 @@ const SIDE_TOP_ROW := 14
 const SHAFT_LEFT := 27
 const SHAFT_RIGHT := 37 # exclu
 const SAFE_FEET := Vector2(192, 160)
-const UPPER_PLATFORMS: Array[int] = [20, 24]
-const LOWER_PLATFORMS: Array[int] = [3, 8, 13, 18]
+## Le tablier supérieur reste une traversée reliée aux deux massifs.
+const UPPER_PLATFORMS: Array[int] = [FLOOR_ROW]
+const LOWER_TERRACES: Array[Vector3i] = [
+	Vector3i(3, 33, 39),    # haut : saillie droite, épaisseur de deux dalles
+	Vector3i(9, 25, 31),    # milieu : saillie gauche, épaisseur de deux dalles
+	Vector3i(15, 33, 39),   # bas : dalle épaisse à sa racine, plafond libre sous le nez
+]
 
 
 ## Compile une seule fois les bords réciproques. Une projection mal typée ou incohérente ne creuse rien.
@@ -92,12 +97,19 @@ static func cell_grid(index: Dictionary, cell: Vector2i, variant: int) -> Terrai
 		_fill(grid, COLS - 8, SIDE_TOP_ROW, COLS, FLOOR_ROW, TerrainGrid.AIR)
 	if edges.has(Vector2i.UP):
 		_fill(grid, SHAFT_LEFT, 0, SHAFT_RIGHT, FLOOR_ROW, TerrainGrid.AIR)
-		for y: int in LOWER_PLATFORMS:
-			_fill(grid, SHAFT_LEFT, y, SHAFT_RIGHT, y + 1, TerrainGrid.ONE_WAY)
+		# Deux nervures de roche pendent de la voûte, jusqu'à y=128 :
+		# dégagement de 32 px au-dessus du sol de la salle (corps 28 px).
+		_fill(grid, 25, 0, SHAFT_LEFT, 16, TerrainGrid.SOLID)
+		_fill(grid, SHAFT_RIGHT, 0, 39, 16, TerrainGrid.SOLID)
+		for ledge: Vector3i in LOWER_TERRACES:
+			var row_count := 1 if ledge.x == 15 else 2
+			_fill(grid, ledge.y, ledge.x, ledge.z, ledge.x + row_count, TerrainGrid.SOLID)
+		# L'axe x=256 demeure ouvert entre les nez : descente sans coincement.
 	if edges.has(Vector2i.DOWN):
 		_fill(grid, SHAFT_LEFT, FLOOR_ROW, SHAFT_RIGHT, ROWS, TerrainGrid.AIR)
-		for y: int in UPPER_PLATFORMS:
-			_fill(grid, SHAFT_LEFT, y, SHAFT_RIGHT, y + 1, TerrainGrid.ONE_WAY)
+		_fill(grid, SHAFT_LEFT, FLOOR_ROW, SHAFT_RIGHT, FLOOR_ROW + 1, TerrainGrid.ONE_WAY)
+		# Corniche du haut, sculptée dans le massif de gauche ; ne ferme pas la tranche de jonction.
+		_fill(grid, SHAFT_LEFT, 24, 31, 25, TerrainGrid.SOLID)
 	return grid
 
 
