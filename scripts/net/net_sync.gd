@@ -362,6 +362,8 @@ func _join_options() -> Dictionary:
 		return {}
 	var options := {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
 		"faucheuse_unlocked": arena.profile != null and arena.profile.faucheuse_unlocked()}
+	if P04Troncon.duo_requested(arena.net_config):
+		options[P04Troncon.DUO_WIRE] = P04Troncon.duo_signature()
 	if arena.net_config.get("organica_split_trial", false) == true:
 		options["organica_split"] = true
 		options["organica_split_reward_fence"] = true
@@ -403,6 +405,9 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 				"organica_mirror": options.get("organica_mirror", false) == true,
 				"faucheuse_unlocked": options.get("faucheuse_unlocked", null),
 			}
+			var g04: Variant = options.get(P04Troncon.DUO_WIRE)
+			if P04Troncon.duo_requested(arena.net_config) and g04 is String and g04.length() <= 80:
+				_pending_join_options[peer][P04Troncon.DUO_WIRE] = g04
 		return
 	if _guest_peer != 0 and peer == _guest_peer:
 		if roster.has("organica_split_reward_ready"):
@@ -470,6 +475,9 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	var refusal: String = ""
 	if protocol != PROTOCOL:
 		refusal = "Version incompatible (jeu hôte : protocole %d, invité : %d). Mettez les deux jeux à la même version." % [PROTOCOL, protocol]
+	elif P04Troncon.duo_requested(arena.net_config) and (options.get(P04Troncon.DUO_WIRE, "") == ""
+			or options[P04Troncon.DUO_WIRE] != P04Troncon.duo_signature()):
+		refusal = P04Troncon.DUO_REFUSAL
 	elif arena.coop_biomes_active and not capable:
 		refusal = "Cette expédition nécessite la capacité coop V4. Mettez le jeu de l’invité à jour."
 	elif arena.coop_biomes_active and not esprit_capable:

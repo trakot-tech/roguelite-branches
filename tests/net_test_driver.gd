@@ -34,6 +34,11 @@ var _coop_door_visit: int = -1
 var _relay: HeroIntent
 var _relay_counts: Array[int] = NetSync.zero_counts()
 var _relay_last: Array[int] = NetSync.zero_counts()
+var _g04_local_walk: Dictionary = {}
+var _cb05_trace_input := false
+var _cb05_last_wire_held := false
+
+
 
 
 func _ready() -> void:
@@ -113,6 +118,24 @@ func _ready() -> void:
 			net.join_refused.connect(func(reason: String) -> void:
 				print("NET secours tardif : %s" % reason)
 				_finish(0 if reason == TestArena.COOP_RESCUE_EXPIRED else 1))
+		"p04_g04_host", "p04_g04_off", "p04_g04_refusal_h":
+			_timeout = 150.0
+			_host_p04_g04.call_deferred()
+		"p04_g04_refusal_c":
+			net.join_refused.connect(func(reason: String) -> void:
+				check(reason == P04Troncon.DUO_REFUSAL, "G04 : raison du refus lisible côté invité")
+				_finish(0 if _failed == 0 else 1))
+			net.joined.connect(func(_s: int) -> void: _finish(1))
+		"cb05_revive_h":
+			_timeout = 330.0
+			_host_cb05_revive.call_deferred()
+		"g10_solo", "g10_host":
+			_timeout = 210.0
+			_host_g10.call_deferred()
+		"g10_client":
+			_timeout = 210.0
+			if _arg("--hero", "") == "faucheuse":
+				_lot5_unlock_reaper()
 		"coop_rescue":
 			process_mode = Node.PROCESS_MODE_ALWAYS
 			_timeout = 150.0
@@ -310,6 +333,15 @@ var _split_foreign_actor_seen: bool = false
 
 func _physics_process(_delta: float) -> void:
 	_send_relay()
+	if not _g04_local_walk.is_empty():
+		_g04_step_client_walk()
+	if _cb05_trace_input and net.is_client():
+		var holds := net.local_intent.pack()
+		var wire_held: bool = (int(holds[3]) & HeroIntent.BIT_INTERACT_HELD) != 0
+		if wire_held != _cb05_last_wire_held:
+			print("CB05 client wire=%s seq=%d visite=%d loading=%s device=%s" %
+				[wire_held, net._seq, arena._client_sector_version, arena._client_loading, net.use_device_input])
+			_cb05_last_wire_held = wire_held
 	if net.is_client() and arena.net_config.get("organica_split_trial", false):
 		_split_foreign_actor_seen = _split_foreign_actor_seen or net._client_entities.has(SPLIT_FOREIGN_ACTOR)
 		for node: Node in get_tree().get_nodes_in_group(Combat.NET_ENTITY_GROUP):
@@ -372,7 +404,7 @@ func _finish(code: int) -> void:
 			if not result["ok"] and code == 0:
 				code = 1
 	set_physics_process(false)
-	if net.is_host() or scenario in ["core", "disconnect", "host_quit"]:
+	if net.is_host() or scenario in ["core", "disconnect", "host_quit", "p04_g04_refusal_c"]:
 		print("NETRESULT: %d ok, %d echec(s)" % [_passed, _failed])
 	get_tree().quit(code)
 
@@ -6846,3 +6878,429 @@ func _guest_strikes_after_split(beast: OrganicaBeast, distant: OrganicaBeast) ->
 			func(pts: Array) -> bool: return not pts.has(distant_point)),
 		"Organica séparation : éclat réel local reçu par l’invité, aucun dégât ni point visuel de l’autre salle")
 	local.queue_free()
+
+## G04 : placement de préparation seulement dans les salles natives, jamais sur le tronçon.
+func _p04_g04_stage(gate_id: StringName, destination: StringName, entry: String) -> bool:
+	var gate := arena.gate_by_id(gate_id)
+	if arena.encounter == BiomeLayout.DESCENTE or not is_instance_valid(gate):
+		check(false, "G04 : porte de préparation valide")
+		return false
+	var visit := arena.sector_version
+	if not gate.is_open:
+		arena.smoke_gate_filter = func(_gate: StringName) -> bool: return false
+		if not await _lot7_fight(gate_id, func() -> bool: return gate.is_open, 35.0):
+			return false
+	arena.smoke_gate_filter = func(candidate: StringName) -> bool: return candidate == gate_id
+	_coop_travel_place(RunGraph.gate_foot(gate.data))
+	return await _coop_wait_crossing(destination, entry, visit)
+
+
+func _p04_g04_same(label: String) -> bool:
+	var visit := arena.sector_version
+	var here := map_view()
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var other: Dictionary = v.get("map", {})
+		return _lot6_map_matches(other, visit) and other.get("blocks") == here["blocks"] \
+			and other.get("gates") == here["gates"] and other.get("coop_entry") == here["coop_entry"])
+	check(not view.is_empty(), "G04 : empreintes, seuil, portes et collisions identiques " + label)
+	return not view.is_empty()
+
+
+## Script de traversée local à l'invité : un seul écrivain, aucune rétroaction de mouvement
+## de l'hôte vers le client. Les commandes J2 partent sur la voie ordinaire ENet.
+@rpc("authority", "call_remote", "reliable")
+func c_cb05_walk(visit: int, side: int) -> void:
+	if not net.is_client() or arena._client_sector_version != visit or arena._client_loading:
+		return
+	_stop_coop_door_bot()
+	Input.action_release("interact")
+	net.use_device_input = false
+	_g04_local_walk = {"visit": visit, "side": side, "pulse": 0}
+	print("CB05 client marche sens=%d visite=%d seq=%d" % [side, visit, net._seq])
+
+
+func _g04_step_client_walk() -> void:
+	if not net.is_client() or arena._client_sector_version != _g04_local_walk["visit"] \
+			or arena._client_loading or arena.encounter != BiomeLayout.DESCENTE:
+		_g04_local_walk = {}
+		net.local_intent.copy_from(HeroIntent.new())
+		return
+	var h := arena.local_hero()
+	if not is_instance_valid(h):
+		return
+	var side: int = _g04_local_walk["side"]
+	var gate := arena.gate_by_id(&"puits_passage" if side > 0 else &"puits_retour")
+	if not is_instance_valid(gate):
+		return
+	_g04_local_walk["pulse"] = _g04_stride(h, gate, net.local_intent, side, _g04_local_walk["pulse"])
+
+
+func _g04_stride(h: Hero, gate: SectorGate, it: HeroIntent, side: int, next_pulse: int) -> int:
+	var x := h.position.x
+	var now := Time.get_ticks_msec()
+	var need_jump := (x > 168.0 and x < 280.0) if side > 0 else (x < 484.0 and x > 390.0)
+	it.jump_pressed = false
+	if need_jump and h.is_on_floor() and now >= next_pulse:
+		it.jump_pressed = true
+		next_pulse = now + 830
+	it.jump_held = next_pulse > now + 630
+	var dx := gate.rect().get_center().x - x
+	it.move = 0.0 if gate.contains(h) else clampf(dx / 35.0, -1.0, 1.0)
+	return next_pulse
+
+
+func _p04_g04_walk(side: int) -> bool:
+	var id := &"puits_passage" if side > 0 else &"puits_retour"
+	var gate := arena.gate_by_id(id)
+	if not is_instance_valid(gate) or arena.encounter != BiomeLayout.DESCENTE:
+		check(false, "G04 : étage et porte physiques disponibles")
+		return false
+	var visit := arena.sector_version
+	arena.smoke_gate_filter = func(candidate: StringName) -> bool: return candidate == id
+	host_hero().use_device_input = false
+	_relay = null
+	c_cb05_walk.rpc_id(net._guest_peer, visit, side)
+	var next_pulse := 0
+	var best_y := [1000.0, 1000.0]
+	var crossed_middle := [false, false]
+	var west_plateau := [false, false]
+	var stop := Time.get_ticks_msec() + 18000
+	while arena.sector_version == visit and Time.get_ticks_msec() < stop:
+		next_pulse = _g04_stride(host_hero(), gate, host_hero().intent, side, next_pulse)
+		for i: int in 2:
+			var h := host_hero() if i == 0 else guest_hero()
+			var x: float = h.global_position.x
+			best_y[i] = minf(best_y[i], h.global_position.y)
+			crossed_middle[i] = crossed_middle[i] or (x > 310.0 and x < 340.0)
+			west_plateau[i] = west_plateau[i] or (x < 200.0)
+		await get_tree().physics_frame
+	reset_host_intent()
+	var target := BiomeLayout.BOSS if side > 0 else BiomeLayout.CACHOT
+	var passed: bool = arena.sector_version == visit + 1 and arena.encounter == target \
+		and crossed_middle[0] and crossed_middle[1] and best_y[0] <= 296.0 and best_y[1] <= 296.0
+	check(passed, "G04 : les deux traversent à pied et sautent, sans repositionnement (sens %d, x %s/%s, haut %s)" %
+		[side, host_hero().position.x, guest_hero().position.x, best_y])
+	if side < 0:
+		check(west_plateau[0] and west_plateau[1], "G04 : les deux franchissent x=244 puis x=200 au retour")
+	if not passed:
+		var h := guest_hero()
+		print("CB05 trajectoire échec : invité %s v%s intent=%s état=%s sol=%s mur=%s séq=%d/%d garde=%s file=%d" %
+			[h.position, h.velocity, h.intent.move, h.state, h.is_on_floor(), h.is_on_wall(),
+				net._last_applied_seq, net._last_seq, net._guest_gated(), net._input_queue.size()])
+		return false
+	return await _p04_g04_same("après franchissement")
+
+
+func _host_p04_g04() -> void:
+	arena.world.world_seed = 12345
+	var refuge_visit := arena.sector_version
+	if scenario == "p04_g04_refusal_h":
+		var rejected := await wait_until(func() -> bool: return net.refusals > 0, 10.0)
+		check(rejected and not net.guest_connected() and net._guest_token.is_empty()
+			and arena.encounter == SectorDefs.START and arena.sector_version == refuge_visit
+			and not SaveStore.recovery_exists(arena.save_dir), "G04 : client sans capacité G04 refusé sans place ni seuil consommé")
+		await wait_s(1.0)
+		_finish(0 if _failed == 0 else 1)
+		return
+	var ready := await wait_until(_coop_confirmed, 15.0)
+	check(ready, "G04 : duo ENet prêt")
+	if ready and await _p04_g04_stage(&"exit_a", BiomeLayout.ENTRY, "arrival") 			and await _p04_g04_stage(&"puits_passage", BiomeLayout.CACHOT, "arrival") 			and await _p04_g04_stage(&"puits_passage", BiomeLayout.DESCENTE, "arrival"):
+		if scenario == "p04_g04_off":
+			var plan := BiomeLayout.coop_plan(arena._coop_plan_params())
+			var native := BiomeLayout.coop_room_def(BiomeLayout.DESCENTE, plan)
+			var current := arena.sector_def()
+			check(not arena.run.has(P04Troncon.RUN_FIELD) and not plan.has(P04Troncon.DUO_WIRE)
+				and current["room_terrain"] == native["room_terrain"] and current["gates"] == native["gates"]
+				and MapPool.fingerprint(BiomeLayout.coop_geometry(current)) == MapPool.fingerprint(BiomeLayout.coop_geometry(native)),
+				"G04 OFF : aucune marque, définition et géométrie coop natives")
+			await _p04_g04_same("en mode natif")
+		else:
+			await _p04_g04_duo_checks()
+	await _lot7_finish()
+
+
+func _p04_g04_duo_checks() -> void:
+	var checkpoint_path := SaveStore.recovery_path(arena.save_dir)
+	var pin := SaveStore.read(checkpoint_path, "reprise")
+	check(arena._g04_pinned() and arena.sector_def()["room_terrain"]["p"] == P04Troncon.PILOT_ID
+		and pin.get("biome_layout") == arena.current_gen and arena.recovery_problem(pin) == ""
+		and arena.save_dir == P04Troncon.duo_dir("host"), "G04 : seuil et géométrie d’essai épinglés dans le dossier séparé")
+	if not await _p04_g04_same("à l’arrivée"):
+		return
+	var visit := arena.sector_version
+	var h := host_hero()
+	var partner := guest_hero()
+	h.use_device_input = false
+	reset_host_intent()
+	client_intent({"move": 0.0})
+	var gap: float = h.position.x - partner.position.x
+	if absf(gap) > 14.0:
+		client_intent({"move": 0.33 * signf(gap)})
+		var near := await wait_until(func() -> bool:
+			return absf(h.position.x - partner.position.x) < 14.0, 3.0)
+		client_intent({"move": 0.0})
+		await wait_s(0.5)
+		check(near and partner.global_position.distance_to(h.global_position) < Hero.REVIVE_RANGE,
+			"G04 : J2 s’approche physiquement de J1 à portée du secours")
+	h.health.invulnerable_time = 0
+	h.receive_hit(DamageInfo.make(500, &"test_p04_g04"), null)
+	var down := await report_until(func(v: Dictionary) -> bool:
+		return v.get("heroes", {}).get(NetSync.HOST_SLOT, {}).get("s", -1) == Hero.State.DEAD, 3.0)
+	check(h.is_dead() and not down.is_empty() and arena.outcomes.is_empty(), "G04 : J1 à terre, même état côté invité")
+	c_cb05_hold.rpc_id(net._guest_peer, true, 0, visit)
+	var revived := await wait_until(func() -> bool: return not h.is_dead(), 5.0)
+	c_cb05_hold.rpc_id(net._guest_peer, false, 0, visit)
+	check(revived and arena.sector_version == visit, "G04 : J2 relève J1 par les commandes ENet, sans changer de visite")
+	if not revived or not await _p04_g04_walk(1):
+		return
+	if not await _p04_g04_stage(&"puits_retour", BiomeLayout.DESCENTE, "from_antre"):
+		return
+	visit = arena.sector_version
+	partner = guest_hero()
+	var tag: String = net._guest_token
+	_relay_counts = NetSync.zero_counts()
+	var identity := arena.current_gen.duplicate(true)
+	var save_before := FileAccess.get_sha256(checkpoint_path)
+	c_lot6_cut.rpc_id(net._guest_peer)
+	var cut := await wait_until(func() -> bool: return not net.guest_connected(), 13.0)
+	check(cut and partner.absent and net._guest_token == tag and arena.sector_version == visit,
+		"G04 : coupure réelle ; même visite et place réservée")
+	if not cut:
+		return
+	check(save_before != "" and FileAccess.get_sha256(checkpoint_path) == save_before, "G04 : coupure sans réécriture du seuil")
+	var marker := FileAccess.open(_arg("--marker", ""), FileAccess.WRITE)
+	if marker == null:
+		check(false, "G04 : marqueur de reconnexion")
+		return
+	marker.store_string("prêt")
+	marker.close()
+	var joined := await wait_until(_coop_confirmed, 20.0)
+	check(joined and guest_hero() == partner and not partner.absent and net._guest_token == tag
+		and arena.sector_version == visit and arena._room_entry == "from_antre" and arena.current_gen == identity,
+		"G04 : reconnexion au même seuil après relance du client")
+	if not joined or not await _p04_g04_same("après reconnexion") or not await _p04_g04_walk(-1):
+		return
+	if not await _p04_g04_stage(&"puits_passage", BiomeLayout.DESCENTE, "arrival"):
+		return
+	for fighter: Hero in [host_hero(), guest_hero()]:
+		fighter.health.invulnerable_time = 0
+		fighter.receive_hit(DamageInfo.make(500, &"test_p04_g04"), null)
+	var failed := SaveStore.read(checkpoint_path, "reprise")
+	var defeats: Array = arena.outcomes.filter(func(o: Dictionary) -> bool: return o.get("result") == "defeat")
+	check(defeats.size() == 1 and failed.get("failed", false), "G04 : les deux à terre, défaite unique et seuil marqué perdu")
+
+## Un seul producteur de commandes : la voie normale Input → HeroIntent → ENet.
+## Le contrôle de recette reste fiable, les commandes du joueur ne le deviennent pas.
+@rpc("authority", "call_remote", "reliable")
+func c_cb05_hold(down: bool, attempt: int, visit: int) -> void:
+	if not net.is_client() or arena._client_sector_version != visit or arena._client_loading:
+		print("CB05 client commande hors visite %d (locale %d, chargement %s)" %
+			[visit, arena._client_sector_version, arena._client_loading])
+		return
+	_stop_coop_door_bot()
+	net.use_device_input = true
+	_cb05_trace_input = true
+	if down:
+		Input.action_press("interact")
+	else:
+		Input.action_release("interact")
+	print("CB05 client hold=%s essai=%d visite=%d seq=%d local=%s" %
+		[down, attempt, visit, net._seq, Input.is_action_pressed("interact")])
+
+
+func _cb05_room() -> bool:
+	arena.world.world_seed = 12345
+	arena.smoke_gate_filter = func(_gate: StringName) -> bool: return false
+	var targets: Array[StringName] = [BiomeLayout.ENTRY, BiomeLayout.CACHOT, BiomeLayout.DESCENTE]
+	for to: StringName in targets:
+		if not arena._travel_to_sector(to, "arrival", to == BiomeLayout.ENTRY):
+			return false
+		if not await wait_until(_coop_confirmed, 10.0):
+			return false
+	# Fixture limitée aux morts imposées ; la géométrie native et les commandes restent réelles.
+	for node: Node in arena.actors.get_children():
+		node.queue_free()
+	return true
+
+
+func _host_cb05_revive() -> void:
+	var ready := await wait_until(_coop_confirmed, 24.0)
+	check(ready, "CB05 : duo confirmé au Refuge")
+	if not ready or not await _cb05_room():
+		check(false, "CB05 : préparation de la Descente")
+		await _lot7_finish()
+		return
+	var initial := arena.sector_version
+	var here: Dictionary = arena.sector_def()
+	var foot: Vector2 = here["entries"]["arrival"]
+	var h := host_hero()
+	var guest := guest_hero()
+	h.use_device_input = false
+	reset_host_intent()
+	for i: int in int(_arg("--cb05-count", "20")):
+		c_cb05_hold.rpc_id(net._guest_peer, false, i, initial)
+		if h.is_dead():
+			h.revive_in_place() # remise à zéro après un échec, ne compte jamais dans le résultat
+		h.global_position = foot + Vector2(8, 0)
+		guest.global_position = foot
+		h.velocity = Vector2.ZERO
+		guest.velocity = Vector2.ZERO
+		await wait_s(0.55)
+		h.health.invulnerable_time = 0.0
+		h.receive_hit(DamageInfo.make(500, &"cb05_fixture"), null)
+		var fixture: bool = h.is_dead() and guest.is_on_floor() and guest.position.distance_to(h.position) <= Hero.REVIVE_RANGE
+		var incoming := net.inputs_received
+		var sent := Time.get_ticks_msec()
+		var max_phase := 0.0
+		var held_steps := 0
+		var live_guard := 0
+		var largest_gap := 0
+		var first_hold := -1
+		var last_host_hold := false
+		c_cb05_hold.rpc_id(net._guest_peer, true, i, initial)
+		while fixture and h.is_dead() and Time.get_ticks_msec() - sent < 5000:
+			await get_tree().physics_frame
+			var host_hold: bool = net._remote_intent.interact_held
+			if host_hold:
+				held_steps += 1
+				if first_hold < 0:
+					first_hold = Time.get_ticks_msec()
+			if host_hold != last_host_hold:
+				print("CB05 host hold=%s essai=%d visite=%d env=%d applique=%d file=%d gated=%s" %
+					[host_hold, i, arena.sector_version, net._last_seq, net._last_applied_seq, net._input_queue.size(), net._guest_gated()])
+			last_host_hold = host_hold
+			live_guard += 1 if net._guest_gated() else 0
+			largest_gap = maxi(largest_gap, Time.get_ticks_msec() - net._last_input_ms)
+			max_phase = maxf(h.revive_progress, max_phase)
+		c_cb05_hold.rpc_id(net._guest_peer, false, i, initial)
+		var revived: bool = fixture and not h.is_dead() and arena.sector_version == initial \
+			and h.health.hp == ceili(h.health.max_hp * Hero.REVIVE_HP_RATIO)
+		check(revived, "CB05 essai %02d : vrai secours duo" % (i + 1))
+		print("CB05RESULT ", JSON.stringify({"n": i + 1, "ok": revived, "fixture": fixture,
+			"room": String(arena.encounter), "terrain": here.get("room_terrain", {}).get("p", "natif"),
+			"ms": Time.get_ticks_msec() - sent, "first_hold_ms": first_hold - sent if first_hold >= 0 else -1,
+			"host_hold_frames": held_steps, "max_progress": max_phase, "input_age_max": largest_gap,
+			"gated_frames": live_guard, "received": net.inputs_received - incoming, "host_x": h.position.x,
+			"guest_x": guest.position.x, "guest_floor": guest.is_on_floor(), "hp": h.health.hp,
+			"last_seq": net._last_seq, "last_applied": net._last_applied_seq, "queue": net._input_queue.size(),
+			"drop": net.sim_dropped, "visit": arena.sector_version}))
+	await _lot7_finish()
+
+## G10 : fenêtres natives Godot. Le programme externe capture la fenêtre
+## par son identifiant X11, après vérification de la taille et de la scène.
+func _host_g10() -> void:
+	var role := "hote" if scenario == "g10_host" else "solo"
+	var paired: bool = scenario == "g10_host"
+	if paired and not await wait_until(_coop_confirmed, 25.0):
+		check(false, "G10 : pas d’invité confirmé")
+		_finish(1)
+		return
+	if _arg("--hero", "") == "faucheuse":
+		_lot5_unlock_reaper()
+		if host_hero().data.hero_id != &"faucheuse":
+			host_hero().swap_data(TestArena.FAUCHEUSE)
+		arena._assign_member(host_hero())
+	var wanted := StringName(_arg("--hero", "sabreur"))
+	check(host_hero().data.hero_id == wanted, "G10 : héros local attendu")
+	arena.load_encounter(&"boss")
+	if is_instance_valid(arena.boss):
+		arena.boss._gap = 1000000.0
+	for h: Hero in arena.present_heroes():
+		h.use_device_input = false
+		h.intent = HeroIntent.new()
+		h.global_position = Vector2(280 + 30 * (h.player_slot - 1), 320)
+		h.velocity = Vector2.ZERO
+		h.health.hp = 80 if h.player_slot == NetSync.HOST_SLOT else 65
+		h.ultimate_charge = 100.0 if h.player_slot == NetSync.HOST_SLOT else 47.0
+		if GameSettings.large_text:
+			var relics: Array[StringName] = []
+			for item: Variant in RelicDefs.ALL:
+				var rid := StringName(item)
+				if h.loadout.add(rid):
+					relics.append(rid)
+				if h.loadout.is_full():
+					break
+			for item: Variant in RelicDefs.ALL:
+				var rid := StringName(item)
+				if not relics.has(rid) and RelicDefs.usable_by(rid, h.data.hero_id):
+					arena._add_reward(h.player_slot, {"kind": &"relique", "id": rid}, h.position)
+					var reward := arena.actors.get_child(-1) as RewardPedestal
+					reward.selection = 0  # état de recette : le joueur vient de choisir la première relique
+					break
+	if arena.hud.is_help_visible():
+		arena.hud.toggle_help()
+	if paired:
+		var v := await report_until(func(x: Dictionary) -> bool:
+			return x.get("enc") == &"boss" and x.get("heroes", {}).get(1, {}).get("hp", 0) == 80 \
+				and x.get("heroes", {}).get(2, {}).get("hp", 0) == 65, 12.0)
+		check(not v.is_empty(), "G10 : invité dans la même scène, deux PV confirmés")
+		if v.is_empty():
+			await _lot7_finish()
+			return
+	var sizes: Array = [1] if _has_arg("--g10-one") else [1, 2, 3]
+	for scale: int in sizes:
+		if paired:
+			c_g10_shot.rpc_id(net._guest_peer, scale)
+		if not await _g10_shot(role, scale):
+			check(false, "G10 : capture locale absente")
+			break
+		if paired:
+			var guest_ok := await wait_until(func() -> bool:
+				return FileAccess.file_exists(_shots_dir.path_join("invite_%d.done" % scale)), 12.0)
+			check(guest_ok, "G10 : capture invitée confirmée")
+	check(_failed == 0, "G10 : matrice terminée")
+	if paired:
+		await _lot7_finish()
+	else:
+		print("G10RESULT ", _passed, " ok, ", _failed, " echec(s)")
+		_finish(0 if _failed == 0 else 1)
+
+
+@rpc("authority", "call_remote", "reliable")
+func c_g10_shot(scale: int) -> void:
+	if arena.hud.is_help_visible():
+		arena.hud.toggle_help()
+	if not await _g10_shot("invite", scale):
+		_finish(1)
+
+
+func _g10_layout() -> Dictionary:
+	var hud := arena.hud
+	var data := {}
+	var controls: Array[Control] = [hud._status, hud._coop, hud._revive, hud._encounter, hud._boss_label,
+		hud._loadout, hud._reward, hud._hint, hud._banner, hud._hero_hp, hud._partner_hp]
+	var names := ["status", "coop", "revive", "encounter", "boss", "loadout", "reward", "hint", "banner", "hp", "partner_hp"]
+	for i: int in controls.size():
+		var c := controls[i]
+		var item := {"visible": c.visible, "top": c.position.y, "bottom": c.get_rect().end.y}
+		if c is Label or c is RichTextLabel:
+			item["text"] = c.text
+		if c is ProgressBar:
+			item["value"] = c.value
+		data[names[i]] = item
+	return data
+
+
+func _g10_shot(role: String, scale: int) -> bool:
+	var w := get_window()
+	w.title = "G10 " + role
+	w.position = Vector2i.ZERO
+	w.size = Vector2i(640, 360) * scale
+	await wait_s(0.35)
+	await RenderingServer.frame_post_draw
+	var h := arena.local_hero()
+	if not is_instance_valid(h) or w.size != Vector2i(640, 360) * scale:
+		return false
+	var other := arena.hud.partner
+	var id := int(DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE))
+	var file := "%s_%d" % [role, scale]
+	var data := {"id": id, "role": role, "hero": String(h.data.hero_id), "slot": h.player_slot,
+		"partner": String(other.data.hero_id) if is_instance_valid(other) else "",
+		"size": [w.size.x, w.size.y], "sector": String(arena.encounter),
+		"large": GameSettings.large_text, "layout": _g10_layout()}
+	var f := FileAccess.open(_shots_dir.path_join(file + ".ready"), FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(data))
+	f.close()
+	return await wait_until(func() -> bool: return FileAccess.file_exists(_shots_dir.path_join(file + ".done")), 14.0)

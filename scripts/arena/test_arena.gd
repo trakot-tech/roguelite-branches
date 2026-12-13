@@ -410,6 +410,8 @@ func _ready() -> void:
 	# La fermeture de la fenêtre passe par la confirmation (sauf instance de test sans fenêtre).
 	if not net_config.has("net_test"):
 		get_tree().auto_accept_quit = false
+	hud.p04_readability_trial = not OS.has_feature("web") and not organica_rooms \
+		and net_config.get("p04_g10_hud", false) == true
 	net.arena = self
 	hero.player_slot = NetSync.HOST_SLOT
 	heroes[NetSync.HOST_SLOT] = hero
@@ -668,7 +670,10 @@ func _start_client() -> void:
 	profile.ensure_members()
 	hud.banner = "Connexion à l'hôte…" if err == OK else "Connexion impossible"
 	net.joined.connect(func(_s: int) -> void: hud.banner = "")
-	net.join_refused.connect(func(reason: String) -> void: _leave_with_message("Refusé : %s" % reason))
+	net.join_refused.connect(func(reason: String) -> void:
+		if reason == P04Troncon.DUO_REFUSAL:
+			MainMenu.suppress_direct_launch_once = true
+		_leave_with_message("Refusé : %s" % reason))
 	net.connection_failed.connect(func() -> void: _leave_with_message("Hôte injoignable"))
 	net.server_lost.connect(func() -> void: _leave_with_message("Connexion à l'hôte perdue"))
 
@@ -2675,6 +2680,9 @@ func _take_gate(gate: SectorGate) -> void:
 				and (_organica_room_id(destination) >= 0 or organica_return):
 			_prepare_organica_gate(gate, destination, String(gate.data["entry"]))
 			return
+		if _g04_pinned() and (encounter == BiomeLayout.DESCENTE or destination == BiomeLayout.DESCENTE):
+			_prepare_g04_gate(gate, destination, String(gate.data["entry"]))
+			return
 		_coop_gate_in_progress = true
 		for previous_gate: SectorGate in gates:
 			previous_gate.hold = 0.0
@@ -2736,7 +2744,7 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 				break
 		if destination == BiomeLayout.ENTRY:
 			run["puits_layout_version"] = BiomeLayout.MERCHANT_VERSION
-			if _solo_biome_rooms() and _is_p04_g04_trial() and not coop_biomes_active:
+			if (_solo_biome_rooms() and _is_p04_g04_trial()) or _is_g04_duo_host():
 				run[P04Troncon.RUN_FIELD] = P04Troncon.PILOT_ID
 			if _coop_map_travel:
 				var identity: Dictionary = _coop_travel_pending.get("identity", {})
@@ -2757,7 +2765,7 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 		_poulie_crossing = false
 		if starts_rooms:
 			run.erase("puits_layout_version")
-			if destination == BiomeLayout.ENTRY and _is_p04_g04_trial():
+			if destination == BiomeLayout.ENTRY and (_is_p04_g04_trial() or _is_g04_duo_host()):
 				run.erase(P04Troncon.RUN_FIELD)
 			if coop_biomes_active:
 				run.erase("puits_descent")
@@ -3045,7 +3053,8 @@ func _travel_world_map(destination: StringName) -> bool:
 	completed.append(run["biome"])
 	run["completed_biomes"] = completed
 	for key: String in ["biome_boss_defeated", BiomeRoomState.FIELD, BiomeRoomState.SHORTCUT_FIELD,
-			"rooms_visited", "room_rewards", "puits_descent", "puits_layout_version", ORGANICA_STOCK_VERSION_FIELD]:
+			"rooms_visited", "room_rewards", "puits_descent", "puits_layout_version", ORGANICA_STOCK_VERSION_FIELD,
+			P04Troncon.RUN_FIELD]:
 		run.erase(key)
 	if not _travel_to_sector(WorldGraph.room_start(destination), "arrival", true):
 		run = previous
@@ -3762,6 +3771,54 @@ func _commit_prepared_organica_gate() -> void:
 		_show_coop_travel_error("Chargement impossible. Les deux héros restent au départ.")
 
 
+func _is_g04_duo_host() -> bool:
+	return net.is_host() and P04Troncon.duo_requested(net_config) and save_dir == P04Troncon.duo_dir("host")
+
+
+func _g04_pinned() -> bool:
+	return _is_g04_duo_host() and run.get("biome") == String(BiomeLayout.PUITS) \
+		and run.get(P04Troncon.RUN_FIELD) == P04Troncon.PILOT_ID
+
+
+func _prepare_g04_gate(gate: SectorGate, destination: StringName, entry: String) -> void:
+	if not _coop_travel_pending.is_empty():
+		return
+	gate.hold = 0.0
+	var params := _coop_plan_params()
+	var plan := BiomeLayout.coop_plan(params)
+	var room := {} if plan.is_empty() else BiomeLayout.coop_room_def(destination, plan)
+	var foot: Variant = room.get("entries", {}).get(entry)
+	if not foot is Vector2 or not BiomeLayout.coop_travel_foot_valid(room, foot):
+		_show_coop_travel_error("Chargement impossible. Les deux héros restent au départ.")
+		return
+	_coop_travel_serial += 1
+	_coop_travel_room = room
+	_coop_travel_pending = {"id": _coop_travel_serial, "visit": sector_version,
+		"g04_gate": gate.id(), "destination": destination,
+		"identity": _coop_room_identity(destination, entry, room, params),
+		"deadline": Time.get_ticks_msec() + COOP_TRAVEL_TIMEOUT_MS}
+
+
+func _commit_g04_gate() -> void:
+	var gate := gate_by_id(_coop_travel_pending["g04_gate"])
+	var destination: StringName = _coop_travel_pending["destination"]
+	var identity: Dictionary = _coop_travel_pending["identity"]
+	var entry: String = identity["entry"]
+	if not _g04_pinned() or not is_instance_valid(gate) or not gate.is_open or not gate.visible \
+			or not _coop_team_ready() or gate.data["to"] != destination or gate.data["entry"] != entry \
+			or not gate.contains_standing_pair(hero_for_slot(NetSync.HOST_SLOT), hero_for_slot(NetSync.GUEST_SLOT)):
+		_cancel_coop_travel("Le seuil a changé ou les deux héros ne sont plus prêts.")
+		return
+	_coop_gate_in_progress = true
+	_coop_map_travel = true
+	var travelled := _travel_to_sector(destination, entry)
+	_coop_map_travel = false
+	_coop_gate_in_progress = false
+	_clear_coop_travel()
+	if not travelled:
+		_show_coop_travel_error("Chargement impossible. Les deux héros restent au départ.")
+
+
 func _clear_coop_travel() -> void:
 	_coop_travel_pending = {}
 	_coop_travel_room = {}
@@ -3783,6 +3840,9 @@ func confirm_coop_travel(serial: int, visit: int, ready: bool) -> void:
 	coop_travel_checked.emit(serial, visit, ready)
 	if not ready or Time.get_ticks_msec() >= int(_coop_travel_pending.get("deadline", 0)):
 		_cancel_coop_travel("Chargement impossible. Les deux héros restent au départ.")
+		return
+	if _coop_travel_pending.has("g04_gate"):
+		_commit_g04_gate()
 		return
 	if _coop_travel_pending.has("organica_gate"):
 		_commit_prepared_organica_gate()
@@ -4077,7 +4137,8 @@ func _process_gates(delta: float) -> void:
 		return
 	if _organica_split_pending:
 		return
-	if coop_biomes_active and (_coop_gate_in_progress or _coop_travel_pending.has("organica_gate") or not _coop_team_ready()):
+	if coop_biomes_active and (_coop_gate_in_progress or _coop_travel_pending.has("organica_gate")
+			or _coop_travel_pending.has("g04_gate") or not _coop_team_ready()):
 		gate_hint = ""
 		_reset_organica_split_hold()
 		for gate: SectorGate in gates:
@@ -5320,7 +5381,7 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 	var coop := _is_coop_recovery(snap)
 	var saved_run: Dictionary = snap["run"]
 	if saved_run.has(P04Troncon.RUN_FIELD) and (saved_run[P04Troncon.RUN_FIELD] != P04Troncon.PILOT_ID
-			or not _is_p04_g04_trial() or not room_format or coop):
+			or not room_format or (not _is_g04_duo_host() if coop else not _is_p04_g04_trial())):
 		return "reprise réservée au tronçon G04"
 	if saved_run.has(WorldGraph.EXTENDED_FIELD) and (not WorldGraph.extended_enabled(saved_run)
 			or (coop and not organica_rooms) or not room_format):
@@ -6155,6 +6216,8 @@ func _coop_plan_params(next_biome: StringName = &"") -> Dictionary:
 	if biome == BiomeLayout.PUITS and next_biome != &"":
 		params["version"] = BiomeLayout.MERCHANT_VERSION
 		params["descent"] = SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
+		if _is_g04_duo_host():
+			params[P04Troncon.DUO_WIRE] = P04Troncon.duo_signature()
 	return params
 
 
@@ -6163,6 +6226,8 @@ static func _coop_saved_plan_params(biome: StringName, seed: int, state: Diction
 	if biome == BiomeLayout.PUITS:
 		params["version"] = state.get("puits_layout_version", -1)
 		params["descent"] = state.get("puits_descent", {})
+		if state.get(P04Troncon.RUN_FIELD) == P04Troncon.PILOT_ID:
+			params[P04Troncon.DUO_WIRE] = P04Troncon.duo_signature()
 	else:
 		var plan := BiomeLayout.regional_plan(biome, seed)
 		params["version"] = plan.get("version", -1)
@@ -6210,12 +6275,17 @@ func _coop_room_from_identity(id: StringName, identity: Dictionary) -> Dictionar
 	if room.is_empty() or not entries.has(entry) or entries[entry] != identity.get("arrival", null) \
 			or BiomeLayout.coop_thresholds(room) != identity.get("thresholds", ""):
 		return {}
+	if params.has(P04Troncon.DUO_WIRE):
+		if not P04Troncon.duo_requested(net_config) or room["room_terrain"] != identity.get("terrain", {}):
+			return {}
 	room["room_terrain"] = identity.get("terrain", {})
 	if test_reject_local_map:
 		var grid: TerrainGrid = room["terrain"]
 		grid = grid.duplicate_grid()
 		grid.back[0] = 1 if grid.back[0] == 0 else 0
 		room["terrain"] = grid
+	if params.has(P04Troncon.DUO_WIRE) and MapPool.fingerprint(BiomeLayout.coop_geometry(room)) != identity.get("geometry", ""):
+		return {}
 	return room
 
 
@@ -6261,6 +6331,8 @@ func _client_check_coop_travel(preview: Dictionary) -> void:
 	if serial <= _coop_checked_travel:
 		return
 	_coop_checked_travel = serial
+	if preview.has("g04_gate") and preview.get("visit", -1) != _client_sector_version:
+		return
 	if test_hold_organica_travel_reply and preview.has("organica_gate"):
 		return  # recette : client qui disparaît avant de répondre
 	var identity: Dictionary = preview.get("identity", {})

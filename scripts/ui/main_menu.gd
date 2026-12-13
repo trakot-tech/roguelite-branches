@@ -626,6 +626,8 @@ func _parse_args() -> Dictionary:
 			cfg["net_test_legacy_coop"] = true
 		elif arg == "--p04-g04-puits":
 			cfg[P04Troncon.FLAG] = true
+		elif arg == "--p04-g10-hud":
+			cfg["p04_g10_hud"] = true
 		elif arg == "--organica-trial":
 			cfg["organica_trial"] = true
 		elif arg == "--organica-split-trial":
@@ -702,7 +704,7 @@ func _launch(cfg: Dictionary) -> void:
 		if not trial_dir.is_empty():
 			cfg["coop_profile_path"] = trial_dir.path_join("profil_coop_v4.sav")
 		cfg.merge({"save_dir": trial_dir if mode == "host" else "", "guide": false, "no_journal": true}, true)
-		if mode == "client" and not cfg.has("token"):
+		if mode == "client" and not cfg.has("token") and not P04Troncon.duo_requested(cfg):
 			cfg["token"] = _load_or_create_token(trial_dir.path_join("jeton.txt")) if not trial_dir.is_empty() \
 				else "essai-v4-%08x%08x" % [randi(), randi()]
 	if not is_organica_web_launch(cfg) and not cfg.has("hero") and ParcoursWeb.hero_override() != &"":
@@ -713,7 +715,7 @@ func _launch(cfg: Dictionary) -> void:
 	# un argument --generated/--legacy-routes garde la priorité. L'invité suit toujours l'hôte.
 	if terrain_dug and not cfg.has("generated") and not cfg.has("net_test") and cfg["mode"] != "client":
 		cfg["generated"] = true
-	if cfg["mode"] == "client" and not cfg.has("token"):
+	if cfg["mode"] == "client" and not cfg.has("token") and not P04Troncon.duo_requested(cfg):
 		cfg["token"] = _load_or_create_token()
 	# Sauvegardes : dossier normal pour le jeu ; les scénarios de test n'écrivent que si on leur
 	# donne explicitement un dossier (--save-dir), pour ne jamais toucher la vraie sauvegarde.
@@ -731,7 +733,15 @@ func _launch(cfg: Dictionary) -> void:
 			cfg.get_or_add("recovery", "resume")
 		else:
 			cfg.erase("organica_trial")
-	if P04Troncon.requested(cfg):
+	if P04Troncon.duo_requested(cfg):
+		var g04_mode: String = cfg["mode"]
+		var g04_dir := P04Troncon.duo_dir(g04_mode)
+		cfg.merge({"save_dir": g04_dir if g04_mode == "host" else "",
+			"coop_profile_path": g04_dir.path_join("profil_coop_v4.sav"),
+			"recovery": "resume", "guide": false, "no_journal": true}, true)
+		if g04_mode == "client" and not cfg.has("token"):
+			cfg["token"] = _load_or_create_token(g04_dir.path_join("jeton.txt"))
+	elif P04Troncon.requested(cfg):
 		cfg.merge({"save_dir": P04Troncon.save_dir(), "recovery": "resume",
 			"biomes": true, "biome_rooms": true, "resolved_room_dir": true, "guide": false}, true)
 	else:

@@ -40,6 +40,8 @@ var corruption_text: String = ""
 var ping_ms: float = -1.0
 
 var encounter_name: String = ""
+## G10 : test natif volontaire. Le HUD historique ne change pas sans le flag.
+var p04_readability_trial: bool = false
 var banner: String = ""
 ## Message de CE joueur seulement (jamais envoyé à l'autre joueur), affiché sous la bannière.
 var local_notice: String = ""
@@ -424,7 +426,11 @@ func _process(delta: float) -> void:
 	if boss != null:
 		var title: String = boss.boss_title() if boss.has_method("boss_title") else "Boss provisoire"
 		_boss_label.text = boss_label_text(boss, title)
+		# Le libellé près de la barre conserve le nom et la phase du boss.
+		if p04_readability_trial and title == _encounter.text:
+			_encounter.text = ""
 		_boss_bar.queue_redraw()
+	_encounter.visible = not p04_readability_trial or not _encounter.text.is_empty()
 	_set_icon_text(_loadout, _loadout_text() if is_instance_valid(hero) and hero.data != null else "")
 	_update_mastery(delta)
 	var bottom := _update_team(_layout_right())
@@ -443,6 +449,10 @@ func _process(delta: float) -> void:
 func _layout_messages(bottom: float) -> void:
 	_reward.visible = not dialogue_open and not _reward.text.is_empty()
 	_reward.size.y = _reward.get_content_height()
+	if p04_readability_trial and _reward.visible and bottom + 4.0 + _reward.size.y > 350.0:
+		var compact := _reward_text(true)
+		_set_icon_text(_reward, compact)
+		_reward.size.y = _reward.get_content_height()
 	_reward.position.y = maxf(bottom + 4.0, minf(180.0, 350.0 - _reward.size.y))
 	var limit := _reward.position.y - 4.0 if _reward.visible else 350.0
 
@@ -698,7 +708,7 @@ func _loadout_text() -> String:
 
 ## Debout sur SON piédestal : offre, puis (emplacements pleins) choix explicite de la relique à
 ## détruire et confirmation. Rien n'est jamais remplacé sans ce choix.
-func _reward_text() -> String:
+func _reward_text(compact: bool = false) -> String:
 	for node: Node in get_tree().get_nodes_in_group(&"pedestals"):
 		var p := node as RewardPedestal
 		if p == null or (p.owner_slot != hero.player_slot and p.owner_slot != RewardPedestal.FREE_SLOT) or not p.is_on_it(hero):
@@ -716,6 +726,11 @@ func _reward_text() -> String:
 				LoadoutIcons.badge(hero.loadout.technique), TechniqueDefs.display_name(hero.loadout.technique)]
 		if not p.selecting:
 			return text + "\n" + InputHints.hold(&"interact", "prendre")
+		if compact and p.selection >= 0 and p.selection < hero.loadout.relics.size():
+			var selected: StringName = hero.loadout.relics[p.selection]
+			return "Relique proposée : %s\n%s : choisir · Détruire : %s\n%s (définitif)" % [
+				p.offer_name(), InputHints.key(&"up_down"), RelicDefs.display_name(selected),
+				InputHints.hold(&"interact", "confirmer")]
 		text += "\nEmplacements pleins — %s : choisir la relique à DÉTRUIRE" % InputHints.key(&"up_down")
 		if p.selection >= 0 and p.selection < hero.loadout.relics.size():
 			var id: StringName = hero.loadout.relics[p.selection]

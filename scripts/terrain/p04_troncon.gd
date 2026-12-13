@@ -84,6 +84,38 @@ static func requested(cfg: Dictionary) -> bool:
 		and not cfg.get("dev", false) and not cfg.has("encounter"))
 
 
+const DUO_WIRE := "p04_g04_v1"
+const DUO_REFUSAL := "Ce duo d’essai nécessite une version compatible et l’option --p04-g04-puits."
+
+
+static func duo_requested(cfg: Dictionary) -> bool:
+	return (not OS.has_feature("web") and cfg.get(FLAG) == true and cfg.get("mode") in ["host", "client"]
+		and not cfg.get("organica_trial", false) and not cfg.get("organica_split_trial", false)
+		and not cfg.get("organica_web_trial", false) and not cfg.get("dev", false)
+		and not cfg.get("net_test_legacy_coop", false) and not cfg.has("encounter"))
+
+
+static func duo_dir(mode: String) -> String:
+	return "user://p04_g04_puits_duo".path_join(mode)
+
+
+# L'asset livré est immuable durant un processus. La méta coop appelle
+# coop_plan plusieurs fois par seconde : ne pas reconstruire la grille ni
+# relire le fichier sur le chemin chaud réseau. La salle reconstruit toujours
+# son terrain et contrôle son empreinte lorsqu'elle est préparée/chargée.
+static var _duo_signature_cache: Variant = null
+
+
+static func duo_signature() -> String:
+	if _duo_signature_cache == null:
+		var data := load_data()
+		var valid: bool = data.get("id") == PILOT_ID and geometry_sha256(data) == PILOT_SHA \
+			and not build(data).is_empty()
+		var sha := FileAccess.get_sha256(PILOT_PATH) if valid else ""
+		_duo_signature_cache = DUO_WIRE + ":" + sha if not sha.is_empty() else ""
+	return String(_duo_signature_cache)
+
+
 ## Variante de terrain de la Descente native, pas un nouveau nœud du graphe.
 ## Première tranche = franchissement physique. Pas de rencontre ou de récompense ajoutée.
 static func assemble_descente(def: Dictionary) -> Dictionary:
