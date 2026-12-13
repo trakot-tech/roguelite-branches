@@ -23,6 +23,8 @@ class ArenaFixture extends TestArena:
 			super._take_gate(gate, solo_exit, holder_slot)
 		elif _coop_gate_team_at_threshold(gate, holder_slot):
 			passages += 1
+			# Comme le départ classique en jeu, consommer la jauge avant l'image suivante.
+			gate.hold = 0.0
 
 	func _altar_can_use(h: Hero) -> bool:
 		return branch_altar.in_reach(h)
@@ -129,7 +131,9 @@ func run(t: Node) -> void:
 	arena.encounter = BiomeLayout.ENTRY
 	host.global_position = guest.global_position
 	guest.intent.interact_held = false
-	_step(arena, 37)
+	_step(arena, 35)
+	t.check(arena.passages == 4, "Puits · aucun passage classique avant 0,6 s")
+	_step(arena, 2)
 	t.check(arena.passages == 5, "Puits · la porte classique fonctionne encore sans action")
 	_check_wire(t)
 

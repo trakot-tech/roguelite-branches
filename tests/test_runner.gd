@@ -308,6 +308,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_organica_lot2.gd")
 	print("--- Organica, lot 3 (terrain et contraction) ---")
 	await _suite("res://tests/suite_organica_lot3.gd")
+	print("--- Organica, grille continue (données uniquement) ---")
+	await _suite("res://tests/suite_organica_grid_layout.gd")
 	print("--- Organica, lot 4 (reprises et carte mémoire) ---")
 	await _suite("res://tests/suite_organica_lot4.gd")
 	print("--- Organica, lot 6 (hostilité et premier cœur) ---")
@@ -375,6 +377,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_cb19_f3_organica_bounds.gd")
 	await _suite("res://tests/suite_cb23_remap_robuste.gd")
 	await _suite("res://tests/suite_organica_porte_bouton.gd")
+	await _suite("res://tests/suite_organica_bloc_bench.gd")
 	await _suite("res://tests/suite_cb30_remote_silence.gd")
 
 

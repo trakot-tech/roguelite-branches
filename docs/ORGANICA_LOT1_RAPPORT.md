@@ -18,3 +18,9 @@ La suite `suite_organica_lot1.gd` couvre la démo, l’accès interne, la porte,
 
 - La suite, les scénarios ENet et l'affichage en jeu restent à vérifier sur la CI de v2. Godot n'a pas été lancé sur le serveur.
 - La suite simule la coupure et intercepte la transaction au départ de l'aperçu. Le workflow **Tests (hors ligne + réseau)** couvre le transport ENet et le chargement effectif des salles.
+
+### Correction du contrôle de la porte classique
+
+- À la 36e image, la porte classique atteint le seuil sans action. Le fixture compte le départ et laisse la jauge pleine, ce qui le fait recompter à la 37e image.
+- En jeu, `_take_gate` vide les jauges dès que le départ coop est accepté. Le passage Organica précédent remet déjà sa jauge à zéro.
+- Le fixture consomme désormais la jauge et exige zéro nouveau départ à l’image 35, puis exactement un à l’image 37, avec les deux héros debout dans le seuil.

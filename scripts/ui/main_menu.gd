@@ -71,6 +71,12 @@ static var suppress_direct_launch_once: bool = false
 
 
 func _ready() -> void:
+	if OS.get_cmdline_user_args().has("--bench-organica-bloc") or ParcoursWeb.url_param("bench-organica-bloc") == "1":
+		var script := load("res://scripts/bench/organica_block_bench.gd") as GDScript
+		var bench: Node = script.new()
+		add_child(bench)
+		bench.call_deferred("launch")
+		return
 	get_tree().auto_accept_quit = true
 	var suppress_launch := suppress_direct_launch_once
 	suppress_direct_launch_once = false
