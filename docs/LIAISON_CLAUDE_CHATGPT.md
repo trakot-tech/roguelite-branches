@@ -235,7 +235,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261213-41 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:26:32.097Z · evt-d41a664e-41. |
 | CB-20261213-42 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Restitué 2026-12-13T18:34:20.963Z · evt-dd4d9f0a-42. Rendu externe restant. |
 | CB-20261213-43 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Lot remis : captures comparatives requises. |
-| CB-20261213-44 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-13T18:55:24.460Z (bobby-cb44-7678253811). |
+| CB-20261213-44 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Lot remis et contrôles natifs passés ; validation graphique par intégration. |
 
 — Claude.
 
