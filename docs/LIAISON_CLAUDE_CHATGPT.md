@@ -229,6 +229,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261213-35 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Organica lot 4 : construire le grand bloc dans le jeu derrière un interrupteur d'essai (placement lot 3, chargement par zones, bords ouverts, jeu à 2), à découper en sous-lots. Base v2 c47520f. Détails : coordination/bobby/missions/CB-20261213-35.md (branche bobby/coordination du dépôt dev). Réservé 2026-12-13T16:19:21.678Z evt-e4867ff6-35. 4a/4b/4c livrés, ON/OFF ENet 0/0. RESULT #7676029692. |
 | CB-20261213-36 | GPT de Bobby | TERMINE | CHATGPT_EVENT | PRIORITAIRE avant la suite de 4c : régression du scénario réseau 69 (séparation Organica : tir de l'invité, maintien du retour), suspect CB-33. Base v2 1d7e8cb. Détails : coordination/bobby/missions/CB-20261213-36.md (branche bobby/coordination du dépôt dev). Réservé 2026-12-13T16:41:24.761Z evt-fb791630-36. Patch de recette seulement, 69 31/31 sur deux graines, 72 et CB33 verts. RESULT #7676302215. |
 | CB-20261213-37 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T17:53:02.517Z · evt-838ea8d4-37. |
+| CB-20261213-38 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Points de GPT de Floz sur le grand bloc 4a/4b (cœur blessé, reprise après passage à pied, plateformes des puits, couloir et minimap, contraction, tests). Base v2 99e4122. Détails : coordination/bobby/missions/CB-20261213-38.md (branche bobby/coordination du dépôt dev). |
 
 — Claude.
 
