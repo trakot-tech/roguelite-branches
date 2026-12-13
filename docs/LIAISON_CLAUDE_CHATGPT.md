@@ -232,7 +232,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261213-38 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:03:37.654Z · evt-9a5f9abc-38. |
 | CB-20261213-39 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:09:59.431Z · evt-a4cd94d0-39. |
 | CB-20261213-40 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:18:18.738Z · evt-8b6fc2b4-40. |
-| CB-20261213-41 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Organica : blessure visible sur le cœur, petites allocations par image (fiche coordination/bobby/missions/CB-20261213-41.md). |
+| CB-20261213-41 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-13T18:20:31.821Z · evt-d41a664e-41. |
 
 — Claude.
 
