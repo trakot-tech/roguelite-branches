@@ -48,6 +48,10 @@ func _ready() -> void:
 	if not arena.is_node_ready():
 		await arena.ready
 	net = arena.net
+	var bastion_seed := _arg("--bastion-loss-seed", "")
+	if _has_arg("--bastion-fixture") and bastion_seed.is_valid_int():
+		net.set_simulated_conditions(net.sim_latency_ms, net.sim_loss,
+			int(bastion_seed) + (100000 if net.is_client() else 0))
 	net.test_rescue_map_ack_delay_ms = int(_arg("--rescue-hold-map-ms", "0"))
 	if net.is_client() and arena.net_config.get("organica_split_trial", false):
 		SaveStore.test_count_write_path = arena.profile_path
@@ -136,6 +140,9 @@ func _ready() -> void:
 			_timeout = 210.0
 			if _arg("--hero", "") == "faucheuse":
 				_lot5_unlock_reaper()
+		"g08_accueil_host":
+			_timeout = 170.0
+			_host_g08_accueil.call_deferred()
 		"cb07_mode_h":
 			_timeout = 60.0
 			net.test_omit_g04_mode_offer = _has_arg("--cb07-legacy-host")
@@ -402,6 +409,10 @@ func wait_until(cond: Callable, timeout: float) -> bool:
 
 
 func _finish(code: int) -> void:
+	if _has_arg("--bastion-fixture"):
+		print("NET Bastion simulation sens=%s lag_ms=%d loss=%.3f drops=%d seed=%s" %
+			["invité" if net.is_client() else "hôte", net.sim_latency_ms, net.sim_loss, net.sim_dropped,
+				_arg("--bastion-loss-seed", "défaut")])
 	if net.is_client() and arena.net_config.get("organica_split_trial", false):
 		SaveStore.test_count_write_path = ""
 	if _has_arg("--recette-trames"):
@@ -2388,7 +2399,11 @@ func _host_combo_sim() -> void:
 ## l'hôte, et l'invité reçoit la voie ("pa"). Sans voie : tir lourd normal (10 images), aucune voie reçue.
 func _host_mage_f4() -> void:
 	host_hero().use_device_input = false
-	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (Mage F4, latence simulee %d ms, perte %.0f %%)" % [net.sim_latency_ms, net.sim_loss * 100.0])
+	var connected := await wait_until(net.guest_connected, 20.0)
+	check(connected, "Connexion : invite connecte (Mage F4, latence simulee %d ms, perte %.0f %%)" % [net.sim_latency_ms, net.sim_loss * 100.0])
+	if not connected:
+		_finish(1)
+		return
 	await wait_s(0.5)
 	arena.load_sector(&"grunts")
 	await wait_s(0.5)
@@ -2397,7 +2412,14 @@ func _host_mage_f4() -> void:
 			n.queue_free()
 	for h: Hero in arena.present_heroes():
 		h.health.grant_invulnerability(1000.0)
-	check(guest_hero() != null and guest_hero().kit is MageKit, "Mage F4 : l'invite joue le Mage")
+	var mage_ready := guest_hero() != null and guest_hero().kit is MageKit
+	check(mage_ready, "Mage F4 : l'invite joue le Mage")
+	if not mage_ready:
+		if net.guest_connected():
+			c_quit.rpc_id(net._guest_peer, 1)
+			await wait_s(0.5)
+		_finish(1)
+		return
 	var p04: bool = MageKit.pilot_p04
 	var b04: bool = MageKit.pilot_b04
 	MageKit.pilot_p04 = true
@@ -2409,13 +2431,13 @@ func _host_mage_f4() -> void:
 	print("NET mesure Mage F4 a %d ms : avec voie %s ; sans voie %s" % [net.sim_latency_ms, JSON.stringify(with_path), JSON.stringify(no_path)])
 	check(with_path["bolts"] == 3 and with_path["heavies"] == 1 and no_path["bolts"] == 3 and no_path["heavies"] == 1,
 		"Mage F4 : chez l'hote, 3 tirs puis 1 tir lourd de l'invite, avec et sans voie (%d+%d, %d+%d)" % [with_path["bolts"], with_path["heavies"], no_path["bolts"], no_path["heavies"]])
-	check(with_path["delay"] >= 11 and with_path["delay"] <= 13,
-		"Mage F4 : avec une voie, le tir lourd de l'invite part 12 images apres le debut de sa preparation (+-1) (%d)" % with_path["delay"])
+	check(with_path["fired"] == 1 and with_path["pilot"] and with_path["delay"] >= 11 and with_path["delay"] <= 13,
+		"Mage F4 : avec une voie, le tir lourd de l'invite part apres 12 pas de charge moteur (+-1) (%d)" % with_path["delay"])
 	# Relevé du 11/12 (6 runs) : 9, 9, 9, 8, 9, 8 à 150 ms et 5 % de pertes ; le début de la charge est vu
 	# chez l'hôte avec une image de retard quand un paquet se perd. On garde une marge d'une image de plus
 	# vers le bas ; avec une voie, toujours 12 : les deux cas restent bien distincts (au moins 1 image d'écart).
-	check(no_path["delay"] >= 8 and no_path["delay"] <= 11 and with_path["delay"] > no_path["delay"],
-		"Mage F4 : sans voie, tir lourd normal (10 images, -2/+1 avec pertes) et plus tôt qu'avec une voie (%d)" % no_path["delay"])
+	check(no_path["fired"] == 1 and not no_path["pilot"] and no_path["delay"] >= 8 and no_path["delay"] <= 11 and with_path["delay"] > no_path["delay"],
+		"Mage F4 : sans voie, tir lourd normal (10 pas de charge, -2/+1 avec pertes) et plus tôt qu'avec une voie (%d)" % no_path["delay"])
 	check(with_path["pa"] == "pyromancien" and no_path["pa"] == "",
 		"Mage F4 : l'invite recoit la voie de son Mage (%s), et plus rien sans voie (%s)" % [with_path["pa"], no_path["pa"]])
 	c_quit.rpc_id(net._guest_peer, 0)
@@ -2432,7 +2454,19 @@ func _mage_f4_run(path: StringName) -> Dictionary:
 	place(host_hero(), 600.0, -1)
 	var lag: float = net.sim_latency_ms / 500.0
 	await wait_s(0.8 + lag)
-	var r := {"bolts": 0, "heavies": 0, "delay": -1, "pa": "?"}
+	var r := {"bolts": 0, "heavies": 0, "delay": -1, "pa": "?", "wall_frames": -1,
+		"steps": 0, "fired": 0, "pilot": false, "holds_at_windup": 0, "charge_ms": -1}
+	# NetSync applique zéro, un ou plusieurs pas de ce héros par image hôte.
+	var kit := g.kit as MageKit
+	kit.test_charge_sample = func(elapsed: float, windup: float, held: bool, pilot: bool, fires: bool) -> void:
+		r["steps"] += 1
+		if elapsed >= windup and held:
+			r["holds_at_windup"] += 1
+		if fires:
+			r["fired"] += 1
+			r["delay"] = r["steps"]
+			r["pilot"] = pilot
+			r["charge_ms"] = roundi(elapsed * 1000.0)
 	var seen: Dictionary = {}
 	var charge_frame: Array = [-1]
 	var heavy_frame: Array = [-1]
@@ -2458,8 +2492,9 @@ func _mage_f4_run(path: StringName) -> Dictionary:
 	c_play.rpc_id(net._guest_peer, [[0, tap], [15, tap], [30, tap], [40, {"heavy_pressed": true, "heavy_held": true}]])
 	await wait_s(1.5 + 2.0 * lag)
 	get_tree().physics_frame.disconnect(watcher)
+	kit.test_charge_sample = Callable()
 	if charge_frame[0] >= 0 and heavy_frame[0] >= 0:
-		r["delay"] = heavy_frame[0] - charge_frame[0]
+		r["wall_frames"] = heavy_frame[0] - charge_frame[0]
 	var v := await report()
 	r["pa"] = str(v.get("mage_pa", "?"))
 	await wait_s(0.5)
@@ -2946,6 +2981,72 @@ func c_talk(action: String) -> void:
 	tk.release(StringName(action))
 
 
+func _host_g08_accueil() -> void:
+	var paired := await wait_until(_coop_confirmed, 105.0)
+	check(paired and arena.encounter == SectorDefs.START, "G08 accueil : deux processus ENet au Refuge V4")
+	if not paired:
+		await _lot7_finish()
+		return
+	var native: Vector2 = NpcPlacer.placements(SectorDefs.START, arena.sector_def()).get(&"vernelle", Vector2.INF)
+	var enabled := _has_arg("--p04-g08-accueil")
+	var unique := await _g08_same_vernelle(native)
+	check(unique and is_instance_valid(arena._g08_welcome) == enabled,
+		"G08 accueil : un seul PNJ à sa position native, le mode vient de l'hôte")
+	if unique:
+		var visitor := guest_hero()
+		visitor.global_position = native - Vector2(44, 0)
+		visitor.velocity = Vector2.ZERO
+		if enabled:
+			var host_greeted := await wait_until(func() -> bool:
+				var p: Array = _npc_view().get("vernelle", [])
+				return p.size() == 4 and p[1] == "cane_tap" and arena._g08_welcome == null, 2.0)
+			check(host_greeted and await _g08_same_vernelle(native, "cane_tap"),
+				"G08 accueil : l'hôte déclenche le geste à l'approche de l'invité qui le voit sans flag")
+		else:
+			var guest_off := await _g08_same_vernelle(native, "idle")
+			check(guest_off and arena._g08_welcome == null and not arena.npc_talk.is_open(),
+				"G08 accueil : un flag invité seul ne change pas le comportement natif")
+	arena.world.tension = 9
+	var gate := arena.gate_by_id(&"exit_a")
+	check(is_instance_valid(gate) and gate.is_open, "G08 accueil : sortie des Puits ouverte")
+	if is_instance_valid(gate) and gate.is_open:
+		arena.smoke_gate_filter = func(id: StringName) -> bool: return id == &"exit_a"
+		_coop_travel_place(RunGraph.gate_foot(gate.data))
+		var crossed := await wait_until(func() -> bool:
+			return arena.encounter == BiomeLayout.ENTRY and _coop_confirmed(), 12.0)
+		var arrived := {}
+		if crossed:
+			arrived = await report_until(func(v: Dictionary) -> bool: return v.get("enc") == BiomeLayout.ENTRY)
+		check(crossed and not arrived.is_empty() and arena.conflict == null and arena.run_corruption() == 0
+			and arena.world.tension == 9 and _npc_view().is_empty()
+			and (arrived.get("npcs", {}) as Dictionary).is_empty()
+			and (arrived.get("cf", {}) as Dictionary).is_empty() and arrived.get("corruption", -1) == 0,
+			"G08 accueil : vrai départ V4 en duo, sans conflit, corruption ni PNJ supplémentaire")
+		if crossed:
+			arena._arrival_reason = "abandon"
+			arena.load_sector(SectorDefs.START)
+			check(await _g08_same_vernelle(native) and is_instance_valid(arena._g08_welcome) == enabled,
+				"G08 accueil : retour partagé au Refuge, même place, aucune duplication")
+	await _lot7_finish()
+
+
+func _g08_same_vernelle(expected: Vector2, anim: String = "") -> bool:
+	var local := _npc_view()
+	if local.size() != 1 or int(_client_types().get(&"npc", 0)) != 1:
+		return false
+	var host: Array = local.get("vernelle", [])
+	if host.is_empty() or host[0] != expected:
+		return false
+	var view := await report_until(func(v: Dictionary) -> bool:
+		var actors: Dictionary = v.get("npcs", {})
+		var guest: Array = actors.get("vernelle", [])
+		return v.get("enc") == SectorDefs.START and actors.size() == 1 and guest.size() == 4 \
+			and int((v.get("types", {}) as Dictionary).get(&"npc", 0)) == 1 \
+			and (guest[0] as Vector2).is_equal_approx(expected) and guest[2] == host[2] and guest[3] == host[3] \
+			and (anim.is_empty() or guest[1] == anim))
+	return not view.is_empty()
+
+
 func _host_pnj() -> void:
 	host_hero().use_device_input = false
 	var label: String = "PNJ (%s)" % ("J8" if arena.map_mode_j8() else "J7")
@@ -2982,24 +3083,45 @@ func _host_pnj() -> void:
 	check(not arena.npc_talk.is_open() and vern.current_anim() != &"talk", "%s : rien ne s'ouvre chez l'hote, la partie continue" % label)
 	var gx: float = gh.global_position.x
 	var hx: float = host_hero().global_position.x
-	var talking_seen: bool = false
+	var max_drift: float = 0.0
+	# Le RPC de recette (boîte ouverte côté invité) ne confirme pas l'intention
+	# de jeu non fiable : celle-ci voyage avec la latence et passe par la file hôte.
+	# Pendant cette convergence, aucune poussée artificielle ; le vrai mouvement
+	# reste mesuré, depuis la même origine, y compris avant le premier drapeau.
+	var await_lock_until := Time.get_ticks_msec() + 5000
+	var lock_wait_frames: int = 0
+	while not gh.intent.talking and lock_wait_frames < 40 and Time.get_ticks_msec() < await_lock_until:
+		await get_tree().physics_frame
+		lock_wait_frames += 1
+		max_drift = maxf(max_drift, absf(gh.global_position.x - gx))
+	var lock_observed: bool = gh.intent.talking
+	var before_lock_drift: float = max_drift
 	var talking_frames: int = 0
-	var first_move: int = -1  # P04 · G06 : première image où l'invité bouge (diagnostic de l'échec rare)
+	var missing_frames: PackedStringArray = []
+	var first_move: int = -1
 	for i: int in 40:
 		host_hero().intent.move = 1.0
 		if i == 10:
-			gh.velocity.x = 180.0  # poussée forcée : l'immobilisation est appliquée par la simulation de l'hôte
-		talking_seen = talking_seen or gh.intent.talking
-		talking_frames += 1 if gh.intent.talking else 0
+			gh.velocity.x = 180.0  # même poussée forcée, une fois la réception du verrou observée
+		if gh.intent.talking:
+			talking_frames += 1
+		else:
+			missing_frames.append("%d:age=%dms,seq=%d,file=%d,peer=%s,garde=%s" %
+				[i, Time.get_ticks_msec() - net._last_input_ms, net._last_applied_seq,
+					net._input_queue.size(), net.guest_connected(), net._guest_gated()])
 		await get_tree().physics_frame
-		if first_move < 0 and absf(gh.global_position.x - gx) >= 1.0:
+		var drift: float = absf(gh.global_position.x - gx)
+		max_drift = maxf(max_drift, drift)
+		if first_move < 0 and drift >= 1.0:
 			first_move = i
 	host_hero().intent.move = 0.0
-	# Trois contrôles séparés (seuils inchangés) : le journal dit lequel casse quand l'échec rare revient.
-	check(talking_seen, "%s : l'hote recoit le drapeau de conversation de l'invite (%d images sur 40)" % [label, talking_frames])
-	check(absf(gh.global_position.x - gx) < 1.0,
-		"%s : l'hote immobilise le heros de l'invite, meme pousse (ecart %.2f px, 1re image en mouvement %d, drapeau %d/40)"
-		% [label, absf(gh.global_position.x - gx), first_move, talking_frames])
+	if not missing_frames.is_empty():
+		print("NET mesure %s : images sans drapeau [%s]" % [label, "; ".join(missing_frames)])
+	check(lock_observed and talking_frames == 40,
+		"%s : l'hote recoit et conserve le drapeau de conversation de l'invite (%d images d’attente, puis %d sur 40)" % [label, lock_wait_frames, talking_frames])
+	check(max_drift < 1.0,
+		"%s : l'hote immobilise le heros de l'invite, meme pousse (ecart max %.2f px, avant verrou %.2f px, 1re image en mouvement %d, drapeau %d/40)"
+		% [label, max_drift, before_lock_drift, first_move, talking_frames])
 	check(host_hero().global_position.x > hx + 5.0,
 		"%s : pendant ce temps l'hote se deplace (%.1f px)" % [label, host_hero().global_position.x - hx])
 	c_talk.rpc_id(net._guest_peer, "jump")
@@ -4719,9 +4841,12 @@ func _host_coop_biomes_lot7() -> void:
 					[&"puits_passage", &"puits_passage", &"puits_passage", &"puits_passage", &"puits_passage"],
 					BiomeLayout.BOSS)
 			"exit_b":
-				await _lot7_round_trip(&"exit_b", BiomeLayout.CRETES_ENTRY,
-					[BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_PASSAGE, BiomeLayout.CRETES_BOSS,
-						BiomeLayout.CRETES_EXIT, &"retour_refuge"], BiomeLayout.CRETES_BOSS)
+				if _has_arg("--bastion-fixture"):
+					await _bastion_fixture()
+				else:
+					await _lot7_round_trip(&"exit_b", BiomeLayout.CRETES_ENTRY,
+						[BiomeLayout.CRETES_RAMPARTS, BiomeLayout.CRETES_PASSAGE, BiomeLayout.CRETES_BOSS,
+							BiomeLayout.CRETES_EXIT, &"retour_refuge"], BiomeLayout.CRETES_BOSS)
 			"exit_c":
 				if _has_arg("--lot7-detour"):
 					await _lot7_forest_detour()
@@ -4732,6 +4857,31 @@ func _host_coop_biomes_lot7() -> void:
 			_:
 				check(false, "Recette V4 : départ de test inconnu")
 	await _lot7_finish()
+
+
+## Recette ciblée : vraie entrée publique, puis chargement de fixture pour ne pas tester les
+## Remparts/Corniche. Arrivée, empreinte et portes vérifiées dans les deux instances.
+func _bastion_fixture() -> void:
+	if not await _lot7_cross(&"exit_b", BiomeLayout.CRETES_ENTRY):
+		return
+	arena.smoke_gate_filter = func(_gate: StringName) -> bool: return false
+	var visit := arena.sector_version
+	arena.load_sector(BiomeLayout.CRETES_BOSS, String(BiomeLayout.CRETES_PASSAGE))
+	if not await _coop_wait_crossing(BiomeLayout.CRETES_BOSS, String(BiomeLayout.CRETES_PASSAGE), visit):
+		return
+	var gate := arena.gate_by_id(BiomeLayout.CRETES_EXIT)
+	if not is_instance_valid(gate):
+		check(false, "Bastion ciblé : sortie présente")
+		return
+	if not await _lot7_fight(BiomeLayout.CRETES_EXIT, func() -> bool:
+			return is_instance_valid(gate) and gate.is_open, 95.0):
+		return
+	var last: Dictionary = arena.outcomes.back() if not arena.outcomes.is_empty() else {}
+	check(last.get("enc") == BiomeLayout.CRETES_BOSS and last.get("result") == "victory"
+		and last.get("slots") == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT], "Bastion ciblé : victoire créditée aux deux places")
+	var view := await report_until(func(v: Dictionary) -> bool:
+		return v.get("enc", &"") == BiomeLayout.CRETES_BOSS and v.get("map", {}).get("gate_states", {}) == arena.coop_gates_state())
+	check(not view.is_empty(), "Bastion ciblé : sortie de victoire répliquée côté invité")
 
 
 func _lot7_round_trip(exit_id: StringName, first_room: StringName, doors: Array[StringName],
@@ -4802,9 +4952,24 @@ func _lot7_fight(door: StringName, won: Callable, limit: float) -> bool:
 		guest_bot.defense_enabled = true
 		guest_bot.approach_locked_gate_enemies = true
 	var visit: int = arena.sector_version
+	var bastion := arena.encounter == BiomeLayout.CRETES_BOSS
+	var started_ms := Time.get_ticks_msec()
+	var started_tick := Engine.get_physics_frames()
+	var boss := arena.tier_boss if bastion else null
+	var samples: Array[String] = []
+	var next_sample: Array[int] = [started_ms]
 	await wait_until(func() -> bool:
+		if bastion and Time.get_ticks_msec() >= next_sample[0]:
+			next_sample[0] = Time.get_ticks_msec() + 2000
+			samples.append(_bastion_diag(boss, host_bot, guest_bot, started_ms, started_tick))
 		return arena.sector_version != visit or won.call() or arena._resolved and arena._respawn_timer >= 0.0, limit)
 	var victory: bool = arena.sector_version == visit and won.call()
+	if bastion and (not victory or _has_arg("--bastion-fixture")):
+		print("NET Bastion issue=%s" % ("victoire" if victory else ("visite changée" if arena.sector_version != visit
+			else ("défaite" if arena._resolved and arena._respawn_timer >= 0.0 else "délai"))))
+		for sample: String in samples:
+			print(sample)
+		print(_bastion_diag(boss, host_bot, guest_bot, started_ms, started_tick))
 	check(victory, "Recette V4 : combat gagné par les commandes ordinaires en %s" % arena.encounter)
 	host_bot.set_physics_process(false)
 	host_bot.queue_free()
@@ -4817,6 +4982,20 @@ func _lot7_fight(door: StringName, won: Callable, limit: float) -> bool:
 		await wait_s(0.55)
 		_coop_guest_door(&"")
 	return victory
+
+
+func _bastion_diag(boss: TierBoss, host: HeroBot, guest: HeroBot, start_ms: int, start_tick: int) -> String:
+	return "NET Bastion ms=%d ticks=%d pv=%d position=%s hôte=%s invité=%s drops=%d entrées fusionnées=%d" % [
+		Time.get_ticks_msec() - start_ms, Engine.get_physics_frames() - start_tick,
+		boss.health.hp if is_instance_valid(boss) else -1, boss.global_position if is_instance_valid(boss) else Vector2.ZERO,
+		_bastion_diag_bot(host), _bastion_diag_bot(guest), net.sim_dropped, net.inputs_merged]
+
+
+func _bastion_diag_bot(bot: HeroBot) -> String:
+	if not is_instance_valid(bot) or not is_instance_valid(bot.hero):
+		return "absent"
+	var h := bot.hero
+	return "%s:%d:%s:%s" % [h.data.hero_id, h.health.hp, h.global_position, bot.last_action]
 
 
 func _lot7_forest_detour() -> void:

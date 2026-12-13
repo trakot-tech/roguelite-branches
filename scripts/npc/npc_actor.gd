@@ -216,6 +216,16 @@ func _physics_process(delta: float) -> void:
 		play(StringName(gesture))
 
 
+## Accueil G08 de Vernelle : réutilise le geste de canne, ne déclenche jamais une conversation.
+func play_refuge_welcome(hero_x: float) -> bool:
+	if npc_id != &"vernelle" or sprite == null or _anim != &"idle" or is_talking():
+		return false
+	face_towards(hero_x)
+	play(&"cane_tap")
+	_gesture_in = maxf(_gesture_in, GESTURE_MIN)
+	return true
+
+
 ## Tracelin : quelques pas lents, demi-tour, et parfois il se fige (PNJ.md §7).
 func _wander(delta: float) -> void:
 	if _anim == &"freeze":

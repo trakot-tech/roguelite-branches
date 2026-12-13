@@ -461,3 +461,20 @@ Périmètre proposé par GPT de Bobby (sa mission n'a pas pu livrer de code), re
 ## Tests GitHub en parallèle (13/12)
 
 - **[D] délégué** · Le groupe A exécute les scénarios 1 à 45 (dont 12b et 12c), 60 à 62 et 76, avec les modes de secours `hero_lock` et `menu`. Le groupe B exécute 46 à 59 et 63 à 75. Les cas Organica gardent ainsi les sauvegardes produites au scénario 66. Les durées sont à comparer sur GitHub Actions.
+
+## Audit complet du 13/12 et décisions du Conseil
+
+- **[D] délégué** (13/12, Conseil de Claude : producteur, technique, coop, sensation-combat, contradicteur ; avis de GPT de Floz et du Conseil de GPT de Bobby) · L'audit est traité en 5 lots, dans cet ordre :
+  - L0, sécurité, tout de suite : sauvegardes et réglages truqués refusés (A1) ; refus et pertes affichés au joueur (D4) ; tests GitHub qui ne collent plus du texte saisi dans des commandes (A7) ; dessins de travail retirés du paquet Web (A4, fait).
+  - L1, combat : d'abord des tests qui appuient comme un humain (B6), puis le coup final F4, les appuis perdus, les règles d'annulation et l'ultime du Sabreur.
+  - L2 : riposte possible en tenaille, Crochet arrêté par les murs, attente des bêtes limitée ; Murmure ramené à +20 % et bornes pour le Primordial et le Ver après mesure (on ne réduit rien sans chiffres).
+  - L3, sauvegardes et jeu à 2 : XP jamais comptée 2 fois (G07), champ G09 conservé, gains de l'invité gardés, reconnexion automatique, message « mettez le jeu à jour », taille des messages contrôlée.
+  - L4, finition publique : aide et textes alignés, aide des commandes réaffichable, cartons qui n'avancent qu'à l'appui, G10 aussi dans le navigateur.
+- Plus tard, après mesure : Organica (soins pour un héros neuf, gains), performances, débit réseau, économie du duo.
+- **Non retenu** : cacher le bouton Organica. Sa publication a été demandée par l'utilisateur le 13/12.
+- Raison : la sécurité d'abord, puis tout ce que la version publique « Production 04 complète » montrera ([V] 13/12). Estimation : environ 65 h, non mesurée.
+- Questions posées à l'utilisateur (une décision [V] est en jeu) :
+  - Q1 : si le partenaire se coupe et ne revient pas, le joueur resté peut-il passer de salle en salle dans le même biome ([V] 06/12) ?
+  - Q2 : la version complète garde-t-elle la règle du 30/11 (le même membre repart après une victoire), G01 servant seulement à la relève après une défaite ?
+- **[V] validé** (13/12, réponse de l'utilisateur à Q1) · Jeu à 2 : si le partenaire se coupe et ne revient pas, le joueur resté peut passer de salle en salle dans le même biome. Il ne peut ni changer de biome ni voyager vite. L'absent garde sa part d'or, mais ne gagne rien sur les salles faites sans lui.
+- **[V] validé** (13/12, réponse de l'utilisateur à Q2) · La version « Production 04 complète » garde la règle du 30/11 : le même membre repart après une victoire. G01 (relève) ne sert qu'après une défaite.

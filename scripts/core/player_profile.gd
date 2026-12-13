@@ -13,6 +13,7 @@ const KIND: String = "profil"
 ## Version du CONTENU du profil (distincte du format d'enveloppe de SaveStore).
 const VERSION: int = 2  # V2.5 : carnet de progression (ProgressBook)
 const FILE: String = "profil.sav"
+const _G09_FIELD := "p04_g09"
 
 var members: Dictionary = {}
 var techniques: Array[StringName] = []
@@ -34,6 +35,10 @@ var retenue_note: bool = false
 ## P04 · G07 (essai) : carnet personnel des repères (Carnet) et invites déjà montrées à ce profil.
 var carnet: Dictionary = {}
 var hints_seen: Array[String] = []
+
+## Conteneur délibérément opaque : clé absente ≠ valeur vide ou nulle.
+## Seul l’outil G09 interprète son contenu. Le jeu conserve les données telles quelles.
+var _g09_field: Dictionary = {}
 
 
 ## Chemin du profil : dans le dossier de sauvegarde, à côté du monde. « Nouveau monde » l'épargne
@@ -78,6 +83,7 @@ func to_dict() -> Dictionary:
 		d["carnet"] = carnet.duplicate()
 	if not hints_seen.is_empty():
 		d["hints_seen"] = hints_seen.duplicate()
+	d.merge(_g09_field.duplicate(true))
 	return d
 
 
@@ -93,6 +99,8 @@ func mark_hint(id: String) -> bool:
 ## acceptée en lecture (champs inconnus ignorés). Jamais de plantage.
 static func from_dict(d: Dictionary) -> PlayerProfile:
 	var p := PlayerProfile.new()
+	if d.has(_G09_FIELD):
+		p._g09_field = {_G09_FIELD: d[_G09_FIELD]}.duplicate(true)
 	p.retenue_note = d.get("retenue_note", false) == true
 	var roster: Variant = d.get("members")
 	if roster is Dictionary:
@@ -258,6 +266,8 @@ static func secure_before_archive(save_dir: String) -> bool:
 	if back.is_empty() or SaveStore.last_error != "":
 		return false
 	var q := from_dict(back)
+	if q._g09_field != p._g09_field:
+		return false
 	for t: StringName in p.techniques:
 		if not q.techniques.has(t):
 			return false

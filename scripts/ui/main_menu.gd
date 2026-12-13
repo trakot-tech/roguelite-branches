@@ -1,5 +1,7 @@
 class_name MainMenu
 extends Control
+
+const P04_PREVIEW := preload("res://scripts/core/production04_preview.gd")
 ## Menu principal (J7) : entièrement utilisable au clavier, à la manette ou à la souris.
 ## Écrans : présentation de la démo (au premier lancement, puis sur demande), menu, rejoindre,
 ## options, nouveau monde (avec confirmation ; l'ancien monde est ARCHIVÉ, jamais effacé).
@@ -144,6 +146,8 @@ func _start_puits_smoke() -> void:
 		_hero_button.pressed.emit()
 	if _puits_smoke.get("phase", "") == "resume":
 		(_first_focus[&"main"] as Button).pressed.emit()
+	elif P04_PREVIEW.available() and not _puits_smoke.get("final", false):
+		_launch_production04_web()
 	else:
 		_solo_button.pressed.emit()
 
@@ -244,6 +248,10 @@ func _build_main() -> void:
 		var try_organica := _button("Essayer Organica (solo, essai)", _launch_organica_web)
 		try_organica.name = &"TryOrganicaWeb"
 		box.add_child(try_organica)
+	if P04_PREVIEW.available():
+		var try_p04 := _button("Essayer Production 04 (candidats solo)", _launch_production04_web)
+		try_p04.name = &"TryProduction04Web"
+		box.add_child(try_p04)
 	if not storage_persistent():
 		var warn := _label(STORAGE_WARNING, 11)
 		warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -582,6 +590,11 @@ func _launch_organica_web() -> void:
 		"guide": false, "no_journal": true})
 
 
+func _launch_production04_web() -> void:
+	if P04_PREVIEW.available():
+		_launch({"mode": "solo", P04_PREVIEW.KEY: true})
+
+
 static var force_no_coop: bool = false  # tests : simule la version navigateur
 static var force_storage_volatile: bool = false  # tests : simule un navigateur sans stockage persistant
 const STORAGE_WARNING: String = "Attention : ce navigateur ne conserve pas les sauvegardes (navigation privée ou stockage bloqué). La partie sera perdue en fermant la page."
@@ -749,6 +762,7 @@ func _launch(cfg: Dictionary) -> void:
 		cfg.get_or_add("recovery", "resume")
 	else:
 		cfg.erase(P04Troncon.FLAG)
+	P04_PREVIEW.configure(cfg)
 	var configured := cfg.duplicate()
 	_configure_flow(configured, experimental_rooms and not bool(cfg.get("resolved_room_dir", false)))
 	var dir: String = configured.get("save_dir", "")

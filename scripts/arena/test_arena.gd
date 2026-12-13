@@ -1,5 +1,7 @@
 class_name TestArena
 extends Node2D
+
+const P04_PREVIEW := preload("res://scripts/core/production04_preview.gd")
 ## Monde de jeu du prototype : expédition (refuge → route A ou B → carrefour → repaire) et
 ## rencontres de test (touches 1/2/3). Solo, ou coop en ligne à deux (hôte autoritaire, NetSync).
 ## Géométrie placeholder construite en code depuis SectorDefs (validée par RunGraph).
@@ -48,6 +50,7 @@ const PLATFORM_COLOR := Color(0.4, 0.43, 0.55)
 const RESPAWN_DELAY: float = 1.5
 const BACK_TO_MENU_DELAY: float = 2.5
 const GUEST_SPAWN_OFFSET := Vector2(24, 0)
+const G08_WELCOME_RADIUS := 52.0  # le placement automatique des deux héros reste hors portée
 const REJOIN_IFRAMES: float = 1.5
 const REJOIN_PROTECTION_COOLDOWN: float = 30.0
 ## Délai minimal entre deux changements de héros (outil de test, sans avantage).
@@ -337,6 +340,7 @@ var actors: Node2D:
 var pause_menu: PauseMenu
 ## PNJ : conversations du joueur local (boîte de dialogue locale, chaque machine la sienne).
 var npc_talk: NpcTalk
+var _g08_welcome: NpcActor
 var branch_altar: BranchAltar
 var biome_merchant: BiomeMerchant
 var _client_coop_gold: Vector2i = Vector2i.ZERO
@@ -402,6 +406,7 @@ func _ready() -> void:
 		get_tree().auto_accept_quit = false
 	hud.p04_readability_trial = not OS.has_feature("web") and not organica_rooms \
 		and net_config.get("p04_g10_hud", false) == true
+	production04_profile_active = P04_PREVIEW.apply(self)
 	net.arena = self
 	hero.player_slot = NetSync.HOST_SLOT
 	heroes[NetSync.HOST_SLOT] = hero
@@ -1841,7 +1846,9 @@ func request_branch_altar(h: Hero) -> bool:
 			_altar_request = randi_range(1, 2147483647)
 			net.send_progress_summary({"id": _altar_request, "visit": _client_sector_version, "path": next})
 	elif ProgressBook.choose_path(profile.progress, BranchAltar.HERO, next):
-		progress_changed()
+		_progress_dirty = true
+		_save_altar_path(next)
+		net.send_progress_summary()
 		_sync_progress()
 		hud.banner = "Voie active · %s" % ProgressDefs.PATHS[next]["label"]
 	return true
@@ -1878,7 +1885,7 @@ func _apply_altar_reply(raw: Variant) -> void:
 	var path := StringName(str(raw.get("path", "")))
 	if profile != null and path != &"" and ProgressBook.choose_path(profile.progress, BranchAltar.HERO, path):
 		_progress_dirty = true
-		_save_guest_profile()
+		_save_altar_path(path)
 
 
 ## Invite d'examen commune aux deux pistes (ambre d'abord, puis piquet) : même appui court, même paquet réseau.
@@ -2042,12 +2049,76 @@ func _landmark_safe(h: Hero) -> bool:
 	return true
 
 
-## Le carnet et les invites vont dans le profil de ce joueur (hôte comme invité).
+## Une écriture locale en pleine expédition ne doit jamais rendre durables les gains
+## que la reprise de seuil rejouera. Partir du profil brut conserve aussi les champs inconnus.
+func _read_selective_profile() -> Dictionary:
+	var persisted := SaveStore.read(profile_path, PlayerProfile.KIND)
+	if not persisted.is_empty() and SaveStore.last_error == "":
+		return persisted
+	if SaveStore.last_error == "absent" and not FileAccess.file_exists(profile_path) \
+			and not FileAccess.file_exists(profile_path + ".bak") and not DirAccess.dir_exists_absolute(profile_path) \
+			and not DirAccess.dir_exists_absolute(profile_path + ".bak"):
+		return PlayerProfile.new().to_dict()
+	# Ne pas transformer une relecture de secours ou un diagnostic d'illisibilité en écrasement.
+	return {}
+
+
+func _write_selective_profile(persisted: Dictionary, context: String) -> void:
+	if persisted.is_empty():
+		save_log.append("échec écriture " + context + " : profil principal indisponible")
+	elif not SaveStore.write(profile_path, PlayerProfile.KIND, persisted, false, false):
+		save_log.append("échec écriture " + context + " : " + SaveStore.last_error)
+
+
+## Le carnet et les invites restent personnels, au-delà d'une interruption d'expédition.
 func _save_landmark_profile() -> void:
 	if profile == null or profile_path == "":
 		return
-	if not profile.save(profile_path):
-		save_log.append("échec écriture du carnet : " + SaveStore.last_error)
+	var persisted := _read_selective_profile()
+	if not persisted.is_empty():
+		var carnet := Carnet.sanitize(persisted.get("carnet", {}))
+		for poi: StringName in Carnet.LANDMARKS:
+			var current := Carnet.state(profile.carnet, poi)
+			if Carnet.STATES.find(current) > Carnet.STATES.find(Carnet.state(carnet, poi)):
+				carnet[String(poi)] = String(current)
+		if not carnet.is_empty():
+			persisted["carnet"] = carnet
+		var hints: Variant = persisted.get("hints_seen", [])
+		var merged: Array = hints.duplicate() if hints is Array else []
+		for hint: String in profile.hints_seen:
+			if not merged.has(hint):
+				merged.append(hint)
+		if not merged.is_empty():
+			persisted["hints_seen"] = merged
+	_write_selective_profile(persisted, "du carnet")
+
+
+## L'autel ne persiste que la voie choisie, y compris si cette seule voie vient d'être débloquée.
+## Le lecteur ordinaire invalide une voie active qui n'est pas dans la liste des voies acquises.
+func _save_altar_path(path: StringName) -> void:
+	if profile == null or profile_path == "":
+		return
+	var current := ProgressBook.hero(profile.progress, BranchAltar.HERO)
+	if not current.get("paths", []).has(path) or not ProgressDefs.paths_of(BranchAltar.HERO).has(path):
+		return
+	var persisted := _read_selective_profile()
+	if not persisted.is_empty():
+		var book: Variant = persisted.get("progress", {})
+		var heroes_book: Variant = book.get("heroes", {}) if book is Dictionary else null
+		var hero_book: Variant = heroes_book.get(BranchAltar.HERO, {}) if heroes_book is Dictionary else null
+		var unlocked: Variant = hero_book.get("paths", []) if hero_book is Dictionary else null
+		if not unlocked is Array:
+			save_log.append("échec écriture de la voie : progression relue inutilisable")
+			return
+		var unlocked_paths: Array = unlocked.duplicate()
+		if not unlocked_paths.has(path):
+			unlocked_paths.append(path)
+		hero_book["path"] = path
+		hero_book["paths"] = unlocked_paths
+		heroes_book[BranchAltar.HERO] = hero_book
+		book["heroes"] = heroes_book
+		persisted["progress"] = book
+	_write_selective_profile(persisted, "de la voie")
 
 
 ## P04 · G07 : pose la météo de décor (jamais avec la brume, qui a déjà son propre voile).
@@ -2173,6 +2244,31 @@ func _spawn_npcs(id: StringName, def: Dictionary) -> void:
 			a.wander_min = span.x
 			a.wander_max = span.y
 		actors.add_child(a)
+		if npc == &"vernelle" and id == SectorDefs.START and biome_run and _g08_refuge_welcome_enabled():
+			_g08_welcome = a
+
+
+## Commutateur natif de recette : ni navigateur, ni vue invitée, ni essai Organica.
+func _g08_refuge_welcome_enabled() -> bool:
+	return not _is_remote_view() and not OS.has_feature("web") \
+		and not bool(net_config.get("organica_trial", false)) \
+		and not bool(net_config.get("organica_split_trial", false)) \
+		and not bool(net_config.get("organica_mirror_trial", false)) \
+		and (OS.get_cmdline_user_args().has("--p04-g08-accueil") or bool(net_config.get("p04_g08_accueil", false)))
+
+
+## Un geste non verbal au poste d'accueil natif, une fois par visite et seulement à l'approche.
+## L'animation de Vernelle est déjà transmise par l'instantané du PNJ ; aucun état de réseau/sauvegarde neuf.
+func _step_g08_welcome() -> void:
+	if not is_instance_valid(_g08_welcome) or _g08_welcome.get_parent() != actors:
+		_g08_welcome = null
+		return
+	for h: Hero in present_heroes():
+		if not h.is_dead() and not h.dialogue_lock \
+				and h.global_position.distance_squared_to(_g08_welcome.global_position) <= G08_WELCOME_RADIUS * G08_WELCOME_RADIUS \
+				and _g08_welcome.play_refuge_welcome(h.global_position.x):
+			_g08_welcome = null
+			return
 
 
 ## Où se tient Tracelin (&"" = refuge) : au refuge tant que le surnaturel n'a pas été vu ; ensuite à l'entrée de la
@@ -4098,6 +4194,8 @@ func swap_hero_for_slot(slot: int) -> bool:
 func _physics_process(delta: float) -> void:
 	_sync_progress()
 	_step_landmarks()
+	if _g08_welcome != null:
+		_step_g08_welcome()
 	if _is_remote_view():
 		if is_instance_valid(biome_merchant) and not _client_loading:
 			biome_merchant.update_offer(local_hero(), run, delta, true, true, false, _client_coop_gold.x)
@@ -5873,6 +5971,7 @@ func accept_guest_roster(roster: Dictionary) -> void:
 ## liste des disparus. La progression reste celle du profil et de la classe. Une reprise ne passe
 ## jamais par ici (pas de nouvelle graine). Après une chute, la relève normale suffit : pas de 2e rotation.
 ## La Faucheuse n'est pas un clan : ce lot ne la touche pas.
+var production04_profile_active: bool = false
 var p04_fresh_rotation: bool = false
 
 ## P04 · G02 (essai, coupé par défaut) : poulie des Crêtes (2 postes de contrepoids) et reçu écrit au

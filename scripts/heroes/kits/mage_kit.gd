@@ -106,6 +106,8 @@ var _pilot_new_press: bool = false
 var _pilot_since_shot: float = 0.0
 var _pilot_f4: bool = false
 var _pilot_shot_frame: int = -1
+## Sonde de recette : un appel par vrai pas de charge, juste avant le tir.
+var test_charge_sample: Callable
 ## Vrai quand le retour ouvert vient d'un tir lourd lié (C→T) : un T de plus y devient H3 (essai P04).
 var _return_from_heavy: bool = false
 ## Voie du Mage reçue de l'hôte (chez l'invité, dont le héros n'a pas de résumé de progression).
@@ -450,7 +452,10 @@ func tick_act(hero: Hero, delta: float) -> void:
 		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 			Sfx.play(&"charged")
 		var windup: float = PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP
-		if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
+		var fires: bool = hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held)
+		if test_charge_sample.is_valid():
+			test_charge_sample.call(hero.act_time, windup, hero.intent.heavy_held, _pilot_f4, fires)
+		if fires:
 			_heavy_shot(hero, hero.act_time >= CHARGE_TIME)
 	elif hero.act == Hero.Act.PLUNGE:
 		if hero.is_on_floor():

@@ -66,9 +66,12 @@ func _exercise(t: Node, dir: String, name: String, fixture: Dictionary) -> void:
 		and FileAccess.get_sha256(path + ".bak") == old_backup and SaveStore.test_all_write_calls == calls,
 		"G09 %s : deuxième passage sans écriture, fichiers strictement identiques" % name)
 	var native_after := PlayerProfile.from_dict(migrated)
-	t.check(native_after.to_dict() == native_before.to_dict()
+	var gameplay_projection := native_after.to_dict()
+	var carried_marker: Variant = gameplay_projection.get(Migration.FIELD)
+	gameplay_projection.erase(Migration.FIELD)
+	t.check(carried_marker == marker and gameplay_projection == native_before.to_dict()
 		and native_after.faucheuse_unlocked() == native_before.faucheuse_unlocked(),
-		"G09 %s : le lecteur de la version précédente retrouve la même progression" % name)
+		"G09 %s : données ajoutées préservées, progression de jeu inchangée" % name)
 	var old_copy := dir.path_join(name + ".repli.sav")
 	var moved := DirAccess.copy_absolute(path + Migration.BACKUP_SUFFIX, old_copy) == OK
 	t.check(moved and FileAccess.get_sha256(old_copy) == before
