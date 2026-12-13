@@ -44,6 +44,10 @@ const MAX_ENET_PEERS: int = 2
 const HANDSHAKE_TIMEOUT_MS: int = 3000
 ## Sans intention reçue depuis ce délai, le héros de l'invité est mis au neutre (coupure brutale).
 const INPUT_STALE_MS: int = 250
+## Les paquets ENet/instantanés peuvent survivre à la perte de toutes les commandes.
+## Au-delà de ce silence d'ACK (hors portes/chargement/secours), on libère le transport,
+## pas la place : le même jeton peut reprendre avec des séquences remises à zéro.
+const INPUT_ACK_TIMEOUT_MS: int = 3000
 ## Sans instantané depuis ce délai, l'invité considère l'hôte perdu.
 const SNAPSHOT_STALE_MS: int = 3000
 ## Détection de coupure ENet (ms) : plus courte que le défaut (~30 s).
@@ -145,6 +149,8 @@ var _pending_peers: Dictionary = {}
 var _pending_join_options: Dictionary = {}
 var _remote_intent := HeroIntent.new()
 var _last_input_ms: int = 0
+var _input_ack_clock_ms: int = 0
+var _input_silenced: bool = false
 var _last_seq: int = -1
 var _last_amber_tap: int = -1
 var _amber_tap_seq: int = -1
@@ -368,6 +374,13 @@ func _choose_g04_mode(mode_name: String) -> void:
 		return
 	_g04_wait_mode = false
 	_join_token = arena.select_g04_client_identity(mode_name == "pilot")
+	if _join_token.is_empty():
+		# La négociation était anonyme ; n'envoyer ni demande de place ni catalogue.
+		MainMenu.suppress_direct_launch_once = true
+		join_refused.emit(MainMenu.TOKEN_WRITE_REFUSAL)
+		if is_client():
+			close()
+		return
 	_send_join_request()
 
 
@@ -782,6 +795,19 @@ func _reset_input_tracking() -> void:
 	_input_queue.clear()
 	_last_counts = zero_counts()
 	_last_input_ms = Time.get_ticks_msec()
+	_input_ack_clock_ms = _last_input_ms
+	_input_silenced = false
+
+
+## Uniquement le pair qui occupe encore la place ; le même chemin que la vraie
+## déconnexion garde le corps, le jeton et les gains pour une reprise normale.
+func _disconnect_stalled_input() -> void:
+	var peer := _guest_peer
+	if peer == 0:
+		return
+	_on_peer_disconnected(peer)
+	if _peer != null and multiplayer.get_peers().has(peer):
+		_peer.disconnect_peer(peer)
 
 
 ## Intention de l'invité : non fiable et ordonnée (seule la plus récente compte).
@@ -814,6 +840,8 @@ func _rpc_input(data: PackedFloat32Array) -> void:
 ## Les intentions déjà reçues appartiennent à l'ancienne carte. Garder la séquence
 ## et les compteurs de fronts, mais ne pas combler le saut de séquence à la reprise.
 func host_begin_map_visit() -> void:
+	_input_ack_clock_ms = Time.get_ticks_msec()
+	_input_silenced = false
 	if not _input_queue.is_empty():
 		_discard_input_edges(_input_queue.back())
 	_input_queue.clear()
@@ -1170,7 +1198,11 @@ func _physics_process(delta: float) -> void:
 		# Le transport et la validation de place tournent ; ni pas de héros,
 		# ni simulation d'entrée pendant le gel de la salle.
 		if arena.coop_rescue_waiting():
+			_input_ack_clock_ms = now
 			return
+		var input_gated := _guest_peer != 0 and _guest_gated()
+		if input_gated:
+			_input_ack_clock_ms = now  # le client n'envoie pas de commande en attendant sa carte
 		var guest := arena.hero_for_slot(GUEST_SLOT)
 		if guest != null and guest.absent:
 			guest.input_driven = false
@@ -1190,10 +1222,15 @@ func _physics_process(delta: float) -> void:
 			# d'accélérer le héros en envoyant plus d'intentions (ou des séquences « trouées »).
 			_step_tokens = mini(_step_tokens + 1, MAX_INPUT_QUEUE)
 			if live:
+				_input_silenced = false
+				var previous_ack := _last_applied_seq
 				if _input_queue.is_empty():
 					starved_frames += 1
-				# Invulnérabilité et timers de PV au temps de l'hôte (pas au rythme des intentions).
-				guest.health.tick(delta)
+				# Horloges d'autorité au temps hôte, même dans la grâce avant le neutre.
+				if _input_queue.is_empty() and _last_applied_seq > 0:
+					guest.tick_remote_input_silence(delta)
+				else:
+					guest.health.tick(delta)
 				while _input_queue.size() > MAX_INPUT_BACKLOG:
 					var discarded: PackedFloat32Array = _input_queue.pop_front()
 					_apply_input_packet(discarded)
@@ -1218,14 +1255,22 @@ func _physics_process(delta: float) -> void:
 					_apply_amber_tap(data, guest)
 					_step_tokens -= gap
 					steps_gap_filled += gap - 1
+				if _last_applied_seq > previous_ack:
+					_input_ack_clock_ms = now
 			else:
-				if waiting_on_input:
-					# Le personnage n'avance pas, mais l'autorité des dégâts ne gèle pas.
-					guest.health.tick(delta)
 				if _guest_peer != 0:
-					_remote_intent = HeroIntent.new()  # coupure brutale : plus rien n'est « maintenu »
+					_remote_intent = HeroIntent.new()
 				guest.intent.copy_from(_remote_intent)
 				_remote_intent.clear_edges()
+				if waiting_on_input:
+					# Interrompre la commande ET sa vitesse résiduelle sans appeler step().
+					# Ne pas effacer l'impulsion d'un coup subi ou la vitesse verticale.
+					if not _input_silenced and guest.state not in [Hero.State.HURT, Hero.State.DEAD]:
+						guest.velocity.x = 0.0
+					_input_silenced = true
+					guest.tick_remote_input_silence(delta)
+					if not input_gated and not arena.coop_rescue_waiting() and now - _input_ack_clock_ms >= INPUT_ACK_TIMEOUT_MS:
+						_disconnect_stalled_input()
 	elif is_client() and local_slot != 0 and _peer != null:
 		if now - _last_snapshot_ms > SNAPSHOT_STALE_MS:
 			_emit_server_lost()

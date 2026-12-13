@@ -1,9 +1,6 @@
 class_name SectorGate
 extends Node2D
-## Sortie physique d'un secteur. Le passage se fait en S'Y TENANT (pas de menu de destination).
-## Règle de groupe [P] : tous les héros présents doivent être debout et dans la sortie pendant
-## HOLD_TIME ; l'hôte arbitre. Une sortie « requires_clear » reste fermée tant que la rencontre
-## n'est pas gagnée (retour provisoire du repaire).
+## Sortie physique d’un secteur. L’hôte arbitre le maintien selon le biome.
 
 const HOLD_TIME: float = 0.6
 const OPEN_COLOR := Color(0.55, 0.85, 0.75)
@@ -24,11 +21,14 @@ var is_open: bool = true:
 		is_open = value
 		if _dirty_redraw and changed:
 			_redraw_changed_visual()
-## Progression du passage (0..1) : remplie quand toute l'équipe est dans la sortie.
+var _action_seconds: Dictionary = {}
+## Progression du passage (0..1).
 var hold: float = 0.0:
 	set(value):
 		var changed := hold != value
 		hold = value
+		if value <= 0.0:
+			_action_seconds.clear()
 		if _dirty_redraw and changed:
 			_redraw_changed_visual()
 var _sheet: Texture2D  # référence gardée (sinon texture libérée = blanc)
@@ -105,6 +105,24 @@ func rect() -> Rect2:
 func contains(h: Hero) -> bool:
 	var r: Rect2 = rect().grow_individual(2.0, 0.0, 2.0, 2.0)
 	return r.has_point(h.global_position + Vector2(0, -2))
+
+
+## Chaque place cumule son propre maintien continu.
+func step_action_hold(holding: Array[Hero], delta: float) -> int:
+	var next := {}
+	var longest := 0.0
+	var confirmed := 0
+	for h: Hero in holding:
+		var slot := h.player_slot
+		var elapsed := float(_action_seconds.get(slot, 0.0)) + delta
+		next[slot] = elapsed
+		longest = maxf(longest, elapsed)
+		if confirmed == 0 and elapsed >= HOLD_TIME - 0.000001:
+			confirmed = slot
+	_action_seconds = next
+	hold = 1.0 if confirmed != 0 else longest / HOLD_TIME
+	request_visual_redraw()
+	return confirmed
 
 
 ## Confirmation du même seuil par les deux places de l’essai coop.

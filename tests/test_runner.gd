@@ -98,6 +98,7 @@ func _run_all() -> void:
 	print("--- Debut guide (etapes au vrai geste, J7 et J8, coop, passage) ---")
 	await _suite("res://tests/suite_debut_guide.gd")
 	await _suite("res://tests/suite_cb24_help_scroll.gd")
+	await _suite("res://tests/suite_cb28_progression_oracle.gd")
 	await _suite("res://tests/suite_cb24_help_movement.gd")
 	await _suite("res://tests/suite_cb24_guide_input.gd")
 	print("--- Decors places automatiquement (J7 et J8) ---")
@@ -373,6 +374,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_cb19_f1_murmure.gd")
 	await _suite("res://tests/suite_cb19_f3_organica_bounds.gd")
 	await _suite("res://tests/suite_cb23_remap_robuste.gd")
+	await _suite("res://tests/suite_organica_porte_bouton.gd")
+	await _suite("res://tests/suite_cb30_remote_silence.gd")
 
 
 # --- Aides ----------------------------------------------------------------

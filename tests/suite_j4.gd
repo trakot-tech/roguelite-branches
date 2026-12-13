@@ -208,14 +208,16 @@ func test_host_stale_inputs_do_not_advance_ack() -> void:
 	net._last_input_ms = Time.get_ticks_msec() - NetSync.INPUT_STALE_MS - 1
 	guest.health.grant_invulnerability(0.10)
 	var before := guest.movement_state()
-	var air := guest.velocity.y < 0.0
+	var entry_velocity: Vector2 = before[1]
+	var stationary := before.duplicate(true)
+	stationary[1] = Vector2(0.0, entry_velocity.y)
 	for ignored: int in range(8):
 		net._physics_process(delta)
 		guest._physics_process(delta)
 		await frames(1)
-	t.check(air and net._last_applied_seq == 1 and guest.input_driven
-		and guest.movement_state() == before,
-		"CB27 : après péremption, un invité connecté n'avance pas sans nouvel ACK, même en saut")
+	t.check(entry_velocity.y < 0.0 and absf(entry_velocity.x) > 0.0 and net._last_applied_seq == 1 and guest.input_driven
+		and guest.movement_state() == stationary,
+		"CB30 : seul l'élan horizontal commandé s'arrête ; position, chute et autres états ne bougent pas sous le même ACK")
 	t.check(not guest.health.is_invulnerable(),
 		"CB27 : les protections de dégâts expirent au temps réel de l'hôte pendant l'attente")
 	t.check(not guest.intent.jump_pressed and guest.intent.move == 0.0,
@@ -224,8 +226,18 @@ func test_host_stale_inputs_do_not_advance_ack() -> void:
 	net._rpc_input(PackedFloat32Array([1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]))
 	net._guest_peer = 123
 	net._physics_process(delta)
-	t.check(net._last_applied_seq == 2 and guest.movement_state() != before,
+	t.check(net._last_applied_seq == 2 and guest.global_position != stationary[0],
 		"CB27 : la première nouvelle entrée valide fait repartir exactement l'ACK")
+	# Témoin de l'impulsion d'un coup : la neutralisation ne détruit pas le recul.
+	guest.state = Hero.State.HURT
+	guest.velocity = Vector2(-85.0, -57.0)
+	var impact_position := guest.global_position
+	var impact_velocity := guest.velocity
+	net._last_input_ms = Time.get_ticks_msec() - NetSync.INPUT_STALE_MS - 1
+	net._physics_process(delta)
+	guest._physics_process(delta)
+	t.check(net._last_applied_seq == 2 and guest.global_position == impact_position and guest.velocity == impact_velocity,
+		"CB30 : sans nouvel ordre, le recul reçu reste mémorisé sans déplacer le héros")
 	net._guest_peer = 0
 	net.mode = NetSync.Mode.SOLO
 	arena.queue_free()

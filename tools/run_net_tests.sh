@@ -133,12 +133,12 @@ run_pair() { # nom, port, scénario hôte, options supplémentaires (communes au
 		local profiles
 		profiles=$(mktemp -d "$OUT/${name}_profils.XXXXXX") || { verdict "création des profils de test séparés" 1; return 0; }
 		mkdir -p "$profiles/invite" || { verdict "création du profil invité de test" 1; return 0; }
-		host_profile=(--cb16-ledger)
+		host_profile=(--cb16-ledger --cb28-ledger)
 		if [[ $PAIR_XP_DISK == both ]]; then
 			mkdir -p "$profiles/hote" || { verdict "création du profil hôte de test" 1; return 0; }
 			host_profile+=(--save-dir="$profiles/hote")
 		fi
-		guest_profile=(--save-dir="$profiles/invite" --cb16-ledger)
+		guest_profile=(--save-dir="$profiles/invite" --cb16-ledger --cb28-ledger)
 	fi
 	run --host --bind=127.0.0.1 --port=$port --hero="${PAIR_HOST_HERO:-sabreur}" --net-test=$scen "${host_profile[@]}" "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
 	sleep 1.5
@@ -146,6 +146,20 @@ run_pair() { # nom, port, scénario hôte, options supplémentaires (communes au
 	wait $h; local hc=$?; wait $c; local cc=$?
 	grep -E "^NET (ok|ECHEC|mesure)|NETRESULT" "$OUT/${name}_hote.log"
 	verdict "processus hôte" $hc; verdict "processus invité" $cc
+	if [[ -n ${PAIR_XP_DISK:-} ]]; then
+		local checkpoint="$OUT/${name}_profil_attendu.json"
+		sed -n 's/^CB28_PROFILE //p' "$OUT/${name}_hote.log" > "$checkpoint"
+		if [[ ! -s "$checkpoint" ]]; then
+			verdict "preuve du profil avant relance du lecteur" 1
+			return 0
+		fi
+		# Nouveau processus natif, lecture seule et même dossier invité. Aucune reconnexion ENet ici.
+		timeout -k 5 45 "$GODOT" --headless --path . --script res://tests/cb28_reopen_profile.gd -- \
+			"$profiles/invite/profil.sav" "$checkpoint" > "$OUT/${name}_profil_reouvert.log" 2>&1
+		local prc=$?
+		grep -E "^NET (ok|ECHEC)" "$OUT/${name}_profil_reouvert.log"
+		verdict "relecture du profil invité dans un nouveau processus" $prc
+	fi
 }
 
 # Définitions uniques : le diagnostic ne dérive pas de la recette complète.

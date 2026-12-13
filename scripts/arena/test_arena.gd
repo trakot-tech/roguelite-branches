@@ -66,6 +66,8 @@ const MAX_OUTCOMES: int = 20
 ## Désactivé par les tests et rapports (une équipe à terre le reste).
 @export var auto_respawn: bool = true
 @export var boss_seed: int = 1
+## Gardé jusqu'à la sortie de l'arène, après les écritures de fin de session.
+var save_session_lease: SaveSessionLease
 ## Dossier des sauvegardes (J6). Vide = aucune écriture disque (tests, outils) ; le menu fournit
 ## « user://save ». Monde écrit au refuge ; point de reprise technique à l'entrée des secteurs.
 @export var save_dir: String = ""
@@ -256,10 +258,10 @@ var _organica_split_hold: float = 0.0
 var _organica_split_host_view: Dictionary = {}
 var _organica_split_marked_viewport: bool = false
 const ORGANICA_SPLIT_RETURN_BLOCKED := "Retour indisponible : un appui du seuil n’est plus sûr."
-const ORGANICA_SPLIT_OFFLINE_HOLD: float = 2.0
-const ORGANICA_SPLIT_OFFLINE_HINT := "Invité déconnecté : reste au seuil pour revenir sans sauvegarder."
+const ORGANICA_SPLIT_OFFLINE_HINT := "Invité déconnecté. Retour sans sauvegarder."
 var _organica_split_return_pending: bool = false
 var _organica_split_return_offline: bool = false
+var _organica_object_hold: Dictionary = {}
 var _organica_split_preserved_visit: int = -1
 # Après le secours, la salle est commune mais pas encore la session : aucune
 # progression persistante avant le retour confirmé de la place réservée.
@@ -726,7 +728,7 @@ func _start_client() -> void:
 	net.join_refused.connect(func(reason: String) -> void:
 		if reason == P04Troncon.DUO_REFUSAL:
 			MainMenu.suppress_direct_launch_once = true
-		_leave_with_message("Refusé : %s" % reason))
+		_leave_with_message(reason if reason == MainMenu.TOKEN_WRITE_REFUSAL else "Refusé : %s" % reason))
 	net.connection_failed.connect(func() -> void: _leave_with_message("Hôte injoignable"))
 	net.server_lost.connect(func() -> void: _leave_with_message("Connexion à l'hôte perdue"))
 
@@ -779,29 +781,30 @@ func _refresh_guest_profile_notice() -> void:
 
 ## Le transport a choisi le mode avant l'envoi du jeton et du catalogue.
 func select_g04_client_identity(trial: bool) -> String:
-	var token_path: String = net_config.get("g04_native_token_path", MainMenu.TOKEN_PATH)
+	var dir := P04Troncon.duo_dir("client") if trial else ""
+	var token_path: String = dir.path_join("jeton.txt") if trial \
+		else net_config.get("g04_native_token_path", MainMenu.TOKEN_PATH)
+	var token: String = net_config.get("token", "")
+	if token.is_empty():
+		token = MainMenu.resolve_guest_token(token_path, net_config.has("net_test"))
+	# Aucun profil n'est migré ou créé pour cette admission si le jeton est inutilisable.
+	if token.is_empty():
+		return ""
 	if trial:
-		var dir := P04Troncon.duo_dir("client")
 		save_dir = ""
 		net_config["save_dir"] = ""
 		profile_path = dir.path_join("profil_coop_v4.sav")
 		net_config["coop_profile_path"] = profile_path
 		if is_instance_valid(guide):
 			guide.local_enabled = false
-		token_path = dir.path_join("jeton.txt")
 	else:
 		net_config.erase(P04Troncon.FLAG)
 		_open_session_log_if_enabled()
 	if not profile_path.is_empty() and save_dir == "":
 		profile = PlayerProfile.load_or_migrate(profile_path, {})
 	_load_client_profile()
-	var token: String = net_config.get("token", "")
-	if token.is_empty():
-		token = MainMenu._load_or_create_token(token_path) if token_path != "" \
-			else "essai-v4-%08x%08x" % [randi(), randi()]
 	net_config["token"] = token
 	return token
-
 
 func save_guest_techniques(ids: Variant) -> void:
 	if profile_path.is_empty() or profile == null or profile.archive_blocked:
@@ -2875,7 +2878,7 @@ func _place_team(at: Vector2, keep_expedition: bool = false) -> void:
 
 
 ## Passage d'un secteur à l'autre : l'équipe garde ses PV (pas de soin en changeant de branche).
-func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false) -> void:
+func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false, holder_slot: int = 0) -> void:
 	if _is_organica_web_trial() and encounter == SectorDefs.START:
 		gate_hint = "Pour relancer l’essai, reviens au menu et choisis « Essayer Organica »."
 		gate.hold = 0.0
@@ -2915,7 +2918,7 @@ func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false) -> void:
 			var host := hero_for_slot(NetSync.HOST_SLOT)
 			if not is_instance_valid(host) or host.absent or host.is_dead() or not gate.contains(host):
 				return
-		elif not _coop_team_ready() or not gate.contains_standing_pair(hero_for_slot(NetSync.HOST_SLOT), hero_for_slot(NetSync.GUEST_SLOT)):
+		elif not _coop_gate_team_at_threshold(gate, holder_slot):
 			return
 		if not (starts_rooms or _room_entry != ""):
 			return
@@ -2926,7 +2929,7 @@ func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false) -> void:
 			return
 		if organica_rooms_on() and not organica_exit \
 				and (_organica_room_id(destination) >= 0 or organica_return):
-			_prepare_organica_gate(gate, destination, String(gate.data["entry"]))
+			_prepare_organica_gate(gate, destination, String(gate.data["entry"]), holder_slot)
 			return
 		if _g04_pinned() and (encounter == BiomeLayout.DESCENTE or destination == BiomeLayout.DESCENTE):
 			_prepare_g04_gate(gate, destination, String(gate.data["entry"]))
@@ -3752,7 +3755,8 @@ func _commit_organica_split(gate_id: StringName, visit: int, moving_slot: int) -
 	if visit != sector_version or not is_instance_valid(gate) or not gate.is_open or not gate.visible \
 			or not _organica_split_solo_gate(gate) or not _coop_team_ready() or not net.organica_reward_fence_ready() \
 			or (mirror and not (organica_mirror_trial and net.guest_supports_organica_mirror())) \
-			or mover.is_dead() or staying.is_dead() or not gate.contains(mover) or gate.contains(staying):
+			or mover.is_dead() or staying.is_dead() or not gate.contains(mover) or gate.contains(staying) \
+			or not _organica_action_available(mover, actors):
 		net.end_organica_reward_fence()
 		return
 	var before := organica_split_staging
@@ -3835,15 +3839,15 @@ func _process_organica_split_return(delta: float) -> void:
 	if offline != _organica_split_return_offline:
 		gate.hold = 0.0  # aucun crédit de maintien de l’autre mode
 		_organica_split_return_offline = offline
-	if (not offline and not _coop_team_ready()) or not destination.contains_return(hero_for_slot(NetSync.HOST_SLOT)):
+	var host := hero_for_slot(NetSync.HOST_SLOT)
+	if (not offline and not _coop_team_ready()) or not destination.contains_return(host) \
+			or not _organica_action_available(host, destination.context.actors):
 		gate_hint = ""
 		gate.hold = 0.0
 		gate.request_visual_redraw()
 		return
-	gate_hint = ORGANICA_SPLIT_OFFLINE_HINT if offline else ""
-	gate.hold += delta / (ORGANICA_SPLIT_OFFLINE_HOLD if offline else SectorGate.HOLD_TIME)
-	gate.request_visual_redraw()
-	if gate.hold >= 1.0:
+	gate_hint = ""
+	if gate.step_action_hold([host], delta) != 0:
 		_organica_split_return_pending = true
 		_commit_organica_split_return.call_deferred(destination, sector_version, offline)
 
@@ -3857,7 +3861,8 @@ func _commit_organica_split_return(destination: OrganicaSplitDestination, visit:
 	var still_ready := _organica_split_can_return_offline() if offline else _coop_team_ready()
 	var host := hero_for_slot(NetSync.HOST_SLOT)
 	var guest := hero_for_slot(NetSync.GUEST_SLOT)
-	if not still_ready or not destination.contains_return(host):
+	if not still_ready or not destination.contains_return(host) \
+			or not _organica_action_available(host, destination.context.actors):
 		destination.return_gate.hold = 0.0
 		return
 	var foot := _organica_split_return_foot(destination, guest)
@@ -3909,13 +3914,13 @@ func _process_organica_mirror_return(delta: float) -> void:
 	if not is_instance_valid(gate) or _organica_split_return_pending:
 		return
 	var host := hero_for_slot(NetSync.HOST_SLOT)
-	if not _coop_team_ready() or host.is_dead() or not destination.contains_return(hero_for_slot(NetSync.GUEST_SLOT)):
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	if not _coop_team_ready() or host.is_dead() or not destination.contains_return(guest) \
+			or not _organica_action_available(guest, destination.context.actors):
 		gate.hold = 0.0
 		gate.request_visual_redraw()
 		return
-	gate.hold = minf(1.0, gate.hold + delta / SectorGate.HOLD_TIME)
-	gate.request_visual_redraw()
-	if gate.hold >= 1.0:
+	if gate.step_action_hold([guest], delta) != 0:
 		_organica_split_return_pending = true
 		_commit_organica_mirror_return.call_deferred(destination, sector_version)
 
@@ -3926,7 +3931,8 @@ func _commit_organica_mirror_return(destination: OrganicaSplitDestination, visit
 		return
 	var host := hero_for_slot(NetSync.HOST_SLOT)
 	var guest := hero_for_slot(NetSync.GUEST_SLOT)
-	if not _coop_team_ready() or host.is_dead() or not destination.contains_return(guest):
+	if not _coop_team_ready() or host.is_dead() or not destination.contains_return(guest) \
+			or not _organica_action_available(guest, destination.context.actors):
 		destination.return_gate.hold = 0.0
 		return
 	var foot := _organica_split_return_foot(destination, host, OrganicaState.MAP_HOST_SLOT)
@@ -3953,7 +3959,7 @@ func _commit_organica_mirror_return(destination: OrganicaSplitDestination, visit
 
 ## Réutilise la préparation fiable V4 : la simulation reste dans la salle d'origine
 ## pendant que l'invité reconstruit le candidat. Aucun appui ni reçu ne sont alors validés.
-func _prepare_organica_gate(gate: SectorGate, destination: StringName, entry: String) -> void:
+func _prepare_organica_gate(gate: SectorGate, destination: StringName, entry: String, holder_slot: int = 0) -> void:
 	if not _coop_travel_pending.is_empty() or organica == null:
 		return
 	gate.hold = 0.0
@@ -3967,7 +3973,7 @@ func _prepare_organica_gate(gate: SectorGate, destination: StringName, entry: St
 	_coop_travel_serial += 1
 	_coop_travel_room = room
 	_coop_travel_pending = {"id": _coop_travel_serial, "visit": sector_version,
-		"organica_gate": gate.id(), "destination": destination, "identity": identity,
+		"organica_gate": gate.id(), "holder_slot": holder_slot, "destination": destination, "identity": identity,
 		"geometry": MapPool.pack(BiomeLayout.coop_geometry(room)),
 		"deadline": Time.get_ticks_msec() + COOP_TRAVEL_TIMEOUT_MS}
 
@@ -3998,7 +4004,7 @@ func _commit_prepared_organica_gate() -> void:
 			or not net.guest_supports_organica() or not organica_rooms_on() or organica == null \
 			or (gate.data["to"] != destination and not (gate.data["to"] == &"sortie" and destination == BiomeLayout.ORGANICA_WAITING)) \
 			or gate.data["entry"] != entry \
-			or not gate.contains_standing_pair(hero_for_slot(NetSync.HOST_SLOT), hero_for_slot(NetSync.GUEST_SLOT)):
+			or not _coop_gate_team_at_threshold(gate, int(_coop_travel_pending.get("holder_slot", 0))):
 		_cancel_coop_travel("Le seuil a changé ou les deux héros ne sont plus prêts.")
 		return
 	var candidate := _organica_gate_candidate(destination, entry)
@@ -4345,6 +4351,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if _secret_hint_pending:
 		_update_secret_hint()
+	if in_organica_rooms() and is_instance_valid(biome_merchant):
+		for h: Hero in present_heroes():
+			_organica_action_available(h, actors)
 	if is_instance_valid(biome_merchant):
 		biome_merchant.update_offer(local_hero(), run, delta, coop_biomes_active)
 		if coop_biomes_active and net.guest_connected() and not net._guest_gated():
@@ -4533,7 +4542,73 @@ func _coop_c1_reward_excluded(slot: int) -> bool:
 
 
 ## Passage de groupe : toute l'équipe présente, debout, dans la même sortie ouverte.
+func _coop_gate_team_at_threshold(gate: SectorGate, holder_slot: int) -> bool:
+	if not _coop_team_ready():
+		return false
+	var host := hero_for_slot(NetSync.HOST_SLOT)
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	if holder_slot == 0:
+		return gate.contains_standing_pair(host, guest)
+	var holder := hero_for_slot(holder_slot)
+	return is_instance_valid(holder) and not host.is_dead() and not guest.is_dead() and gate.contains(holder)
+
+
+func _organica_object_in_reach(h: Hero, room_actors: Node) -> bool:
+	if room_actors == actors:
+		if is_instance_valid(branch_altar) and branch_altar.in_reach(h):
+			return true
+		if is_instance_valid(biome_merchant):
+			var stock := BiomeRoomState.shop(run, h.player_slot, coop_biomes_active)
+			if not stock.get(BiomeRoomState.HEAL_SOLD, false) and biome_merchant._in_reach(h, biome_merchant.global_position):
+				return true
+			if not stock.get(BiomeRoomState.RELIC_SOLD, false) and stock.get(BiomeRoomState.RELIC_OFFER, "") != "" \
+					and biome_merchant._in_reach(h, biome_merchant.global_position + BiomeMerchant.RELIC_OFFSET):
+				return true
+	if is_instance_valid(room_actors):
+		for node: Node in room_actors.get_children():
+			if node is HealSource and node.active and not node.used_by.has(h.player_slot) and node.is_on_it(h):
+				return true
+			if node is RewardPedestal and not node.is_taken and node.owner_slot in [RewardPedestal.FREE_SLOT, h.player_slot] and node.is_on_it(h):
+				return true
+	return false
+
+
+func _organica_action_available(h: Hero, room_actors: Node) -> bool:
+	if not is_instance_valid(h) or h.absent or h.is_dead() or not h.intent.interact_held:
+		return false
+	# L’objet garde l’appui jusqu’au relâchement, même après sa consommation.
+	if _organica_object_in_reach(h, room_actors):
+		_organica_object_hold[h.player_slot] = true
+	return not _organica_object_hold.has(h.player_slot) and not h.dialogue_lock and not h.intent.talking
+
+
+func _organica_gate_invite(h: Hero) -> String:
+	if not in_organica_rooms() or not is_instance_valid(h) or h.absent or h.is_dead() or _client_loading:
+		return ""
+	var room_actors: Node = actors
+	var room_gates: Array[SectorGate] = gates
+	if organica_split_active():
+		if organica_mirror_active():
+			return ""
+		room_actors = _organica_split_destination.context.actors
+		room_gates = [_organica_split_destination.return_gate]
+	if _organica_object_hold.has(h.player_slot) or _organica_object_in_reach(h, room_actors):
+		return ""
+	for gate: SectorGate in room_gates:
+		if is_instance_valid(gate) and gate.visible and gate.is_open and gate.contains(h):
+			var invite := InputHints.hold(&"interact", "passer")
+			return "%s · %s" % [invite, ORGANICA_SPLIT_OFFLINE_HINT] if _organica_split_return_offline else invite
+	return ""
+
+
 func _process_gates(delta: float) -> void:
+	if in_organica_rooms():
+		for slot: int in heroes:
+			var h := hero_for_slot(slot)
+			if h == null or h.absent or not h.intent.interact_held:
+				_organica_object_hold.erase(slot)
+	else:
+		_organica_object_hold.clear()
 	if _organica_split_awaiting_guest:
 		_release_organica_recovery_if_ready()
 	if _organica_mirror_reunion_pending:
@@ -4558,8 +4633,12 @@ func _process_gates(delta: float) -> void:
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
 		return
+	var organica_gate := in_organica_rooms()
 	var split_gate_seen: bool = false
 	var team := present_heroes()
+	var action_holders: Array[Hero] = []
+	if organica_gate:
+		action_holders = team.filter(func(h: Hero) -> bool: return _organica_action_available(h, actors))
 	var down: Array[Hero] = team.filter(func(h: Hero) -> bool: return h.is_dead())
 	var hint: String = ""
 	for gate: SectorGate in gates:
@@ -4567,7 +4646,7 @@ func _process_gates(delta: float) -> void:
 			gate.hold = 0.0
 			continue
 		var inside: Array[Hero] = team.filter(func(h: Hero) -> bool: return gate.contains(h) and not h.is_dead())
-		if not gate.is_open or inside.is_empty() or (coop_biomes_active and not gate.visible):
+		if not gate.is_open or inside.is_empty() or ((organica_gate or coop_biomes_active) and not gate.visible):
 			gate.hold = 0.0
 			continue
 		if _coop_c1_guest_absent() and not _coop_c1_internal_gate(gate):
@@ -4581,6 +4660,9 @@ func _process_gates(delta: float) -> void:
 		if inside.size() < team.size():
 			var mover := inside[0].player_slot
 			var can_split := mover == NetSync.HOST_SLOT or (organica_mirror_trial and net.guest_supports_organica_mirror())
+			if organica_gate and not action_holders.has(inside[0]):
+				gate.hold = 0.0
+				continue
 			if not split_gate_seen and can_split and _organica_split_solo_gate(gate):
 				split_gate_seen = true
 				gate.hold = 0.0
@@ -4590,7 +4672,7 @@ func _process_gates(delta: float) -> void:
 					_organica_split_gate = gate.id()
 					_organica_split_holding_slot = mover
 				_organica_split_hold += delta
-				if _organica_split_hold >= SectorGate.HOLD_TIME:
+				if _organica_split_hold >= SectorGate.HOLD_TIME - 0.000001:
 					if net.organica_reward_fence_expired():
 						_reset_organica_split_hold()
 						continue
@@ -4600,11 +4682,23 @@ func _process_gates(delta: float) -> void:
 						_commit_organica_split.call_deferred(gate.id(), sector_version, mover)
 						return
 				continue
-			var waiting: int = inside[0].player_slot
-			var label: String = gate.data["label"]
-			hint = "J%d attend à la sortie — l'équipe part ensemble" % waiting if label.is_empty() \
-				else "J%d attend à la sortie « %s » — l'équipe part ensemble" % [waiting, label]
-			gate.hold = 0.0
+			if not organica_gate:
+				var waiting: int = inside[0].player_slot
+				var label: String = gate.data["label"]
+				hint = "J%d attend à la sortie — l'équipe part ensemble" % waiting if label.is_empty() \
+					else "J%d attend à la sortie « %s » — l'équipe part ensemble" % [waiting, label]
+				gate.hold = 0.0
+				continue
+		if organica_gate:
+			var holding: Array[Hero] = inside.filter(func(h: Hero) -> bool: return action_holders.has(h))
+			var holder := gate.step_action_hold(holding, delta)
+			if holder != 0:
+				gate_hint = ""
+				_reset_organica_split_hold()
+				_take_gate(gate, false, holder)
+				if is_instance_valid(gate):
+					gate.hold = 0.0
+				return
 			continue
 		gate.hold += delta / SectorGate.HOLD_TIME
 		gate.request_visual_redraw()
@@ -4658,6 +4752,8 @@ func _process(_delta: float) -> void:
 	hud.partner = null if organica_mirror_active() else hero_for_slot(
 		NetSync.GUEST_SLOT if local_slot == NetSync.HOST_SLOT else NetSync.HOST_SLOT)
 	hud.gate_hint = gate_hint if gate_hint != "" or host_line == "" or net.guest_connected() else host_line
+	if hud.gate_hint.is_empty():
+		hud.gate_hint = _organica_gate_invite(h)
 	hud.run_info = run
 	hud.corruption_text = ""
 	if (biome_run or (_is_remote_view() and run.has("biome"))) and sector_def().get("kind", "") == "route":
@@ -6657,6 +6753,10 @@ func set_guest_absent(value: bool) -> void:
 	if not value and coop_rescue_waiting():
 		return  # conserver le gel et remplacer la protection de retour par le 3-2-1
 	if value and coop_biomes_active:
+		_organica_object_hold.erase(NetSync.GUEST_SLOT)
+		_reset_organica_split_hold()
+		if organica_split_active() and is_instance_valid(_organica_split_destination.return_gate):
+			_organica_split_destination.return_gate.hold = 0.0
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
 		if not _coop_travel_pending.is_empty():
@@ -6858,6 +6958,7 @@ func meta() -> Dictionary:
 		if not _coop_travel_pending.is_empty():
 			var preview := _coop_travel_pending.duplicate()
 			preview.erase("deadline")
+			preview.erase("holder_slot")
 			data["coop_travel_preview"] = preview
 		if _coop_travel_reply.get("visit", -1) == sector_version:
 			data["coop_travel_reply"] = _coop_travel_reply
@@ -7501,6 +7602,9 @@ func _exit_tree() -> void:
 	if get_tree() != null:
 		get_tree().auto_accept_quit = true
 		get_tree().paused = false
+	if save_session_lease != null:
+		save_session_lease.release()
+		save_session_lease = null
 
 
 ## Journal de session : dégâts subis par le joueur LOCAL (par source), chutes et relèves.

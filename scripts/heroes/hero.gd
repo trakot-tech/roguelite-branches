@@ -177,6 +177,9 @@ var _dodge_struck: Dictionary = {}
 const DODGE_STRIKE_DAMAGE: int = 8
 var afflictions: Dictionary = {}
 var _affliction_clock: float = 0.0
+# Mêmes horloges quand plusieurs pas d’entrées sont rattrapés dans une seule image hôte.
+var _remote_affliction_frame: int = -1
+var _remote_guard_frame: int = -1
 var _affliction_view: int = 0
 ## Parades réussies, parfaites comptées à part : l'invité en déduit ses retours (son, éclat, vibration).
 var parries: int = 0
@@ -612,6 +615,30 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 
+## Image hôte SANS pas autorisé pour l’invité présent : remplace health.tick(delta).
+## Ne traite ni intention, ni gravité, ni attaque. Les protections/dégâts actifs suivent
+## le temps hôte même lorsque le prochain paquet n’est pas encore arrivé.
+func tick_remote_input_silence(delta: float) -> void:
+	if not input_driven or absent or data == null or predicted or predicting or replaying:
+		return
+	health.tick(delta)
+	_tick_authoritative_afflictions(delta)
+	if act == Act.GUARD:
+		if state == State.DEAD:
+			cancel_act()
+		else:
+			_tick_guard_act(delta)
+
+
+func _tick_guard_act(delta: float) -> void:
+	if input_driven and not predicted and not predicting and not replaying:
+		var frame := Engine.get_physics_frames()
+		if _remote_guard_frame == frame:
+			return
+		_remote_guard_frame = frame
+	kit.tick_act(self, delta)
+
+
 func step(delta: float) -> void:
 	if data == null:
 		return
@@ -693,7 +720,9 @@ func step(delta: float) -> void:
 			_attack_buffer = 0.0
 		if state != State.DODGE and state != State.REVIVING:
 			_process_move(delta)
-			if act != Act.NONE:
+			if act == Act.GUARD:
+				_tick_guard_act(delta)
+			elif act != Act.NONE:
 				_b4_try_timed_act(delta)
 	var touchdown := not is_on_floor() and velocity.y > 0.0
 	move_and_slide()
@@ -1399,8 +1428,7 @@ func _tick_timers(delta: float) -> void:
 			state = State.NORMAL
 	riposte_time = maxf(riposte_time - delta, 0.0)
 	slow_time = maxf(slow_time - delta, 0.0)
-	if not predicting and not replaying:
-		_tick_afflictions(delta)
+	_tick_authoritative_afflictions(delta)
 	if _drop_time > 0.0:
 		_drop_time -= delta
 		if _drop_time <= 0.0:
@@ -1595,6 +1623,17 @@ func _afflict(element: StringName) -> void:
 		slow_time = SLOW_TIME
 	elif AFFLICTIONS.has(element):
 		afflictions[element] = float(AFFLICTIONS[element]["time"])
+
+
+func _tick_authoritative_afflictions(delta: float) -> void:
+	if predicting or replaying:
+		return
+	if input_driven and not predicted:
+		var frame := Engine.get_physics_frames()
+		if _remote_affliction_frame == frame:
+			return
+		_remote_affliction_frame = frame
+	_tick_afflictions(delta)
 
 
 func _tick_afflictions(delta: float) -> void:

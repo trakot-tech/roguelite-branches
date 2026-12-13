@@ -19,6 +19,7 @@ signal launch_requested(cfg: Dictionary)
 
 const ARENA_SCENE: PackedScene = preload("res://scenes/arena/test_arena.tscn")
 const TOKEN_PATH: String = "user://net_token.txt"
+const TOKEN_WRITE_REFUSAL := "Connexion annulée : le jeton de reconnexion ne peut pas être enregistré. Vérifiez que le dossier du jeu est accessible en écriture, puis réessayez."
 const NET_TEST_DRIVER: String = "res://tests/net_test_driver.gd"
 const SAVE_DIR: String = "user://save"
 const ABOUT_TEXT: String = """Cette démo ne contient pas le jeu complet. Les graphismes et les sons sont provisoires.
@@ -60,6 +61,7 @@ var _silent_focus: bool = false
 var _veil: ColorRect
 var _pending_room_switch: Dictionary = {}
 var _puits_smoke: Dictionary = {}
+var _pending_session_lease: SaveSessionLease
 const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 
 
@@ -75,6 +77,8 @@ func _ready() -> void:
 	GameSettings.ensure_loaded()
 	CombatPreview.apply()
 	var cfg := _parse_args()
+	if not OS.has_feature("web") and not String(cfg.get("save_dir", "")).is_empty():
+		save_dir = cfg["save_dir"]  # garde le même profil après un retour au menu
 	var trial_return: bool = cfg.get("coop_biomes_trial", false) and cfg.get("mode", "") == "client" and last_message != ""
 	if not suppress_launch and cfg.has("mode") and not trial_return and not (cfg.get("coop_biomes_trial", false) and cfg["mode"] == "host"
 			and not cfg.has("recovery") and not cfg.has("net_test")
@@ -87,7 +91,7 @@ func _ready() -> void:
 	if not _puits_smoke.is_empty() and not _prepare_puits_smoke():
 		return
 	add_child(Sfx.new())
-	var show_version_refusal := _has_version_refusal()
+	var show_version_refusal := _has_version_refusal() or last_message == TOKEN_WRITE_REFUSAL
 	_build_ui()
 	# Une première connexion incompatible doit afficher le correctif avant l'écran « À propos ».
 	show_screen(&"main" if show_version_refusal or GameSettings.intro_seen or not _puits_smoke.is_empty() else &"about")
@@ -130,6 +134,11 @@ func _prepare_puits_smoke() -> bool:
 		save_dir = "user://fumee_puits_reprise_%d_%s" % [seed_value, smoke_hero]
 	else:
 		save_dir = "user://fumee_puits_%d" % Time.get_ticks_usec()
+	if not OS.has_feature("web") and phase != "resume":
+		_pending_session_lease = SaveSessionLease.new()
+		if not _pending_session_lease.acquire([save_dir]):
+			_refuse_save_session()
+			return false
 	if phase == "resume":
 		if SaveStore.read(SaveStore.recovery_path(save_dir), "reprise").has("biome_layout"):
 			return true
@@ -271,7 +280,7 @@ func _build_main() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(340, 0)
 	box.add_child(_status)
-	if _has_version_refusal():
+	if _has_version_refusal() or last_message in [SaveSessionLease.REFUSAL, TOKEN_WRITE_REFUSAL]:
 		box.move_child(_status, 1)  # sous le titre, visible sans défiler
 	last_message = ""
 
@@ -309,8 +318,7 @@ func _build_join() -> void:
 		if a.count(".") != 3:
 			_join_error.text = "Saisissez une adresse IPv4 (quatre nombres séparés par des points)."
 			return
-		_save_last_address(a)
-		_join(a)))
+		_join(a, true)))
 	var net_note := _label("Par Internet : adresse PUBLIQUE de la box de l'hôte et port UDP %d ouvert chez lui — non testé à ce jour." % NetSync.DEFAULT_PORT, 11)
 	net_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	net_note.custom_minimum_size = Vector2(350, 0)
@@ -370,6 +378,10 @@ func _build_new_world() -> void:
 	_first_focus[&"new_world"] = cancel  # la validation par défaut ANNULE
 	box.add_child(_button("Archiver ce monde et en commencer un nouveau", func() -> void:
 		var dir := _menu_save_dir()
+		var lease := SaveSessionLease.new()
+		if not lease.acquire([dir]):
+			_refuse_save_session()
+			return
 		if not PlayerProfile.secure_before_archive(dir):
 			last_message = "Profil impossible à sécuriser (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
 			_rebuild()
@@ -524,8 +536,12 @@ func _toggle_hero() -> void:
 	_hero_button.text = "Héros : %s   (changer)" % ("Mage" if hero_id == &"mage" else "Sabreur")
 
 
-func _join(address: String) -> void:
-	_launch({"mode": "client", "address": address, "port": int(_port.text) if _port.text.is_valid_int() else NetSync.DEFAULT_PORT})
+func _join(address: String, remember: bool = false) -> void:
+	var cfg := {"mode": "client", "address": address,
+		"port": int(_port.text) if _port.text.is_valid_int() else NetSync.DEFAULT_PORT}
+	if remember:
+		cfg["remember_address"] = true
+	_launch(cfg)
 
 
 func _title(text: String) -> Label:
@@ -739,8 +755,7 @@ func _launch(cfg: Dictionary) -> void:
 			if P04Troncon.duo_requested(cfg):
 				cfg["g04_native_token_path"] = trial_dir.path_join("jeton.txt") if not trial_dir.is_empty() else ""
 			else:
-				cfg["token"] = _load_or_create_token(trial_dir.path_join("jeton.txt")) if not trial_dir.is_empty() \
-					else "essai-v4-%08x%08x" % [randi(), randi()]
+				cfg["deferred_token_path"] = trial_dir.path_join("jeton.txt") if not trial_dir.is_empty() else ""
 	if not is_organica_web_launch(cfg) and not cfg.has("hero") and ParcoursWeb.hero_override() != &"":
 		cfg["hero"] = ParcoursWeb.hero_override()  # parcours automatique de la CI : héros demandé par l'URL (?heros=mage)
 	if not cfg.has("hero"):
@@ -750,7 +765,7 @@ func _launch(cfg: Dictionary) -> void:
 	if terrain_dug and not cfg.has("generated") and not cfg.has("net_test") and cfg["mode"] != "client":
 		cfg["generated"] = true
 	if cfg["mode"] == "client" and not cfg.has("token") and not P04Troncon.duo_requested(cfg):
-		cfg["token"] = _load_or_create_token()
+		cfg.get_or_add("deferred_token_path", TOKEN_PATH)
 	# Sauvegardes : dossier normal pour le jeu ; les scénarios de test n'écrivent que si on leur
 	# donne explicitement un dossier (--save-dir), pour ne jamais toucher la vraie sauvegarde.
 	if not cfg.has("save_dir") and not cfg.has("net_test"):
@@ -783,6 +798,9 @@ func _launch(cfg: Dictionary) -> void:
 	P04_PREVIEW.configure(cfg)
 	var configured := cfg.duplicate()
 	_configure_flow(configured, experimental_rooms and not bool(cfg.get("resolved_room_dir", false)))
+	if not dry_run and not dry_run_after_cards and not _reserve_launch_save(configured):
+		_refuse_save_session()
+		return
 	var dir: String = configured.get("save_dir", "")
 	if (dir != "" and configured.get("mode", "solo") != "client" and not configured.get("coop_biomes_trial", false)
 			and not is_organica_web_launch(configured)):
@@ -792,6 +810,10 @@ func _launch(cfg: Dictionary) -> void:
 			if cfg.get("recovery", "") == "abandon":
 				configured["close_room_recovery"] = true
 			else:
+				# Aucun jeu ne s’ouvre tant que le choix n’est pas fait. Le choix reprendra le verrou.
+				if _pending_session_lease != null:
+					_pending_session_lease.release()
+					_pending_session_lease = null
 				if not _screens.has(&"room_switch"):
 					_build_ui()
 				_pending_room_switch = cfg.duplicate()
@@ -875,11 +897,54 @@ static func _configure_flow(cfg: Dictionary, experimental: bool) -> void:
 		cfg["save_dir"] = _flow_save_dir(String(cfg.get("save_dir", "")), true)
 
 
+func _refuse_save_session() -> void:
+	last_message = SaveSessionLease.REFUSAL
+	if DisplayServer.get_name() == "headless":
+		print(last_message)
+	_rebuild()
+
+
+func _reserve_launch_save(cfg: Dictionary) -> bool:
+	if OS.has_feature("web"):
+		return true
+	var lease := _pending_session_lease if _pending_session_lease != null else SaveSessionLease.new()
+	var dirs: Array[String] = [String(cfg.get("save_dir", ""))]
+	var profile_file := String(cfg.get("coop_profile_path", ""))
+	if not profile_file.is_empty():
+		dirs.append(profile_file.get_base_dir())
+	if cfg["mode"] == "client" and P04Troncon.duo_requested(cfg):
+		# L'identité offerte par l’hôte peut choisir le profil pilote ou le profil courant.
+		dirs.append(P04Troncon.duo_dir("client"))
+	if not lease.acquire(dirs):
+		_pending_session_lease = null
+		return false
+	_pending_session_lease = lease
+	return true
+
+
 func _start_arena(cfg: Dictionary) -> void:
 	if dry_run_after_cards:
 		launch_requested.emit(cfg)
 		return
+	if cfg.has("deferred_token_path"):
+		var token_path: String = cfg["deferred_token_path"]
+		cfg.erase("deferred_token_path")
+		var token := resolve_guest_token(token_path, cfg.has("net_test"))
+		if token.is_empty():
+			if _pending_session_lease != null:
+				_pending_session_lease.release()
+				_pending_session_lease = null
+			last_message = TOKEN_WRITE_REFUSAL
+			if DisplayServer.get_name() == "headless":
+				print(last_message)
+			_rebuild()
+			return
+		cfg["token"] = token
+	if cfg.erase("remember_address"):
+		_save_last_address(cfg["address"])
 	var arena: TestArena = ARENA_SCENE.instantiate()
+	arena.save_session_lease = _pending_session_lease
+	_pending_session_lease = null
 	arena.net_config = cfg
 	# Relecture GPT de Floz (11/12) : l'essai solo (--dev) passe aussi la salle d'attente.
 	var organica_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
@@ -918,15 +983,51 @@ func _start_arena(cfg: Dictionary) -> void:
 	queue_free()
 
 
-## Jeton de reconnexion persistant : un invité qui relance le jeu retrouve sa place.
+## Sans chemin, seule une recette volontaire peut utiliser un jeton éphémère.
+static func resolve_guest_token(path: String, net_test: bool) -> String:
+	if path.is_empty():
+		return "essai-v4-%08x%08x" % [randi(), randi()] if net_test else ""
+	return _load_or_create_token(path)
+
+
+static func _read_token(path: String) -> String:
+	var token := FileAccess.get_file_as_string(path).strip_edges() if FileAccess.file_exists(path) else ""
+	return token if (token.length() >= 8 if path == TOKEN_PATH else NetSync.is_valid_token(token)) else ""
+
+
+## Jeton de reconnexion persistant. Un jeton généré n'est jamais utilisé avant
+## écriture, fermeture, installation du fichier et relecture exacte.
 static func _load_or_create_token(path: String = TOKEN_PATH) -> String:
-	var t := FileAccess.get_file_as_string(path).strip_edges() if FileAccess.file_exists(path) else ""
-	if (t.length() >= 8 if path == TOKEN_PATH else NetSync.is_valid_token(t)):
-		return t
-	if not DirAccess.dir_exists_absolute(path.get_base_dir()):
-		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-	var token := "%08x%08x" % [randi(), randi()]
-	var w := FileAccess.open(path, FileAccess.WRITE)
-	if w != null:
-		w.store_string(token)
+	var token := _read_token(path)
+	if not token.is_empty():
+		return token
+	# Deux save-dir CLI différents peuvent malgré tout partager le jeton natif.
+	# La clef réservée à sa création n'entre pas en conflit avec le bail du profil.
+	var creation := SaveSessionLease.new()
+	if not creation.acquire([path + ".creation"]):
+		return _read_token(path)  # une autre copie a éventuellement fini entre les deux lectures
+	token = _read_token(path)
+	if token.is_empty():
+		token = _create_persistent_token(path)
+	creation.release()
 	return token
+
+
+static func _create_persistent_token(path: String) -> String:
+	var directory := path.get_base_dir()
+	if not directory.is_empty() and not DirAccess.dir_exists_absolute(directory) \
+			and DirAccess.make_dir_recursive_absolute(directory) != OK:
+		return ""
+	var token := "%08x%08x" % [randi(), randi()]
+	var tmp := "%s.creation-%d-%d.tmp" % [path, OS.get_process_id(), Time.get_ticks_usec()]
+	var writer := FileAccess.open(tmp, FileAccess.WRITE)
+	if writer == null:
+		return ""
+	writer.store_string(token)
+	writer.flush()
+	var ok := writer.get_error() == OK
+	writer.close()
+	if not ok or FileAccess.get_file_as_string(tmp) != token or DirAccess.rename_absolute(tmp, path) != OK:
+		DirAccess.remove_absolute(tmp)
+		return ""
+	return token if FileAccess.get_file_as_string(path) == token else ""

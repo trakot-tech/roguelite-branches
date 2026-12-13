@@ -7,6 +7,7 @@ extends Node
 ## Sortie : lignes « NET ok / NET ECHEC », puis « NETRESULT: X ok, Y echec(s) », code 0/1.
 
 const RecetteTrames := preload("res://tests/recette_trames.gd")
+const Cb28Ledger := preload("res://tests/cb28_progression_oracle.gd")
 
 const SAFETY_TIMEOUT: float = 90.0
 const SCENARIO_WAIT: float = 75.0
@@ -37,6 +38,8 @@ var _relay_last: Array[int] = NetSync.zero_counts()
 var _g04_local_walk: Dictionary = {}
 var _cb05_trace_input := false
 var _cb05_last_wire_held := false
+var _cb28_before: Dictionary = {}
+var _cb28_expected: Dictionary = {"xp": 0, "gold": 0, "essence": 0, "kills": 0, "elites": 0, "count": 0, "known": []}
 
 
 
@@ -48,6 +51,13 @@ func _ready() -> void:
 	if not arena.is_node_ready():
 		await arena.ready
 	net = arena.net
+
+	if net.is_host() and _has_arg("--cb28-ledger"):
+		arena.actors.child_entered_tree.connect(_cb28_watch_actor)
+		for n: Node in arena.actors.get_children():
+			_cb28_watch_actor(n)
+		arena.sector_entered.connect(func(_sector: StringName, _entry: String) -> void: _cb28_watch_guest())
+		net.joined.connect(func(_slot: int) -> void: _cb28_watch_guest())
 	var bastion_seed := _arg("--bastion-loss-seed", "")
 	if _has_arg("--bastion-fixture") and bastion_seed.is_valid_int():
 		net.set_simulated_conditions(net.sim_latency_ms, net.sim_loss,
@@ -581,7 +591,7 @@ func client_view() -> Dictionary:
 		var disk := PlayerProfile.from_dict(SaveStore.read(arena.profile_path, PlayerProfile.KIND))
 		var mage := ProgressBook.hero(disk.progress, &"mage")
 		view["cb16_ledger"] = {"xp": mage["xp"], "gold": disk.progress["gold"], "essence": disk.progress["essence"],
-			"kills": mage["stats"][&"kills"], "receipts": disk.coop_receipts.keys()}
+			"kills": mage["stats"][&"kills"], "elites": mage["stats"][&"elites"], "receipts": disk.coop_receipts.keys()}
 		view["cb16_ledger_acks"] = net.test_profile_reward_acks.duplicate()
 	view["rescue_frozen"] = net.client_rescue_frozen
 	if arena.net_config.get("organica_split_trial", false):
@@ -698,43 +708,49 @@ func _host_cb16_reward_replay() -> void:
 	var first := enemies[0]
 	var recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
 	var shadow_test := _has_arg("--cb16-native-shadow")
+	var primary_test := _has_arg("--cb28-primary-replay")
 	var primary := arena.profile_path + ".gains"
 	var shadow := primary + ".shadow"
 	var block := primary + ".tmp"
-	if shadow_test and not resumed:
-		# La panne n'affecte que l'ouverture du temporaire historique dans ce dossier jetable.
-		check(DirAccess.make_dir_absolute(block) == OK, "CB16 P5 natif : temporaire .gains bloqué")
+	var outbox_path: String = shadow if shadow_test else primary
+	if (shadow_test or primary_test) and not resumed:
+		if shadow_test:
+			# La panne n'affecte que l'ouverture du temporaire historique dans ce dossier jetable.
+			check(DirAccess.make_dir_absolute(block) == OK, "CB16 P5 natif : temporaire .gains bloqué")
 		# Fixture uniquement : réserver la livraison jusqu'à la vraie reconnexion.
 		# Le Mage reste l'invité autorisé et tous ses appuis passent par ENet.
 		net._guest_durable_legacy_gains = false
 		check(await _cb16_game_kill(first), "CB16 P5 natif : première élimination ENet réelle")
-		var disk := SaveStore.read(shadow, NetSync.COOP_REWARD_KIND)
+		var disk := SaveStore.read(outbox_path, NetSync.COOP_REWARD_KIND)
 		var pending: Dictionary = disk.get("pending", {})
 		var lot: Dictionary = pending.get(recipient, {})
 		var guest := await report()
 		check(recipient == "cb16-recette-persistante".sha256_text() and pending.size() == 1
 			and lot.size() == 1 and str(lot.keys()[0]).begins_with("legacy:"),
-			"CB16 P5 natif : disque secours, reçu borné à son jeton et identité stable")
-		check(not FileAccess.file_exists(primary) and _cb16_totals(guest.get("cb16_ledger", {}),
+			"CB16 P5 natif : file persistée, reçu borné à son jeton et identité stable")
+		check(FileAccess.file_exists(outbox_path) and (FileAccess.file_exists(primary) == primary_test)
+			and _cb16_totals(guest.get("cb16_ledger", {}),
 			{"xp": 0, "gold": 0, "essence": 0, "kills": 0}, 0),
-			"CB16 P5 natif : primaire indisponible, invité non crédité avant arrêt")
+			"CB16 P5 natif : file attendue présente, invité non crédité avant arrêt")
 		if _failed == 0:
 			_write_marker(str(lot.keys()[0]))
 			await wait_s(18.0)
 		_finish(1)
 		return
-	if shadow_test:
+	if shadow_test or primary_test:
 		var expected_id := FileAccess.get_file_as_string(_arg("--cb16-native-marker", ""))
-		check(DirAccess.dir_exists_absolute(block) and net._coop_reward_shadow == shadow and not expected_id.is_empty(),
-			"CB16 P5 natif : vrai rechargement du secours avec panne primaire encore active")
+		var path_ok := (DirAccess.dir_exists_absolute(block) and net._coop_reward_shadow == shadow) if shadow_test \
+			else (not FileAccess.file_exists(shadow) and FileAccess.file_exists(primary))
+		check(path_ok and not expected_id.is_empty(), "CB28 : rechargement de la file attendue après l'arrêt hôte")
 		initial = await report_until(func(v: Dictionary) -> bool:
 			var ledger: Dictionary = v.get("cb16_ledger", {})
 			return (_cb16_totals(ledger, one, 1) and expected_id in ledger["receipts"]
 				and v.get("cb16_ledger_acks", {}).has(expected_id) and net._coop_pending_batch(recipient).is_empty()), 8.0)
-		var acked := SaveStore.read(shadow, NetSync.COOP_REWARD_KIND)
-		check(not initial.is_empty() and acked == {"pending": {}} and not FileAccess.file_exists(primary),
-			"CB16 P5 natif : même propriétaire, crédit une fois sans re-tuer, ACK acquis sur disque")
-		check(DirAccess.remove_absolute(block) == OK, "CB16 P5 natif : déblocage du temporaire")
+		var acked := SaveStore.read(outbox_path, NetSync.COOP_REWARD_KIND)
+		check(not initial.is_empty() and acked == {"pending": {}} and (FileAccess.file_exists(primary) == primary_test),
+			"CB28 : même propriétaire, crédit unique sans rejouer la victoire, ACK acquis sur disque")
+		if shadow_test:
+			check(DirAccess.remove_absolute(block) == OK, "CB16 P5 natif : déblocage du temporaire")
 	check(await _cb16_game_kill(first), "CB16 gains : vraie élimination ENet du premier Grunt")
 	var paid := await report_until(func(v: Dictionary) -> bool:
 		var ledger: Dictionary = v.get("cb16_ledger", {})
@@ -1161,6 +1177,67 @@ func c_relay(data: PackedFloat32Array) -> void:
 
 
 ## Le mode avec profils vérifie la même attribution jusque dans le fichier de l'invité.
+func _cb28_watch_guest() -> void:
+	var guest := guest_hero()
+	if guest != null and not guest.progress_stat.is_connected(_cb28_stat):
+		guest.progress_stat.connect(_cb28_stat)
+
+
+func _cb28_stat(_stat: StringName) -> void:
+	if arena.encounter != SectorDefs.GEOLIER_TEST:
+		_cb28_expected["count"] += 1
+
+
+func _cb28_watch_actor(node: Node) -> void:
+	var enemy := node as Enemy
+	if enemy != null and not enemy.defeated.is_connected(_cb28_kill):
+		enemy.defeated.connect(_cb28_kill)
+
+
+## Observe les faits du scénario, pas les calculs de paiement ou la file qui doivent être testés.
+func _cb28_kill(enemy: Enemy) -> void:
+	if enemy is FactionUnit or arena.encounter in [SectorDefs.GEOLIER_TEST, BiomeLayout.FINAL_ROOM]:
+		return
+	if not enemy.last_hit_by.has(NetSync.GUEST_SLOT) or enemy._clock - float(enemy.last_hit_by[NetSync.GUEST_SLOT]) > 10:
+		return
+	var beast := enemy as Beast
+	var mini_boss := beast != null and Bestiary.MINIBOSSES.has(beast.species)
+	var chief := enemy is TierBoss or enemy is BossDraft or mini_boss
+	var elite := chief or (beast != null and beast.variant == Beast.Variant.ELITE)
+	var weight := 1.0
+	if enemy is TierBoss:
+		weight = 6.0
+	elif enemy is BossDraft or enemy is BossEsprit:
+		weight = 4.0
+	elif beast != null:
+		weight = Bestiary.threat_of(beast.species) * (2.0 if beast.variant == Beast.Variant.ELITE else 1.0)
+	_cb28_expected["xp"] += roundi(weight * ProgressDefs.XP_PER_THREAT)
+	_cb28_expected["gold"] += roundi(weight * ProgressDefs.GOLD_PER_THREAT)
+	_cb28_expected["essence"] += ProgressDefs.ESSENCE_CHIEF if chief else (ProgressDefs.ESSENCE_ELITE if elite else 0)
+	_cb28_expected["kills"] += 1
+	_cb28_expected["elites"] += int(elite)
+	_cb28_expected["count"] += 1
+	var post: String = enemy.get_meta(TestArena.LEGACY_REWARD_POST, "")
+	if not post.is_empty() and not arena.biome_run and arena.expedition_live():
+		var run_id: String = str(arena.run.get(SaveStore.DEFEAT_RUN_ID, ""))
+		var identity := JSON.stringify([str(arena.world.world_seed), arena.run.get("expedition", 0),
+			run_id, String(arena.encounter), "kill:" + post]).sha256_text()
+		_cb28_expected["known"].append("legacy:" + identity)
+
+
+func _cb28_disk_complete(view: Dictionary) -> bool:
+	return Cb28Ledger.compare(_cb28_before, view.get("cb16_ledger", {}), _cb28_expected).is_empty()
+
+
+func _cb28_verify(view: Dictionary) -> void:
+	var ledger: Dictionary = view.get("cb16_ledger", {})
+	var issues := Cb28Ledger.compare(_cb28_before, ledger, _cb28_expected)
+	var verified := not _cb28_before.is_empty() and int(_cb28_expected["kills"]) > 0 and not ledger.is_empty() and issues.is_empty()
+	check(verified, "CB28 : delta exact et reçus des événements (%s)" % ["conformes" if issues.is_empty() else "; ".join(issues)])
+	if verified:
+		print("CB28_PROFILE ", JSON.stringify(ledger))
+
+
 func _check_cb24_guest_xp_disk(view: Dictionary) -> void:
 	var ledger: Dictionary = view.get("cb16_ledger", {})
 	var xp_disk: int = int(ledger.get("xp", 0))
@@ -1234,7 +1311,11 @@ func _host_route(route: String, cut: bool = false, legacy_resume: bool = false) 
 		print("NET mesure route %s : %s à %.2f s" % [route, sector, elapsed / 1000.0]))
 	runner.start(arena, [host_bot, guest_bot])
 	var bestiary_on: bool = Bestiary.active()
-	var xp_start: int = int((await report()).get("xp", 0)) if bestiary_on else 0
+	var initial_view := await report() if bestiary_on else {}
+	var xp_start: int = int(initial_view.get("xp", 0))
+	if _has_arg("--cb28-ledger"):
+		_cb28_before = initial_view.get("cb16_ledger", {})
+		_cb28_watch_guest()
 	var beasts_seen: Dictionary = {}
 	var beasts_ok: bool = true
 	var checked: Dictionary = {}
@@ -1329,6 +1410,9 @@ func _host_route(route: String, cut: bool = false, legacy_resume: bool = false) 
 		check(refuge.get("enc", &"") == SectorDefs.START and map.get("gate_states", {}).has("exit_c")
 			and not SaveStore.recovery_exists(arena.save_dir), "Ancienne reprise B : seuil clos et troisième départ répliqué")
 	if bestiary_on:
+		if _has_arg("--cb28-ledger"):
+			v = await report_until(_cb28_disk_complete)
+			_cb28_verify(v)
 		check(not beasts_seen.is_empty() and beasts_ok, "Bestiaire en coop : especes rencontrees %s, toutes affichees chez l'invite" % str(beasts_seen.keys()))
 		check(int(v.get("xp", 0)) > xp_start, "Progression en coop : l'invite recoit son XP de l'hote (%d -> %d)" % [xp_start, int(v.get("xp", 0))])
 		if _has_arg("--cb16-ledger"):
@@ -1566,6 +1650,10 @@ func _host_chiefs() -> void:
 	host_hero().use_device_input = false
 	check(await wait_until(net.guest_connected, 20.0), "Connexion : invite connecte (chefs, latence simulee %d ms, perte %.0f %%)" % [net.sim_latency_ms, net.sim_loss * 100.0])
 	await wait_s(0.5)
+	if _has_arg("--cb28-ledger"):
+		var initial_view := await report()
+		_cb28_before = initial_view.get("cb16_ledger", {})
+		_cb28_watch_guest()
 	for chief: StringName in [&"chef_puits", &"chef_cretes"]:
 		arena.load_sector(chief)
 		await wait_s(1.0)
@@ -1692,6 +1780,9 @@ func _check_live_geolier() -> void:
 		"Repaire des Puits : une Clef personnelle par héros, deux socles répliqués")
 	check(_profile_xp() > host_xp_before and int(view.get("xp", 0)) > xp_before,
 		"Repaire des Puits : progression accordée aux deux héros par l’hôte")
+	if _has_arg("--cb28-ledger"):
+		view = await report_until(_cb28_disk_complete)
+		_cb28_verify(view)
 	if _has_arg("--cb16-ledger"):
 		_check_cb24_guest_xp_disk(view)
 	check(gate.is_open and arena.outcomes[-1].get("slots", []) == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT],
@@ -3400,8 +3491,17 @@ func _host_pnj_cut() -> void:
 	_finish(0 if _failed == 0 else 1)
 
 
+class CoopDoorBot extends HeroBot:
+	func _navigate(delta: float) -> void:
+		super._navigate(delta)
+		if nav_arena.in_organica_rooms() and last_action == "attend (sortie)":
+			var gate := nav_arena.gate_by_id(nav_gate)
+			if is_instance_valid(gate) and gate.is_open and gate.contains(hero):
+				_out.interact_held = true
+
+
 func _coop_refuge_bot(h: Hero, gate_id: StringName, intent: HeroIntent = null) -> HeroBot:
-	var bot := HeroBot.new()
+	var bot := CoopDoorBot.new()
 	bot.hero = h
 	bot.out_intent = intent
 	bot.nav_arena = arena
@@ -4494,7 +4594,12 @@ func _coop_travel_fixture_door(gate_id: StringName) -> bool:
 	var destination: StringName = gate.data["to"]
 	var entry: String = gate.data["entry"]
 	_coop_travel_place(RunGraph.gate_foot(gate.data))
+	var intent := host_hero().intent
+	var was_held := intent.interact_held
+	if arena.in_organica_rooms():
+		intent.interact_held = true
 	arena._process_gates(SectorGate.HOLD_TIME)
+	intent.interact_held = was_held
 	return await _coop_wait_crossing(destination, entry, visit)
 
 
@@ -5940,8 +6045,13 @@ func _start_organica_gate_test(gate: SectorGate) -> int:
 	await wait_s(0.2)
 	if not is_instance_valid(gate):
 		return -1
-	gate.hold = 1.0
-	arena._take_gate(gate)
+	var previous_filter := arena.smoke_gate_filter
+	var gate_id := gate.id()
+	arena.smoke_gate_filter = func(id: StringName) -> bool: return id == gate_id
+	host_hero().intent.interact_held = true
+	arena._process_gates(SectorGate.HOLD_TIME)
+	host_hero().intent.interact_held = false
+	arena.smoke_gate_filter = previous_filter
 	return int(arena._coop_travel_pending.get("id", -1))
 
 
@@ -6495,7 +6605,9 @@ func _exercise_organica_mirror_one() -> void:
 	var disk_before := _split_disk_fingerprints()
 	SaveStore.test_all_write_calls = 0
 	SaveStore.test_count_all_writes = true
+	client_intent({"interact_held": true})
 	var crossed := await wait_until(arena.organica_mirror_active, 5.0)
+	client_intent({"interact_held": false})
 	check(crossed and guest.get_world_2d() != source_world and host.get_world_2d() == source_world
 		and arena._room_context == source and arena.sector_version == source.visit and arena.encounter == source.sector
 		and arena.guest_view_sector() == target and arena.guest_view_visit() == source.visit + 1,
@@ -6635,6 +6747,7 @@ func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before:
 	var safe_guest := guest.global_position
 	guest.global_position = RunGraph.gate_foot(gate.data)
 	guest.velocity = Vector2.ZERO
+	client_intent({"interact_held": true})
 	var started := await wait_until(func() -> bool: return gate.hold >= 0.25, 2.0)
 	guest.global_position = safe_guest
 	guest.velocity = Vector2.ZERO
@@ -6663,6 +6776,7 @@ func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before:
 	SaveStore.test_count_write_calls = 0
 	net.test_hold_snapshots(1850)
 	var returned := await wait_until(func() -> bool: return not arena.organica_mirror_active(), 2.0)
+	client_intent({"interact_held": false})
 	track_host.call()
 	get_tree().physics_frame.disconnect(track_host)
 	check(returned and arena.sector_version == joined_visit and source.visit == joined_visit
@@ -7012,7 +7126,9 @@ func _exercise_organica_split_one() -> void:
 	host_hero().health.invulnerable_time = 8.0
 	host_hero().global_position = RunGraph.gate_foot(gate.data)
 	host_hero().velocity = Vector2.ZERO
+	host_hero().intent.interact_held = true
 	var crossed := await wait_until(arena.organica_split_active, 4.0)
+	host_hero().intent.interact_held = false
 	if not crossed:
 		print("NET séparation porte : ", gate.id(), " | ", host_hero().global_position, " | ", guest_hero().global_position,
 			" | appui ", anchor, " | ", model.pending_contraction())
@@ -7132,6 +7248,8 @@ func _exercise_organica_split_one() -> void:
 	arena.pause_menu._btn_menu.pressed.emit()
 	check(arena.pause_menu._confirmed_quit_effect == &"checkpoint", "Organica retour : confirmation ouverte pendant la séparation")
 	host.health.invulnerable_time = 8.0
+	host.use_device_input = false
+	host.intent.interact_held = true
 	host.global_position = RunGraph.gate_foot(return_gate.data)
 	host.velocity = Vector2.ZERO
 	await wait_s(0.15)
@@ -7182,7 +7300,7 @@ func _exercise_organica_split_one() -> void:
 		var test_offline_return := cut_mode == "secours" or exit_mode == "menu"
 		if test_offline_return:
 			var fallback := await wait_until(func() -> bool: return not arena.organica_split_active(),
-				TestArena.ORGANICA_SPLIT_OFFLINE_HOLD + 0.9)
+				SectorGate.HOLD_TIME + 0.9)
 			check(fallback and guest.absent and guest.global_position == feet_after_cut
 				and host.get_world_2d() == source_world and host.global_position.distance_to(host_expected) < 6.0
 				and arena._room_context == source and arena.sector_version == visit
@@ -7243,6 +7361,8 @@ func _exercise_organica_split_one() -> void:
 			return
 
 	host.health.invulnerable_time = 8.0
+	host.use_device_input = false
+	host.intent.interact_held = true
 	host.global_position = RunGraph.gate_foot(return_gate.data)
 	host.velocity = Vector2.ZERO
 	# Un invité qui combat continue à bouger. Vérifier la continuité d'une
