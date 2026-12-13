@@ -1160,6 +1160,15 @@ func c_relay(data: PackedFloat32Array) -> void:
 	it.add_edges(edges)
 
 
+## Le mode avec profils vérifie la même attribution jusque dans le fichier de l'invité.
+func _check_cb24_guest_xp_disk(view: Dictionary) -> void:
+	var ledger: Dictionary = view.get("cb16_ledger", {})
+	var xp_disk: int = int(ledger.get("xp", 0))
+	var receipts: Array = ledger.get("receipts", [])
+	check(xp_disk > 0 and xp_disk == int(view.get("xp", -1)) and not receipts.is_empty(),
+		"Progression coop persistante : XP invitée %d, mêmes XP affichées et reçu(s) stocké(s)" % xp_disk)
+
+
 ## V2.8 : XP totale du profil local (l'invité reçoit ses récompenses de l'hôte).
 func _profile_xp() -> int:
 	var total: int = 0
@@ -1322,6 +1331,8 @@ func _host_route(route: String, cut: bool = false, legacy_resume: bool = false) 
 	if bestiary_on:
 		check(not beasts_seen.is_empty() and beasts_ok, "Bestiaire en coop : especes rencontrees %s, toutes affichees chez l'invite" % str(beasts_seen.keys()))
 		check(int(v.get("xp", 0)) > xp_start, "Progression en coop : l'invite recoit son XP de l'hote (%d -> %d)" % [xp_start, int(v.get("xp", 0))])
+		if _has_arg("--cb16-ledger"):
+			_check_cb24_guest_xp_disk(v)
 	var st: Dictionary = v.get("stats", {})
 	var hs: Dictionary = net.stats()
 	print("NET mesure : RTT invite moy %.0f ms / p95 %.0f / max %.0f ; instantane moy %.0f o / max %d o / transition max %d o ; debit %.0f kbit/s ; pertes simulees %d" % [
@@ -1681,6 +1692,8 @@ func _check_live_geolier() -> void:
 		"Repaire des Puits : une Clef personnelle par héros, deux socles répliqués")
 	check(_profile_xp() > host_xp_before and int(view.get("xp", 0)) > xp_before,
 		"Repaire des Puits : progression accordée aux deux héros par l’hôte")
+	if _has_arg("--cb16-ledger"):
+		_check_cb24_guest_xp_disk(view)
 	check(gate.is_open and arena.outcomes[-1].get("slots", []) == [NetSync.HOST_SLOT, NetSync.GUEST_SLOT],
 		"Repaire des Puits : victoire créditée aux deux héros, sortie ouverte")
 	var foot := RunGraph.gate_foot(gate.data)

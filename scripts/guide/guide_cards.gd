@@ -9,6 +9,8 @@ signal finished
 
 const NEXT_ACTIONS: Array[StringName] = [&"ui_accept", &"jump", &"attack"]
 const SKIP_ACTIONS: Array[StringName] = [&"pause", &"ui_cancel"]
+const TRIGGER_PRESS: float = 0.6
+const TRIGGER_RELEASE: float = 0.3
 const KEYS: Array[String] = ["guide.carton.1", "guide.carton.2", "guide.carton.3"]
 
 var biomes: bool = false
@@ -21,7 +23,9 @@ var read_events: bool = true
 var _text: Label
 var _skip: Label
 var _continue: Label
-var _held_actions: Dictionary = {}
+## Verrou par commande physique, non par action : Espace et Entrée ne se relâchent pas mutuellement.
+var _held_inputs: Dictionary = {}
+var _focused: bool = true
 var _done: bool = false
 
 
@@ -61,9 +65,8 @@ func _ready() -> void:
 	add_child(_text)
 	_continue = _make_hint(282.0)
 	_skip = _make_hint(320.0)
-	for action: StringName in SKIP_ACTIONS + NEXT_ACTIONS:
-		if Input.is_action_pressed(action):
-			_held_actions[action] = true
+	_seed_held_inputs(true)
+	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	_refresh()
 
 
@@ -136,28 +139,96 @@ func skip_all() -> void:
 	queue_free()
 
 
+## Un relâchement peut avoir eu lieu hors fenêtre. À la reprise, seules les commandes
+## encore physiquement enfoncées bloquent un nouveau front. Aucun carton n'avance ici.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_focused = false
+		_held_inputs.clear()
+	elif what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		_focused = true
+		if is_node_ready() and not _done:
+			_seed_held_inputs()
+
+
+func _on_joy_connection_changed(device: int, connected: bool) -> void:
+	if connected:
+		return
+	var button_prefix := "pad:%d:" % device
+	var axis_prefix := "axis:%d:" % device
+	for token: String in _held_inputs.keys():
+		if token.begins_with(button_prefix) or token.begins_with(axis_prefix):
+			_held_inputs.erase(token)
+
+
+func _seed_held_inputs(include_actions: bool = false) -> void:
+	_held_inputs.clear()
+	var pads := Input.get_connected_joypads()
+	for action: StringName in SKIP_ACTIONS + NEXT_ACTIONS:
+		# Au montage, conserver aussi un éventuel appui virtuel qui a ouvert le guide.
+		if include_actions and Input.is_action_pressed(action):
+			_held_inputs["action:%s" % action] = true
+		for binding: InputEvent in InputMap.action_get_events(action):
+			if binding is InputEventKey:
+				var k := binding as InputEventKey
+				var pressed := Input.is_physical_key_pressed(k.physical_keycode) if k.physical_keycode != 0 else Input.is_key_pressed(k.keycode)
+				if pressed:
+					_held_inputs[_input_token(k)] = true
+			elif binding is InputEventJoypadButton:
+				var j := binding as InputEventJoypadButton
+				for d: int in pads:
+					if (j.device < 0 or j.device == d) and Input.is_joy_button_pressed(d, j.button_index):
+						_held_inputs["pad:%d:%d" % [d, j.button_index]] = true
+			elif InputRemap.trigger_code(binding) != 0:
+				var axis := (binding as InputEventJoypadMotion).axis
+				for d: int in pads:
+					if (binding.device < 0 or binding.device == d) and Input.get_joy_axis(d, axis) > TRIGGER_RELEASE:
+						_held_inputs["axis:%d:%d" % [d, axis]] = true
+
+
+func _input_token(event: InputEvent) -> String:
+	if event is InputEventKey:
+		var k := event as InputEventKey
+		return "key:%d" % (k.physical_keycode if k.physical_keycode != 0 else k.keycode)
+	if event is InputEventJoypadButton:
+		return "pad:%d:%d" % [event.device, (event as InputEventJoypadButton).button_index]
+	if InputRemap.trigger_code(event) != 0:
+		return "axis:%d:%d" % [event.device, (event as InputEventJoypadMotion).axis]
+	if event is InputEventAction:
+		return "action:%s" % (event as InputEventAction).action
+	return ""
+
+
 func _input(event: InputEvent) -> void:
 	if _done or not read_events:
 		return
 	# Le menu dessous ne reçoit pas non plus les répétitions ou contacts hors commande.
 	get_viewport().set_input_as_handled()
-	if event.is_echo():
+	if not _focused or event.is_echo():
 		return
 	InputHints.note_event(event)
-	if not (event is InputEventKey or event is InputEventJoypadButton or event is InputEventAction):
+	var token := _input_token(event)
+	if token.is_empty():
 		return
-	var fresh: StringName = &""
+	if event is InputEventJoypadMotion:
+		var value := (event as InputEventJoypadMotion).axis_value
+		if value <= TRIGGER_RELEASE:
+			_held_inputs.erase(token)
+			return
+		if value < TRIGGER_PRESS:
+			return
+	elif not event.is_pressed():
+		_held_inputs.erase(token)
+		return
+	if _held_inputs.has(token):
+		return
 	for action: StringName in SKIP_ACTIONS + NEXT_ACTIONS:
-		if event.is_action_released(action):
-			_held_actions.erase(action)
-		if event.is_action_pressed(action):
-			if fresh == &"" and not _held_actions.has(action):
-				fresh = action
-			_held_actions[action] = true
-	if fresh == &"":
+		if not event.is_action_pressed(action):
+			continue
+		_held_inputs[token] = true
+		closing_action = action
+		if action in SKIP_ACTIONS:
+			skip_all()
+		else:
+			next()
 		return
-	closing_action = fresh
-	if fresh in SKIP_ACTIONS:
-		skip_all()
-	else:
-		next()

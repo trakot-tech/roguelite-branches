@@ -41,20 +41,41 @@ jobs:
           curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${V}-stable/Godot_v${V}-stable_linux.x86_64.zip"
           unzip -q godot.zip && sudo mv Godot_v${V}-stable_linux.x86_64 /usr/local/bin/godot
       - name: Importer les ressources
-        run: timeout 900 godot --headless --path . --import || true
+        run: |
+          mkdir -p out
+          rc=0
+          log="out/import-${{ matrix.lot }}.log"
+          timeout 900 godot --headless --path . --import > "$log" 2>&1 || rc=$?
+          cat "$log"
+          printf 'Import Godot : code %s\n' "$rc" >> "$log"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::Import Godot incomplet (code $rc, non bloquant) ; voir import-*.log."
+          fi
       - name: Suite hors ligne
+        id: offline
         if: matrix.lot == 'hors-ligne'
         env:
           CHECK_NET_GROUPS: "1"
         timeout-minutes: 45
         run: |
           mkdir -p out
-          XDG_DATA_HOME=$PWD/out/data timeout 2400 godot --headless --path . --fixed-fps 60 res://tests/test_runner.tscn > out/hors_ligne.log 2>&1 || { tail -50 out/hors_ligne.log; exit 1; }
-          grep -aE "^RESULTAT : [0-9]+ ok, 0 echec" out/hors_ligne.log
+          rc=0
+          XDG_DATA_HOME=$PWD/out/data timeout 2400 godot --headless --path . --fixed-fps 60 res://tests/test_runner.tscn > out/hors_ligne.log 2>&1 || rc=$?
+          printf 'Suite hors ligne : code %s\n' "$rc" >> out/hors_ligne.log
+          if [ "$rc" -ne 0 ]; then
+            tail -50 out/hors_ligne.log
+            echo "::error::Suite hors ligne : code $rc ; voir hors_ligne.log."
+            exit "$rc"
+          fi
+          grep -aE "^RESULTAT : [0-9]+ ok, 0 echec" out/hors_ligne.log || {
+            echo "::error::Suite hors ligne : résultat sans échec introuvable ; voir hors_ligne.log."
+            exit 1
+          }
           # Objets restés en mémoire à la fermeture : diagnostic non bloquant.
           XDG_DATA_HOME=$PWD/out/data_mem timeout 300 godot --verbose --headless --path . --fixed-fps 60 res://tests/test_runner.tscn -- --only=res://tests/suite_manette_menus.gd > out/memoire.log 2>&1 || true
       # Le contrat isolé partage le runner de la suite hors ligne.
       - name: Contrat combat P04 (bac isolé)
+        id: p04
         if: always() && !cancelled() && matrix.lot == 'hors-ligne' && steps.sha.outcome == 'success' && steps.godot.outcome == 'success'
         timeout-minutes: 5
         run: |
@@ -63,17 +84,111 @@ jobs:
           timeout 240 godot --headless --path /tmp/p04_contrat --script res://test_contract.gd > out/p04_contrat.log 2>&1 || rc=$?
           echo "code $rc" >> out/p04_contrat.log
           tail -5 out/p04_contrat.log
-          test "$rc" -eq 0
-          grep -aE '^[1-9][0-9]* checks; errors=0[[:space:]]*$' out/p04_contrat.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Contrat P04 : code $rc ; voir p04_contrat.log."
+            exit "$rc"
+          fi
+          grep -aE '^[1-9][0-9]* checks; errors=0[[:space:]]*$' out/p04_contrat.log || {
+            echo "::error::Contrat P04 : résultat sans erreur introuvable ; voir p04_contrat.log."
+            exit 1
+          }
       - name: Suite réseau
+        id: network
         if: matrix.lot != 'hors-ligne'
         env:
           NET_GROUP: ${{ matrix.lot }}
         timeout-minutes: 60
         run: |
           mkdir -p out
-          OUT=$PWD/out/net XDG_DATA_HOME="$RUNNER_TEMP/rb-data-reseau" timeout -k 20 3300 bash tools/run_net_tests.sh > out/reseau.log 2>&1 || { tail -50 out/reseau.log; exit 1; }
-          grep -axF "RÉSULTAT RÉSEAU $NET_GROUP : TOUT PASSE" out/reseau.log
+          # Conserver le flux brut ; n'afficher en direct que les repères utiles.
+          if OUT=$PWD/out/net XDG_DATA_HOME="$RUNNER_TEMP/rb-data-reseau" timeout -k 20 3300 bash tools/run_net_tests.sh 2>&1 |
+              tee out/reseau.log |
+              python3 -u -c '
+          import re, sys
+          marker = re.compile(r"^== Scénario |^\s*ECHEC\b|(?:^|:\s*)NET ECHEC\b")
+          for line in sys.stdin.buffer:
+              line = line.decode("utf-8", errors="replace").rstrip("\r\n")
+              if marker.search(line):
+                  print("Réseau : " + line)
+          '; then
+            codes=("${PIPESTATUS[@]}")
+          else
+            codes=("${PIPESTATUS[@]}")
+          fi
+          rc=${codes[0]}
+          printf '%s\n' "$rc" > "out/reseau-code-$NET_GROUP.txt"
+          # Si le lanceur réussit, une perte de capture reste bloquante.
+          if [ "$rc" -eq 0 ] && { [ "${codes[1]}" -ne 0 ] || [ "${codes[2]}" -ne 0 ]; }; then
+            echo "::error::Suite réseau $NET_GROUP : capture du journal incomplète."
+            exit 1
+          fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Suite réseau $NET_GROUP : code $rc ; voir le diagnostic et les journaux."
+            exit "$rc"
+          fi
+          grep -axF "RÉSULTAT RÉSEAU $NET_GROUP : TOUT PASSE" out/reseau.log || {
+            echo "::error::Suite réseau $NET_GROUP : verdict de succès introuvable."
+            exit 1
+          }
+      - name: Résumer le lot et relever les échecs réseau
+        if: always() && !cancelled()
+        env:
+          LOT: ${{ matrix.lot }}
+          SHA_STATUS: ${{ steps.sha.outcome }}
+          GODOT_STATUS: ${{ steps.godot.outcome }}
+          OFFLINE_STATUS: ${{ steps.offline.outcome }}
+          P04_STATUS: ${{ steps.p04.outcome }}
+          NETWORK_STATUS: ${{ steps.network.outcome }}
+        run: |
+          python3 - <<'PYTHON'
+          import os, re
+          from pathlib import Path
+
+          env = os.environ
+          lines = [f"### Recette : {env['LOT']}", ""]
+          for label, key in (
+              ("SHA", "SHA_STATUS"), ("Godot", "GODOT_STATUS"),
+              ("Hors ligne", "OFFLINE_STATUS"), ("Contrat P04", "P04_STATUS"),
+              ("Réseau", "NETWORK_STATUS"),
+          ):
+              lines.append(f"- {label} : {env[key] or 'non exécuté'}")
+
+          findings = []
+          log = Path("out/reseau.log")
+          read = lambda path: path.read_text(encoding="utf-8", errors="replace").splitlines()
+          if log.is_file():
+              scenario = "démarrage"
+              recorded = set()
+              for path in sorted(Path("out/net").glob("*.log")):
+                  for line in read(path):
+                      if re.match(r"^\s*NET ECHEC\b|^\s*(SCRIPT ERROR|Parse Error)", line):
+                          findings.append(f"[{path.name}] {line.strip()}")
+                          recorded.add(line.strip())
+              for line in read(log):
+                  if line.startswith("== Scénario "):
+                      scenario = line.removeprefix("== ")
+                  elif re.match(r"^\s*ECHEC\b|^RÉSULTAT RÉSEAU", line):
+                      findings.append(f"[{scenario}] {line.strip()}")
+                  elif (match := re.search(r"(?:^|:\s*)(NET ECHEC\b.*)", line)):
+                      if match[1].strip() not in recorded:
+                          findings.append(f"[{scenario}] {line.strip()}")
+              code = Path(f"out/reseau-code-{env['LOT']}.txt")
+              if code.is_file():
+                  findings.append(f"[{scenario}] Suite réseau : code {code.read_text().strip()}")
+          if findings:
+              lines += ["", "Diagnostics réseau (les archives contiennent les journaux complets) :", ""]
+              for line in findings:
+                  # Toujours préfixer les journaux : pas de commande Actions interprétée.
+                  print(f"Journal : {line}")
+              distinct = list(dict.fromkeys(findings))
+              lines += [f"    {line[:500]}" for line in distinct[:100]]
+              if len(distinct) > 100:
+                  lines.append(f"    … {len(distinct) - 100} diagnostic(s) de plus dans cette étape.")
+          elif env["NETWORK_STATUS"] == "failure":
+              lines += ["", "Aucun journal réseau : vérifier les étapes précédentes."]
+          with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
+          PYTHON
       - name: Identifier les preuves
         id: stamp
         if: always() && !cancelled() && steps.sha.outcome == 'success'
@@ -172,6 +287,15 @@ jobs:
         env:
           VERDICT_RECETTES: ${{ needs.recettes.result }}
         run: |
+          {
+            echo "### Recettes intégrées"
+            echo "- Matrice : $VERDICT_RECETTES"
+            if [ -f out/reseau.log ]; then
+              grep -aE '^RÉSULTAT RÉSEAU( [ab])? : ' out/reseau.log | sed 's/^/- /' || true
+            else
+              echo "- Agrégation indisponible : consulter les diagnostics des lots."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
           test "$VERDICT_RECETTES" = success
           grep -axF "RÉSULTAT RÉSEAU : TOUT PASSE" out/reseau.log
 

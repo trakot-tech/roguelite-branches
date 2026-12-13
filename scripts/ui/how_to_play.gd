@@ -14,20 +14,43 @@ static func platform_text(web: bool) -> String:
 	return "PC : jouez en solo ou en coop à deux. Un joueur héberge et l’autre rejoint par IP. Pour partir ensemble, soyez tous les deux debout à la même porte ou au même repère."
 
 
-static func text(hero: Hero = null) -> String:
+## Le focus reste sur les boutons fixes ; seules les lignes d'aide défilent.
+static func reading_pane(height: float) -> ScrollContainer:
+	var pane := ScrollContainer.new()
+	pane.name = &"HowToReadingPane"
+	pane.custom_minimum_size.y = height
+	pane.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pane.follow_focus = false
+	return pane
+
+
+static func scroll_input(pane: ScrollContainer, event: InputEvent) -> bool:
+	var direction := 0
+	if event.is_action_pressed(&"ui_up", true):
+		direction = -1
+	elif event.is_action_pressed(&"ui_down", true):
+		direction = 1
+	if direction == 0:
+		return false
+	pane.scroll_vertical += direction * 32
+	return true
+
+
+static func text(hero: Hero = null, web: bool = OS.has_feature("web")) -> String:
 	var lines: Array[String] = []
 	lines.append(ROUTE)
 	lines.append(HEROES)
-	lines.append(platform_text(OS.has_feature("web")))
+	lines.append(platform_text(web))
 	lines.append("")
 	if InputHints.using_pad:
-		lines.append("MANETTE : stick ou croix pour bouger · %s saut (bas + %s : descendre d'une plateforme) · %s attaque (maintenir avec le Mage : tir continu) · %s attaque de zone (recharge) · %s esquive · %s maintenir : prendre, boire, relever · %s : pause (au Refuge, « Changer de héros »)." % [
+		lines.append("MANETTE : stick ou croix pour bouger · %s saut (bas + %s : descendre d'une plateforme) · %s attaque (maintenir avec le Mage : tir continu) · %s attaque de zone (recharge) · %s esquive · %s maintenir : %s · %s : pause (au Refuge, « Changer de héros »)." % [
 			InputRemap.pad_text(&"jump"), InputRemap.pad_text(&"jump"), InputRemap.pad_text(&"attack"), InputRemap.pad_text(&"zone"),
-			InputRemap.pad_text(&"dodge"), InputRemap.pad_text(&"interact"), InputRemap.pad_name(JOY_BUTTON_START)])
+			InputRemap.pad_text(&"dodge"), InputRemap.pad_text(&"interact"),
+			"prendre, boire" if web else "prendre, boire, relever", InputRemap.pad_name(JOY_BUTTON_START)])
 	elif InputRemap.is_custom():
 		lines.append("CLAVIER (commandes personnalisées) : " + Hud.help_text().replace("\n", " · "))
 	else:
-		lines.append("CLAVIER : flèches ou ZQSD pour bouger · Espace saut (bas + Espace : descendre) · J ou X attaque (maintenir avec le Mage : tir continu) · K ou C attaque de zone (recharge) · L, V ou Maj esquive · E maintenir : prendre, boire, relever · Échap : pause · Tab : changer de héros au refuge · F1 : aide · F11 : plein écran.")
+		lines.append("CLAVIER : flèches ou ZQSD pour bouger · Espace saut (bas + Espace : descendre) · J ou X attaque (maintenir avec le Mage : tir continu) · K ou C attaque de zone (recharge) · L, V ou Maj esquive · E maintenir : %s · Échap : pause · Tab : changer de héros au refuge · F1 : aide · F11 : plein écran." % ("prendre, boire" if web else "prendre, boire, relever"))
 	lines.append("")
 	lines.append("COMBAT : quand un ennemi annonce un coup, esquivez ou sortez de sa zone d’attaque. Un bouclier signale une garde : contournez l’ennemi ou brisez sa garde.")
 	lines.append("SABREUR : %s attaque lourde (maintenir : coup chargé ; en l'air : plongeon ; brise les gardes) · %s défense juste avant un coup de face : rien n'est perdu, et au tout début de la défense une riposte s'ouvre (attaquez aussitôt) · %s technique rapide (percée) · %s ultime." % [
@@ -40,7 +63,7 @@ static func text(hero: Hero = null) -> String:
 	lines.append("CAMPS : quand deux communautés s’affrontent au carrefour, votre premier coup volontaire décide du camp soutenu. Ne frapper personne est aussi un choix.")
 	lines.append("SOIN : une source par route (vasque verte), une seule fois par héros : %s pour boire (25 %% des PV)." % (InputHints.key(&"interact") + " maintenu"))
 	lines.append("RÉCOMPENSES : reliques et techniques d'expédition sur les piédestaux et dans les trouvailles ; elles sont perdues au retour au refuge.")
-	if not OS.has_feature("web"):
+	if not web:
 		lines.append("COOP : un héros à terre peut être relevé par son partenaire (%s maintenu à côté de lui)." % InputHints.key(&"interact"))
 	var finisher := finisher_line(hero)
 	if not finisher.is_empty():

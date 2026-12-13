@@ -54,6 +54,7 @@ var _pad_keys: Dictionary = {}
 var _status: Label
 var _first_focus: Dictionary = {}
 var _howto_text: Label
+var _howto_scroll: ScrollContainer
 var _join_error: Label
 var _silent_focus: bool = false
 var _veil: ColorRect
@@ -421,10 +422,14 @@ func _build_about() -> void:
 	# Comment jouer : contenu adapté au dernier appareil utilisé (reconstruit à chaque ouverture).
 	var how := _screen(&"howto")
 	how.add_child(_title("Comment jouer"))
+	var outer := _screens[&"howto"] as ScrollContainer
+	outer.follow_focus = false
+	_howto_scroll = HowToPlay.reading_pane(262.0)
+	how.add_child(_howto_scroll)
 	_howto_text = _label("", 11)
-	_howto_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_howto_text.custom_minimum_size = Vector2(350, 0)
-	how.add_child(_howto_text)
+	_howto_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_howto_text.custom_minimum_size = Vector2(310, 0)
+	_howto_scroll.add_child(_howto_text)
 	var back := _button("Retour", func() -> void: show_screen(&"main"))
 	how.add_child(back)
 	_first_focus[&"howto"] = back
@@ -466,6 +471,7 @@ func _rebuild() -> void:
 func show_screen(id: StringName) -> void:
 	if id == &"howto" and _howto_text != null:
 		_howto_text.text = HowToPlay.text()
+		_howto_scroll.scroll_vertical = 0
 	for k: StringName in _screens:
 		(_screens[k] as Control).visible = k == id
 	if _veil != null and _screens.has(id):
@@ -491,6 +497,8 @@ func current_screen() -> StringName:
 
 func _input(event: InputEvent) -> void:
 	InputHints.note_event(event)
+	if is_instance_valid(_howto_scroll) and _howto_scroll.is_visible_in_tree() and HowToPlay.scroll_input(_howto_scroll, event):
+		get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:

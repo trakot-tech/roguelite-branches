@@ -88,6 +88,8 @@ var final_carton: ExpeditionReport
 
 
 func _ready() -> void:
+	# La marche d’entrée est observée après le pas du héros, pas après un rendu.
+	process_physics_priority = Combat.PRIORITY_HERO + 1
 	_status = _make_label(STATUS_FONT_SIZE)
 	_status.position = Vector2(8, 4)
 	_configure_team_label(_status, TEAM_WIDTH)
@@ -422,28 +424,19 @@ func _help_confirm_movement() -> void:
 		_help_panel.hide()
 
 
-func _on_help_gesture(id: StringName) -> void:
-	if id == &"jump":
-		_help_confirm_movement()
-
-
-func _watch_help_movement() -> void:
+func _physics_process(_delta: float) -> void:
 	if not _intro_help or not _help_requested or not is_instance_valid(hero):
 		return
 	if _help_hero != hero or _help_encounter != encounter_name:
-		if is_instance_valid(_help_hero) and _help_hero != hero:
-			_help_hero.gesture.disconnect(_on_help_gesture)
 		_help_hero = hero
-		if not hero.gesture.is_connected(_on_help_gesture):
-			hero.gesture.connect(_on_help_gesture)
 		_help_encounter = encounter_name
 		_help_motion_x = hero.global_position.x
 		_help_walked = 0.0
 		return
 	var dx := hero.global_position.x - _help_motion_x
 	_help_motion_x = hero.global_position.x
-	# Une touche contre un mur, un recul subi et une téléportation de secteur ne valent pas une marche.
-	if hero.state == Hero.State.NORMAL and absf(hero.intent.move) > 0.3 \
+	# Le saut, une touche contre un mur, un recul et un déplacement de secteur ne sont pas une marche.
+	if hero.state == Hero.State.NORMAL and hero.is_on_floor() and absf(hero.intent.move) > 0.3 \
 			and signf(dx) == signf(hero.intent.move) and absf(dx) <= 16.0:
 		_help_walked += absf(dx)
 	else:
@@ -478,7 +471,6 @@ func _boss() -> Enemy:
 
 
 func _process(delta: float) -> void:
-	_watch_help_movement()
 	if _help_requested:
 		_refresh_help()
 	_encounter.text = encounter_name

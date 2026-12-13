@@ -2,6 +2,7 @@
 # Tests coop à DEUX (et trois) VRAIES INSTANCES Godot, en boucle locale (127.0.0.1).
 # Usage : bash tools/run_net_tests.sh (NET_GROUP=all|a|b, GODOT, OUT).
 # --list et --check-groups n'exécutent aucun scénario.
+# --smoke-progression [11|12|43] : les trois cas ou un seul, diagnostic local seulement.
 # Chaque instance est un processus séparé lancé depuis le menu principal ; elles communiquent
 # uniquement par ENet. Temps réel (pas de --fixed-fps). Code de sortie 0 si tout passe.
 
@@ -23,11 +24,12 @@ case "$mode" in
 			"$(wc -l <<< "$all")" "$(wc -l <<< "$a")" "$(wc -l <<< "$b")"
 		exit 0
 		;;
-	run|--list) ;;
+	run|--list|--smoke-progression) ;;
 	*) echo "Argument inconnu : $mode" >&2; exit 2 ;;
 esac
 
 net_group() {
+	[[ "$mode" != --smoke-progression ]] || return 1
 	local selected=$1
 	shift
 	[[ "$group" == all || "$group" == "$selected" ]] || return 1
@@ -37,7 +39,14 @@ net_group() {
 	fi
 }
 
-if [[ "$mode" == run ]]; then
+# Le smoke garde les mêmes arguments, fonctions et contrôles que la suite complète.
+if [[ "$mode" == --smoke-progression ]]; then
+	if [[ "$group" != all || $# -gt 2 ]]; then
+		echo "Usage : NET_GROUP=all bash tools/run_net_tests.sh --smoke-progression [11|12|43]" >&2; exit 2
+	fi
+	case "${2-all}" in all|11|12|43) ;; *) echo "Scénario de progression inconnu : $2" >&2; exit 2 ;; esac
+fi
+if [[ "$mode" != --list ]]; then
 # Binaire : variable GODOT, sinon « godot » du PATH.
 GODOT=${GODOT:-godot}
 # Petite machine : en cas de manque de mémoire, le noyau tue d'abord les instances de test, pas le reste.
@@ -111,14 +120,43 @@ fi
 run_pair() { # nom, port, scénario hôte, options supplémentaires (communes aux deux instances)
 	local name=$1 port=$2 scen=$3; shift 3
 	local client_scen=relay_client
+	local -a host_profile=() guest_profile=()
 	if [ "$scen" = coop_biomes ]; then client_scen=coop_biomes_client; fi
-	run --host --bind=127.0.0.1 --port=$port --hero="${PAIR_HOST_HERO:-sabreur}" --net-test=$scen "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
+	if [[ -n ${PAIR_XP_DISK:-} ]]; then
+		local profiles
+		profiles=$(mktemp -d "$OUT/${name}_profils.XXXXXX") || { verdict "création des profils de test séparés" 1; return 0; }
+		mkdir -p "$profiles/invite" || { verdict "création du profil invité de test" 1; return 0; }
+		host_profile=(--cb16-ledger)
+		if [[ $PAIR_XP_DISK == both ]]; then
+			mkdir -p "$profiles/hote" || { verdict "création du profil hôte de test" 1; return 0; }
+			host_profile+=(--save-dir="$profiles/hote")
+		fi
+		guest_profile=(--save-dir="$profiles/invite" --cb16-ledger)
+	fi
+	run --host --bind=127.0.0.1 --port=$port --hero="${PAIR_HOST_HERO:-sabreur}" --net-test=$scen "${host_profile[@]}" "$@" > "$OUT/${name}_hote.log" 2>&1 & local h=$!
 	sleep 1.5
-	run --join=127.0.0.1 --port=$port --hero="${PAIR_GUEST_HERO:-mage}" --token=jeton-$name --net-test="$client_scen" "$@" > "$OUT/${name}_invite.log" 2>&1 & local c=$!
+	run --join=127.0.0.1 --port=$port --hero="${PAIR_GUEST_HERO:-mage}" --token=jeton-$name --net-test="$client_scen" "${guest_profile[@]}" "$@" > "$OUT/${name}_invite.log" 2>&1 & local c=$!
 	wait $h; local hc=$?; wait $c; local cc=$?
 	grep -E "^NET (ok|ECHEC|mesure)|NETRESULT" "$OUT/${name}_hote.log"
 	verdict "processus hôte" $hc; verdict "processus invité" $cc
 }
+
+# Définitions uniques : le diagnostic ne dérive pas de la recette complète.
+net_progression_11() { PAIR_XP_DISK=both RUN_TIMEOUT=330 run_pair 11_chefs 24650 chiefs; }
+net_progression_12() { PAIR_XP_DISK=both RUN_TIMEOUT=330 run_pair 12_chefs_lag 24651 chiefs --lag=100 --loss=0.03; }
+# Le scénario bestiaire attend la route B de référence (graine 0, hôte sans disque).
+# Seul l'invité prend un profil durable : ne pas randomiser la population de cette fixture.
+net_progression_43() { PAIR_XP_DISK=guest RUN_TIMEOUT=360 run_pair 43_bestiaire_b 24745 route_b --bestiaire; }
+
+if [[ "$mode" == --smoke-progression ]]; then
+	selection=${2-all}
+	echo "DIAGNOSTIC PARTIEL progression ($selection), pas une recette complète"
+	case "$selection" in all|11) net_progression_11 ;; esac
+	case "$selection" in all|12) net_progression_12 ;; esac
+	case "$selection" in all|43) net_progression_43 ;; esac
+	echo "DIAGNOSTIC PROGRESSION : code $FAIL"
+	exit "$FAIL"
+fi
 
 if net_group a {5..12} 12b 12c {13..36}; then
 echo "== Scénario 5 (J3) : expédition complète route A à deux instances (refuge → A → carrefour → repaire → refuge)"
@@ -146,10 +184,10 @@ echo "== Scénario 10 (J4) : conflit avec mauvaise connexion simulée (100 ms pa
 run_pair 10_conflit_lag 24641 conflict --lag=100 --loss=0.05
 
 echo "== Scénario 11 (J5-a) : combats des chefs et victoire sur le Geôlier au repaire à deux instances"
-RUN_TIMEOUT=330 run_pair 11_chefs 24650 chiefs
+net_progression_11
 
 echo "== Scénario 12 (J5-a) : chefs avec mauvaise connexion simulée (100 ms par sens, 3 % de pertes)"
-RUN_TIMEOUT=330 run_pair 12_chefs_lag 24651 chiefs --lag=100 --loss=0.03
+net_progression_12
 
 echo "== Scénario 12b (V4) : le Geôlier à deux instances (salle de test, mode développeur)"
 RUN_TIMEOUT=330 run_pair 12b_geolier 24652 geolier --dev
@@ -361,7 +399,7 @@ echo "== Scénario 42 (preuves) : expédition complète route B, 80 ms par sens,
 run_pair_cut 42_coupure_b_80 24744 route_b_cut --lag=80 --loss=0.02
 
 echo "== Scénario 43 (V2.8) : expédition complète route B avec le bestiaire (monstres, récompenses de l'invité)"
-RUN_TIMEOUT=360 run_pair 43_bestiaire_b 24745 route_b --bestiaire
+net_progression_43
 
 echo "== Scénario 44 (corruption) : route classique, méta et cible sous 150 ms par sens et 5 % de pertes simulées, avec reconnexion"
 run_pair_cut 44_corruption_duo 24746 corruption_duo --lag=150 --loss=0.05
