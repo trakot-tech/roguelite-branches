@@ -86,12 +86,25 @@ func _draw() -> void:
 				var edge := point + Vector2(radius, -radius)
 				draw_polyline(PackedVector2Array([edge - Vector2(radius, 0), edge, edge + Vector2(0, radius)]),
 					EXIT_COLOR, minf(1.5, step * 0.18), true)
+	var block_portals: bool = _projection.get("block_portals", false)
+	var badge_counts: Dictionary = {}
+	if block_portals:
+		for portal: Dictionary in _projection.get("portals", []):
+			if portal.get("kind") in [&"shortcut", &"valve"]:
+				var cell: Vector2i = portal["cell"]
+				badge_counts[cell] = int(badge_counts.get(cell, 0)) + 1
 	for portal: Dictionary in _projection.get("portals", []):
 		var cell: Vector2i = portal.get("cell", Vector2i.ZERO)
 		if not _known_cells.has(cell) or portal.get("kind") == &"exit":
 			continue  # la sortie est déjà une équerre sur la salle visitée
 		var point := _center(cell, origin, step)
 		var d := step * 0.26
+		if block_portals:
+			if int(badge_counts.get(cell, 0)) > 1:
+				point.x += step * (-0.20 if portal.get("kind") == &"shortcut" else 0.20)
+				d = step * 0.18
+			_draw_block_portal(portal, point, d, minf(1.1, step * 0.15))
+			continue
 		var diamond := PackedVector2Array([point + Vector2(0, -d), point + Vector2(d, 0),
 			point + Vector2(0, d), point - Vector2(d, 0), point + Vector2(0, -d)])
 		if not portal.get("unknown", false):
@@ -111,6 +124,53 @@ func _draw() -> void:
 		var center := _center(cell, origin, step) + dir * step * 0.18
 		draw_polyline(PackedVector2Array([center - dir * step * 0.13 + wing,
 			center + dir * step * 0.13, center - dir * step * 0.13 - wing]), HINT_COLOR, minf(1.1, step * 0.15), true)
+
+
+func _draw_block_portal(portal: Dictionary, point: Vector2, d: float, width: float) -> void:
+	var strokes := block_portal_strokes(portal, d)
+	if strokes.is_empty():
+		return
+	if not portal.get("unknown", false):
+		# Fond plat derrière le trait afin de le distinguer du marqueur de salle.
+		draw_circle(point, d, PANEL_FILL)
+	for line: PackedVector2Array in strokes:
+		var positions := PackedVector2Array()
+		for offset: Vector2 in line:
+			positions.append(point + offset)
+		draw_polyline(positions, PORTAL_COLOR, width, true)
+
+
+## Motifs en coordonnées relatives, testables sans dépendre de la couleur :
+## raccourci = anneaux liés ; valve = flèche (ou vanne neutre si sens inconnu).
+static func block_portal_strokes(portal: Dictionary, d: float) -> Array[PackedVector2Array]:
+	match portal.get("kind"):
+		&"shortcut":
+			if portal.get("unknown", false):
+				# Deux moitiés qui ne se rejoignent : seulement un seuil local.
+				return [PackedVector2Array([Vector2(-0.2, -0.75) * d, Vector2(-1, 0) * d, Vector2(-0.2, 0.75) * d]),
+					PackedVector2Array([Vector2(0.2, -0.75) * d, Vector2(1, 0) * d, Vector2(0.2, 0.75) * d])]
+			var rings: Array[PackedVector2Array] = []
+			for shift: float in [-0.32, 0.32]:
+				var center := Vector2(shift * d, 0)
+				var x := Vector2(d * 0.68, 0)
+				var y := Vector2(0, d * 0.70)
+				rings.append(PackedVector2Array([center - x, center - y, center + x, center + y, center - x]))
+			return rings
+		&"valve":
+			var direction := Vector2(portal.get("direction", Vector2i.ZERO)).normalized()
+			if portal.get("unknown", false) or portal.get("uncertain", false) or direction == Vector2.ZERO:
+				return [PackedVector2Array([Vector2(-d, -d * 0.65), Vector2(d, -d * 0.65),
+					Vector2(-d, d * 0.65), Vector2(d, d * 0.65), Vector2(-d, -d * 0.65)])]
+			var wing := direction.orthogonal() * d * 0.60
+			var tip := direction * d * 0.84
+			var tail := -direction * d * 0.92
+			var notch := -direction * d * 0.20
+			var arrows: Array[PackedVector2Array] = [PackedVector2Array([tail, tip]),
+				PackedVector2Array([notch - wing, tip, notch + wing])]
+			if portal.get("endpoint") == &"in":
+				arrows.append(PackedVector2Array([tip - wing, tip + wing]))
+			return arrows
+	return [] # sortie déjà représentée par l'équerre de la salle
 
 
 func _center(cell: Vector2i, origin: Vector2, step: float) -> Vector2:

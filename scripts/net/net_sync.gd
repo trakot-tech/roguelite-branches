@@ -200,6 +200,7 @@ var test_protocol: int = 0
 var test_leak_input: bool = false
 # Invité
 var _client_entities: Dictionary = {}
+var _client_parked_block_beasts: Dictionary = {}
 var _join_token: String = ""
 var _join_hero: StringName = &"mage"
 var _seq: int = 0
@@ -282,7 +283,10 @@ func join(address: String, port: int, token: String, hero_id: StringName) -> Err
 	last_snapshot_tick = -1
 	_client_split_fence_seq = 0
 	_client_split_rewards_frozen = false
-	_client_entities.clear()
+	if _client_parked_block_beasts.is_empty():
+		_client_entities.clear()
+	else:
+		client_clear_entities()
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
@@ -1531,11 +1535,16 @@ func client_apply_entities(ents: Array, parent: Node) -> void:
 				node.apply_net_state(state)
 			parent.add_child(node)
 			_client_entities[id] = node
+		if _client_parked_block_beasts.erase(id):
+			if node.get_parent() != parent:
+				node.reparent(parent, true)
+			node.show()
 		node.apply_net_state(state)
 	for id: int in _client_entities.keys():
 		if not seen.has(id):
 			var gone: Node = _client_entities[id]
 			_client_entities.erase(id)
+			_client_parked_block_beasts.erase(id)
 			if is_instance_valid(gone):
 				gone.get_parent().remove_child(gone)
 				gone.queue_free()
@@ -1549,12 +1558,36 @@ func client_entity_count(type: StringName = &"") -> int:
 	return n
 
 
-func client_clear_entities() -> void:
-	for node: Node in _client_entities.values():
+## Appel après preuve du même bloc. Seules les bêtes à la fois déjà affichées
+## et présentes avec le même ID/type dans l'instantané autoritaire sont conservées.
+## Pendant le chargement, elles sont cachées hors du conteneur nettoyé du secteur.
+func client_park_block_beasts(ents: Array, parking: Node2D) -> void:
+	var types := {}
+	for entry: Variant in ents:
+		if entry is Array and entry.size() == 3 and entry[0] is int and entry[1] is StringName:
+			types[entry[0]] = entry[1]
+	_client_parked_block_beasts.clear()
+	for id: int in _client_entities:
+		var beast := _client_entities[id] as OrganicaBeast
+		if not is_instance_valid(beast) or beast.is_queued_for_deletion() or beast.get_parent() == null \
+				or types.get(id) != beast.net_type():
+			continue
+		beast.hide()
+		if beast.get_parent() != parking:
+			beast.reparent(parking, true)
+		_client_parked_block_beasts[id] = true
+
+
+func client_clear_entities(keep_parked_block_beasts: bool = false) -> void:
+	for id: int in _client_entities.keys():
+		if keep_parked_block_beasts and _client_parked_block_beasts.has(id):
+			continue
+		var node: Node = _client_entities[id]
 		if is_instance_valid(node) and node.get_parent() != null:
 			node.get_parent().remove_child(node)
 			node.queue_free()
-	_client_entities.clear()
+		_client_entities.erase(id)
+		_client_parked_block_beasts.erase(id)
 
 
 ## Registre des entités répliquées : type réseau → scène (chemin) ou script.

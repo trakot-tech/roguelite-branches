@@ -15,6 +15,8 @@ var _cells: Array[Vector2i] = []
 var _view := Vector2.ZERO
 var _regions: Array[Rect2] = []
 var _center := Vector2.INF
+var _mount_id := 0
+var _mount_revision := -1
 
 
 ## Point d'entrée de l'arène. Prendre les nœuds effectivement montés,
@@ -23,14 +25,37 @@ func update(camera: Camera2D, target: Vector2, mount: OrganicaBlockMount, delta:
 	if not is_instance_valid(mount):
 		leave()
 		return false
-	var cells: Array[Vector2i] = []
-	for id: int in mount.zone_ids():
-		if is_instance_valid(mount.zone_node(id)):
-			cells.append_array(mount.stream.footprint(id))
-	if follow(camera, cells, target, delta):
-		return true
-	leave()
-	return false
+	if not is_instance_valid(camera) or not target.is_finite():
+		return false
+	var screen := camera.get_viewport_rect().size
+	if screen.x <= 0.0 or screen.y <= 0.0:
+		return false
+	var z := zoom_for(screen)
+	var view := screen / z
+	var identity := mount.get_instance_id()
+	var revision := mount.camera_geometry_revision()
+	var changed := false
+	if _camera != camera or _mount_id != identity or _mount_revision != revision:
+		# Le montage expose une liste triée et empruntée. Ne jamais la modifier ;
+		# conserver une copie privée seulement si son contenu change effectivement.
+		var resident_cells := mount.camera_geometry_cells()
+		if resident_cells.is_empty():
+			return false # comme follow() : l'image incomplète ne réinitialise pas le cadrage
+		_attach(camera)
+		changed = resident_cells != _cells
+		if changed:
+			_cells = resident_cells.duplicate()
+		_mount_id = identity
+		_mount_revision = revision
+	if changed or _view != view:
+		_view = view
+		_regions = _cover(_cells, view)
+	var center := _advance(target, delta)
+	if not center.is_finite():
+		return false
+	camera.zoom = Vector2.ONE * z
+	camera.global_position = center
+	return true
 
 
 ## Réservé à une vraie arrivée (portail ou reprise), jamais à un bord ordinaire.
@@ -46,12 +71,7 @@ func follow(camera: Camera2D, cells: Array[Vector2i], desired: Vector2, delta: f
 	var screen := camera.get_viewport_rect().size
 	if screen.x <= 0.0 or screen.y <= 0.0:
 		return false
-	if _camera != camera:
-		leave()
-		_camera = camera
-		_old_zoom = camera.zoom
-		_old_smoothing = camera.position_smoothing_enabled
-		camera.position_smoothing_enabled = false # le lissage ne doit pas recouper un coin vide
+	_attach(camera)
 	var z := zoom_for(screen)
 	var center := step(cells, screen / z, desired, delta)
 	if not center.is_finite():
@@ -61,6 +81,16 @@ func follow(camera: Camera2D, cells: Array[Vector2i], desired: Vector2, delta: f
 	return true
 
 
+func _attach(camera: Camera2D) -> void:
+	if _camera == camera:
+		return
+	leave()
+	_camera = camera
+	_old_zoom = camera.zoom
+	_old_smoothing = camera.position_smoothing_enabled
+	camera.position_smoothing_enabled = false # le lissage ne doit pas recouper un coin vide
+
+
 ## Rétablit exactement les réglages natifs à la sortie du bloc. Sans entrée,
 ## ne touche ni à la position ni aux options de la caméra habituelle.
 func leave() -> void:
@@ -68,6 +98,8 @@ func leave() -> void:
 		_camera.zoom = _old_zoom
 		_camera.position_smoothing_enabled = _old_smoothing
 	_camera = null
+	_mount_id = 0
+	_mount_revision = -1
 	_cells.clear()
 	_regions.clear()
 	_view = Vector2.ZERO
@@ -84,12 +116,19 @@ static func zoom_for(screen: Vector2) -> float:
 func step(cells: Array[Vector2i], view: Vector2, desired: Vector2, delta: float) -> Vector2:
 	if cells.is_empty() or not desired.is_finite():
 		return Vector2.INF
+	# Cette entrée de test / géométrie brute ne peut pas valider le cache d'un montage.
+	_mount_id = 0
+	_mount_revision = -1
 	var ordered := cells.duplicate()
 	ordered.sort()
 	if ordered != _cells or _view != view:
 		_cells = ordered
 		_view = view
 		_regions = _cover(_cells, view)
+	return _advance(desired, delta)
+
+
+func _advance(desired: Vector2, delta: float) -> Vector2:
 	if _regions.is_empty():
 		return Vector2.INF
 	var goal := _nearest(desired)

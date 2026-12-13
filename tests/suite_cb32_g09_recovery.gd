@@ -175,7 +175,7 @@ func _menu_refuses_backup() -> void:
 	menu.guide_cards_enabled = false
 	t.add_child(menu)
 	menu._archive_current_world(true)
-	t.check(MainMenu.last_message.begins_with("Migration G09 reportée")
+	t.check(is_instance_valid(menu._status) and menu._status.text.begins_with("Migration G09 reportée")
 		and FileAccess.get_sha256(world_path) == world_sha and FileAccess.get_sha256(path) == corrupt
 		and FileAccess.get_sha256(path + ".bak") == stale and not FileAccess.file_exists(path + BACKUP),
 		"CB32 Nouveau monde : refus d’archiver sans réinstaller le secours natif")

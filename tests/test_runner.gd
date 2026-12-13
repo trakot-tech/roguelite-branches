@@ -392,6 +392,15 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_cb38_organica_heart_departure.gd")
 	await _suite("res://tests/suite_cb38_organica_corridors.gd")
 	await _suite("res://tests/suite_cb38_organica_portal.gd")
+	await _suite("res://tests/suite_cb39_organica_portal_minimap.gd")
+	await _suite("res://tests/suite_cb39_organica_portal_placement.gd")
+	await _suite("res://tests/suite_cb39_organica_terrain_delta.gd")
+	await _suite("res://tests/suite_cb40_organica_fates.gd")
+	await _suite("res://tests/suite_cb40_organica_recovery_anchor.gd")
+	await _suite("res://tests/suite_cb40_organica_replica_retention.gd")
+	await _suite("res://tests/suite_cb41_organica_heart_scars.gd")
+	await _suite("res://tests/suite_cb41_organica_camera_cache.gd")
+	await _suite("res://tests/suite_cb41_organica_occupancy_cache.gd")
 
 
 # --- Aides ----------------------------------------------------------------

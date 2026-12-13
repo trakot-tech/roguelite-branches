@@ -50,7 +50,8 @@ static func inspect(snap: Dictionary, enabled: bool, room_count: int) -> Diction
 
 
 ## L'appelant fait la vérification de sol / obstacles / ennemis ou trouve une
-## autre position dans la même salle. Rien n'est résolu sans cette vérification.
+## autre position dans la même salle. Le callback reçoit les pieds LOCAUX
+## et renvoie le placement MONDE sûr, jamais un repli vers le portail historique.
 static func choose_safe(checked: Dictionary, slot: int, select: Callable) -> Vector2:
 	if checked.get("status", "") != "ok" or not select.is_valid():
 		return Vector2.INF
@@ -58,7 +59,8 @@ static func choose_safe(checked: Dictionary, slot: int, select: Callable) -> Vec
 	if not slots is Dictionary:
 		return Vector2.INF
 	var marker: Variant = slots.get(slot)
-	if not marker is Dictionary or not marker.get("room") is int or not marker.get("feet") is Vector2:
+	if not marker is Dictionary or not marker.get("room") is int or marker["room"] < 0 \
+			or not marker.get("feet") is Vector2 or not (marker["feet"] as Vector2).is_finite():
 		return Vector2.INF
 	var result: Variant = select.call(marker["room"], marker["feet"])
 	return result if result is Vector2 and result.is_finite() else Vector2.INF

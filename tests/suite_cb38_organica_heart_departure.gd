@@ -60,14 +60,11 @@ func run(t: Node) -> void:
 			and mount.restore_active_heart_hp([room], {room: raw}) and heart.health.hp == raw
 			and model.heart_hp(room, maximum) == expected,
 		"CB38 cœur : reprise exacte des PV bruts, validation atomique et dossier inchangé")
-	# Fixture: force a resident pin mismatch to exercise the technical re-mount
-	# without pretending to test Arena's physical contraction transaction.
-	mount._zones[room]["pin"] = "technical-test"
-	t.check(mount.show_room(room) and mount.active_heart_hp([room]) == {room: raw},
-		"CB38 cœur : reconstruction technique (même visite) transfère uniquement les PV bruts")
-	heart = _spawn(mount, model, room)
-	t.check(heart.health.hp == raw and mount._replaced_hearts.is_empty(),
-		"CB38 cœur : les PV du remontage technique sont consommés une fois")
+	# CB39: terrain refresh no longer tears down the actor parent.
+	var retained_heart := heart.get_instance_id()
+	t.check(mount.show_room(room) and mount.active_heart_hp([room]) == {room: raw}
+		and heart.get_instance_id() == retained_heart and heart.health.hp == raw,
+		"CB38 cœur : actualisation de la même visite conserve l’acteur et les PV bruts")
 	model.announce_contraction(room)
 	t.check(model.standing_heart(room) == &"" and not mount.commit_heart_departures([room], [])
 		and mount.active_heart_hp([room]).is_empty() and heart.health.hp == raw,
@@ -85,5 +82,4 @@ func _spawn(mount: OrganicaBlockMount, model: OrganicaState, room: int) -> Organ
 	var heart := OrganicaHeart.new()
 	mount.zone_actors(room).add_child(heart)
 	heart.health.hp = model.heart_hp(room, heart.health.max_hp)
-	mount.heart_hp_after_mount(room, heart)
 	return heart

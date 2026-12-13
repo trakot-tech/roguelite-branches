@@ -7,13 +7,15 @@ var layout: Dictionary = {}
 var _geometry: Dictionary = {}
 var model: OrganicaState
 var _zones: Dictionary = {}
+# Enveloppe caméra : seules les cellules effectivement résidentes comptent.
+var _camera_geometry_revision := 0
+var _camera_geometry_cells: Array[Vector2i] = []
+
 var seen_corridors: Dictionary = {}
 var _remote := false
 var _remote_seed: int
 var _replica_variants: Dictionary = {}
 var _barriers: Dictionary = {}
-# Raw health exists here only across a technical pin replacement, never normal eviction.
-var _replaced_hearts: Dictionary = {}
 
 func setup(next_model: OrganicaState) -> bool:
 	if next_model == null:
@@ -48,21 +50,90 @@ func show_room(id: int) -> bool:
 		seen_corridors[id] = true
 	# Retire only nodes outside the new zone. Retained cell nodes keep their identity.
 	var desired := stream.active_ids()
+	var footprint_changed := false
 	for old: int in _zones.keys():
 		if old not in desired:
 			_erase_zone(old)
+			footprint_changed = true
 	for resident: int in desired:
-		# A contraction may replace a previously mounted variant.
-		var def := model.room_definition(resident) if not _remote else {}
-		var pin: String = str(def.get("room_terrain", {})) if not _remote else str(_replica_variants[resident])
-		if _zones.has(resident) and _zones[resident]["pin"] != pin:
-			_erase_zone(resident, true)
+		var variant := _room_variant(resident)
 		if not _zones.has(resident):
-			var variant := int(def.get("room_terrain", {}).get("passage", 0)) if not _remote else int(_replica_variants[resident])
-			_load_zone(resident, variant, pin)
+			_load_zone(resident, variant)
+			footprint_changed = true
+		elif _zones[resident]["variant"] != variant:
+			_replace_terrain(resident, variant)
 		# Preload neighbors without letting their actors start an offscreen fight.
 		zone_actors(resident).process_mode = Node.PROCESS_MODE_INHERIT if resident == id else Node.PROCESS_MODE_DISABLED
+	if footprint_changed:
+		_refresh_camera_geometry()
 	return true
+
+
+func camera_geometry_revision() -> int:
+	return _camera_geometry_revision
+
+
+## Vue empruntée, à ne pas modifier. Remplacée seulement à la prochaine
+## création/éviction ; une variante dans la même case ne change pas l’enveloppe.
+func camera_geometry_cells() -> Array[Vector2i]:
+	return _camera_geometry_cells
+
+
+func _refresh_camera_geometry() -> void:
+	var visible_cells: Array[Vector2i] = []
+	for room: int in _zones:
+		if is_instance_valid(zone_node(room)):
+			visible_cells.append_array(stream.footprint(room))
+	visible_cells.sort()
+	if visible_cells != _camera_geometry_cells:
+		_camera_geometry_cells = visible_cells
+		_camera_geometry_revision += 1
+
+
+func _room_variant(room: int) -> int:
+	if _remote:
+		return int(_replica_variants[room])
+	return int(model.room_definition(room).get("room_terrain", {}).get("passage", 0))
+
+
+## Call while the candidate model is staged, before accepting a portal.
+## A rare live beast inside newly solid terrain postpones the contraction;
+## no displacement, reset, or generic collision/pathfinding change is needed.
+func can_apply_terrain_variant_changes() -> bool:
+	if not _authoritative_hearts():
+		return false
+	var bodies: Array[Rect2] = []
+	for room: int in _zones:
+		for actor: Node in zone_actors(room).get_children():
+			if not actor is Enemy or not actor.is_alive() or actor.is_queued_for_deletion():
+				continue
+			if actor is OrganicaHeart and model.standing_heart(room) == &"":
+				continue
+			# Organica enemies and hearts use feet as the origin of their body.
+			var foot := to_local(actor.global_position)
+			bodies.append(Rect2(foot - Vector2(actor.body_size.x * 0.5, actor.body_size.y), actor.body_size))
+	for room: int in _zones:
+		var before: int = _zones[room]["variant"]
+		var after := _room_variant(room)
+		if before == after:
+			continue
+		for cell: Vector2i in stream.footprint(room):
+			var old_grid := OrganicaGridTerrain.cell_grid(_geometry, cell, before)
+			var next_grid := OrganicaGridTerrain.cell_grid(_geometry, cell, after)
+			var origin := OrganicaGridTerrain.cell_origin(cell)
+			for body: Rect2 in bodies:
+				if _new_wall_intersects(old_grid, next_grid, Rect2(body.position - origin, body.size)):
+					return false
+	return true
+
+
+static func _new_wall_intersects(old_grid: TerrainGrid, next_grid: TerrainGrid, body: Rect2) -> bool:
+	for x: int in range(maxi(0, floori(body.position.x / 8.0)), mini(next_grid.width, ceili(body.end.x / 8.0))):
+		for y: int in range(maxi(0, floori(body.position.y / 8.0)), mini(next_grid.height, ceili(body.end.y / 8.0))):
+			if old_grid.get_cell(x, y) != TerrainGrid.SOLID and next_grid.get_cell(x, y) == TerrainGrid.SOLID:
+				return true
+	return false
+
 
 func zone_ids() -> Array[int]:
 	return stream.active_ids()
@@ -197,11 +268,9 @@ func commit_heart_departures(previous_rooms: Array[int], occupied_rooms: Array[i
 			continue
 		seen[room] = true
 		var heart := _living_heart(room)
-		var replaced: Vector2i = _replaced_hearts.get(room, Vector2i.ZERO)
-		_replaced_hearts.erase(room)
-		if model.standing_heart(room) == &"":
+		if heart == null or model.standing_heart(room) == &"":
 			continue
-		var sample := Vector2i(heart.health.hp, heart.health.max_hp) if heart != null else replaced
+		var sample := Vector2i(heart.health.hp, heart.health.max_hp)
 		if sample.x <= 0 or sample.y <= 0:
 			continue
 		var before := model.heart_hp(room, sample.y)
@@ -210,7 +279,7 @@ func commit_heart_departures(previous_rooms: Array[int], occupied_rooms: Array[i
 		model.set_heart_wound(room, sample.x, sample.y)
 		var after := model.heart_hp(room, sample.y)
 		# A retained heart must show the exact same health as an evicted/reloaded one.
-		if heart != null and sample.x != after:
+		if sample.x != after:
 			_set_live_heart_hp(heart, after)
 		changed = changed or sample.x != after or before != after
 	return changed
@@ -227,8 +296,6 @@ func active_heart_hp(occupied_rooms: Array[int]) -> Dictionary:
 		var heart := _living_heart(room)
 		if heart != null:
 			raw[room] = heart.health.hp
-		elif _replaced_hearts.has(room):
-			raw[room] = (_replaced_hearts[room] as Vector2i).x
 	return raw
 
 
@@ -248,16 +315,6 @@ func restore_active_heart_hp(occupied_rooms: Array[int], raw: Dictionary) -> boo
 	for room: int in targets:
 		_set_live_heart_hp(targets[room], raw[room])
 	return true
-
-
-## Transfer raw health only from a technical pin rebuild within the same visit.
-func heart_hp_after_mount(room: int, heart: OrganicaHeart) -> void:
-	if not _authoritative_hearts() or heart == null or not _replaced_hearts.has(room):
-		return
-	var prior: Vector2i = _replaced_hearts[room]
-	_replaced_hearts.erase(room)
-	if model.standing_heart(room) != &"" and heart.is_alive():
-		_set_live_heart_hp(heart, clampi(prior.x, 1, heart.health.max_hp))
 
 
 func _authoritative_hearts() -> bool:
@@ -283,50 +340,58 @@ func clear() -> void:
 		remove_child(wall)
 		wall.queue_free()
 	_barriers.clear()
-	for id: int in _zones.keys():
-		_erase_zone(id)
-	_replaced_hearts.clear()
+	if not _zones.is_empty():
+		for id: int in _zones.keys():
+			_erase_zone(id)
+		_refresh_camera_geometry()
 	model = null
 
-func _erase_zone(id: int, replacing_pin: bool = false) -> void:
+func _erase_zone(id: int) -> void:
 	var node: Node2D = _zones[id]["node"]
-	if replacing_pin and _authoritative_hearts():
-		var heart := _living_heart(id)
-		if heart != null and model.standing_heart(id) != &"":
-			_replaced_hearts[id] = Vector2i(heart.health.hp, heart.health.max_hp)
-	else:
-		_replaced_hearts.erase(id)
-	# Beast wound hooks still run on detachment. Heart wounds are committed
-	# only from canonical occupancy changes, never from node lifetime.
+	# Beast wound hooks still run on real eviction. Heart wounds depend on occupancy.
 	remove_child(node)
 	node.queue_free()
 	_zones.erase(id)
 
-func _load_zone(id: int, variant: int, pin: String) -> void:
+
+func _load_zone(id: int, variant: int) -> void:
 	var node := Node2D.new()
 	node.name = "Zone_%d" % id
 	add_child(node)
-	var main_skin: TerrainSkin
-	for cell: Vector2i in stream.footprint(id):
-		var source := OrganicaGridTerrain.cell_grid(_geometry, cell, variant)
-		assert(source != null)
-		var terrain := TerrainSkin.new()
-		terrain.position = Vector2(cell * OrganicaGridLayout.CELL_SIZE)
-		node.add_child(terrain)
-		terrain.build(source)
-		for rect: Rect2 in source.merged_rects(TerrainGrid.SOLID):
-			_add_collision(terrain, rect, false)
-		for rect: Rect2 in source.one_way_rects():
-			_add_collision(terrain, rect, true)
-		if main_skin == null:
-			main_skin = terrain
+	_zones[id] = {"node": node, "terrain": [], "variant": variant}
+	_replace_terrain(id, variant)
 	var beasts := Node2D.new()
 	beasts.name = "Beasts"
 	beasts.position = stream.origin(id)
 	node.add_child(beasts)
 	if not _remote:
 		OrganicaRoomSpawner.spawn_room(model, id, beasts)
-	_zones[id] = {"node": node, "skin": main_skin, "actors": beasts, "pin": pin}
+	_zones[id]["actors"] = beasts
+
+
+func _replace_terrain(id: int, variant: int) -> void:
+	var zone: Dictionary = _zones[id]
+	var node: Node2D = zone["node"]
+	for old: TerrainSkin in zone["terrain"]:
+		node.remove_child(old)
+		old.queue_free()
+	var skins: Array[TerrainSkin] = []
+	for cell: Vector2i in stream.footprint(id):
+		var source := OrganicaGridTerrain.cell_grid(_geometry, cell, variant)
+		assert(source != null)
+		var terrain := TerrainSkin.new()
+		terrain.position = OrganicaGridTerrain.cell_origin(cell)
+		node.add_child(terrain)
+		terrain.build(source)
+		for rect: Rect2 in source.merged_rects(TerrainGrid.SOLID):
+			_add_collision(terrain, rect, false)
+		for rect: Rect2 in source.one_way_rects():
+			_add_collision(terrain, rect, true)
+		skins.append(terrain)
+	zone["terrain"] = skins
+	zone["skin"] = skins.front()
+	zone["variant"] = variant
+
 
 static func _add_collision(parent: Node2D, rect: Rect2, one_way: bool) -> StaticBody2D:
 	var body := StaticBody2D.new()

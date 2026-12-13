@@ -606,10 +606,14 @@ var _block_last_authored: Dictionary = {}
 const BLOCK_ROOM_MARGIN := 7.0
 const BLOCK_MAP_FIELD := "organica_block_chart"
 const BLOCK_ACTIVE_HEART_FIELD := "organica_block_active_heart"
+const BLOCK_AUTO_CHECKPOINT_MS := 1500
 var _block_checkpoint_due := false
 var _block_checkpoint_attempts := 0
-var _block_checkpoint_retry_ms := 0
+var _block_checkpoint_last_auto_ms := -BLOCK_AUTO_CHECKPOINT_MS
 var _block_heart_occupants: Array[int] = []
+var _block_occupancy_key := Vector2i(-2, -2)
+var _block_occupancy_cache: Array[int] = []
+
 
 const BLOCK_RECOVERY_UNSAFE := "Aucun point debout sûr dans la reprise du bloc Organica. La sauvegarde est conservée."
 
@@ -646,8 +650,8 @@ func _mount_organica_block(id: int) -> bool:
 		add_child(mount)
 		organica_block_mount = mount
 		_block_seen_corridors = _block_read_corridors(run.get(BLOCK_MAP_FIELD), mount)
-		if not organica.bestiary.monster_defeated.is_connected(_on_block_bestiary_death):
-			organica.bestiary.monster_defeated.connect(_on_block_bestiary_death)
+		if not organica.bestiary.monster_fate_changed.is_connected(_on_block_bestiary_fate):
+			organica.bestiary.monster_fate_changed.connect(_on_block_bestiary_fate)
 	_block_commit_heart_occupation([id])
 	if not organica_block_mount.show_room(id):
 		return false
@@ -696,7 +700,7 @@ func _update_block_frontier() -> void:
 	var client := _is_remote_view()
 	var guest := hero_for_slot(NetSync.GUEST_SLOT)
 	var partner := _block_room_for_slot(NetSync.GUEST_SLOT) if is_instance_valid(guest) and not guest.absent else -1
-	var waiting := not client and (not net.guest_connected() or net._guest_gated() or _block_ack_revision != _block_revision)
+	var waiting := not client and net.guest_connected() and (net._guest_gated() or _block_ack_revision != _block_revision)
 	var focus := mount.stream.focus()
 	var state := Vector3i(focus, partner, int(waiting))
 	if state != _block_frontier_state:
@@ -775,24 +779,113 @@ func cb35c_recipe_stage(seed: int, block: bool) -> Dictionary:
 	return {}
 
 
-func _block_keeps_portal(room: int, gate_def: Dictionary) -> bool:
+## Les raccords ordinaires sont des bords physiques, jamais des portes.
+func _block_portal_kind(room: int, gate_def: Dictionary) -> StringName:
 	var destination: StringName = gate_def.get("to", &"")
 	if destination == &"sortie":
-		return true
+		return &"exit"
 	var dest := _organica_room_id(destination)
 	for link: Dictionary in organica_block_mount.layout["links"]:
-		if str(link["kind"]) in ["shortcut", "valve", "exit"] and room in [link["from"], link["to"]] \
+		var kind := StringName(link["kind"])
+		if kind in [&"shortcut", &"valve", &"exit"] and room in [link["from"], link["to"]] \
 				and dest in [link["from"], link["to"]]:
-			return true
-	return false
+			return kind
+	return &""
 
 
-static func _block_world_door(original: Dictionary, offset: Vector2) -> Dictionary:
+func _block_gate_data(room: int, original: Dictionary, offset: Vector2, other_room: bool = false) -> Dictionary:
+	var kind := _block_portal_kind(room, original)
+	if kind == &"":
+		return {}
 	var gate_def := original.duplicate()
 	var world_rect: Rect2 = gate_def["rect"]
 	world_rect.position += offset
 	gate_def["rect"] = world_rect
+	gate_def["block_room"] = room
+	gate_def["block_portal"] = kind
+	if other_room:
+		gate_def["id"] = StringName("bloc_%d_%s" % [room, String(gate_def["id"])])
+	match kind:
+		&"shortcut": gate_def["label"] = "Raccourci"
+		&"valve": gate_def["label"] = "Valve · sens autorisé"
+		&"exit": gate_def["label"] = "Sortie d’essai"
 	return gate_def
+
+
+var _block_other_gates: Array[SectorGate] = []
+var _block_other_labels: Array[Label] = []
+var _block_other_room := -1
+
+
+func _block_drop_other_portals() -> void:
+	for gate: SectorGate in _block_other_gates:
+		gates.erase(gate)
+		if is_instance_valid(gate):
+			gate.get_parent().remove_child(gate)
+			gate.queue_free()
+	for label: Label in _block_other_labels:
+		if is_instance_valid(label):
+			label.get_parent().remove_child(label)
+			label.queue_free()
+	_block_other_gates.clear()
+	_block_other_labels.clear()
+	_block_other_room = -1
+
+
+func _block_valve_label(feet: Vector2, parent: Node, in_block: bool) -> Label:
+	var valve_label := Label.new()
+	valve_label.text = "⊣ Valve · sens interdit" if in_block else "Valve fermée"
+	valve_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	valve_label.position = feet + Vector2(-36, -44)
+	valve_label.add_theme_font_size_override("font_size", GameSettings.font(11))
+	parent.add_child(valve_label)
+	return valve_label
+
+
+func _block_room_definition_for_portals(room: int) -> Dictionary:
+	if organica_block_mount == null or room < 0:
+		return {}
+	var mount := organica_block_mount
+	if not _is_remote_view():
+		return mount.model.room_definition(room)
+	var variants: Dictionary = _block_wire_state.get("variants", {})
+	if not variants.has(room):
+		return {}
+	return _organica_replica_room(StringName("organica_%d" % room),
+		{"seed": _block_wire_state["seed"], "variant": variants[room],
+			"reverse": _client_gen.get("organica_map", {}).get("reverse", false)}, {})
+
+
+## Chaque place peut rencontrer un portail dans sa propre salle, tant que sa
+## salle fait partie de la zone commune. Le contrôle de passage demeure hôte.
+func _block_sync_other_portals() -> void:
+	var mount := organica_block_mount
+	var other := _block_room_for_slot(NetSync.GUEST_SLOT)
+	if not coop_biomes_active or mount == null or other == _block_room_for_slot(NetSync.HOST_SLOT) \
+			or other not in mount.zone_ids() or mount.layout["rooms"][other]["corridor"]:
+		_block_drop_other_portals()
+		return
+	if other == _block_other_room:
+		return
+	_block_drop_other_portals()
+	_block_other_room = other
+	var def := _block_room_definition_for_portals(other)
+	var offset := mount.stream.origin(other)
+	for g: Dictionary in def.get("gates", []):
+		var data := _block_gate_data(other, g, offset, true)
+		if data.is_empty():
+			continue
+		var gate := SectorGate.new()
+		gate.setup(data)
+		mount.add_child(gate)
+		_block_other_gates.append(gate)
+		gates.append(gate)
+	for feet: Vector2 in def.get("organica_closed_valves", []):
+		_block_other_labels.append(_block_valve_label(feet + offset, mount, true))
+
+
+func _block_gate_holder_room_valid(gate: SectorGate, h: Hero) -> bool:
+	return not gate.data.has("block_room") or _block_room_for_slot(h.player_slot) == int(gate.data["block_room"])
 
 
 func _block_heart(room: int, def: Dictionary) -> void:
@@ -804,9 +897,7 @@ func _block_heart(room: int, def: Dictionary) -> void:
 				_organica_heart_room = room
 			return
 	if not def.is_empty():
-		var current := _spawn_organica_heart(room, def)
-		if current != null:
-			organica_block_mount.heart_hp_after_mount(room, current)
+		_spawn_organica_heart(room, def)
 
 
 ## Une seule attribution par place, calculée côté hôte. Tant qu’un pied reste
@@ -853,27 +944,39 @@ func _block_write_corridors() -> void:
 		run[BLOCK_MAP_FIELD] = {"seed": organica_block_mount.model.run_seed(), "slots": _block_seen_corridors.duplicate(true)}
 
 
-func _block_occupied_with(next_host: int = -1) -> Array[int]:
+## La place réservée reste dans sa salle sans transport. La paire ordonnée
+## tient dans une valeur ; ne créer de liste qu'au changement d'occupation.
+## Ne jamais muter l’ancienne vue : le soin la compare à la nouvelle.
+func _block_occupied_with(next_host: int = -1, next_guest: int = -1) -> Array[int]:
+	var first := -1
+	var second := -1
+	if hero_for_slot(NetSync.HOST_SLOT) != null:
+		first = next_host if next_host >= 0 else _block_room_for_slot(NetSync.HOST_SLOT)
+	if hero_for_slot(NetSync.GUEST_SLOT) != null:
+		second = next_guest if next_guest >= 0 else _block_room_for_slot(NetSync.GUEST_SLOT)
+	var key := Vector2i(first, second)
+	if key == _block_occupancy_key:
+		return _block_occupancy_cache
+	_block_occupancy_key = key
 	var occupied: Array[int] = []
-	for slot: int in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
-		var h := hero_for_slot(slot)
-		# La place réservée reste dans sa salle, même sans transport.
-		if h == null:
-			continue
-		var room := next_host if slot == NetSync.HOST_SLOT and next_host >= 0 else _block_room_for_slot(slot)
-		if room >= 0 and room not in occupied:
-			occupied.append(room)
+	if first >= 0:
+		occupied.append(first)
+	if second >= 0 and second != first:
+		occupied.append(second)
+	_block_occupancy_cache = occupied
 	return occupied
 
 
 func _block_commit_heart_occupation(next: Array[int]) -> void:
+	if next == _block_heart_occupants:
+		return
 	if is_instance_valid(organica_block_mount) and not _is_remote_view():
 		if organica_block_mount.commit_heart_departures(_block_heart_occupants, next):
 			_queue_block_checkpoint()
 		_block_heart_occupants = next
 
 
-func _on_block_bestiary_death(_monster: int) -> void:
+func _on_block_bestiary_fate(_monster: int, _previous: StringName, _current: StringName) -> void:
 	_queue_block_checkpoint()
 
 
@@ -885,7 +988,6 @@ func _queue_block_checkpoint() -> void:
 	if not _block_checkpoint_due:
 		_block_checkpoint_due = true
 		_block_checkpoint_attempts = 0
-		_block_checkpoint_retry_ms = 0
 		_flush_block_checkpoint.call_deferred()
 
 
@@ -895,8 +997,10 @@ func _flush_block_checkpoint() -> void:
 	if not _block_checkpoint_exit() or _restoring:
 		_block_checkpoint_due = false
 		return # la défaite et le secours gardent leur propre point de reprise
-	if Time.get_ticks_msec() < _block_checkpoint_retry_ms:
-		return
+	var now := Time.get_ticks_msec()
+	if now - _block_checkpoint_last_auto_ms < BLOCK_AUTO_CHECKPOINT_MS:
+		return # la dernière demande utile reste en attente jusqu’à l’échéance
+	_block_checkpoint_last_auto_ms = now # même une tentative refusée ne doit pas marteler le disque
 	_block_checkpoint_due = false
 	if write_recovery(_room_entry):
 		_block_checkpoint_attempts = 0
@@ -906,7 +1010,6 @@ func _flush_block_checkpoint() -> void:
 	# brièvement sans boucler en continu sur un disque refusé.
 	if _block_checkpoint_attempts < 3:
 		_block_checkpoint_due = true
-		_block_checkpoint_retry_ms = Time.get_ticks_msec() + 350
 
 
 func _block_record_room(slot: int, id: int) -> void:
@@ -920,7 +1023,35 @@ func _block_record_room(slot: int, id: int) -> void:
 		_block_write_corridors()
 
 
-func _step_organica_block(h: Hero) -> void:
+## Une place déconnectée garde son corps et son jeton. Garder aussi ses pieds
+## si sa salle reste résidente ; sinon réserver un autre appui sans lui attribuer
+## de découverte. Un partenaire connecté en attente d'accusé n'est jamais déplacé.
+func _block_absent_guest_anchor(next: int, host: Hero) -> Dictionary:
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	if guest == null:
+		return {}
+	var mount := organica_block_mount
+	var future := mount.stream.zone_for(next)
+	var current := _block_room_for_slot(NetSync.GUEST_SLOT)
+	var checkpoint_room := current
+	if mount.model.room_definition(current).is_empty():
+		checkpoint_room = int(_block_last_authored.get(NetSync.GUEST_SLOT, -1))
+	if current in future and checkpoint_room in future:
+		return {}
+	if not guest.absent:
+		return {"blocked": true}
+	future.erase(next)
+	future.push_front(next)
+	for room: int in future:
+		if room not in mount.zone_ids() or mount.model.room_definition(room).is_empty():
+			continue
+		var point := mount.recovery_foot(room, guest.global_position, host.global_position)
+		if point.is_finite():
+			return {"room": room, "foot": point}
+	return {"blocked": true}
+
+
+func _step_organica_block(h: Hero, pump_checkpoint: bool = true) -> void:
 	if not is_instance_valid(organica_block_mount):
 		return
 	if _is_remote_view():
@@ -943,24 +1074,35 @@ func _step_organica_block(h: Hero) -> void:
 		next = _block_stable_room(h, _block_room_for_slot(NetSync.HOST_SLOT))
 		if next not in mount.zone_ids() or next == _block_room_for_slot(NetSync.HOST_SLOT):
 			next = -1
-		if next >= 0 and coop_biomes_active:
+		if next >= 0 and coop_biomes_active and net.guest_connected():
 			var partner := _block_frontier_state.y
 			if _block_frontier_state.z != 0 or partner < 0 or partner not in mount.stream.zone_for(next):
 				next = -1
-	_block_commit_heart_occupation(_block_occupied_with(next))
+	var reservation := {}
+	if next >= 0 and coop_biomes_active and not net.guest_connected():
+		reservation = _block_absent_guest_anchor(next, h)
+		if reservation.get("blocked", false):
+			next = -1
+	_block_commit_heart_occupation(_block_occupied_with(next, int(reservation.get("room", -1))))
 	if next >= 0 and mount.show_room(next):
+		if reservation.has("room") and is_instance_valid(guest):
+			guest.enter_biome_room(reservation["foot"])
+			_block_record_room(NetSync.GUEST_SLOT, reservation["room"])
 		_block_record_room(NetSync.HOST_SLOT, next)
 		if coop_biomes_active:
 			_publish_block_zone(next)
 		_block_display_focus(next, true)
 		_queue_block_checkpoint()
 	elif second_changed:
+		_block_sync_other_portals()
 		_queue_block_checkpoint()
-	if _block_checkpoint_due and _block_checkpoint_attempts > 0:
+	if pump_checkpoint and _block_checkpoint_due \
+			and Time.get_ticks_msec() - _block_checkpoint_last_auto_ms >= BLOCK_AUTO_CHECKPOINT_MS:
 		_flush_block_checkpoint()
 
 
 func _block_display_focus(next: int, record_visit: bool) -> void:
+	_block_drop_other_portals()
 	var mount := organica_block_mount
 	for child: Node in level.get_children():
 		level.remove_child(child)
@@ -985,6 +1127,7 @@ func _block_display_focus(next: int, record_visit: bool) -> void:
 			actors.position = level.position
 		branch_altar = null
 		hud.encounter_name = _current_def["title"]
+		_block_sync_other_portals()
 		_update_organica_minimap(true)
 		return
 	if not client:
@@ -1001,21 +1144,17 @@ func _block_display_focus(next: int, record_visit: bool) -> void:
 		run["rooms_visited"] = visited
 		run["path"].append(String(encounter))
 	for g: Dictionary in def.get("gates", []):
-		var gate_def := _biome_gate(encounter, g)
-		if not _block_keeps_portal(next, gate_def):
+		var gate_def := _block_gate_data(next, _biome_gate(encounter, g), offset)
+		if gate_def.is_empty():
 			continue
 		var gate := SectorGate.new()
 		gate.position = -offset
-		gate.setup(_block_world_door(gate_def, offset))
+		gate.setup(gate_def)
 		level.add_child(gate)
 		gates.append(gate)
 	for feet: Vector2 in def.get("organica_closed_valves", []):
-		var valve_label := Label.new()
-		valve_label.text = "Valve fermée"
-		valve_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		valve_label.position = feet + Vector2(-36, -44)
-		valve_label.add_theme_font_size_override("font_size", GameSettings.font(11))
-		level.add_child(valve_label)
+		_block_valve_label(feet, level, true)
+	_block_sync_other_portals()
 	hud.encounter_name = def["title"]
 	if not client:
 		_block_heart(next, def)
@@ -1026,6 +1165,7 @@ func _block_display_focus(next: int, record_visit: bool) -> void:
 
 
 func _clear_organica_block() -> void:
+	_block_drop_other_portals()
 	_block_commit_heart_occupation([])
 	_block_write_corridors()
 	_block_camera.leave()
@@ -1034,8 +1174,9 @@ func _clear_organica_block() -> void:
 	_block_last_authored.clear()
 	_block_checkpoint_due = false
 	_block_checkpoint_attempts = 0
-	_block_checkpoint_retry_ms = 0
-	_block_heart_occupants.clear()
+	_block_heart_occupants = []
+	_block_occupancy_cache = []
+	_block_occupancy_key = Vector2i(-2, -2)
 	if is_instance_valid(organica_block_mount):
 		organica_block_mount.clear()
 		remove_child(organica_block_mount)
@@ -1712,7 +1853,8 @@ func load_encounter(id: StringName) -> void:
 
 ## Charge un secteur. Hôte/solo : géométrie, sorties, ennemis, et équipe placée à l'entrée.
 ## Invité : géométrie, sorties et dangers seulement (le reste arrive par les instantanés).
-func load_sector(id: StringName, entry: String = "", verified_room: Dictionary = {}) -> void:
+func load_sector(id: StringName, entry: String = "", verified_room: Dictionary = {},
+		versioned_block_resume: bool = false) -> void:
 	if coop_rescue_waiting():
 		return
 	if organica_split_checkpoint_protected():
@@ -1782,7 +1924,8 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	# Juste avant de muter la scène : vérifier la même grille, variante et
 	# cellule que le flux monte, en plus de la définition historique du seuil.
 	var block_target := _organica_room_id(id)
-	if not _is_remote_view() and _is_organica_block_trial() and block_target >= 0:
+	if not _is_remote_view() and _is_organica_block_trial() and block_target >= 0 \
+			and not (versioned_block_resume and _restoring):
 		var entries: Dictionary = room.get("entries", {})
 		var actual_entry: String = entry if entries.has(entry) else (String(entries.keys()[0]) if not entries.is_empty() else "")
 		var intended: Variant = entries.get(actual_entry)
@@ -1869,7 +2012,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	# Hôte comme invité : aucun acteur ne survit à un changement de secteur (l'invité recrée les
 	# siens depuis l'instantané suivant).
 	if _is_remote_view():
-		net.client_clear_entities()
+		net.client_clear_entities(_client_gen.has(OrganicaBlockWire.KEY))
 	old.append_array(actors.get_children())
 	for child: Node in get_children():
 		if child is Projectile or child is EnemyProjectile:
@@ -1877,6 +2020,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	for child: Node in old:
 		child.get_parent().remove_child(child)
 		child.queue_free()
+	_block_drop_other_portals()
 	gates.clear()
 	boss = null
 	tier_boss = null
@@ -1990,10 +2134,10 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		var gate := SectorGate.new()
 		var gate_def := _biome_gate(id, g)
 		if in_block:
-			if not _block_keeps_portal(block_room, gate_def):
+			gate_def = _block_gate_data(block_room, gate_def, block_offset)
+			if gate_def.is_empty():
 				gate.free()
 				continue
-			gate_def = _block_world_door(gate_def, block_offset)
 			gate.position = -block_offset
 		gate.setup(gate_def)
 		if trial_guest_room:
@@ -2010,6 +2154,11 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 				gate.is_open = room_state.get("cleared", false)
 		level.add_child(gate)
 		gates.append(gate)
+	# L'invité quitte le chargeur avant les acteurs autoritaires. Le sens
+	# interdit fait partie du seuil monté, dès la première réplique.
+	if in_block:
+		for feet: Vector2 in def.get("organica_closed_valves", []):
+			_block_valve_label(feet, level, true)
 	if id == BiomeLayout.FINAL_ROOM:
 		_add_retenue_art()
 	if SectorDecor.SECTOR_PLACE.has(id):
@@ -2194,14 +2343,9 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if biome_run and id == SectorDefs.START and not _is_remote_view():
 		_spawn_npcs(id, def)
 	var organica_room: int = _organica_room_id(id)
-	if organica_room >= 0:
+	if organica_room >= 0 and not in_block:
 		for feet: Vector2 in def.get("organica_closed_valves", []):
-			var valve_label := Label.new()
-			valve_label.text = "Valve fermée"
-			valve_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			valve_label.position = feet + Vector2(-36, -44)
-			valve_label.add_theme_font_size_override("font_size", GameSettings.font(11))
-			level.add_child(valve_label)
+			_block_valve_label(feet, level, false)
 	if organica_room >= 0 and organica != null and not _is_remote_view():
 		if not in_block:
 			OrganicaRoomSpawner.spawn_room(organica, organica_room, actors)
@@ -3406,6 +3550,16 @@ func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false, holder_slot
 		return
 	if _organica_mirror_reunion_pending or not is_instance_valid(gate) or net == null:
 		return
+	if gate.data.has("block_room"):
+		var holder := hero_for_slot(holder_slot)
+		if not is_instance_valid(holder) or not _block_gate_holder_room_valid(gate, holder) \
+				or gate.hold < 1.0 or not gate.contains(holder) or holder.is_dead() or holder.absent:
+			gate.hold = 0.0
+			return
+		if coop_biomes_active and not _coop_team_ready():
+			gate_hint = "Le portail attend le partenaire."
+			gate.hold = 0.0
+			return
 	var destination: StringName = gate.data["to"]
 	var biome: StringName = gate.data.get("biome", &"")
 	if encounter == SectorDefs.START and biome != &"" and not gate.is_open:
@@ -3735,9 +3889,8 @@ func _restore_block_recovery(checked: Dictionary) -> bool:
 			continue
 		if hero_for_slot(slot) == null:
 			return false
-		var room: int = slots[slot]["room"]
-		var want: Vector2 = slots[slot]["feet"] + mount.stream.origin(room)
-		var placed := mount.recovery_foot(room, want, avoid)
+		var placed := OrganicaBlockRecovery.choose_safe(checked, slot, func(id: int, local_feet: Vector2) -> Vector2:
+			return mount.recovery_foot(id, local_feet + mount.stream.origin(id), avoid))
 		if not placed.is_finite():
 			return false
 		positions[slot] = placed
@@ -3747,11 +3900,8 @@ func _restore_block_recovery(checked: Dictionary) -> bool:
 		var h := hero_for_slot(slot)
 		h.enter_biome_room(positions[slot])
 		_block_record_room(slot, slots[slot]["room"])
-		if slot == NetSync.GUEST_SLOT:
-			var map_room: int = slots[slot]["room"]
-			var map_links: Array[int] = []
-			map_links.assign(mount.model.room_definition(map_room).get("organica_visible_links", []))
-			mount.model.observe(OrganicaState.MAP_GUEST_SLOT, map_room, map_links)
+		# La place absente ne découvre pas son appui de secours avant la
+		# confirmation de la carte par l’invité reconnecté.
 	_block_heart_occupants = _block_occupied_with()
 	for id: int in _block_heart_occupants:
 		_block_heart(id, mount.model.room_definition(id))
@@ -3759,6 +3909,7 @@ func _restore_block_recovery(checked: Dictionary) -> bool:
 	if saved_hearts is Dictionary and saved_hearts.get("seed") == mount.model.run_seed() and saved_hearts.get("rooms") is Dictionary:
 		mount.restore_active_heart_hp(_block_heart_occupants, saved_hearts["rooms"])
 	_block_camera.reanchor()
+	_block_sync_other_portals()
 	if coop_biomes_active and _block_wire_state.get("focus", -1) != focus:
 		_publish_block_zone(focus)
 	_update_block_frontier()
@@ -3800,6 +3951,7 @@ func _spawn_organica_heart(room_id: int, def: Dictionary, guest_actors: Node2D =
 			heart.ceiling_y += origin.y
 	var mirror := guest_actors != null
 	var block_scoped := not mirror and organica_block_mount != null
+	heart.block_visible_scars = block_scoped
 	heart.defeated.connect(func(_enemy: Enemy) -> void:
 		var text: String = organica.announce_contraction(room_id)
 		if not text.is_empty():
@@ -3852,7 +4004,8 @@ func _organica_contract(destination: StringName, entry: String) -> Dictionary:
 		var mounted := organica.stage_duo_contraction(positions)
 		var candidate_foot: Variant = organica.room_definition(room_id).get("entries", {}).get(entry)
 		if not mounted.is_empty() and (not candidate_foot is Vector2 or candidate_foot != feet
-				or not OrganicaBlockPortal.valid(organica, room_id, candidate_foot)):
+				or not OrganicaBlockPortal.valid(organica, room_id, candidate_foot)
+				or (organica_block_mount != null and not organica_block_mount.can_apply_terrain_variant_changes())):
 			organica.rollback_duo_contraction(mounted)
 			mounted = {}
 		if mounted.is_empty():
@@ -4030,7 +4183,8 @@ func _update_organica_minimap(force: bool = false) -> void:
 			visible_links = organica.room_definition(current).get("organica_visible_links", [])
 		elif organica_block_mount == null or current == _block_room_for_slot(NetSync.HOST_SLOT):
 			visible_links = sector_def().get("organica_visible_links", [])
-	hud.set_organica_minimap(true, OrganicaMinimapProjection.project(_organica_minimap_layout, chart, visible_links))
+	hud.set_organica_minimap(true, OrganicaMinimapProjection.project(_organica_minimap_layout, chart, visible_links,
+		organica_block_mount != null))
 
 
 func _observe_organica_room(slot: int) -> bool:
@@ -5291,7 +5445,8 @@ func _coop_gate_team_at_threshold(gate: SectorGate, holder_slot: int) -> bool:
 	if holder_slot == 0:
 		return gate.contains_standing_pair(host, guest)
 	var holder := hero_for_slot(holder_slot)
-	return is_instance_valid(holder) and not host.is_dead() and not guest.is_dead() and gate.contains(holder)
+	return is_instance_valid(holder) and not host.is_dead() and not guest.is_dead() and gate.contains(holder) \
+		and _block_gate_holder_room_valid(gate, holder)
 
 
 func _organica_object_in_reach(h: Hero, room_actors: Node) -> bool:
@@ -5318,7 +5473,8 @@ func _organica_action_available(h: Hero, room_actors: Node) -> bool:
 	if not is_instance_valid(h) or h.absent or h.is_dead() or not h.intent.interact_held:
 		return false
 	# L’objet garde l’appui jusqu’au relâchement, même après sa consommation.
-	if _organica_object_in_reach(h, room_actors):
+	if _organica_object_in_reach(h, room_actors) or (organica_block_mount != null and room_actors != actors
+			and _organica_object_in_reach(h, actors)):
 		_organica_object_hold[h.player_slot] = true
 	return not _organica_object_hold.has(h.player_slot) and not h.dialogue_lock and not h.intent.talking
 
@@ -5326,20 +5482,35 @@ func _organica_action_available(h: Hero, room_actors: Node) -> bool:
 func _organica_gate_invite(h: Hero) -> String:
 	if not in_organica_rooms() or not is_instance_valid(h) or h.absent or h.is_dead() or _client_loading:
 		return ""
-	var room_actors: Node = actors
+	var room_actors: Node = _block_action_actors(h)
 	var room_gates: Array[SectorGate] = gates
 	if organica_split_active():
 		if organica_mirror_active():
 			return ""
 		room_actors = _organica_split_destination.context.actors
 		room_gates = [_organica_split_destination.return_gate]
-	if _organica_object_hold.has(h.player_slot) or _organica_object_in_reach(h, room_actors):
+	if _organica_object_hold.has(h.player_slot) or _organica_object_in_reach(h, room_actors) \
+			or (organica_block_mount != null and room_actors != actors and _organica_object_in_reach(h, actors)):
 		return ""
 	for gate: SectorGate in room_gates:
-		if is_instance_valid(gate) and gate.visible and gate.is_open and gate.contains(h):
-			var invite := InputHints.hold(&"interact", "passer")
+		if is_instance_valid(gate) and gate.visible and gate.is_open and gate.contains(h) \
+				and _block_gate_holder_room_valid(gate, h):
+			var action := "passer"
+			match gate.data.get("block_portal", &""):
+				&"shortcut": action = "prendre le raccourci"
+				&"valve": action = "franchir la valve"
+				&"exit": action = "sortir"
+			var invite := InputHints.hold(&"interact", action)
 			return "%s · %s" % [invite, ORGANICA_SPLIT_OFFLINE_HINT] if _organica_split_return_offline else invite
 	return ""
+
+
+func _block_action_actors(h: Hero) -> Node:
+	if organica_block_mount != null:
+		var resident := organica_block_mount.zone_actors(_block_room_for_slot(h.player_slot))
+		if is_instance_valid(resident):
+			return resident
+	return actors
 
 
 func _process_gates(delta: float) -> void:
@@ -5379,15 +5550,20 @@ func _process_gates(delta: float) -> void:
 	var team := present_heroes()
 	var action_holders: Array[Hero] = []
 	if organica_gate:
-		action_holders = team.filter(func(h: Hero) -> bool: return _organica_action_available(h, actors))
+		action_holders = team.filter(func(h: Hero) -> bool: return _organica_action_available(h, _block_action_actors(h)))
 	var down: Array[Hero] = team.filter(func(h: Hero) -> bool: return h.is_dead())
 	var hint: String = ""
 	for gate: SectorGate in gates:
 		if smoke_gate_filter.is_valid() and not smoke_gate_filter.call(gate.id()):
 			gate.hold = 0.0
 			continue
-		var inside: Array[Hero] = team.filter(func(h: Hero) -> bool: return gate.contains(h) and not h.is_dead())
+		var inside: Array[Hero] = team.filter(func(h: Hero) -> bool:
+			return gate.contains(h) and not h.is_dead() and _block_gate_holder_room_valid(gate, h))
 		if not gate.is_open or inside.is_empty() or ((organica_gate or coop_biomes_active) and not gate.visible):
+			gate.hold = 0.0
+			continue
+		if gate.data.has("block_room") and coop_biomes_active and not _coop_team_ready():
+			hint = "Le portail attend le partenaire."
 			gate.hold = 0.0
 			continue
 		if _coop_c1_guest_absent() and not _coop_c1_internal_gate(gate):
@@ -6611,7 +6787,7 @@ func _restore_sector_recovery(snap: Dictionary, sector: StringName) -> void:
 	if position_check.get("status") == "ok":
 		var slots: Dictionary = position_check["slots"]
 		var room: int = slots[NetSync.HOST_SLOT]["room"]
-		load_sector(StringName("organica_%d" % room), "arrival")
+		load_sector(StringName("organica_%d" % room), "arrival", {}, true)
 		if _restore_block_recovery(position_check):
 			sector = encounter
 		else:
@@ -6762,10 +6938,16 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 		for recipient: Variant in pending:
 			if not recipient is String or not pending[recipient] is Dictionary:
 				return "gains en attente invalides"
-	if coop and (not snap["heroes"].has(NetSync.HOST_SLOT) or not snap["heroes"].has(NetSync.GUEST_SLOT)
-			or not snap.get("guest_token", "") is String or not NetSync.is_valid_token(snap.get("guest_token", ""))
-			or not snap.get("sector_version", 0) is int or int(snap.get("sector_version", 0)) < 1):
-		return "places ou visite coop invalides"
+	if coop:
+		var token: Variant = snap.get("guest_token", "")
+		var place_valid: bool = snap["heroes"].has(NetSync.GUEST_SLOT) and token is String and NetSync.is_valid_token(token)
+		# Une place libérée n'empêche pas la reprise versionnée de l'hôte.
+		# Un jeton orphelin et toutes les anciennes reprises restent refusés.
+		var lone_block: bool = position_check.get("status", "") == "ok" and not snap["heroes"].has(NetSync.GUEST_SLOT) \
+			and token is String and token == ""
+		if (not snap["heroes"].has(NetSync.HOST_SLOT) or not (place_valid or lone_block)
+				or not snap.get("sector_version", 0) is int or int(snap.get("sector_version", 0)) < 1):
+			return "places ou visite coop invalides"
 	var exp_id: int = int(snap["run"].get("expedition", 0)) if (snap["run"].get("expedition", 0) is int) else 0
 	for e: Dictionary in world.expedition_log:
 		if int(e.get("expedition", -1)) == exp_id and exp_id > 0 \
@@ -7822,14 +8004,20 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 	var reloaded: bool = _client_reload_pending
 	_client_reload_pending = false
 	if snap["e"] != encounter or int(snap.get("sv", 0)) != _client_sector_version:
+		var g: Dictionary = snap.get("gen", {})
+		var next_block: Variant = g.get(OrganicaBlockWire.KEY)
+		var keep_beasts: bool = (organica_block_mount != null and net_config.get(OrganicaBlockWire.KEY, false) == true
+			and next_block is Dictionary and next_block.get("seed") == _block_wire_state.get("seed")
+			and OrganicaBlockWire.verify(organica_block_mount.layout, next_block))
+		if keep_beasts:
+			net.client_park_block_beasts(snap["n"], self)
 		_clear_organica_block()
 		net.client_reset_prediction()
 		_client_sector_version = int(snap.get("sv", 0))
-		var g: Dictionary = snap.get("gen", {})
 		if g != _client_gen:
 			_client_grid = PackedByteArray()
 		_client_gen = g
-		net.client_clear_entities()
+		net.client_clear_entities(keep_beasts)
 		_client_grid_def = {}
 		coop_biomes_active = snap.get("coop_v4", false) == true
 		if coop_biomes_active:
@@ -7873,6 +8061,7 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 		var guest_room: Variant = packet.get("guest_room", -1)
 		if guest_room is int and guest_room in organica_block_mount.zone_ids():
 			_block_record_room(NetSync.GUEST_SLOT, guest_room)
+			_block_sync_other_portals()
 			hud.encounter_name = "Organica · Couloir" if organica_block_mount.layout["rooms"][guest_room]["corridor"] \
 				else "Organica · Salle %d" % guest_room
 		if _block_sent_ack != revision:
@@ -8118,7 +8307,7 @@ func _save_block_checkpoint_exit() -> bool:
 		return false
 	if not _block_checkpoint_exit():
 		return true
-	_step_organica_block(hero)
+	_step_organica_block(hero, false)
 	if not write_recovery(_room_entry):
 		if pause_menu != null:
 			pause_menu.open(true) # le bouton d’origine masque la boîte avant d’émettre

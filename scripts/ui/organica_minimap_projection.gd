@@ -14,7 +14,8 @@ static func layout_for_seed(run_seed: int) -> Dictionary:
 	return layout
 
 
-static func project(layout: Dictionary, chart: Dictionary, current_visible_links: Array = []) -> Dictionary:
+static func project(layout: Dictionary, chart: Dictionary, current_visible_links: Array = [],
+		block_mode: bool = false) -> Dictionary:
 	if not layout.get("ok", false) or not chart.get("rooms") is Dictionary:
 		return {}
 	var chart_rooms: Dictionary = chart["rooms"]
@@ -68,8 +69,21 @@ static func project(layout: Dictionary, chart: Dictionary, current_visible_links
 			drawn[key] = true
 			var kind := StringName(link["kind"])
 			if kind in PORTAL_KINDS:
-				_add_portal(portals, room_anchors[a], kind, false)
-				_add_portal(portals, room_anchors[b], kind, false)
+				if block_mode and kind == &"valve":
+					# Le carnet de CETTE place porte le dernier sens vu, inverse de la graine
+					# après contraction. Ne pas deviner sur un souvenir déclaré incertain.
+					var source: Vector2i = room_anchors[a]
+					var destination: Vector2i = room_anchors[b]
+					if entry.get("uncertain", false):
+						_add_portal(portals, source, kind, false, {"uncertain": true})
+						_add_portal(portals, destination, kind, false, {"uncertain": true})
+					else:
+						var direction := (destination - source).sign()
+						_add_portal(portals, source, kind, false, {"direction": direction, "endpoint": &"out"})
+						_add_portal(portals, destination, kind, false, {"direction": direction, "endpoint": &"in"})
+				else:
+					_add_portal(portals, room_anchors[a], kind, false)
+					_add_portal(portals, room_anchors[b], kind, false)
 			else:
 				var corridor: int = link["corridor_id"]
 				# En bloc, deux salles atteintes par une autre route ne découvrent
@@ -103,15 +117,22 @@ static func project(layout: Dictionary, chart: Dictionary, current_visible_links
 			if not hints.has(hint):
 				hints.append(hint)
 
-	return {"rooms": rooms, "passages": passages, "portals": portals, "hints": hints}
+	var result := {"rooms": rooms, "passages": passages, "portals": portals, "hints": hints}
+	if block_mode:
+		result["block_portals"] = true
+	return result
 
 
-static func _add_portal(portals: Array[Dictionary], cell: Vector2i, kind: StringName, unknown: bool) -> void:
+static func _add_portal(portals: Array[Dictionary], cell: Vector2i, kind: StringName, unknown: bool,
+		extra: Dictionary = {}) -> void:
 	for portal: Dictionary in portals:
 		if portal["cell"] == cell and portal["kind"] == kind:
 			portal["unknown"] = bool(portal["unknown"]) and unknown
+			portal.merge(extra, true)
 			return
-	portals.append({"cell": cell, "kind": kind, "unknown": unknown})
+	var row := {"cell": cell, "kind": kind, "unknown": unknown}
+	row.merge(extra)
+	portals.append(row)
 
 
 static func _pair(a: int, b: int) -> Vector2i:

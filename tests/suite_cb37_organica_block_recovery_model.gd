@@ -50,6 +50,17 @@ func run(t: Node) -> void:
 		t.check(asked == [[room_two, positions[2]["feet"]]] and preferred == positions[2]["feet"] + Vector2(0, -8)
 			and Model.choose_safe(checked, 1, func(_room: int, _feet: Vector2) -> Vector2: return Vector2.INF) == Vector2.INF,
 			"CB37 %d : seule la validation autoritaire de placement décide des pieds" % seed_value)
+		var calls: Array = []
+		var selector := func(room: int, feet: Vector2) -> Vector2:
+			calls.append([room, feet])
+			return Vector2.INF
+		t.check(Model.choose_safe({"status": "blocked", "slots": positions}, 1, selector) == Vector2.INF
+			and Model.choose_safe(checked, 3, selector) == Vector2.INF
+			and Model.choose_safe(checked, 1, Callable()) == Vector2.INF and calls.is_empty(),
+			"CB40 %d : codec refusé, place absente et callback absent sans faux placement" % seed_value)
+		t.check(Model.choose_safe(checked, 1, selector) == Vector2.INF
+			and calls == [[room_one, positions[1]["feet"]]],
+			"CB40 %d : refus explicite du terrain capturé sans repli portail" % seed_value)
 		digest = FileAccess.get_sha256(path)
 		t.check(Model.inspect(persisted, false, 0)["status"] == "blocked" and FileAccess.get_sha256(path) == digest,
 			"CB37 %d : nouvelle reprise avec option OFF refusée intacte" % seed_value)

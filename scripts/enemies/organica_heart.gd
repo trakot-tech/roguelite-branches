@@ -43,6 +43,9 @@ var traits: Array[StringName] = []
 var series: int = 0
 var hostility: StringName = OrganicaHostility.DORMANCE
 
+## Rendu du bloc expérimental, décidé par l'hôte. Aucun effet sur les PV ni l'IA.
+var block_visible_scars := false
+
 
 ## À appeler avant l'ajout à la scène : les PV sont fixés au premier _ready.
 func configure(heart_kind: StringName, level: StringName, borrowed: Array[StringName] = []) -> bool:
@@ -255,7 +258,10 @@ func _draw_simple_body() -> float:
 	draw_circle(center + Vector2(-6, -6), radius * 0.3, Color("#d26b70"))
 	if boss_phase == 2 and phase == Phase.RECOVERY:
 		draw_circle(center, radius * 0.45, Color("#e6d9bd"))
-	_draw_scars(center, radius)
+	if block_visible_scars:
+		_draw_block_scars(center, radius)
+	else:
+		_draw_scars(center, radius)
 	return center.y - radius
 
 
@@ -287,6 +293,43 @@ func _draw_scars(center: Vector2, radius: float) -> void:
 		draw_polyline(line, Color("#1a0a10"), 2.0)
 
 
+## Trois silhouettes distinctes : fente gauche, fente droite, éclat du bas.
+## Le cœur fait ~44 px de large à l'échelle 1×. Les branches et les lèvres
+## épaisses restent lisibles en bas contraste ou sans distinguer les teintes.
+const BLOCK_SCAR_SHAPES: Array = [
+	[
+		[Vector2(-0.63, -0.66), Vector2(-0.42, -0.46), Vector2(-0.52, -0.23),
+			Vector2(-0.32, -0.07), Vector2(-0.47, 0.21), Vector2(-0.35, 0.39)],
+		[Vector2(-0.52, -0.23), Vector2(-0.71, -0.07), Vector2(-0.68, 0.12)],
+	],
+	[
+		[Vector2(0.52, -0.66), Vector2(0.31, -0.48), Vector2(0.47, -0.22),
+			Vector2(0.31, 0.03), Vector2(0.59, 0.24), Vector2(0.55, 0.42)],
+		[Vector2(0.47, -0.22), Vector2(0.73, -0.15), Vector2(0.68, 0.04)],
+	],
+	[
+		[Vector2(-0.34, 0.77), Vector2(-0.23, 0.56), Vector2(-0.04, 0.65),
+			Vector2(0.06, 0.39), Vector2(0.22, 0.59), Vector2(0.37, 0.75)],
+		[Vector2(0.06, 0.39), Vector2(-0.07, 0.24), Vector2(-0.02, 0.12)],
+	],
+]
+const BLOCK_SCAR_LIP := Color("#ffc39c")
+const BLOCK_SCAR_CLEFT := Color("#210d19")
+
+
+func _draw_block_scars(center: Vector2, radius: float) -> void:
+	if phase == Phase.DEAD:
+		return
+	var width := maxf(2.5, radius * 0.14)
+	for index: int in scar_tier(health.hp, health.max_hp):
+		for stroke: Array in BLOCK_SCAR_SHAPES[index]:
+			var line := PackedVector2Array()
+			for point: Vector2 in stroke:
+				line.append(center + point * radius)
+			draw_polyline(line, BLOCK_SCAR_LIP, width + 2.4, false)
+			draw_polyline(line, BLOCK_SCAR_CLEFT, width, false)
+
+
 func attack_by_id(id: StringName) -> AttackSpec:
 	if id == sweep.id:
 		return sweep
@@ -299,10 +342,14 @@ func net_state() -> Dictionary:
 	var snapshot: Dictionary = super()
 	snapshot["heart_kind"] = kind
 	snapshot["heart_traits"] = traits
+	if block_visible_scars:
+		snapshot["block_visible_scars"] = true
 	return snapshot
 
 
 func apply_net_state(snapshot: Dictionary) -> void:
+	var visual: Variant = snapshot.get("block_visible_scars", false)
+	block_visible_scars = visual is bool and visual
 	var received := StringName(str(snapshot.get("heart_kind", kind)))
 	if FACTS.has(received):
 		kind = received

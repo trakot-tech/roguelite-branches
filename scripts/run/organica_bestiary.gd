@@ -2,6 +2,8 @@ class_name OrganicaBestiary
 extends RefCounted
 
 signal monster_defeated(id: int)
+## La mort, le relevage et le repas sont trois changements de devenir distincts.
+signal monster_fate_changed(id: int, previous: StringName, current: StringName)
 ## Monstres d'Organica (lot 8) : identité, stade de mutation et devenir du corps.
 ## Un monstre mute selon ses propres actions (déclencheur de son espèce), mais
 ## l'hostilité de la région plafonne son stade. Une mutation n'est jamais perdue.
@@ -138,6 +140,7 @@ func kill(id: int) -> bool:
 		return false
 	_monsters[id]["fate"] = DEAD
 	_wounds.erase(id)
+	monster_fate_changed.emit(id, ALIVE, DEAD)
 	monster_defeated.emit(id)
 	return true
 
@@ -166,7 +169,9 @@ func raise_servant(id: int) -> int:
 	if not _monsters.has(id) or _monsters[id]["fate"] != DEAD:
 		return -1
 	_monsters[id]["fate"] = SERVANT
-	return int(_monsters[id]["stage"])
+	var kept_stage := int(_monsters[id]["stage"])
+	monster_fate_changed.emit(id, DEAD, SERVANT)
+	return kept_stage
 
 
 ## Un Dévoreur mange un corps : le corps disparaît, et le Dévoreur compte une action.
@@ -179,6 +184,7 @@ func devour(eater: int, corpse: int, hostility: StringName) -> bool:
 		return false
 	_monsters[corpse]["fate"] = EATEN
 	record(eater, 1, hostility)
+	monster_fate_changed.emit(corpse, DEAD, EATEN)
 	return true
 
 
@@ -187,6 +193,7 @@ func mark_eaten(id: int) -> bool:
 	if not _monsters.has(id) or _monsters[id]["fate"] != DEAD:
 		return false
 	_monsters[id]["fate"] = EATEN
+	monster_fate_changed.emit(id, DEAD, EATEN)
 	return true
 
 
