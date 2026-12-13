@@ -355,6 +355,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_p04_g08_accueil.gd")
 	await _suite("res://tests/suite_p04_b04_voies.gd")
 	await _suite("res://tests/suite_p04_b03_mage.gd")
+	await _suite("res://tests/suite_cb18_b3_input_queue.gd")
+	await _suite("res://tests/suite_cb18_b4_defense.gd")
 	await _suite("res://tests/suite_ci_reseau.gd")
 	await _suite("res://tests/suite_cb12_safe_data.gd")
 	await _suite("res://tests/suite_cb12_save_visibility.gd")

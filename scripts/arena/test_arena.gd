@@ -588,9 +588,12 @@ func _open_organica_web_recovery(snap: Dictionary, path: String) -> void:
 	if snap.is_empty() and not SaveStore.recovery_exists(save_dir):
 		_start_organica_web_trial()
 		return
-	var tagged: bool = (snap.get("run") is Dictionary and snap["run"].get(ORGANICA_WEB_RUN_FLAG) == true
-		and snap.get("sector") == BiomeLayout.ORGANICA_WAITING and snap.has("biome_layout") and not _is_coop_recovery(snap))
-	var problem := recovery_problem(snap) if tagged else "format étranger ou illisible"
+	var problem := _organica_web_recovery_problem(snap)
+	if problem not in ["", "perime"]:
+		var backup := SaveStore.apply_recovery_defeat(path, SaveStore._read_one(path + ".bak", "reprise"))
+		if _organica_web_recovery_problem(backup) == "":
+			snap = backup
+			problem = ""
 	if problem == "":
 		if snap.get("failed", false) == true:
 			abandon_recovery(snap, _terminal_recovery_reason(snap))
@@ -600,17 +603,49 @@ func _open_organica_web_recovery(snap: Dictionary, path: String) -> void:
 		return
 	if problem == "perime":
 		_clear_closed_recovery(snap["run"], world.world_seed)
-	else:
-		# Ce chemin est exclusivement celui de l’essai. Conserver son monde et son profil ;
-		# aucune archive ni progression normale n’est nécessaire pour relancer un essai.
-		SaveStore.clear(path)
-		# La reprise illisible ne prouve pas une clôture : garder le reçu indépendant.
-		# Seul le contrôle de clôture durable peut le retirer après remplacement.
-		save_log.append("reprise de l’essai Organica réinitialisée : " + problem)
-	if SaveStore.recovery_exists(save_dir):
-		_organica_web_back_to_menu("Impossible de réinitialiser la reprise de l’essai Organica.")
+		if SaveStore.recovery_exists(save_dir):
+			_organica_web_back_to_menu("Impossible de réinitialiser la reprise de l’essai Organica.")
+			return
+		_start_organica_web_trial("Ancienne reprise écartée. Nouvel essai : franchis la porte.")
 		return
-	_start_organica_web_trial("Ancienne reprise écartée. Nouvel essai : franchis la porte.")
+	await _archive_organica_web_recovery(path, problem)
+
+
+var _organica_archive_waiting: bool = false
+
+
+func _organica_web_recovery_problem(snap: Dictionary) -> String:
+	var tagged: bool = (snap.get("run") is Dictionary and snap["run"].get(ORGANICA_WEB_RUN_FLAG) == true
+		and snap.get("sector") == BiomeLayout.ORGANICA_WAITING and snap.has("biome_layout") and not _is_coop_recovery(snap))
+	return recovery_problem(snap) if tagged else "format étranger ou illisible"
+
+
+func _archive_organica_web_recovery(path: String, problem: String) -> void:
+	var archive := SaveStore.prepare_organica_archive(path)
+	if archive.is_empty():
+		_organica_web_back_to_menu("Archive impossible. La reprise de l’essai Organica est conservée.")
+		return
+	var before := hero.process_mode
+	var status := SaveStore.organica_archive_status(archive)
+	if status == "pending":
+		_organica_archive_waiting = true
+		hero.process_mode = Node.PROCESS_MODE_DISABLED
+		hud.banner = "Vérification de l’archive de l’essai Organica. Garde cet onglet ouvert."
+		while status == "pending":
+			await get_tree().create_timer(0.10, true).timeout
+			status = SaveStore.organica_archive_status(archive)
+		hero.process_mode = before
+		_organica_archive_waiting = false
+	if status != "confirmed":
+		SaveStore.cancel_web_recovery_check(archive["key"])
+		_organica_web_back_to_menu("Archive non confirmée par le navigateur. La reprise de l’essai Organica est conservée.")
+		return
+	if not SaveStore.retire_archived_organica_recovery(path, archive):
+		_organica_web_back_to_menu("Retrait de la reprise impossible. Aucun nouvel essai lancé.")
+		return
+	# Une archive ne prouve pas une clôture : garder le reçu terminal indépendant.
+	save_log.append("reprise de l’essai Organica archivée : " + problem)
+	_start_organica_web_trial("Ancienne reprise archivée. Nouvel essai : franchis la porte.")
 
 
 func _start_organica_web_trial(message: String = "") -> void:
@@ -723,6 +758,23 @@ func _load_client_profile() -> void:
 	elif not profile_path.is_empty() and (profile.ensure_members() or profile.origin != "relu"):
 		_save_guest_profile()
 	profile.ensure_members()
+	_refresh_guest_profile_notice()
+
+
+func _refresh_guest_profile_notice() -> void:
+	var notice := ""
+	if profile.archive_blocked:
+		if profile.read_problem.begins_with(SaveStore.PROFILE_BUDGET_ERROR):
+			notice = "Profil invité trop volumineux pour être relu ici. Le fichier d’origine est conservé ; cette session ne peut pas enregistrer le profil."
+		else:
+			notice = "Profil invité : copie de sécurité impossible. Le fichier d’origine est conservé ; cette session ne peut pas enregistrer le profil."
+	elif profile.origin == "secours":
+		notice = "Profil invité chargé depuis sa copie de secours."
+	elif profile.origin == "illisible":
+		notice = "Profil invité illisible : fichier archivé. Un profil de remplacement est utilisé."
+	if notice != hud.profile_notice and not notice.is_empty():
+		save_log.append("ALERTE : " + notice)
+	hud.profile_notice = notice
 
 
 ## Le transport a choisi le mode avant l'envoi du jeton et du catalogue.
@@ -757,7 +809,7 @@ func save_guest_techniques(ids: Variant) -> void:
 	var next := PlayerProfile.from_dict(profile.to_dict())
 	if next.add_techniques(PlayerProfile.network_techniques(ids)) == 0:
 		return
-	if not next.save(profile_path):
+	if not _save_profile_version(next):
 		_note_save_problem("SAUVEGARDE DU PROFIL ÉCHOUÉE (%s)" % SaveStore.last_error)
 		return
 	profile = next
@@ -2097,10 +2149,28 @@ func _read_selective_profile() -> Dictionary:
 	return {}
 
 
+## La protection appartient au profil actif. Une projection relue ou un clone
+## ne doit jamais pouvoir la contourner.
+func _profile_write_blocked() -> bool:
+	if profile == null or not profile.archive_blocked:
+		return false
+	SaveStore.last_error = profile.read_problem if profile.read_problem.begins_with(SaveStore.PROFILE_BUDGET_ERROR) \
+		else "copie de sécurité impossible ; fichier de profil d’origine conservé"
+	return true
+
+
+func _save_profile_version(candidate: PlayerProfile) -> bool:
+	return not _profile_write_blocked() and candidate.save(profile_path)
+
+
+func _write_profile_record(persisted: Dictionary, terminal: bool = false, keep_previous: bool = true) -> bool:
+	return not _profile_write_blocked() and SaveStore.write(profile_path, PlayerProfile.KIND, persisted, terminal, keep_previous)
+
+
 func _write_selective_profile(persisted: Dictionary, context: String) -> void:
 	if persisted.is_empty():
 		save_log.append("échec écriture " + context + " : profil principal indisponible")
-	elif not SaveStore.write(profile_path, PlayerProfile.KIND, persisted, false, false):
+	elif not _write_profile_record(persisted, false, false):
 		save_log.append("échec écriture " + context + " : " + SaveStore.last_error)
 
 
@@ -4727,7 +4797,7 @@ func _on_biome_miniboss_defeated(enemy: Enemy, biome: StringName, kind: StringNa
 			saved = false
 		else:
 			persisted["reaper_quest"] = profile.reaper_quest.duplicate(true)
-			saved = SaveStore.write(profile_path, PlayerProfile.KIND, persisted, true) and SaveStore.last_warning == ""
+			saved = _write_profile_record(persisted, true) and SaveStore.last_warning == ""
 	var n: int = profile.souls_count() if profile != null else 0
 	hud.banner = ("Âme gagnée pour la quête de la Faucheuse (%d/3)" % n) if fresh else "Mini-boss vaincu (âme déjà gagnée)"
 	if not saved:
@@ -4957,7 +5027,7 @@ func _record_extended_retenue_note() -> void:
 	var stored: Dictionary = SaveStore.read(profile_path, PlayerProfile.KIND)
 	if not stored.is_empty() and stored.get("retenue_note", false) != true:
 		stored["retenue_note"] = true
-		if not SaveStore.write(profile_path, PlayerProfile.KIND, stored, true):
+		if not _write_profile_record(stored, true):
 			_note_save_problem("Relevé de la Retenue en attente dans le point de reprise.")
 
 
@@ -5296,7 +5366,7 @@ func _load_profile() -> void:
 	save_log.append("profil %s%s" % [profile.origin, " (réparé depuis le monde)" if repaired else ""])
 	_profile_synced = true
 	if profile.origin != "relu" or repaired:
-		_profile_synced = profile.save(profile_path)
+		_profile_synced = _save_profile_version(profile)
 		if not _profile_synced and not profile.archive_blocked:
 			_note_save_problem("Profil non enregistré (%s)" % SaveStore.last_error)
 		elif SaveStore.last_warning != "":
@@ -5317,7 +5387,7 @@ func _save_profile() -> bool:
 	if profile == null or profile_path == "" or _is_remote_view():
 		return true
 	profile.add_techniques(world.techniques_unlocked)
-	var ok: bool = profile.save(profile_path)
+	var ok: bool = _save_profile_version(profile)
 	save_log.append("profil écrit" if ok else "échec écriture profil : " + SaveStore.last_error)
 	if not ok:
 		_note_save_problem("SAUVEGARDE DU PROFIL ÉCHOUÉE (%s)" % SaveStore.last_error)
@@ -6367,7 +6437,7 @@ func _apply_guest_successions(raw: Variant) -> void:
 func _save_guest_profile() -> void:
 	if profile_path == "":
 		return
-	_guest_profile_dirty = not profile.save(profile_path)
+	_guest_profile_dirty = not _save_profile_version(profile)
 	if _guest_profile_dirty:
 		_note_save_problem("PROFIL INVITÉ NON ENREGISTRÉ (%s)" % SaveStore.last_error)
 	else:
@@ -7170,6 +7240,8 @@ func _on_joy_connection(device: int, connected: bool) -> void:
 
 
 func _open_pause(ask_quit: bool) -> void:
+	if _organica_archive_waiting:
+		return
 	Rumble.stop()
 	pause_menu.open(ask_quit)
 	if pause_stops_world():
@@ -7635,6 +7707,11 @@ func commit_coop_profile_rewards(batch: Dictionary) -> Array[String]:
 	var had_note: bool = profile.retenue_note
 	var legacy_notices: Array[Dictionary] = []
 	var confirmed := profile.commit_coop_rewards(profile_path, batch, legacy_notices)
+	if profile.last_coop_reward_cap:
+		var notice := "Profil : plafond des reçus coop atteint. Les nouveaux gains restent chez l’hôte."
+		if hud.profile_notice != notice:
+			hud.profile_notice = notice
+			save_log.append("ALERTE : " + notice)
 	if _is_remote_view():
 		# La bannière principale est répliquée par l'hôte. Un gain privé confirmé
 		# ne doit pas être effacé à la prochaine méta réseau.
@@ -7667,14 +7744,14 @@ func save_guest_rewards(raw: Variant) -> void:
 		for p: StringName in opened:
 			hud.banner = "Voie débloquée : %s (à choisir au refuge)" % ProgressDefs.PATHS[p]["label"]
 	if profile_path != "":
-		_guest_profile_dirty = not profile.save(profile_path)
+		_guest_profile_dirty = not _save_profile_version(profile)
 
 
 ## Carnet modifié au refuge (talent, voie, arme) : sauvegardé, réappliqué, et transmis à l'hôte par l'invité.
 func progress_changed() -> void:
 	_progress_dirty = true
 	if profile != null and profile_path != "":
-		if not profile.save(profile_path):
+		if not _save_profile_version(profile):
 			_note_save_problem("SAUVEGARDE DU PROFIL ÉCHOUÉE (%s)" % SaveStore.last_error)
 	net.send_progress_summary()
 

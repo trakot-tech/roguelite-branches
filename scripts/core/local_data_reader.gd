@@ -2,6 +2,11 @@ extends RefCounted
 ## Décode uniquement des valeurs inertes. Pas de VariantParser ni d'instanciation
 ## depuis les données d'un fichier. Le format historique var_to_str reste lisible.
 const SAVE_LIMIT: int = 8 * 1024 * 1024
+# Allocation additionnelle réservée au dictionnaire historique String -> true du profil.
+const PROFILE_SAVE_LIMIT: int = 16 * 1024 * 1024
+const PROFILE_READ_RECEIPTS: int = 128_000
+const STRUCTURE_LIMIT_ERROR := "structure hors limites"
+const RECEIPT_LIMIT_ERROR := "nombre de reçus hors limites"
 const SETTINGS_LIMIT: int = 128 * 1024
 const MAX_DEPTH: int = 32
 const MAX_VALUES: int = 150_000
@@ -22,10 +27,11 @@ static func read_text(path: String, limit: int) -> Dictionary:
 	return {"text": s}
 
 
-static func decode(text: String, limit: int = SAVE_LIMIT) -> Dictionary:
+static func decode(text: String, limit: int = SAVE_LIMIT, profile_body: bool = false) -> Dictionary:
 	if text.length() > limit:
 		return {"error": "taille hors limites"}
 	var parser := Cursor.new(text)
+	parser.profile_body = profile_body
 	if parser.data.size() > limit:
 		return {"error": "taille hors limites"}
 	var value: Variant = parser.value(0)
@@ -84,6 +90,7 @@ static func _is_setting_value(v: Variant) -> bool:
 class Cursor:
 	var data: PackedByteArray
 	var pos: int = 0
+	var profile_body: bool = false
 	var count: int = 0
 	var error: String = ""
 
@@ -155,7 +162,7 @@ class Cursor:
 	func value(depth: int) -> Variant:
 		count += 1
 		if depth > MAX_DEPTH or count > MAX_VALUES:
-			return fail("structure hors limites")
+			return fail(STRUCTURE_LIMIT_ERROR)
 		space()
 		var c := peek()
 		match c:
@@ -299,10 +306,43 @@ class Cursor:
 			if not error.is_empty() or typeof(k) not in [TYPE_STRING, TYPE_STRING_NAME, TYPE_INT, TYPE_BOOL, TYPE_VECTOR2, TYPE_VECTOR2I] or out.has(k) or not take(58):
 				fail("clé absente, répétée ou hors schéma")
 				return {}
-			var v: Variant = value(depth + 1)
+			space()
+			var v: Variant
+			if profile_body and depth == 0 and k is String and k == "coop_receipts" and take(123):
+				v = profile_receipts()
+			else:
+				v = value(depth + 1)
 			if not error.is_empty():
 				return {}
 			out[k] = v
+			space()
+			if take(125):
+				return out
+			if not take(44):
+				fail()
+				return {}
+			space()
+		return out
+
+	# Même grammaire de chaînes inertes, sous-ensemble précis, aucun appel récursif :
+	# les reçus racine ont leur propre budget, tous les autres champs gardent MAX_VALUES.
+	func profile_receipts() -> Dictionary:
+		var out := {}
+		space()
+		while not take(125):
+			if out.size() >= PROFILE_READ_RECEIPTS:
+				fail(RECEIPT_LIMIT_ERROR)
+				return {}
+			var k := string_value()
+			space()
+			if not error.is_empty() or k.is_empty() or k.length() > 128 or out.has(k) or not take(58):
+				fail("reçu de profil non valide")
+				return {}
+			space()
+			if word() != "true":
+				fail("reçu de profil non valide")
+				return {}
+			out[k] = true
 			space()
 			if take(125):
 				return out

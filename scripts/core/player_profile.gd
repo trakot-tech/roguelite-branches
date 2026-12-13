@@ -33,7 +33,13 @@ var read_problem: String = ""
 ## l'ancien profil reste écrit à l'identique.
 var reaper_quest: Dictionary = {}
 ## Reçus V4 facultatifs. Les garder tant qu'un hôte peut renvoyer le gain.
+# Sans preuve de retrait par l'émetteur, un reçu reste rejouable indéfiniment.
+# Passé ce seuil, seuls les reçus déjà présents sont acquittés : aucun nouveau
+# crédit sans son reçu exact, et les anciens profils plus gros restent lisibles.
+const MAX_NEW_COOP_RECEIPTS: int = 100_000
+const COOP_RECEIPT_CAP_ERROR := "profil : plafond des reçus coop atteint ; nouveau gain conservé chez l’hôte"
 var coop_receipts: Dictionary = {}
+var last_coop_reward_cap: bool = false
 var retenue_note: bool = false
 ## P04 · G07 (essai) : carnet personnel des repères (Carnet) et invites déjà montrées à ce profil.
 var carnet: Dictionary = {}
@@ -141,16 +147,26 @@ static func from_dict(d: Dictionary) -> PlayerProfile:
 ## commune aux gains et à leurs reçus. Un lot déjà enregistré est confirmable tel quel.
 func commit_coop_rewards(path: String, batch: Dictionary, legacy_notices: Array[Dictionary] = []) -> Array[String]:
 	var confirmed: Array[String] = []
+	last_coop_reward_cap = false
 	if path.is_empty() or archive_blocked:
+		if archive_blocked and read_problem.begins_with(SaveStore.PROFILE_BUDGET_ERROR):
+			SaveStore.last_error = read_problem
 		return confirmed
-	var next := from_dict(to_dict())
+	var next: PlayerProfile = null
 	var staged_notices: Array[Dictionary] = []
 	var changed := false
+	var cap_reached := false
 	for id: Variant in batch:
 		var reward: Variant = batch.get(id, {})
 		if not id is String or id.is_empty() or id.length() > 128 or not reward is Dictionary:
 			continue
-		if not next.coop_receipts.has(id):
+		var current: Dictionary = coop_receipts if next == null else next.coop_receipts
+		if not current.has(id):
+			if current.size() >= MAX_NEW_COOP_RECEIPTS:
+				cap_reached = true
+				continue
+			if next == null:
+				next = from_dict(to_dict())
 			var hero_id := StringName(str(reward.get("hero", "")))
 			var biome := StringName(str(reward.get("soul_biome", "")))
 			if reward.get("retenue_note", false) == true:
@@ -187,12 +203,13 @@ func commit_coop_rewards(path: String, batch: Dictionary, legacy_notices: Array[
 	if changed:
 		if not SaveStore.write(path, KIND, next.to_dict(), true):
 			confirmed.clear()
-		else:
-			progress = next.progress
-			reaper_quest = next.reaper_quest
-			coop_receipts = next.coop_receipts
-			retenue_note = next.retenue_note
-			legacy_notices.append_array(staged_notices)
+			return confirmed
+		progress = next.progress
+		reaper_quest = next.reaper_quest
+		coop_receipts = next.coop_receipts
+		retenue_note = next.retenue_note
+		legacy_notices.append_array(staged_notices)
+	last_coop_reward_cap = cap_reached
 	return confirmed
 
 
@@ -356,6 +373,11 @@ static func load_or_migrate(path: String, world_dict: Dictionary) -> PlayerProfi
 			p.archive_blocked = archive_unreadable(path).is_empty()
 		return p
 	var p := PlayerProfile.new()
+	if problem.begins_with(SaveStore.PROFILE_BUDGET_ERROR):
+		p.origin = "illisible"
+		p.read_problem = problem
+		p.archive_blocked = true
+		return p
 	p.origin = "illisible" if principal_exists or backup_exists else "neuf"
 	p.read_problem = problem if p.origin == "illisible" else ""
 	if principal_exists and archive_unreadable(path).is_empty():
@@ -375,7 +397,7 @@ static func load_or_migrate(path: String, world_dict: Dictionary) -> PlayerProfi
 
 func save(path: String) -> bool:
 	if archive_blocked:
-		SaveStore.last_error = "copie de sécurité impossible ; fichier de profil d’origine conservé"
+		SaveStore.last_error = read_problem if read_problem.begins_with(SaveStore.PROFILE_BUDGET_ERROR) else 			"copie de sécurité impossible ; fichier de profil d’origine conservé"
 		return false
 	return SaveStore.write(path, KIND, to_dict())
 

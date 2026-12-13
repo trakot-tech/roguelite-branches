@@ -45,6 +45,8 @@ var p04_readability_trial: bool = false
 var banner: String = ""
 ## Message de CE joueur seulement (jamais envoyé à l'autre joueur), affiché sous la bannière.
 var local_notice: String = ""
+## État du profil de CE joueur, indépendant des messages de visite ou de connexion.
+var profile_notice: String = ""
 ## Conversation avec un PNJ ouverte (NpcTalk) : les consignes centrales s'effacent sous la boîte de dialogue.
 var dialogue_open: bool = false
 ## Début guidé (DebutGuide) : guide du Refuge en cours ; E8 = invites « prendre » / « boire » renforcées (plus grandes)
@@ -419,7 +421,11 @@ func _process(delta: float) -> void:
 	_run.text = "   ".join(parts)
 	if not corruption_text.is_empty():
 		_run.text += ("\n" if not _run.text.is_empty() else "") + corruption_text
-	_banner.text = banner if local_notice.is_empty() else (local_notice if banner.is_empty() else banner + "\n" + local_notice)
+	var notices := PackedStringArray()
+	for message: String in [banner, local_notice, profile_notice]:
+		if not message.is_empty():
+			notices.append(message)
+	_banner.text = "\n".join(notices)
 	var boss := _boss()
 	_boss_bar.visible = boss != null
 	_boss_label.visible = boss != null

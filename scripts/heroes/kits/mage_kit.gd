@@ -11,7 +11,8 @@ static var pilot_p04: bool = false
 ## P04 B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC = F4, si une voie du Mage
 ## est active : le tir lourd du jeu (14), préparé en 12 images. Sans voie : tir lourd normal.
 static var pilot_b04: bool = false
-const PILOT_F4_WINDUP: float = 12.0 / 60.0
+const P04_HEAVY_TIMING := preload("res://scripts/heroes/p04_heavy_timing.gd")
+const PILOT_H3_WINDUP: float = 12.0 / 60.0
 const PROJ_SPEED: float = 260.0
 const PROJ_DAMAGE: int = 6
 const PROJ_COOLDOWN: float = 0.2
@@ -105,6 +106,7 @@ var _pilot_combo: int = 0
 var _pilot_new_press: bool = false
 var _pilot_since_shot: float = 0.0
 var _pilot_f4: bool = false
+var _pilot_h3: bool = false
 var _pilot_shot_frame: int = -1
 ## Sonde de recette : un appel par vrai pas de charge, juste avant le tir.
 var test_charge_sample: Callable
@@ -126,6 +128,7 @@ func clear_links(_hero: Hero = null) -> void:
 	_pilot_combo = 0
 	_pilot_new_press = false
 	_pilot_f4 = false
+	_pilot_h3 = false
 	# _return_from_heavy n'est pas remis ici : cancel_act() appelle clear_links() juste après que le tir lourd l'a posé.
 
 
@@ -161,6 +164,8 @@ func link_state() -> Dictionary:
 		links["perfect_dodge"] = _perfect_dodge_window
 	if _pilot_combo > 0 or _pilot_new_press or _pilot_f4:
 		links["pc"] = [_pilot_combo, _pilot_new_press, _pilot_since_shot, _pilot_f4]
+	if _pilot_h3:
+		links["ch3"] = true
 	if _return_from_heavy and _return_window > 0.0:  # hors du retour, il ne sert à rien : ne pas l'envoyer
 		links["rfh"] = true  # relecture GPT de Bobby (11/12) : sans lui, l'invité recalculait mal le H3
 	return _store_pose(links)
@@ -184,7 +189,9 @@ func restore_links(state: Dictionary) -> void:
 	_pilot_combo = clampi(int(pc[0]), 0, 4) if ok and pc[0] is int else 0
 	_pilot_new_press = ok and pc[1] == true
 	_pilot_since_shot = float(pc[2]) if ok and pc[2] is float else 0.0
-	_pilot_f4 = ok and pc[3] == true
+	# Les anciennes traces portaient H3 dans pc[3] aussi, sans lien C→T actif.
+	_pilot_h3 = state.get("ch3", false) == true or (ok and pc[3] == true and not _linked_heavy)
+	_pilot_f4 = ok and pc[3] == true and _linked_heavy
 	_return_from_heavy = state.get("rfh", false) == true
 	_restore_pose(state, ATTACK_POSES)
 
@@ -433,7 +440,8 @@ func heavy(hero: Hero) -> bool:
 	if hero.is_on_floor():
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
 		_linked_heavy = linked
-		_pilot_f4 = f4 or h3
+		_pilot_f4 = f4
+		_pilot_h3 = h3
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -451,10 +459,15 @@ func tick_act(hero: Hero, delta: float) -> void:
 			hero.facing = 1 if aimed.x > 0.0 else -1
 		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 			Sfx.play(&"charged")
-		var windup: float = PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP
-		var fires: bool = hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held)
+		var windup: float = PILOT_H3_WINDUP if _pilot_h3 else HEAVY_WINDUP
+		var ready: bool = hero.act_time >= windup
+		if pilot_p04 and pilot_b04:
+			var frames := P04_HEAVY_TIMING.FOLLOWUP_FRAMES if _pilot_h3 else P04_HEAVY_TIMING.WINDUP_FRAMES
+			windup = float(frames) / P04_HEAVY_TIMING.TICKS_PER_SECOND
+			ready = P04_HEAVY_TIMING.elapsed_frames(hero.act_time) >= frames
+		var fires: bool = hero.act_time >= CHARGE_MAX or (ready and not hero.intent.heavy_held)
 		if test_charge_sample.is_valid():
-			test_charge_sample.call(hero.act_time, windup, hero.intent.heavy_held, _pilot_f4, fires)
+			test_charge_sample.call(hero.act_time, windup, hero.intent.heavy_held, _pilot_f4 or _pilot_h3, fires)
 		if fires:
 			_heavy_shot(hero, hero.act_time >= CHARGE_TIME)
 	elif hero.act == Hero.Act.PLUNGE:
@@ -481,24 +494,28 @@ func _riposte(hero: Hero) -> bool:
 
 func _heavy_shot(hero: Hero, charged: bool) -> void:
 	var linked: bool = _linked_heavy
+	var finish: bool = pilot_p04 and pilot_b04 and _pilot_f4 and not charged
+	var recovery: float = P04_HEAVY_TIMING.recovery_seconds() if pilot_p04 and pilot_b04 and not _pilot_h3 and not charged else HEAVY_LOCK
 	_pilot_f4 = false
 	_pilot_combo = 0
 	_return_from_heavy = linked
 	hero.cancel_act()
 	if linked:
-		_return_window = HEAVY_LOCK + LINK_WINDOW
+		_return_window = recovery + LINK_WINDOW
 	var visual_only: bool = hero.predicting or hero.replaying
 	var dir: Vector2 = _cast_direction(hero, visual_only)
-	hero.lock(HEAVY_LOCK, PROJ_MOVE_FACTOR, _shot_pose(dir))
+	hero.lock(recovery, PROJ_MOVE_FACTOR, _beam_pose(dir) if finish else _shot_pose(dir))
 	hero.primary_cd.start(PROJ_COOLDOWN)
 	if not hero.replaying:
 		hero.gesture.emit(&"heavy")
+		if finish and GameSettings.effects_scale() > 0.0:
+			_fx.append({"shield": false, "t": FX_TIME})
 	if visual_only:
 		return
-	_emit_heavy_bolt(hero, dir, charged)
+	_emit_heavy_bolt(hero, dir, charged, finish)
 
 
-func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool) -> void:
+func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool, finish: bool = false) -> void:
 	var info := DamageInfo.from_player(hero.player_slot, CHARGED_DAMAGE if charged else HEAVY_DAMAGE,
 		&"mage_charged" if charged else &"mage_heavy", Vector2(signf(dir.x) * (160.0 if charged else 80.0), -30.0))
 	info.tag = SabreurKit.GUARD_BREAK
@@ -509,7 +526,7 @@ func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool) -> void:
 	bolt.setup(dir * PROJ_SPEED, info, PROJ_LIFETIME, MAGIC_COLOR)
 	hero.get_parent().add_child(bolt)
 	bolt.global_position = _muzzle(hero)
-	Sfx.play(&"swing", 0.8)
+	Sfx.play(&"break" if finish else &"swing", 0.8)
 
 
 func _plunge_blast(hero: Hero) -> void:

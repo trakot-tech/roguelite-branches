@@ -1,7 +1,7 @@
 extends RefCounted
 ## [D] 11/12 Conseil · P04 B03/B04, Mage (essai, interrupteurs MageKit.pilot_p04 et pilot_b04) :
 ## C1 à C4 comptent les tirs vraiment partis après un nouvel appui ; le 4e tir (C4) a le rayon 5 ;
-## blocage et recharge inchangés. F4 (T juste après CCC, avec une voie du Mage) = tir lourd préparé en 12 images.
+## blocage et recharge inchangés. F4 (T juste après CCC, avec une voie du Mage) = tir lourd préparé comme la lourde libre.
 
 const MAGE: HeroData = preload("res://data/heroes/mage.tres")
 
@@ -45,8 +45,8 @@ func run(runner: Node) -> void:
 	var flag_off: int = await _heavy_delay(&"pyromancien")
 	t.check(none == flag_off and other == flag_off and flag_off >= 0,
 		"Mage · sans voie, avec une autre voie ou interrupteur coupé : tir lourd normal (%d images)" % flag_off)
-	t.check(f4 >= 12 and f4 <= 13,
-		"Mage · F4 avec une voie du Mage : le tir lourd part 12 images après l'appui (±1) (%d, normal : %d)" % [f4, flag_off])
+	t.check(f4 == flag_off and f4 >= 0,
+		"Mage · F4 avec une voie du Mage : le tir lourd part à la même image que la lourde libre (%d, normal : %d)" % [f4, flag_off])
 	# H3 : C, T lié, puis T pendant le retour = tir lourd préparé en 12 images (essai) ; 10 sans l'essai.
 	MageKit.pilot_p04 = false
 	var h3_off: int = await _ctt_delay()

@@ -21,6 +21,7 @@ const DECODE_CACHE_LIMIT: int = 3
 const DECODE_CACHE_TEXT_LIMIT: int = 128 * 1024
 static var _decoded_cache: Dictionary = {}
 
+const PROFILE_BUDGET_ERROR := "profil hors budget de lecture"
 const FORMAT: int = 1
 const WORLD_FILE: String = "monde.sav"
 const RECOVERY_FILE: String = "reprise.sav"
@@ -335,6 +336,67 @@ static func _recovery_defeat_matches(marker: Dictionary, world_seed: int, expedi
 		and same_defeat_run(marker.get(DEFEAT_RUN_ID, ""), run_id) and marker.get("fallen") is Array
 
 
+# Les deux fichiers sont synchronisés par IDBFS depuis le FS de Godot. Une seule
+# transaction vérifie leurs instantanés binaires; aucun effacement ne précède son succès.
+const WEB_ORGANICA_ARCHIVE_CHECK: String = """
+((key, expected) => {
+	const states = (window.__rbFileSync ??= new Map());
+	states.get(key)?.cancel();
+	const warning = event => {
+		event.preventDefault();
+		event.returnValue = "";
+	};
+	const finish = status => {
+		if (state.status !== "pending") return;
+		state.status = status;
+		clearTimeout(timer);
+		window.removeEventListener("beforeunload", warning);
+	};
+	const state = {status: "pending", cancel: () => finish("superseded")};
+	const timer = setTimeout(() => finish("failed"), 10000);
+	states.set(key, state);
+	window.addEventListener("beforeunload", warning);
+	const files = Object.entries(expected);
+	(async () => {
+		let db;
+		try {
+			db = await new Promise((resolve, reject) => {
+				const request = indexedDB.open("/userfs");
+				request.onupgradeneeded = () => request.transaction.abort();
+				request.onerror = () => reject(request.error);
+				request.onsuccess = () => resolve(request.result);
+			});
+			while (state.status === "pending") {
+				const contents = await new Promise((resolve, reject) => {
+					const tx = db.transaction("FILE_DATA", "readonly");
+					const store = tx.objectStore("FILE_DATA");
+					const reads = files.map(([path]) => store.get(path));
+					tx.oncomplete = () => resolve(reads.map(read => read.result?.contents));
+					tx.onabort = () => reject(tx.error);
+				});
+				const matches = await Promise.all(contents.map(async (value, index) => {
+					if (!ArrayBuffer.isView(value)) return false;
+					const raw = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+					const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
+					const hex = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+					return hex === files[index][1];
+				}));
+				if (matches.every(Boolean)) {
+					finish("confirmed");
+					break;
+				}
+				await new Promise(resolve => setTimeout(resolve, 50));
+			}
+		} catch {
+			finish("failed");
+		} finally {
+			db?.close();
+		}
+	})();
+})(%s, %s)
+"""
+
+
 static func _web_path(path: String) -> bool:
 	return OS.has_feature("web") and path.begins_with("user://")
 
@@ -349,11 +411,12 @@ static func _web_check_file(path: String, spec: Variant) -> void:
 static func coop_profile_synced(path: String, ids: Array[String]) -> bool:
 	if not OS.has_feature("web"):
 		return true
-	if not _web_path(path) or not FileAccess.file_exists(path):
+	if not _web_path(path) or ids.is_empty():
 		return false
-	var current := FileAccess.get_file_as_string(path)
-	if current.is_empty() or ids.is_empty():
+	var file := LocalData.read_text(path, LocalData.PROFILE_SAVE_LIMIT)
+	if not file.has("text") or file["text"].is_empty():
 		return false
+	var current: String = file["text"]
 	var previous_error := last_error
 	var payload := _decode_envelope(current, "profil")
 	last_error = previous_error
@@ -519,6 +582,10 @@ static func _restore_from_backup(path: String, kind: String) -> bool:
 ## Essaie la copie de secours si le fichier principal est inutilisable ou refusé par le filtre.
 static func read(path: String, kind: String, validate: Callable = Callable()) -> Dictionary:
 	var d := _read_one(path, kind, "", validate)
+	# Un principal historique trop grand peut contenir des reçus absents du secours.
+	# Ni revenir silencieusement en arrière ni rendre un profil neuf réinscriptible.
+	if kind == "profil" and last_error.begins_with(PROFILE_BUDGET_ERROR):
+		return {}
 	if d.is_empty() and FileAccess.file_exists(path + ".bak"):
 		var reason: String = last_error
 		d = _read_one(path + ".bak", kind, "", validate)
@@ -532,9 +599,13 @@ static func _read_one(path: String, kind: String, expected_body: String = "", va
 	if not FileAccess.file_exists(path):
 		last_error = "absent"
 		return {}
-	var file := LocalData.read_text(path, LocalData.SAVE_LIMIT)
+	var file := LocalData.read_text(path, LocalData.PROFILE_SAVE_LIMIT if kind == "profil" else LocalData.SAVE_LIMIT)
 	if not file.has("text"):
-		last_error = "contenu non autorisé (%s)" % file.get("error")
+		var problem: String = file.get("error", "")
+		if kind == "profil" and problem == "taille hors limites":
+			last_error = "%s (%s)" % [PROFILE_BUDGET_ERROR, problem]
+		else:
+			last_error = "contenu non autorisé (%s)" % problem
 		return {}
 	return _decode_envelope(file["text"], kind, expected_body, validate)
 
@@ -547,7 +618,9 @@ static func _decode_envelope(text: String, kind: String, expected_body: String =
 			return {}
 		var copy: Dictionary = cached["payload"].duplicate(true)
 		return _validate_payload(copy, validate)
-	var decoded := LocalData.decode(text)
+	var profile := kind == "profil"
+	var limit: int = LocalData.PROFILE_SAVE_LIMIT if profile else LocalData.SAVE_LIMIT
+	var decoded := LocalData.decode(text, limit)
 	if not decoded.has("value"):
 		last_error = "contenu non autorisé (%s)" % decoded.get("error")
 		return {}
@@ -568,9 +641,13 @@ static func _decode_envelope(text: String, kind: String, expected_body: String =
 	if expected_body != "" and body != expected_body:
 		last_error = "le fichier relu ne contient pas la nouvelle écriture"
 		return {}
-	decoded = LocalData.decode(body)
+	decoded = LocalData.decode(body, limit, profile)
 	if not decoded.has("value"):
-		last_error = "contenu non autorisé (%s)" % decoded.get("error")
+		var problem: String = decoded.get("error", "")
+		if profile and problem in [LocalData.RECEIPT_LIMIT_ERROR, LocalData.STRUCTURE_LIMIT_ERROR, "taille hors limites"]:
+			last_error = "%s (%s)" % [PROFILE_BUDGET_ERROR, problem]
+		else:
+			last_error = "contenu non autorisé (%s)" % problem
 		return {}
 	if not decoded["value"] is Dictionary:
 		last_error = "contenu invalide"
@@ -589,6 +666,93 @@ static func _validate_payload(payload: Dictionary, validate: Callable) -> Dictio
 		return {}
 	return payload
 
+
+## L'essai Organica conserve les octets même s'ils ne sont plus décodables.
+## Seuls le principal et son secours sont archivés, côte à côte dans le dossier isolé.
+static func prepare_organica_archive(path: String) -> Dictionary:
+	last_error = ""
+	var dir := path.get_base_dir()
+	var test_dir := not OS.has_feature("web") and dir.begins_with("user://test_organica_web_") \
+		and dir.get_file() == dir.trim_prefix("user://")
+	if path.get_file() != RECOVERY_FILE or (dir != "user://organica_web" and not test_dir):
+		last_error = "chemin de reprise isolé requis"
+		return {}
+	var sources: Dictionary = {}
+	for src: String in [path, path + ".bak"]:
+		if FileAccess.file_exists(src):
+			var digest := FileAccess.get_sha256(src)
+			if digest.is_empty():
+				last_error = "reprise illisible pour la copie brute"
+				return {}
+			sources[src] = digest
+	if sources.is_empty():
+		last_error = "aucune reprise à archiver"
+		return {}
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	var suffix: String
+	var collision := true
+	while collision:
+		suffix = ".%s_%s.illisible" % [stamp, Crypto.new().generate_random_bytes(8).hex_encode()]
+		collision = false
+		for src: String in sources:
+			if FileAccess.file_exists(src + suffix) or FileAccess.file_exists(src + suffix + ".tmp") \
+					or DirAccess.dir_exists_absolute(src + suffix) or DirAccess.dir_exists_absolute(src + suffix + ".tmp"):
+				collision = true
+	var archived: Dictionary = {}
+	for src: String in sources:
+		var dest := src + suffix
+		var tmp := dest + ".tmp"
+		if DirAccess.copy_absolute(src, tmp) != OK or FileAccess.get_sha256(tmp) != sources[src] \
+				or DirAccess.rename_absolute(tmp, dest) != OK or FileAccess.get_sha256(dest) != sources[src]:
+			for made: String in archived:
+				DirAccess.remove_absolute(made)
+			DirAccess.remove_absolute(tmp)
+			DirAccess.remove_absolute(dest)
+			last_error = "copie et relecture de l’archive impossibles"
+			return {}
+		archived[dest] = sources[src]
+	var key: String = archived.keys()[0]
+	if _web_path(path):
+		var web_hashes := {}
+		for dest: String in archived:
+			web_hashes[ProjectSettings.globalize_path(dest)] = archived[dest]
+		JavaScriptBridge.eval(WEB_ORGANICA_ARCHIVE_CHECK % [
+			JSON.stringify(ProjectSettings.globalize_path(key)), JSON.stringify(web_hashes)], true)
+		JavaScriptBridge.force_fs_sync()
+	return {"key": key, "sources": sources, "archives": archived}
+
+
+static func organica_archive_status(prepared: Dictionary) -> String:
+	if prepared.is_empty():
+		return "failed"
+	var key: String = prepared["key"]
+	if not _web_path(key):
+		return "confirmed"
+	var status := web_recovery_status(key)
+	return status if not status.is_empty() else "failed"
+
+
+static func retire_archived_organica_recovery(path: String, prepared: Dictionary) -> bool:
+	last_error = ""
+	if organica_archive_status(prepared) != "confirmed":
+		last_error = "archive non confirmée"
+		return false
+	var sources: Dictionary = prepared["sources"]
+	for src: String in [path, path + ".bak"]:
+		if FileAccess.file_exists(src) != sources.has(src) \
+				or (sources.has(src) and FileAccess.get_sha256(src) != sources[src]):
+			last_error = "la reprise a changé pendant l’archivage"
+			return false
+	for archived: String in prepared["archives"]:
+		if FileAccess.get_sha256(archived) != prepared["archives"][archived]:
+			last_error = "l’archive relue a changé"
+			return false
+	cancel_web_recovery_check(prepared["key"])
+	clear(path)
+	if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak"):
+		last_error = "ancien fichier conservé : retrait incomplet"
+		return false
+	return true
 
 ## Efface un point de reprise (retour au refuge, abandon) : fichier, temporaire et secours.
 static func clear(path: String) -> void:

@@ -8,19 +8,25 @@ func run(t: Node) -> void:
 	var dir := "user://test_coop_biomes_relecture_%d" % Time.get_ticks_usec()
 	var error_before := SaveStore.last_error
 	var warning_before := SaveStore.last_warning
-	t.check(SaveStore.write(SaveStore.world_path(dir), "monde", {"world": {"world_seed": 12345}}),
-		"Relecture coop : monde de test créé")
-	var arena := _open(t, dir)
+	var arena := _open_gains_fixture(t, dir)
 	_test_join_techniques(t, arena)
 	var guest := _test_guest_unlock(t, arena)
 	_test_cabre(t, arena, guest)
 	_test_altar(t, arena)
-	await _test_gains(t, arena, dir)
-	for filename: String in DirAccess.get_files_at(dir):
-		DirAccess.remove_absolute(dir.path_join(filename))
-	DirAccess.remove_absolute(dir)
+	await _test_gains(t, arena, dir, true)
+	var shadow_dir := dir + "_secours"
+	arena = _open_gains_fixture(t, shadow_dir)
+	_test_guest_unlock(t, arena)
+	_test_altar(t, arena)
+	await _test_gains(t, arena, shadow_dir, false)
 	SaveStore.last_error = error_before
 	SaveStore.last_warning = warning_before
+
+
+func _open_gains_fixture(t: Node, dir: String) -> TestArena:
+	t.check(SaveStore.write(SaveStore.world_path(dir), "monde", {"world": {"world_seed": 12345}}),
+		"Relecture coop : monde de test créé")
+	return _open(t, dir)
 
 
 func _open(t: Node, dir: String) -> TestArena:
@@ -40,9 +46,9 @@ func _test_join_techniques(t: Node, arena: TestArena) -> void:
 	arena.profile.techniques.assign([&"prison_givre"])
 	var legacy_arg: Variant = arena.net._join_techniques()
 	var legacy_catalogue := PlayerProfile.network_techniques(legacy_arg)
-	t.check(NetSync.PROTOCOL == 11 and legacy_arg is Array and legacy_catalogue == [&"prison_givre"]
+	t.check(NetSync.PROTOCOL == 12 and legacy_arg is Array and legacy_catalogue == [&"prison_givre"]
 		and arena.net._join_options().get("coop_v4", false),
-		"Protocole 11 : le filtre historique reçoit les techniques et le registre annonce V4")
+		"Protocole 12 : le filtre historique reçoit les techniques et le registre annonce V4")
 	arena.profile.techniques.clear()
 
 
@@ -174,38 +180,62 @@ func _altar_offers(arena: TestArena) -> Dictionary:
 	return offers
 
 
-func _test_gains(t: Node, arena: TestArena, dir: String) -> void:
+func _test_gains(t: Node, arena: TestArena, dir: String, block_shadow: bool) -> void:
 	var recovery_path := SaveStore.recovery_path(dir)
 	var gains_path := PlayerProfile.path_for(dir) + ".gains"
+	var shadow_path := gains_path + ".shadow"
 	var barrier := gains_path + ".tmp"
+	var shadow_barrier := shadow_path + ".tmp"
 	t.check(DirAccess.make_dir_absolute(barrier) == OK, "Gains : panne d’écriture .gains provoquée")
+	if block_shadow:
+		t.check(DirAccess.make_dir_absolute(shadow_barrier) == OK, "Gains : panne d’écriture du secours provoquée")
 	var recipient := arena.net.coop_reward_recipient(NetSync.GUEST_SLOT)
+	t.check(not recipient.is_empty(), "Gains : les lots sont réservés au jeton de l’invité")
 	var reward := {"hero": &"mage", "xp": 2}
+	var expected := {"premier": reward, "suivant": reward}
 	arena._coop_sector_profile_rewards = {recipient: {"premier": reward}}
 	var first := arena._travel_to_sector(BiomeLayout.CACHOT, "from_altar")
 	arena._coop_sector_profile_rewards = {recipient: {"suivant": reward}}
 	var second := arena._travel_to_sector(BiomeLayout.MERCHANT, "arrival")
 	var snap := SaveStore.read(recovery_path, "reprise")
 	var pending: Dictionary = snap.get("coop_threshold_rewards", {}).get(recipient, {})
-	t.check(first and second and not FileAccess.file_exists(gains_path)
-		and pending.has("premier") and pending.has("suivant"),
-		"Gains : le deuxième seuil conserve les deux lots malgré la panne")
+	t.check(first and second and not snap.is_empty() and not FileAccess.file_exists(gains_path),
+		"Gains : les deux seuils sont écrits pendant la panne du principal")
+	if block_shadow:
+		t.check(not FileAccess.file_exists(shadow_path) and pending == expected,
+			"Gains : le deuxième seuil conserve les deux lots pendant la double panne")
+	else:
+		var shadow := SaveStore.read(shadow_path, "gains_coop_v4")
+		t.check(shadow.get("pending", {}).get(recipient, {}) == expected,
+			"Gains : le secours durable contient les deux lots du deuxième seuil")
+
+	expected["cloture"] = reward
 	arena._coop_sector_profile_rewards = {recipient: {"cloture": reward}}
 	arena.load_sector(SectorDefs.START)
-	snap = SaveStore.read(recovery_path, "reprise")
-	pending = snap.get("coop_threshold_rewards", {}).get(recipient, {})
-	t.check(pending.size() == 3 and pending.has("cloture"),
-		"Gains : la reprise de clôture conserve aussi le dernier lot")
+	if block_shadow:
+		snap = SaveStore.read(recovery_path, "reprise")
+		pending = snap.get("coop_threshold_rewards", {}).get(recipient, {})
+		t.check(pending == expected, "Gains : la reprise de clôture conserve les trois lots")
+	else:
+		var shadow := SaveStore.read(shadow_path, "gains_coop_v4")
+		t.check(shadow.get("pending", {}).get(recipient, {}) == expected and not SaveStore.recovery_exists(dir),
+			"Gains : le secours conserve les trois lots et permet d’effacer la reprise")
 	await t._cleanup(arena)
 
 	arena = _open(t, dir)
-	t.check(arena.encounter == SectorDefs.START and SaveStore.recovery_exists(dir)
-		and arena.net._coop_pending_batch(recipient) == pending,
-		"Gains : un redémarrage au Refuge recharge les lots et conserve la reprise pendant la panne")
+	t.check(arena.encounter == SectorDefs.START and SaveStore.recovery_exists(dir) == block_shadow
+		and arena.net._coop_pending_batch(recipient) == expected
+		and not FileAccess.file_exists(gains_path),
+		"Gains : au redémarrage, les trois lots reviennent %s" % (
+			"depuis la reprise conservée" if block_shadow else "depuis le secours durable"))
 	DirAccess.remove_absolute(barrier)
-	arena.net._pump_coop_profile_rewards(Time.get_ticks_msec() + 2000)
-	var disk := SaveStore.read(gains_path, "gains_coop_v4")
-	t.check(pending.size() == 3 and disk.get("pending", {}).get(recipient, {}) == pending
-		and not SaveStore.recovery_exists(dir),
-		"Gains : la reprise est effacée après persistance des trois lots dans .gains")
+	if block_shadow:
+		DirAccess.remove_absolute(shadow_barrier)
+		arena.net._pump_coop_profile_rewards(Time.get_ticks_msec() + 2000)
+		var disk := SaveStore.read(gains_path, "gains_coop_v4")
+		t.check(disk.get("pending", {}).get(recipient, {}) == expected and not SaveStore.recovery_exists(dir),
+			"Gains : la reprise est effacée après persistance des trois lots dans .gains")
 	await t._cleanup(arena)
+	for filename: String in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(filename))
+	DirAccess.remove_absolute(dir)

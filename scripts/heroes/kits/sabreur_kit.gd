@@ -70,10 +70,10 @@ const PILOT_COMBO: Array[Dictionary] = [
 ## totale du coup ne change pas. Interrompu avant l'impact (esquive, garde, coup reçu) : pas de dégâts.
 static var pilot_windup: bool = false
 ## P04 · B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC devient le finisseur F4,
-## mais seulement si une voie du Sabreur est active. F4 = la lourde du jeu, préparée en 12 images, qui clôt
+## mais seulement si une voie du Sabreur est active. F4 = la lourde du jeu (10 images), qui clôt
 ## le combo. Sans voie, T reste une lourde libre. Aucun nouvel effet, aucun nouveau dégât.
 static var pilot_b04: bool = false
-const PILOT_F4_WINDUP: float = 12.0 / 60.0
+const P04_HEAVY_TIMING := preload("res://scripts/heroes/p04_heavy_timing.gd")
 ## Game Feel V2 · M03 (essai, coupé par défaut, seulement avec pilot_p04) : petit pas en avant au départ
 ## de C1 (2 px), C4 (4 px) et H3 (4 px). Plus petites valeurs non nulles du dossier [T]. Seulement au sol,
 ## arrêté par un mur ou un autre corps (jamais poussé), jamais au-dessus du vide. 0 px interrupteur coupé.
@@ -361,8 +361,11 @@ func tick_act(hero: Hero, delta: float) -> void:
 			return
 		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 			Sfx.play(&"charged")
-		var windup: float = PILOT_H3_WINDUP if _pilot_h3 else (PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP)
-		if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
+		var ready: bool = hero.act_time >= (PILOT_H3_WINDUP if _pilot_h3 else HEAVY_WINDUP)
+		if pilot_p04 and pilot_b04:
+			ready = P04_HEAVY_TIMING.elapsed_frames(hero.act_time) >= (
+				P04_HEAVY_TIMING.FOLLOWUP_FRAMES if _pilot_h3 else P04_HEAVY_TIMING.WINDUP_FRAMES)
+		if hero.act_time >= CHARGE_MAX or (ready and not hero.intent.heavy_held):
 			_heavy_strike(hero, hero.act_time >= CHARGE_TIME)
 	elif hero.is_on_floor():
 		_plunge_impact(hero)
@@ -374,6 +377,10 @@ func tick_act(hero: Hero, delta: float) -> void:
 
 func _heavy_strike(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
+	var finish: bool = pilot_p04 and pilot_b04 and _pilot_f4 and not charged
+	if pilot_p04 and pilot_b04 and not _pilot_h3 and not charged:
+		hit = hit.duplicate()
+		hit["lock"] = P04_HEAVY_TIMING.recovery_seconds()
 	if pilot_m03 and pilot_p04 and _pilot_h3 and not charged:
 		step_forward(hero, M03_H3)
 	var size: Vector2 = hit["size"]
@@ -383,7 +390,9 @@ func _heavy_strike(hero: Hero, charged: bool) -> void:
 	var linked: bool = _linked_heavy
 	var info := DamageInfo.from_player(hero.player_slot, hit["damage"], &"sabreur_charged" if charged else &"sabreur_heavy",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
-	_end_act(hero, hit, size, center, info, GUARD_BREAK, _vertical_pose(_heavy_vertical))
+	_end_act(hero, hit, size, center, info, GUARD_BREAK, &"precision_cut" if finish else _vertical_pose(_heavy_vertical), finish)
+	if finish and not hero.replaying and GameSettings.effects_scale() > 0.0:
+		_fx.append({"spark": false, "t": FX_TIME})
 	if linked:
 		_return_window = float(hit["lock"]) + COMBO_WINDOW
 		if pilot_p04 and not charged:
@@ -397,7 +406,7 @@ func _plunge_impact(hero: Hero) -> void:
 		Vector2(hero.facing * float(PLUNGE_HIT["knockback"]), -80.0)))
 
 
-func _end_act(hero: Hero, hit: Dictionary, size: Vector2, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK, pose: StringName = &"") -> void:
+func _end_act(hero: Hero, hit: Dictionary, size: Vector2, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK, pose: StringName = &"", finish: bool = false) -> void:
 	info.tag = tag
 	hero.cancel_act()
 	hero.lock(hit["lock"], 0.0, pose)
@@ -408,7 +417,7 @@ func _end_act(hero: Hero, hit: Dictionary, size: Vector2, center: Vector2, info:
 		if tag == GUARD_BREAK:  # la percée a déjà vibré à l'appui
 			hero.gesture.emit(&"heavy")
 	if not hero.predicting:
-		Sfx.play(&"swing", 0.75)
+		Sfx.play(&"break" if finish else &"swing", 0.75)
 
 
 func zone(hero: Hero) -> bool:

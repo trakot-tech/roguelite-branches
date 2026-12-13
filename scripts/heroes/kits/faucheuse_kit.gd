@@ -30,10 +30,10 @@ const PILOT_COMBO: Array[Dictionary] = [
 ## H3 (2e Guillotine de CTT) : 12 images de préparation, coefficient 2,0 (dossier P04).
 const PILOT_H3_WINDUP: float = 12.0 / 60.0
 ## P04 · B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC devient le finisseur F4,
-## seulement si une voie de la Faucheuse est active. F4 = la Guillotine du jeu, préparée en 12 images.
+## seulement si une voie de la Faucheuse est active. F4 = la Guillotine du jeu, préparée en 10 images.
 ## Sans voie, T reste une Guillotine libre. Aucun nouvel effet, aucun nouveau dégât.
 static var pilot_b04: bool = false
-const PILOT_F4_WINDUP: float = 12.0 / 60.0
+const P04_HEAVY_TIMING := preload("res://scripts/heroes/p04_heavy_timing.gd")
 const PILOT_H3_PCT: float = 2.0
 ## Game Feel V2 · M05 (essai, coupé par défaut, seulement avec pilot_p04) : petit pas de 3 px en avant au départ
 ## de la Guillotine non chargée, au sol. Même règle que le Sabreur (SabreurKit.step_forward) : arrêté par un mur, jamais au-dessus du vide.
@@ -653,6 +653,7 @@ func heavy(hero: Hero) -> bool:
 
 func _guillotine(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
+	var finish: bool = pilot_p04 and pilot_b04 and _pilot_f4 and not charged
 	if pilot_m05 and pilot_p04 and not charged:
 		SabreurKit.step_forward(hero, M05_HEAVY)
 	if _pilot_h3 and not charged:
@@ -663,8 +664,11 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
 	var linked: bool = _linked_heavy
-	var recovery: float = float(hit["lock"]) / _speed()
-	_end_act(hero, hit, center, info)
+	var recovery: float = P04_HEAVY_TIMING.recovery_seconds() if pilot_p04 and pilot_b04 and not _pilot_h3 and not charged \
+		else float(hit["lock"]) / _speed()
+	_end_act(hero, hit, center, info, GUARD_BREAK, recovery, finish)
+	if finish and not hero.replaying and GameSettings.effects_scale() > 0.0:
+		_fx.append({"spark": false, "t": FX_TIME})
 	if linked:
 		_return_window = recovery + COMBO_WINDOW
 		if pilot_p04 and not charged:
@@ -691,19 +695,21 @@ func _plunge_impact(hero: Hero) -> void:
 	_blood_wave(hero, size.x / 2.0)
 
 
-func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK) -> void:
+func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK,
+		recovery: float = -1.0, finish: bool = false) -> void:
 	var size: Vector2 = _reach(hero, hit["size"])
 	center.x *= size.x / maxf(1.0, (hit["size"] as Vector2).x)
 	info.tag = tag
 	hero.cancel_act()
-	hero.lock(float(hit["lock"]) / _speed(), 0.0)
+	hero.lock(recovery if recovery >= 0.0 else float(hit["lock"]) / _speed(), 0.0,
+		&"scythe_sweep" if finish else &"")
 	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY, Vector2(hero.facing, 0), Vector2.ZERO)
 	if not hero.replaying:
 		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5})
 		if tag == GUARD_BREAK:
 			hero.gesture.emit(&"heavy")
 	if not hero.predicting:
-		Sfx.play(&"swing", 0.7)
+		Sfx.play(&"break" if finish else &"swing", 0.7)
 
 
 # --- Voile des morts, Crochet funèbre --------------------------------------------------
@@ -828,8 +834,11 @@ func tick_act(hero: Hero, delta: float) -> void:
 				return
 			if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 				Sfx.play(&"charged")
-			var windup: float = PILOT_H3_WINDUP if _pilot_h3 else (PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP)
-			if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
+			var ready: bool = hero.act_time >= (PILOT_H3_WINDUP if _pilot_h3 else HEAVY_WINDUP)
+			if pilot_p04 and pilot_b04:
+				ready = P04_HEAVY_TIMING.elapsed_frames(hero.act_time) >= (
+					P04_HEAVY_TIMING.FOLLOWUP_FRAMES if _pilot_h3 else P04_HEAVY_TIMING.WINDUP_FRAMES)
+			if hero.act_time >= CHARGE_MAX or (ready and not hero.intent.heavy_held):
 				_guillotine(hero, hero.act_time >= CHARGE_TIME)
 		Hero.Act.PLUNGE:
 			if hero.is_on_floor():
