@@ -7243,7 +7243,16 @@ func _exercise_organica_split_one() -> void:
 	var original_level: WeakRef = weakref(mounted.context.level)
 	var original_beast: WeakRef = weakref(distant)
 	var source_world := source.level.get_world_2d()
-	var abandoned_position := host.global_position
+	# L'ancien point de l'hôte pouvait déjà être dans la porte (arrivée
+	# adjacente, déplacement ou coup pendant le combat), donc ne pas le reprendre.
+	var room_def := mounted.context.definition
+	var abandoned_position: Vector2 = room_def["entries"].get("arrival", Vector2.INF)
+	var valid_abandonment := abandoned_position.is_finite() \
+		and OrganicaTerrain.can_exit(room_def, abandoned_position) \
+		and not return_gate.rect().grow_individual(2.0, 0.0, 2.0, 2.0).has_point(abandoned_position + Vector2(0, -2))
+	check(valid_abandonment, "Organica retour : l'appui de sortie de recette est stable et hors du vrai seuil")
+	if not valid_abandonment:
+		return
 	# Isole la validation du seuil des coups aléatoires de la salle,
 	# sans neutraliser l'invité ni raccourcir la durée réelle du maintien.
 	arena.toggle_pause()
@@ -7254,13 +7263,16 @@ func _exercise_organica_split_one() -> void:
 	host.intent.interact_held = true
 	host.global_position = RunGraph.gate_foot(return_gate.data)
 	host.velocity = Vector2.ZERO
-	await wait_s(0.15)
+	var holding_observed := await wait_until(func() -> bool:
+		return return_gate.hold >= 0.15 and return_gate.hold < 0.5, 1.0)
 	var partial := return_gate.hold
 	host.global_position = abandoned_position
 	host.velocity = Vector2.ZERO
-	await wait_s(0.18)
-	check(partial > 0.0 and partial < 1.0 and return_gate.hold == 0.0 \
-		and arena.organica_split_active() and FileAccess.get_file_as_string(checkpoint) == bytes,
+	var cancelled := await wait_until(func() -> bool:
+		return not mounted.contains_return(host) and return_gate.hold == 0.0, 1.0)
+	check(holding_observed and partial > 0.0 and partial < 1.0 and cancelled \
+		and arena.organica_split_active() and arena._organica_split_destination == mounted \
+		and arena.sector_version == visit and FileAccess.get_file_as_string(checkpoint) == bytes,
 		"Organica retour : sortir trop tôt annule le maintien sans écrire de reprise")
 
 	# Appui invité invalide pour la salle conservée : le vrai seuil doit refuser
@@ -7601,13 +7613,39 @@ func _guest_strikes_after_split(beast: OrganicaBeast, distant: OrganicaBeast) ->
 	var guest := guest_hero()
 	var anchor := arena.organica.safe_position(OrganicaState.MAP_GUEST_SLOT)
 	var foot: Vector2 = anchor.get("feet", guest.global_position)
+	# Attendre sur l'hôte le relâchement du vrai invité avant de placer le
+	# tireur et la cible. Un délai fixe ne garantit pas la réception du neutre.
+	client_intent({"move": 0.0, "shoot": 0, "attack_pressed": false, "attack_held": false})
+	var neutral := await wait_until(func() -> bool:
+		return net._remote_intent.move == 0.0 and guest.intent.move == 0.0 and absf(guest.velocity.x) < 1.0, 2.0)
+	check(neutral, "Organica séparation : le neutre de déplacement du vrai invité est reçu")
+	if not neutral:
+		return
+	# Isoler le couloir de tir des autres rencontres, pas du vrai décor ou
+	# des trois cibles de la recette. Un autre ennemi actif peut pousser le
+	# Mage ou arrêter le projectile avant le monstre qui porte l'entaille.
+	var parked: Dictionary = {}
+	for child: Node in arena.actors.get_children():
+		if child is Enemy and child != beast and child.is_alive():
+			parked[child] = [child.is_physics_processing(), child.collision_layer, child.collision_mask]
+			child.set_physics_process(false)
+			child.collision_layer = 0
+			child.collision_mask = 0
+	var restore_lane := func() -> void:
+		for enemy: Enemy in parked:
+			if is_instance_valid(enemy) and enemy.is_alive():
+				var state: Array = parked[enemy]
+				enemy.collision_layer = state[1]
+				enemy.collision_mask = state[2]
+				enemy.set_physics_process(state[0])
+	var beast_processing := beast.is_physics_processing()
+	beast.set_physics_process(false)
 	guest.global_position = foot
 	guest.velocity = Vector2.ZERO
-	client_intent({"move": 0.0})
-	await wait_s(0.25)
+	await get_tree().physics_frame
 	var space := guest.get_world_2d().direct_space_state
 	var direction: float = 0.0
-	for dir: float in [1.0, -1.0]:
+	for dir: float in [-1.0, 1.0]: # exercer en priorité le tir à gauche signalé par la CI
 		var aim_height := guest.global_position.y - 17.0
 		var point := Vector2(guest.global_position.x + 42.0 * dir, aim_height)
 		var query := PhysicsRayQueryParameters2D.create(
@@ -7617,8 +7655,9 @@ func _guest_strikes_after_split(beast: OrganicaBeast, distant: OrganicaBeast) ->
 			break
 	check(direction != 0.0, "Organica séparation : ligne de tir dégagée dans la salle d’origine")
 	if direction == 0.0:
+		beast.set_physics_process(beast_processing)
+		restore_lane.call()
 		return
-	beast.set_physics_process(false)
 	var muzzle_height: float = guest.global_position.y + MageKit.MUZZLE.y
 	beast.global_position = Vector2(guest.global_position.x + 35.0 * direction, muzzle_height + beast.body_size.y * 0.5)
 	beast.health.invulnerable_time = 0.0
@@ -7634,7 +7673,6 @@ func _guest_strikes_after_split(beast: OrganicaBeast, distant: OrganicaBeast) ->
 	var distant_point := distant.global_position + Vector2(0, -distant.body_size.y * 0.5)
 	var local_hp := local.health.hp
 	var distant_hp := distant.health.hp
-	guest.facing = int(direction)
 	var hits: Array[int] = []
 	var launched: Array[Vector2] = []
 	var receive := func(info: DamageInfo) -> void:
@@ -7646,18 +7684,21 @@ func _guest_strikes_after_split(beast: OrganicaBeast, distant: OrganicaBeast) ->
 	beast.damaged.connect(receive)
 	arena.child_entered_tree.connect(spawned)
 	await get_tree().physics_frame
-	client_intent({"attack_pressed": true, "attack_held": true, "aim": Vector2(direction, 0)})
+	# Le second stick passe par shoot ; aim.x seul n'impose pas de tir horizontal.
+	var shoot := HeroIntent.encode_aim(Vector2(direction, 0))
+	client_intent({"attack_pressed": true, "attack_held": true, "aim": Vector2.ZERO, "shoot": shoot})
 	var fired := await wait_until(func() -> bool: return not hits.is_empty(), 2.5)
-	client_intent({"attack_pressed": false, "attack_held": false, "aim": Vector2.ZERO})
+	client_intent({"attack_pressed": false, "attack_held": false, "aim": Vector2.ZERO, "shoot": 0})
 	arena.child_entered_tree.disconnect(spawned)
 	if is_instance_valid(beast):
 		beast.damaged.disconnect(receive)
-		beast.set_physics_process(true)
 	if not fired:
 		print("NET diag combat 67 : tireur ", guest.data.hero_id, " à ", guest.global_position,
 			" santé=", guest.health.hp, " état=", guest.state, " proj=", launched,
 			" cible=", beast.global_position, " collision=", beast.collision_layer, " pv=", beast.health.hp)
-	check(fired and hits[0] > 0 and not launched.is_empty(),
+	var directed := launched.any(func(v: Vector2) -> bool:
+		return v.normalized().dot(Vector2(direction, 0)) > 0.98)
+	check(fired and hits[0] > 0 and directed,
 		"Organica séparation : un tir provenant du vrai client blesse le monstre d’origine")
 
 	var flash := await report_until(func(v: Dictionary) -> bool:
@@ -7668,6 +7709,9 @@ func _guest_strikes_after_split(beast: OrganicaBeast, distant: OrganicaBeast) ->
 			func(pts: Array) -> bool: return not pts.has(distant_point)),
 		"Organica séparation : éclat réel local reçu par l’invité, aucun dégât ni point visuel de l’autre salle")
 	local.queue_free()
+	if is_instance_valid(beast) and beast.is_alive():
+		beast.set_physics_process(beast_processing)
+	restore_lane.call()
 
 ## G04 : placement de préparation seulement dans les salles natives, jamais sur le tronçon.
 func _p04_g04_stage(gate_id: StringName, destination: StringName, entry: String) -> bool:

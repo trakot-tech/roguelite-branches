@@ -132,12 +132,13 @@ func _zones_for(spec: AttackSpec) -> Array[Rect2]:
 	var extra: int = extra_columns()
 	if extra == 0 or spec != shoots or zones.is_empty() or not is_instance_valid(target):
 		return zones
-	var min_x: float = EDGE_MARGIN + SHOOT_WIDTH / 2.0
-	var first: float = clampf(target.global_position.x, min_x, room_width - min_x)
+	var min_x: float = room_left + EDGE_MARGIN + SHOOT_WIDTH / 2.0
+	var max_x: float = room_left + room_width - EDGE_MARGIN - SHOOT_WIDTH / 2.0
+	var first: float = clampf(target.global_position.x, min_x, max_x)
 	var away: float = -1.0 if first < global_position.x else 1.0
 	for index: int in range(1, extra + 1):
 		var center: float = first + away * SHOOT_SPACING * index
-		if center < min_x or center > room_width - min_x:
+		if center < min_x or center > max_x:
 			break
 		var left: float = center - SHOOT_WIDTH / 2.0
 		_append_ground_band(zones, left, left + SHOOT_WIDTH, SHOOT_HEIGHT)

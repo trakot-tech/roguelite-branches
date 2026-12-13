@@ -37,7 +37,9 @@ func run(t: Node) -> void:
 	if adjacent:
 		for link: Dictionary in plan["links"]:
 			if link["kind"] in [&"artery", &"detour"]:
-				if link["kind"] == &"detour" and skipped == [link["from"], link["to"]]:
+				# Le JSON relit les nombres en flottants : comparer en entiers.
+				if link["kind"] == &"detour" and skipped.size() == 2 \
+						and int(skipped[0]) == int(link["from"]) and int(skipped[1]) == int(link["to"]):
 					skipped_count += 1
 					continue
 				var source: Array = cells[link["from"]]

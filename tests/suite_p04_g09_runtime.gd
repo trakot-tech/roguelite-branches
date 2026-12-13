@@ -31,6 +31,7 @@ func run(runner: Node) -> void:
 		await _without_migration("ON sans bail", "no_lease", baseline, true, false)
 		await _without_migration("ON bail d’un autre dossier", "wrong_lease", baseline, true, true, root_dir.path_join("unrelated"))
 		await _protected_bad_data(baseline)
+		await _purchase_reload_reward(baseline)
 		await _missing_profile()
 
 	_rm_tree(root_dir)
@@ -173,6 +174,51 @@ func _positive(fixture_name: String, raw: Dictionary) -> void:
 	await _close(again)
 
 
+func _purchase_reload_reward(raw: Dictionary) -> void:
+	var dir := root_dir.path_join("purchase_reload_reward")
+	var payload := raw.duplicate(true)
+	payload["progress"]["essence"] = 500
+	if not _populate(dir, payload):
+		t.check(false, "G09 achat : préparation")
+		return
+	var path := PlayerProfile.path_for(dir)
+	var original_sha := FileAccess.get_sha256(path)
+	var arena := _start(dir, true)
+	if arena == null:
+		return
+	var hero := &"sabreur"
+	var upgraded := ProgressBook.upgrade_weapon(arena.profile.progress, hero)
+	t.check(arena.g09_profile_result == Migration.Result.MIGRATED and upgraded, "G09 achat : migration puis amélioration")
+	arena.progress_changed()
+	var bought := SaveStore.read(path, PlayerProfile.KIND)
+	t.check(bought.get("progress", {}).get("heroes", {}).get(hero, {}).get("weapon") == 3,
+		"G09 achat : le rang courant est écrit")
+	await _close(arena)
+
+	var again := _start(dir, true)
+	if again == null:
+		return
+	await t._frames(2)
+	var mark := _marker(CASES["avance"])
+	t.check(again.g09_profile_result == Migration.Result.ALREADY and again._save_profile()
+		and SaveStore.read(path, PlayerProfile.KIND).get(Migration.FIELD) == mark,
+		"G09 achat : nouveau bail, sauvegarde autorisée et rang historique préservé")
+	var before := int(ProgressBook.hero(again.profile.progress, hero)["xp"])
+	var reward := {"cb32-achat": {"hero": "sabreur", "xp": 27}}
+	var confirmed := again.commit_coop_profile_rewards(reward)
+	var paid := SaveStore.read(path, PlayerProfile.KIND)
+	var persisted := PlayerProfile.from_dict(paid)
+	var paid_sha := FileAccess.get_sha256(path)
+	t.check(confirmed == ["cb32-achat"] and persisted.coop_receipts.has("cb32-achat")
+		and ProgressBook.hero(persisted.progress, hero)["xp"] == before + 27
+		and paid.get(Migration.FIELD) == mark
+		and FileAccess.get_sha256(path + Migration.BACKUP_SUFFIX) == original_sha,
+		"G09 achat : réception du gain, reçu et XP relus sur disque")
+	t.check(again.commit_coop_profile_rewards(reward) == confirmed and FileAccess.get_sha256(path) == paid_sha,
+		"G09 achat : le gain répété est confirmé sans réécriture")
+	await _close(again)
+
+
 func _without_migration(label: String, kind: String, raw: Dictionary, flag: Variant, lease_required: bool,
 		lease_dir: String = "") -> void:
 	var dir := root_dir.path_join(kind)
@@ -199,7 +245,7 @@ func _without_migration(label: String, kind: String, raw: Dictionary, flag: Vari
 
 
 func _protected_bad_data(raw: Dictionary) -> void:
-	for kind: String in ["blocked", "unreadable", "future_profile", "future_marker", "wrong_kind"]:
+	for kind: String in ["blocked", "unreadable", "future_profile", "future_marker", "bad_marker_rank", "bad_marker_cost", "wrong_kind"]:
 		var dir := root_dir.path_join(kind)
 		if not _populate(dir, raw):
 			t.check(false, "G09 jeu %s : préparation" % kind)
@@ -224,6 +270,14 @@ func _protected_bad_data(raw: Dictionary) -> void:
 				ready = SaveStore.write(path, PlayerProfile.KIND, payload, false, false)
 			"future_marker":
 				payload[Migration.FIELD] = {"version": 999}
+				ready = SaveStore.write(path, PlayerProfile.KIND, payload, false, false)
+			"bad_marker_rank", "bad_marker_cost":
+				var invalid := _marker(CASES["avance"])
+				if kind == "bad_marker_rank":
+					invalid["weapons"]["sabreur"]["rank"] = 4
+				else:
+					invalid["weapons"]["sabreur"]["historical_essence"] = 20
+				payload[Migration.FIELD] = invalid
 				ready = SaveStore.write(path, PlayerProfile.KIND, payload, false, false)
 			"wrong_kind":
 				expected = Migration.Result.UNREADABLE

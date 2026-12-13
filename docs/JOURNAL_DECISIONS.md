@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-13 | CB-32 G09. Au redémarrage, ne remettre la version Windows écartée que si son empreinte correspond à la copie de précaution. Conserver les traces si la reprise est ambiguë. La candidate Web attend une preuve de persistance du principal et une protection entre onglets. | [D] délégué | docs/P04_G09_MIGRATION.md |
 | 2026-12-06 | Souverain. Le saut sur place couvre le passage du boss. La fuite par-dessus les braises exige une réception sûre et un trajet dégagé au moment de leur armement. | [D] délégué | docs/SOUVERAIN_LOT1_RAPPORT.md |
 | 2026-12-06 | Après validation de la grille coop reçue, conserver le type des tableaux de collision encodé par l’hôte pour préserver l’empreinte de la salle. Couvrir toutes les salles des Crêtes et de la Forêt. | [D] délégué | docs/COOP_BIOMES_LOT1_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. La panne simulée relit une vraie reprise des Puits sans le champ d’ouverture des Crêtes. Chaque arrivée est contrôlée avec la zone de déclenchement de tous les seuils, sur les deux profils de la corniche et le repli. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |

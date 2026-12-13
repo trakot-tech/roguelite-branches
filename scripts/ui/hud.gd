@@ -82,6 +82,8 @@ var _mastery_timer: float = 0.0
 ## J5-b : équipement de l'expédition et panneau de récompense.
 var _loadout: RichTextLabel
 var _reward: RichTextLabel
+## Minimap passive, créée uniquement lors du premier passage dans l'essai Organica.
+var organica_minimap: OrganicaMinimap
 ## Bilan d'expédition (panneau modal au refuge), null si fermé.
 var report_panel: ExpeditionReport
 var final_carton: ExpeditionReport
@@ -278,6 +280,36 @@ func _configure_right_label(label: Label) -> void:
 	label.size.x = RIGHT_WIDTH
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+
+func set_organica_minimap(active: bool, projection: Dictionary) -> void:
+	if not active:
+		if is_instance_valid(organica_minimap):
+			organica_minimap.hide()
+		return
+	if not is_instance_valid(organica_minimap):
+		organica_minimap = OrganicaMinimap.new()
+		organica_minimap.name = "OrganicaMinimap"
+		add_child(organica_minimap)
+		organica_minimap.size = OrganicaMinimap.PANEL_SIZE
+	_place_organica_minimap()
+	organica_minimap.set_projection(projection)
+	organica_minimap.show()
+
+
+func _place_organica_minimap() -> void:
+	organica_minimap.position = Vector2(maxf(8.0, get_viewport().get_visible_rect().size.x
+		- organica_minimap.size.x - 8.0), 4.0)
+
+
+func _organica_minimap_open() -> bool:
+	return is_instance_valid(organica_minimap) and organica_minimap.visible
+
+
+func _right_column_width() -> float:
+	if not _organica_minimap_open():
+		return RIGHT_WIDTH
+	return clampf(organica_minimap.position.x - RIGHT_X - 6.0, 40.0, RIGHT_WIDTH)
 
 
 func _make_health_bar(fill: Color) -> ProgressBar:
@@ -542,19 +574,29 @@ func _layout_messages(bottom: float) -> void:
 	if _banner.visible:
 		bottom = banner_bottom
 
-	_help_panel.position.y = maxf(80.0, bottom + 4.0)
+	var help_top := 80.0
+	if _organica_minimap_open():
+		help_top = maxf(help_top, organica_minimap.get_rect().end.y + 4.0)
+	_help_panel.position.y = maxf(help_top, bottom + 4.0)
 	_help_panel.size.y = _help_panel.get_combined_minimum_size().y
 	_help_panel.visible = _help_requested and not dialogue_open \
 		and _help_panel.get_rect().end.y <= limit
 
 
 func _layout_right() -> float:
+	if _organica_minimap_open():
+		_place_organica_minimap()
+	var column_width := _right_column_width()
+	for label: Control in [_encounter, _run, _boss_label, _loadout, _mastery_notice]:
+		if label.size.x != column_width:
+			label.size.x = column_width
 	var bottom := _encounter.position.y + _encounter.get_minimum_size().y
 	if not _run.text.is_empty():
 		_run.position.y = bottom + 2.0
 		bottom = _run.position.y + _run.get_minimum_size().y
 	if _boss_label.visible:
-		_boss_bar.position = Vector2(RIGHT_X + RIGHT_WIDTH - BOSS_BAR_WIDTH, bottom + 4.0)
+		var bar_width := minf(BOSS_BAR_WIDTH, column_width)
+		_boss_bar.position = Vector2(RIGHT_X + column_width - bar_width, bottom + 4.0)
 		_boss_label.position.y = _boss_bar.position.y + 6.0
 		bottom = _boss_label.position.y + _boss_label.get_minimum_size().y
 	_loadout.visible = not _loadout.text.is_empty()
@@ -611,6 +653,7 @@ func _update_team(right_bottom: float) -> float:
 		_revive.text = _revive_text()
 		_revive.visible = not _revive.text.is_empty()
 		if _revive.visible:
+			_revive.size.x = maxf(40.0, organica_minimap.position.x - 14.0) if _organica_minimap_open() else 620.0
 			_revive.position = Vector2(8, maxf(bottom, right_bottom) + 2.0)
 			bottom = _revive.position.y + _revive.get_minimum_size().y
 	return maxf(bottom, right_bottom)
@@ -743,14 +786,15 @@ static func boss_bar_marks(boss: Enemy) -> Array[float]:
 
 
 func _draw_boss_bar() -> void:
+	var bar_width := minf(BOSS_BAR_WIDTH, _right_column_width())
 	var boss := _boss()
 	if boss == null:
 		return
 	var ratio: float = float(boss.health.hp) / float(boss.health.max_hp)
-	_boss_bar.draw_rect(Rect2(0, 0, BOSS_BAR_WIDTH, 6), Color(0, 0, 0, 0.75))
-	_boss_bar.draw_rect(Rect2(1, 1, (BOSS_BAR_WIDTH - 2.0) * ratio, 4), Color(0.75, 0.3, 0.8))
+	_boss_bar.draw_rect(Rect2(0, 0, bar_width, 6), Color(0, 0, 0, 0.75))
+	_boss_bar.draw_rect(Rect2(1, 1, (bar_width - 2.0) * ratio, 4), Color(0.75, 0.3, 0.8))
 	for mark: float in boss_bar_marks(boss):
-		_boss_bar.draw_rect(Rect2(BOSS_BAR_WIDTH * mark, 0, 1, 6), Color(1, 1, 1, 0.6))
+		_boss_bar.draw_rect(Rect2(bar_width * mark, 0, 1, 6), Color(1, 1, 1, 0.6))
 
 
 func _cd_text(cd: Cooldown) -> String:

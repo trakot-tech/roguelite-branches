@@ -63,7 +63,6 @@ var _veil: ColorRect
 var _pending_room_switch: Dictionary = {}
 var _puits_smoke: Dictionary = {}
 var _pending_session_lease: SaveSessionLease
-var _g09_web_loading := false
 const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 
 
@@ -85,6 +84,12 @@ func _ready() -> void:
 	GameSettings.ensure_loaded()
 	CombatPreview.apply()
 	var cfg := _parse_args()
+	if not OS.has_feature("web") and OS.get_cmdline_user_args().has("--organica-bloc") \
+			and cfg.get("mode", "solo") == "solo" and not suppress_launch:
+		var block := _organica_block_config()
+		if cfg.has("hero"):
+			block["hero"] = cfg["hero"]
+		cfg = block
 	if not OS.has_feature("web") and not String(cfg.get("save_dir", "")).is_empty():
 		save_dir = cfg["save_dir"]  # garde le même profil après un retour au menu
 	var trial_return: bool = cfg.get("coop_biomes_trial", false) and cfg.get("mode", "") == "client" and last_message != ""
@@ -384,24 +389,33 @@ func _build_new_world() -> void:
 	var cancel := _button("Annuler", func() -> void: show_screen(&"main"))
 	box.add_child(cancel)
 	_first_focus[&"new_world"] = cancel  # la validation par défaut ANNULE
-	box.add_child(_button("Archiver ce monde et en commencer un nouveau", func() -> void:
-		var dir := _menu_save_dir()
-		var lease := SaveSessionLease.new()
-		if not lease.acquire([dir]):
-			_refuse_save_session()
-			return
-		if not PlayerProfile.secure_before_archive(dir):
-			last_message = "Profil impossible à sécuriser (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
-			_rebuild()
-			return
-		var archived: String = SaveStore.archive(dir)
-		if archived == "" and SaveStore.last_error != "":
-			last_message = "Archivage impossible (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
-		elif archived != "":
-			last_message = "Nouveau monde prêt. Ancien monde archivé dans : %s%s" % [ProjectSettings.globalize_path(archived), (" — attention : " + SaveStore.last_error) if SaveStore.last_error != "" else ""]
-		else:
-			last_message = "Nouveau monde prêt (aucun monde précédent à archiver)."
-		_rebuild()))
+	box.add_child(_button("Archiver ce monde et en commencer un nouveau",
+		_archive_current_world.bind(OS.get_cmdline_user_args().has("--p04-g09"))))
+
+
+func _archive_current_world(g09_enabled: bool) -> void:
+	var dir := _menu_save_dir()
+	var lease := SaveSessionLease.new()
+	if not lease.acquire([dir]):
+		_refuse_save_session()
+		return
+	var status := G09.prepare_native(PlayerProfile.path_for(dir), g09_enabled, lease)
+	if status not in [G09.Result.OFF, G09.Result.ABSENT, G09.Result.ALREADY, G09.Result.MIGRATED]:
+		last_message = "Migration G09 reportée (%s). Archivage du monde refusé." % G09.Result.keys()[status]
+		_rebuild()
+		return
+	if not PlayerProfile.secure_before_archive(dir):
+		last_message = "Profil impossible à sécuriser (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
+		_rebuild()
+		return
+	var archived: String = SaveStore.archive(dir)
+	if archived == "" and SaveStore.last_error != "":
+		last_message = "Archivage impossible (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
+	elif archived != "":
+		last_message = "Nouveau monde prêt. Ancien monde archivé dans : %s%s" % [ProjectSettings.globalize_path(archived), (" — attention : " + SaveStore.last_error) if SaveStore.last_error != "" else ""]
+	else:
+		last_message = "Nouveau monde prêt (aucun monde précédent à archiver)."
+	_rebuild()
 
 
 func _build_room_switch() -> void:
@@ -618,13 +632,34 @@ static func organica_web_save_dir() -> String:
 	return TestArena.ORGANICA_WEB_SAVE_DIR
 
 
+const ORGANICA_BLOCK_SAVE_DIR := "user://organica_bloc"
+static var test_organica_block_dir: String = ""
+
+
+static func organica_block_save_dir() -> String:
+	if not OS.has_feature("web") and test_organica_block_dir.begins_with("user://test_organica_block_"):
+		return test_organica_block_dir
+	return ORGANICA_BLOCK_SAVE_DIR
+
+
 static func is_organica_web_launch(cfg: Dictionary) -> bool:
-	return (organica_web_available() and cfg.get("organica_web_trial") == true and cfg.get("mode") == "solo"
-		and cfg.get("save_dir") == organica_web_save_dir() and not cfg.get("dev", false))
+	var block: bool = cfg.get("organica_block", false) == true
+	return ((organica_web_available() or block) and cfg.get("organica_web_trial") == true and cfg.get("mode") == "solo"
+		and cfg.get("save_dir") == (organica_block_save_dir() if block else organica_web_save_dir()) and not cfg.get("dev", false))
+
+
+static func _organica_block_config() -> Dictionary:
+	return {"mode": "solo", "organica_block": true, "organica_web_trial": true, "dev": false,
+		"biomes": true, "biome_rooms": true, "resolved_room_dir": true,
+		"save_dir": organica_block_save_dir(), "recovery": "resume",
+		"guide": false, "no_journal": true}
 
 
 func _launch_organica_web() -> void:
 	if not organica_web_available():
+		return
+	if ParcoursWeb.url_param("organica-bloc") == "1":
+		_launch(_organica_block_config())
 		return
 	_launch({"mode": "solo", "organica_web_trial": true, "dev": false,
 		"biomes": true, "biome_rooms": true, "resolved_room_dir": true,
@@ -683,6 +718,8 @@ func _parse_args() -> Dictionary:
 			cfg[P04Troncon.FLAG] = true
 		elif arg == "--p04-g10-hud":
 			cfg["p04_g10_hud"] = true
+		elif arg == "--organica-bloc":
+			cfg["organica_block"] = true
 		elif arg == "--organica-trial":
 			cfg["organica_trial"] = true
 		elif arg == "--organica-split-trial":
@@ -743,9 +780,6 @@ static func _coop_host_recovery_dir(cfg: Dictionary) -> String:
 
 
 func _launch(cfg: Dictionary) -> void:
-	if _g09_web_loading:
-		return
-	# Réutilise l'opt-in natif de G09 ; le bouton de la candidate Web a déjà son propre drapeau P04.
 	if not OS.has_feature("web") and OS.get_cmdline_user_args().has("--p04-g09"):
 		cfg["p04_g09"] = true
 	if OS.get_cmdline_user_args().has("--coop-biomes-trial") and cfg.get("mode", "solo") != "solo":
@@ -756,6 +790,14 @@ func _launch(cfg: Dictionary) -> void:
 		terrain_dug = true  # parcours automatique de la CI : terrain creusé demandé par l'URL
 	if cfg.get("mode", "solo") != "solo" and not coop_available():
 		cfg["mode"] = "solo"
+	if cfg.get("organica_block", false) == true and cfg.get("mode", "solo") in ["host", "client"]:
+		cfg["coop_biomes_trial"] = true
+		cfg["dev"] = true
+		cfg["organica_trial"] = cfg["mode"] == "host"
+		cfg.erase("organica_split_trial")
+		cfg.erase("organica_mirror_trial")
+		var trial_root: String = cfg.get("save_dir", "")
+		cfg["save_dir"] = "user://organica_bloc_duo" if trial_root.is_empty() else trial_root + "_bloc_duo"
 	if cfg.get("mode", "solo") == "solo":
 		cfg.erase("coop_biomes_trial")
 	elif cfg.get("coop_biomes_trial", false):
@@ -935,43 +977,10 @@ func _reserve_launch_save(cfg: Dictionary) -> bool:
 	return true
 
 
-func _prepare_web_g09(cfg: Dictionary) -> Dictionary:
-	var path := PlayerProfile.path_for(String(cfg["save_dir"]))
-	var plan := G09.plan_file(path, true)
-	var result: G09.Result = plan["result"]
-	if result != G09.Result.READY:
-		return {"path": path, "result": result}
-	var digest: String = plan["fingerprint"]
-	var original := G09.original_bytes(path, digest)
-	if original.is_empty():
-		return {"path": path, "result": G09.Result.WRITE_FAILED}
-	var web_lock := await P04G09WebBackup.acquire_and_backup(get_tree(), path, original)
-	if web_lock == null:
-		return {"path": path, "result": G09.Result.BACKUP_FAILED}
-	if not is_inside_tree() or not web_lock.is_held():
-		web_lock.release()
-		return {"path": path, "result": G09.Result.LOCK_REQUIRED}
-	# Dupliquer aussi le backup dans user:// avant de remplacer le principal Wasm :
-	# un sync IDBFS ne doit pas voir une copie durable mais absente du montage local.
-	result = G09.migrate_file(path, true, digest, web_lock.is_held)
-	if result == G09.Result.MIGRATED:
-		JavaScriptBridge.force_fs_sync()
-	web_lock.release()
-	return {"path": path, "result": result}
-
-
 func _start_arena(cfg: Dictionary) -> void:
 	if dry_run_after_cards:
 		launch_requested.emit(cfg)
 		return
-	if _g09_web_loading:
-		return
-	if OS.has_feature("web") and cfg.get(P04_PREVIEW.KEY, false) == true:
-		_g09_web_loading = true
-		cfg["p04_g09_web_result"] = await _prepare_web_g09(cfg)
-		_g09_web_loading = false
-		if not is_inside_tree():
-			return
 	if cfg.has("deferred_token_path"):
 		var token_path: String = cfg["deferred_token_path"]
 		cfg.erase("deferred_token_path")

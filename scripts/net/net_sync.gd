@@ -410,11 +410,19 @@ func _join_techniques() -> Array[StringName]:
 	return []
 
 
+var _guest_organica_block := false
+
+func guest_supports_organica_block() -> bool:
+	return guest_connected() and _guest_organica_block
+
+
 func _join_options() -> Dictionary:
 	if test_omit_coop_capability:
 		return {}
 	var options := {"coop_v4": true, "durable_legacy_gains": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
 		"faucheuse_unlocked": arena.profile != null and arena.profile.faucheuse_unlocked()}
+	if arena.net_config.get(OrganicaBlockWire.KEY, false) == true:
+		options[OrganicaBlockWire.KEY] = OrganicaBlockWire.VERSION
 	if P04Troncon.duo_requested(arena.net_config):
 		options[P04Troncon.DUO_WIRE] = P04Troncon.duo_signature()
 	if arena.net_config.get("organica_split_trial", false) == true:
@@ -468,6 +476,8 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 				"organica_mirror": options.get("organica_mirror", false) == true,
 				"faucheuse_unlocked": options.get("faucheuse_unlocked", null),
 			}
+			if OrganicaBlockWire.compatible(options.get(OrganicaBlockWire.KEY)):
+				_pending_join_options[peer][OrganicaBlockWire.KEY] = OrganicaBlockWire.VERSION
 			var g04: Variant = options.get(P04Troncon.DUO_WIRE)
 			if P04Troncon.duo_requested(arena.net_config) and g04 is String and g04.length() <= 80:
 				_pending_join_options[peer][P04Troncon.DUO_WIRE] = g04
@@ -551,6 +561,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		refusal = "La Retenue nécessite une mise à jour du jeu de l’invité."
 	elif arena.coop_biomes_active and arena.in_organica_rooms() and not organica_capable:
 		refusal = "Organica nécessite une mise à jour du jeu de l’invité."
+	elif arena.organica_block_mount != null and not OrganicaBlockWire.compatible(options.get(OrganicaBlockWire.KEY)):
+		refusal = "Organica bloc : l’invité doit activer le même essai."
 	elif not is_valid_token(token):
 		refusal = "Jeton invalide"
 	elif arena.organica_split_checkpoint_protected() and token != _guest_token:
@@ -578,6 +590,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	_guest_esprit_capable = esprit_capable
 	_guest_final_capable = final_capable
 	_guest_organica_capable = organica_capable
+	_guest_organica_block = OrganicaBlockWire.compatible(options.get(OrganicaBlockWire.KEY))
+	arena.block_guest_rejoining()
 	_guest_organica_split_capable = split_capable
 	_guest_organica_mirror_capable = mirror_capable
 	guest_regional_loot = false
@@ -1486,6 +1500,9 @@ func build_snapshot() -> Dictionary:
 	if arena.coop_biomes_active:
 		snap_out["coop_v4"] = true
 		snap_out["vg"] = arena.coop_gates_state()
+	var block := arena.organica_block_snapshot()
+	if not block.is_empty():
+		snap_out[OrganicaBlockWire.KEY] = block
 	if arena.coop_rescue_waiting():
 		snap_out["rescue_frozen"] = true
 	if test_prediction_probe:
@@ -1712,6 +1729,12 @@ func request_coop_travel(world_travel: bool, destination: StringName, visit: int
 	_emit(func() -> void: _rpc_guest_progress.rpc_id(1, request), false)
 
 
+func reply_block_zone(visit: int, revision: int, digest: String) -> void:
+	if is_client() and local_slot == GUEST_SLOT:
+		var ready := {"visit": visit, "revision": revision, "hash": digest}
+		_emit(func() -> void: _rpc_guest_progress.rpc_id(1, {"block_ready": ready}), false)
+
+
 func reply_coop_travel(serial: int, visit: int, ready: bool) -> void:
 	if not is_client() or local_slot != GUEST_SLOT or not arena.coop_biomes_active:
 		return
@@ -1740,6 +1763,9 @@ func _rpc_guest_progress(raw: Variant) -> void:
 	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer:
 		return
 	if arena.coop_rescue_waiting() and raw is Dictionary and (raw.has("travel") or raw.has("travel_check")):
+		return
+	if raw is Dictionary and raw.has("block_ready"):
+		arena.confirm_block_zone(raw["block_ready"])
 		return
 	if raw is Dictionary and raw.has("travel"):
 		_receive_coop_travel(raw.get("travel", {}))
