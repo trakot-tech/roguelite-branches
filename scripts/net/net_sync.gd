@@ -31,7 +31,11 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 11  # Jauge et choix de l'ultime répliqués (11) ; Geôlier en coop (10).
+# Version de jeu, distincte de l'enveloppe RPC servant à annoncer un refus.
+const PROTOCOL: int = 12
+const VERSION_REFUSAL_PREFIX := "Version incompatible ("
+const VERSION_UPDATE_HINT := "Mettez le jeu à jour : les deux joueurs doivent avoir la même version."
+const VERSION_NOTICE_SECONDS := 8.0
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -135,6 +139,8 @@ var _guest_durable_legacy_gains: bool = false
 var guest_regional_loot: bool = false
 var _guest_earned: Array[StringName] = []
 var _reserve_left: float = -1.0
+# Horloge monotone indépendante du compteur historique, suspendu hors Refuge.
+var _cb16_guest_absent_since_ms: int = -1
 var _pending_peers: Dictionary = {}
 var _pending_join_options: Dictionary = {}
 var _remote_intent := HeroIntent.new()
@@ -321,6 +327,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_split_fence_peer = 0
 	_split_fence_ack = false
 	_reserve_left = RESERVE_TIME
+	_cb16_guest_absent_since_ms = Time.get_ticks_msec()
 	if arena.coop_biomes_active:
 		_guest_ready_visit = -1
 		_reset_input_tracking()
@@ -512,7 +519,9 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	var mirror_capable: bool = split_capable and options.get("organica_mirror", false) == true
 	var refusal: String = ""
 	if protocol != PROTOCOL:
-		refusal = "Version incompatible (jeu hôte : protocole %d, invité : %d). Mettez les deux jeux à la même version." % [PROTOCOL, protocol]
+		refusal = "%sjeu hôte : protocole %d, invité : %d). %s" % [
+			VERSION_REFUSAL_PREFIX, PROTOCOL, protocol, VERSION_UPDATE_HINT]
+		_show_host_version_refusal(protocol)
 	elif P04Troncon.duo_requested(arena.net_config) and (options.get(P04Troncon.DUO_WIRE, "") == ""
 			or options[P04Troncon.DUO_WIRE] != P04Troncon.duo_signature()):
 		refusal = P04Troncon.DUO_REFUSAL
@@ -574,6 +583,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		arena.set_guest_absent(false)
 		returning = true
 	_guest_peer = peer
+	_cb16_guest_absent_since_ms = -1
 	_guest_ready_visit = -1  # nouveau pair : sa carte doit être confirmée
 	_reset_input_tracking()
 	if returning:
@@ -583,6 +593,12 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	else:
 		arena.forget_organica_guest_state()
 		_guest_token = token
+		if arena.coop_biomes_active and arena.encounter == SectorDefs.START:
+			for restored_id: StringName in arena._cb16_exit_preserved_techniques(token):
+				if not _guest_earned.has(restored_id):
+					_guest_earned.append(restored_id)
+				if not guest_techniques.has(restored_id):
+					guest_techniques.append(restored_id)
 		guest_progress.clear()
 		arena.spawn_guest(_guest_starting_hero(hero_id))
 		guest_joined.emit(GUEST_SLOT)
@@ -721,6 +737,34 @@ func reserve_for(token: String, earned: Variant = null) -> void:
 	_guest_token = token
 	_guest_earned = PlayerProfile.network_techniques(earned)
 	_reserve_left = RESERVE_TIME
+	# Après redémarrage, repartir d'une durée complète (pas d'horloge réseau persistée).
+	_cb16_guest_absent_since_ms = Time.get_ticks_msec() if is_valid_token(token) else -1
+
+
+func cb16_guest_absent_ms() -> int:
+	if not is_host() or _guest_peer != 0 or _reserve_left < 0.0 or _cb16_guest_absent_since_ms < 0:
+		return -1
+	return Time.get_ticks_msec() - _cb16_guest_absent_since_ms
+
+
+func _clear_reserved_guest() -> void:
+	_guest_token = ""
+	_reserve_left = -1.0
+	_cb16_guest_absent_since_ms = -1
+	_guest_earned.clear()
+	guest_techniques.clear()
+	guest_progress.clear()
+	guest_regional_loot = false
+	guest_faucheuse_unlocked = false
+	arena.remove_guest()
+
+
+func cb16_release_refuge_reservation(expected: String) -> bool:
+	if not is_host() or arena.encounter != SectorDefs.START or arena.coop_rescue_waiting() \
+			or _guest_peer != 0 or not is_valid_token(expected) or _guest_token != expected:
+		return false
+	_clear_reserved_guest()
+	return true
 
 
 func _disconnect_later(peer: int) -> void:
@@ -884,8 +928,25 @@ func _rpc_guest_earned(ids: Variant) -> void:
 		arena.save_guest_techniques(ids)
 
 
+func _show_host_version_refusal(peer_protocol: int) -> void:
+	# Avis local : aucun autre invité en partie ne reçoit le message.
+	var message := "Invité incompatible (%d / %d). %s" % [peer_protocol, PROTOCOL, VERSION_UPDATE_HINT]
+	var hud: Hud = arena.hud
+	hud.local_notice = message
+	get_tree().create_timer(VERSION_NOTICE_SECONDS).timeout.connect(func() -> void:
+		if is_instance_valid(hud) and hud.local_notice == message:
+			hud.local_notice = "")
+
+
 @rpc("authority", "call_remote", "reliable")
 func _rpc_join_refused(reason: String) -> void:
+	if reason.begins_with(VERSION_REFUSAL_PREFIX):
+		# L'hôte protocole 11 renvoie déjà ce préfixe par le même RPC.
+		# Ne pas relancer automatiquement la connexion depuis un raccourci --join.
+		MainMenu.suppress_direct_launch_once = true
+		var separator := reason.find(").")
+		if separator >= 0:
+			reason = reason.substr(0, separator + 2) + " " + VERSION_UPDATE_HINT
 	join_refused.emit(reason)
 
 
@@ -1105,12 +1166,7 @@ func _physics_process(delta: float) -> void:
 		if _reserve_left >= 0.0 and not (arena.coop_biomes_active and arena.encounter != SectorDefs.START):
 			_reserve_left -= delta
 			if _reserve_left < 0.0:
-				_guest_token = ""
-				_guest_earned.clear()
-				guest_techniques.clear()
-				guest_regional_loot = false
-				guest_faucheuse_unlocked = false
-				arena.remove_guest()
+				_clear_reserved_guest()
 		# Le transport et la validation de place tournent ; ni pas de héros,
 		# ni simulation d'entrée pendant le gel de la salle.
 		if arena.coop_rescue_waiting():
@@ -1681,9 +1737,12 @@ static func sanitize_summaries(raw: Variant) -> Dictionary:
 
 
 const COOP_REWARD_BATCH: int = 32
+const COOP_REWARD_KIND: String = "gains_coop_v4"
 var _coop_reward_outbox: Dictionary = {}
 var _coop_reward_path: String = ""
 var _coop_reward_dirty: bool = false
+var _coop_reward_shadow: String = ""
+var _coop_reward_unreadable: bool = false
 var _coop_reward_retry_ms: int = 0
 var test_hold_coop_reward_ack: bool = false
 var test_coop_reward_deliveries: int = 0
@@ -1692,7 +1751,17 @@ var test_coop_reward_deliveries: int = 0
 func load_coop_reward_outbox(profile_path: String) -> void:
 	if not profile_path.is_empty():
 		_coop_reward_path = profile_path + ".gains"
-		var saved := SaveStore.read(_coop_reward_path, "gains_coop_v4")
+		# Natif uniquement : le secours de panne est un instantané complet, jamais
+		# une union avec l'ancien fichier (qui pourrait ressusciter des lots acquittés).
+		var shadow := _coop_reward_path + ".shadow"
+		if not OS.has_feature("web") and (FileAccess.file_exists(shadow) or FileAccess.file_exists(shadow + ".bak")):
+			_coop_reward_shadow = shadow
+		var source := _coop_reward_path if _coop_reward_shadow.is_empty() else _coop_reward_shadow
+		var saved := SaveStore.read(source, COOP_REWARD_KIND)
+		if not _coop_reward_shadow.is_empty() and not saved.get("pending") is Dictionary:
+			_coop_reward_unreadable = true
+			push_warning("File des gains de secours illisible : conservée sans écrasement.")
+			return
 		var pending: Variant = saved.get("pending", {})
 		if pending is Dictionary:
 			_coop_reward_outbox = pending
@@ -1726,9 +1795,34 @@ func _save_coop_reward_outbox() -> bool:
 		return not _coop_reward_dirty
 	if _coop_reward_dirty:
 		# Une session sans dossier utilise la file en mémoire.
-		_coop_reward_dirty = not _coop_reward_path.is_empty() \
-			and not SaveStore.write(_coop_reward_path, "gains_coop_v4", {"pending": _coop_reward_outbox})
+		_coop_reward_dirty = not _coop_reward_path.is_empty() and not _write_coop_reward_snapshot()
 	return not _coop_reward_dirty
+
+
+func _write_coop_reward_snapshot() -> bool:
+	if _coop_reward_unreadable:
+		return false
+	var snapshot := {"pending": _coop_reward_outbox}
+	if OS.has_feature("web"):
+		return SaveStore.write(_coop_reward_path, COOP_REWARD_KIND, snapshot)
+	if _coop_reward_shadow.is_empty():
+		if SaveStore.write(_coop_reward_path, COOP_REWARD_KIND, snapshot):
+			return true
+		var shadow := _coop_reward_path + ".shadow"
+		if not SaveStore.write(shadow, COOP_REWARD_KIND, snapshot):
+			return false  # rien de nouveau n'est durable ; l'appelant garde le lot en mémoire
+		_coop_reward_shadow = shadow
+		return true
+	# Une fois le secours en service, il reste prioritaire jusqu'à la confirmation
+	# du fichier historique puis au retrait intégral des copies de secours.
+	if not SaveStore.write(_coop_reward_shadow, COOP_REWARD_KIND, snapshot):
+		return false
+	if SaveStore.write(_coop_reward_path, COOP_REWARD_KIND, snapshot):
+		var backup := _coop_reward_shadow + ".bak"
+		if (not FileAccess.file_exists(backup) or DirAccess.remove_absolute(backup) == OK) \
+				and DirAccess.remove_absolute(_coop_reward_shadow) == OK:
+			_coop_reward_shadow = ""
+	return true
 
 
 func _coop_pending_batch(recipient: String, include_legacy: bool = true) -> Dictionary:
@@ -1756,7 +1850,9 @@ func _pump_coop_profile_rewards(now: int) -> void:
 	arena.finish_coop_reward_closure()
 	var local_batch := _coop_pending_batch("host")
 	if not local_batch.is_empty():
-		_ack_coop_profile_rewards("host", arena.commit_coop_profile_rewards(local_batch))
+		var local_ids := arena.commit_coop_profile_rewards(local_batch)
+		if not local_ids.is_empty() and SaveStore.coop_profile_synced(arena.profile_path, local_ids):
+			_ack_coop_profile_rewards("host", local_ids)
 	if _guest_peer != 0 and _split_fence_peer == 0 and (arena.coop_biomes_active or _guest_durable_legacy_gains):
 		var batch := _coop_pending_batch(coop_reward_recipient(GUEST_SLOT), _guest_durable_legacy_gains)
 		if not batch.is_empty():
@@ -1793,7 +1889,9 @@ func _receive_coop_profile_rewards(batch: Variant) -> void:
 	if arena.net_config.has("net_test"):
 		test_coop_reward_deliveries += 1
 	var ids := arena.commit_coop_profile_rewards(batch)
-	if not ids.is_empty() and not test_hold_coop_reward_ack:
+	# Sur Web, une écriture dans la FS et un reçu en mémoire ne sont pas
+	# durables. Tant que le profil exact n'est pas confirmé, l'hôte renvoie le lot.
+	if not ids.is_empty() and not test_hold_coop_reward_ack and SaveStore.coop_profile_synced(arena.profile_path, ids):
 		_emit(func() -> void:
 			if arena.net_config.has("net_test"):
 				for id: String in ids:
@@ -1803,14 +1901,16 @@ func _receive_coop_profile_rewards(batch: Variant) -> void:
 
 ## Hôte : gains hors salles durables et réservés au jeton qui jouait à l'octroi.
 ## L'or des salles ne passe pas ici : il reste dans le portefeuille par place.
-func queue_guest_rewards(hero_id: StringName, xp: int, gold: int, essence: int, stats: Dictionary) -> void:
+func queue_guest_rewards(hero_id: StringName, xp: int, gold: int, essence: int, stats: Dictionary, event_identity: String = "") -> bool:
 	if not is_host() or not ProgressDefs.TREES.has(hero_id) or (xp <= 0 and gold <= 0 and essence <= 0 and stats.is_empty()):
-		return
+		return true
 	var recipient := coop_reward_recipient(GUEST_SLOT)
 	if recipient.is_empty():
-		return
-	var id := "legacy:" + Crypto.new().generate_random_bytes(16).hex_encode()
-	queue_coop_profile_rewards({recipient: {id: {"hero": hero_id, "xp": clampi(xp, 0, 5000),
+		return true
+	# Le même événement restauré est confirmé à nouveau sans crédit ; les événements
+	# sans ancre de reprise gardent un identifiant neuf comme en CB-14.
+	var id := "legacy:" + (event_identity if not event_identity.is_empty() else Crypto.new().generate_random_bytes(16).hex_encode())
+	return queue_coop_profile_rewards({recipient: {id: {"hero": hero_id, "xp": clampi(xp, 0, 5000),
 		"legacy_gold": clampi(gold, 0, 5000), "essence": clampi(essence, 0, 500), "stats": stats.duplicate(true)}}})
 
 

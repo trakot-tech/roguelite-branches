@@ -71,6 +71,8 @@ func _ready() -> void:
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
 			_shots_dir = arg.substr(8)
+	if _has_arg("--cb16-exit"):
+		_timeout = 270.0
 	if scenario.contains("guest_profile") or scenario == "j8_previous":
 		_timeout = 330.0
 	print("NET pilote : scenario=%s" % scenario)
@@ -167,6 +169,8 @@ func _ready() -> void:
 			probe.phase = _arg("--cb14-phase", "")
 			probe.marker_dir = _arg("--cb14-markers", "")
 			add_child(probe)
+		"cb16_reward_replay":
+			_host_cb16_reward_replay.call_deferred()
 		"core":
 			_host_core.call_deferred()
 		"disconnect":
@@ -256,6 +260,8 @@ func _ready() -> void:
 			_client_coop_biomes.call_deferred()
 		"coop_c1_absence":
 			_host_coop_c1_absence.call_deferred()
+		"coop_cb16_wallet_restart":
+			_cb16_wallet_restart.call_deferred()
 		"coop_biomes_lot2":
 			_host_coop_biomes_lot2.call_deferred()
 		"coop_biomes_lot3":
@@ -571,6 +577,12 @@ func client_view() -> Dictionary:
 			and net._join_token == ("cb07-pilot-jeton" if pilot else "cb07-natif-jeton") \
 			and FileAccess.get_sha256(other) == String(get_meta("cb07_other_sha")) \
 			and P04Troncon.duo_requested(arena.net_config) == pilot
+	if _has_arg("--cb16-ledger"):
+		var disk := PlayerProfile.from_dict(SaveStore.read(arena.profile_path, PlayerProfile.KIND))
+		var mage := ProgressBook.hero(disk.progress, &"mage")
+		view["cb16_ledger"] = {"xp": mage["xp"], "gold": disk.progress["gold"], "essence": disk.progress["essence"],
+			"kills": mage["stats"][&"kills"], "receipts": disk.coop_receipts.keys()}
+		view["cb16_ledger_acks"] = net.test_profile_reward_acks.duplicate()
 	view["rescue_frozen"] = net.client_rescue_frozen
 	if arena.net_config.get("organica_split_trial", false):
 		view["split_profile"] = _split_profile()
@@ -602,6 +614,7 @@ func client_view() -> Dictionary:
 		view["room_offers"] = _coop_room_offers()
 		view["coop_gold"] = arena.coop_gold_view(NetSync.GUEST_SLOT)
 		view["coop_gold_text"] = arena.hud.corruption_text
+		view["cb16_preserved_gold"] = arena._cb16_client_preserved_gold
 		view["profile_gold"] = _coop_profile_gold()
 		if scenario == "coop_biomes_lot5_client":
 			view["profil_disque"] = _lot5_disk_profile()
@@ -651,6 +664,132 @@ func client_intent(fields: Dictionary) -> void:
 
 
 # --- Scénario principal --------------------------------------------------------
+
+## Recette CB16 : vrais Grunts générés dans la route historique et dégâts produits par
+## les appuis du Mage invité. Le test neutralise l'IA et place les corps pour être reproductible.
+func _host_cb16_reward_replay() -> void:
+	var resumed: bool = _has_arg("--cb16-return")
+	if not await wait_until(net.guest_connected, 22.0):
+		check(false, "CB16 gains : invité connecté")
+		_finish(1)
+		return
+	if not resumed:
+		arena._take_gate(arena.gate_by_id(&"exit_a"))
+	var checkpoint := SaveStore.recovery_path(arena.save_dir)
+	var saved := SaveStore.read(checkpoint, "reprise")
+	var digest := FileAccess.get_sha256(checkpoint)
+	check(arena.encounter == &"a1" and saved.get("sector") == &"a1" and not digest.is_empty()
+		and not arena.coop_biomes_active and (not resumed or not arena.recovered_from.is_empty()),
+		"CB16 gains : même seuil historique A1, reprise réelle au deuxième lancement")
+	var enemies: Array[Enemy] = []
+	for actor: Node in arena.actors.get_children():
+		var e := actor as Grunt
+		if e != null and e.is_alive():
+			e.set_physics_process(false)
+			enemies.append(e)
+			e.global_position += Vector2(0, -900)
+	check(enemies.size() >= 2, "CB16 gains : deux Grunts légitimes et distincts de la même route")
+	if _failed > 0:
+		_finish(1)
+		return
+	var initial := await report()
+	var one := {"xp": 10, "gold": 3, "essence": 0, "kills": 1}
+	var two := {"xp": 20, "gold": 6, "essence": 0, "kills": 2}
+	var first := enemies[0]
+	var recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
+	var shadow_test := _has_arg("--cb16-native-shadow")
+	var primary := arena.profile_path + ".gains"
+	var shadow := primary + ".shadow"
+	var block := primary + ".tmp"
+	if shadow_test and not resumed:
+		# La panne n'affecte que l'ouverture du temporaire historique dans ce dossier jetable.
+		check(DirAccess.make_dir_absolute(block) == OK, "CB16 P5 natif : temporaire .gains bloqué")
+		# Fixture uniquement : réserver la livraison jusqu'à la vraie reconnexion.
+		# Le Mage reste l'invité autorisé et tous ses appuis passent par ENet.
+		net._guest_durable_legacy_gains = false
+		check(await _cb16_game_kill(first), "CB16 P5 natif : première élimination ENet réelle")
+		var disk := SaveStore.read(shadow, NetSync.COOP_REWARD_KIND)
+		var pending: Dictionary = disk.get("pending", {})
+		var lot: Dictionary = pending.get(recipient, {})
+		var guest := await report()
+		check(recipient == "cb16-recette-persistante".sha256_text() and pending.size() == 1
+			and lot.size() == 1 and str(lot.keys()[0]).begins_with("legacy:"),
+			"CB16 P5 natif : disque secours, reçu borné à son jeton et identité stable")
+		check(not FileAccess.file_exists(primary) and _cb16_totals(guest.get("cb16_ledger", {}),
+			{"xp": 0, "gold": 0, "essence": 0, "kills": 0}, 0),
+			"CB16 P5 natif : primaire indisponible, invité non crédité avant arrêt")
+		if _failed == 0:
+			_write_marker(str(lot.keys()[0]))
+			await wait_s(18.0)
+		_finish(1)
+		return
+	if shadow_test:
+		var expected_id := FileAccess.get_file_as_string(_arg("--cb16-native-marker", ""))
+		check(DirAccess.dir_exists_absolute(block) and net._coop_reward_shadow == shadow and not expected_id.is_empty(),
+			"CB16 P5 natif : vrai rechargement du secours avec panne primaire encore active")
+		initial = await report_until(func(v: Dictionary) -> bool:
+			var ledger: Dictionary = v.get("cb16_ledger", {})
+			return (_cb16_totals(ledger, one, 1) and expected_id in ledger["receipts"]
+				and v.get("cb16_ledger_acks", {}).has(expected_id) and net._coop_pending_batch(recipient).is_empty()), 8.0)
+		var acked := SaveStore.read(shadow, NetSync.COOP_REWARD_KIND)
+		check(not initial.is_empty() and acked == {"pending": {}} and not FileAccess.file_exists(primary),
+			"CB16 P5 natif : même propriétaire, crédit une fois sans re-tuer, ACK acquis sur disque")
+		check(DirAccess.remove_absolute(block) == OK, "CB16 P5 natif : déblocage du temporaire")
+	check(await _cb16_game_kill(first), "CB16 gains : vraie élimination ENet du premier Grunt")
+	var paid := await report_until(func(v: Dictionary) -> bool:
+		var ledger: Dictionary = v.get("cb16_ledger", {})
+		var acks: Dictionary = v.get("cb16_ledger_acks", {})
+		var ids: Array = ledger.get("receipts", [])
+		return _cb16_totals(ledger, one, 1) and acks.has(ids[0]) and net._coop_pending_batch(recipient).is_empty(), 8.0)
+	var after_kill := SaveStore.read(checkpoint, "reprise")
+	check(not paid.is_empty() and after_kill.get("sector") == &"a1"
+		and after_kill.get("sector_version") == saved.get("sector_version")
+		and after_kill.get("run", {}).get(SaveStore.DEFEAT_RUN_ID) == saved.get("run", {}).get(SaveStore.DEFEAT_RUN_ID),
+		"CB16 gains : 10 XP, 3 or, 1 élimination, 1 reçu, aucun seuil suivant")
+	if not resumed:
+		if _failed == 0:
+			_write_marker("cb16-arret")
+			await wait_s(18.0) # le lanceur provoque le vrai arrêt de l'hôte
+		_finish(1)
+		return
+	var original: Dictionary = initial.get("cb16_ledger", {})
+	var replayed: Dictionary = paid.get("cb16_ledger", {})
+	check(_cb16_totals(original, one, 1) and replayed == original,
+		"CB16 gains : même jeton et même ennemi rejoué, aucun second reçu ni double crédit")
+	check(await _cb16_game_kill(enemies[1]), "CB16 gains : vraie élimination ENet d'un deuxième Grunt")
+	var distinct := await report_until(func(v: Dictionary) -> bool:
+		return _cb16_totals(v.get("cb16_ledger", {}), two, 2), 8.0)
+	check(not distinct.is_empty(), "CB16 gains : deuxième Grunt de même type = reçu distinct et crédit nouveau")
+	if shadow_test:
+		check(not FileAccess.file_exists(shadow) and not FileAccess.file_exists(shadow + ".bak")
+			and FileAccess.file_exists(primary), "CB16 P5 natif : retour au fichier historique après réparation")
+	c_quit.rpc_id(net._guest_peer, 0 if _failed == 0 else 1)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+func _cb16_totals(ledger: Dictionary, expected: Dictionary, count: int) -> bool:
+	for key: String in expected:
+		if ledger.get(key, -1) != expected[key]:
+			return false
+	return (ledger.get("receipts", []) as Array).size() == count
+
+
+func _cb16_game_kill(enemy: Enemy) -> bool:
+	var deaths: Array[int] = [0]
+	enemy.defeated.connect(func(e: Enemy) -> void:
+		if e.killer_slot == NetSync.GUEST_SLOT:
+			deaths[0] += 1)
+	place(host_hero(), 250.0)
+	place(guest_hero(), 415.0)
+	enemy.global_position = Vector2(505, 320)
+	enemy.velocity = Vector2.ZERO
+	await wait_s(0.22)
+	client_intent({"attack_held": true})
+	var killed := await wait_until(func() -> bool: return deaths[0] == 1, 10.0)
+	client_intent({"attack_held": false})
+	return killed
+
 
 func _host_core() -> void:
 	host_hero().use_device_input = false
@@ -3884,11 +4023,16 @@ func _host_coop_c1_absence() -> void:
 		_finish(1)
 		return
 	if not await _coop_cross(&"exit_c", BiomeLayout.FORET_ENTRY, "arrival") \
-			or not await _coop_cross(BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_ROOTS, String(BiomeLayout.FORET_ENTRY)) \
-			or not await _coop_cross(BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_PASSAGE, String(BiomeLayout.FORET_ROOTS)):
+			or not await _coop_cross(BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_ROOTS, String(BiomeLayout.FORET_ENTRY)):
 		_finish(1)
 		return
-	var initial := await report()
+	if _has_arg("--cb16-exit"):
+		arena.award(NetSync.GUEST_SLOT, guest_hero().data.hero_id, 9, 0, 0, {})
+	if not await _coop_cross(BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_PASSAGE, String(BiomeLayout.FORET_ROOTS)):
+		_finish(1)
+		return
+	var initial := await report_until(func(v: Dictionary) -> bool: return v.get("xp", 0) >= 9) \
+		if _has_arg("--cb16-exit") else await report()
 	var initial_xp: int = initial.get("xp", -1)
 	arena.award(NetSync.GUEST_SLOT, guest_hero().data.hero_id, 0, 7, 0, {})
 	var gold := arena.coop_gold_view(NetSync.GUEST_SLOT).x
@@ -3901,6 +4045,25 @@ func _host_coop_c1_absence() -> void:
 	check(absent and net._guest_token == reserved_token, "C1 : coupure réelle ; la place reste réservée")
 	if not absent:
 		_finish(1)
+		return
+	if _has_arg("--cb16-soul"):
+		# Rejoue l'impact tardif d'une action du vrai invité après sa coupure.
+		# Le callback de mort est celui du mini-boss normal et le jeton reste réservé.
+		var absent_recipient := net.coop_reward_recipient(NetSync.GUEST_SLOT)
+		arena._spawn_biome_miniboss(host_hero().global_position + Vector2(70.0, 0.0))
+		var delayed_target := arena.biome_miniboss
+		check(is_instance_valid(delayed_target) and not absent_recipient.is_empty(),
+			"C16 : vrai mini-boss et propriétaire réservé avant le dernier impact différé")
+		if is_instance_valid(delayed_target):
+			var delayed := DamageInfo.from_player(NetSync.GUEST_SLOT, delayed_target.health.hp + 500, &"cb16_retard", Vector2.ZERO)
+			var accepted := delayed_target.receive_hit(delayed, guest_hero())
+			await wait_s(0.16)
+			var soul_receipt_id := "%s:%s:ame:%s" % [arena._coop_reward_expedition(), NetSync.GUEST_SLOT, BiomeLayout.FORET]
+			var pending: Dictionary = net._coop_reward_outbox.get(absent_recipient, {})
+			var saved_pending: Dictionary = SaveStore.read(net._coop_reward_path, "gains_coop_v4").get("pending", {}).get(absent_recipient, {})
+			check(accepted and arena.biome_miniboss == null and not pending.has(soul_receipt_id) and not saved_pending.has(soul_receipt_id),
+				"C16 : mort différée réelle ; pas d’âme mise en file pour le partenaire absent")
+		_finish(0)
 		return
 	check(not arena.teleport_in_biome(BiomeLayout.FORET_ENTRY) and arena.hud.banner == TestArena.COOP_C1_EXIT_HINT,
 		"C1 : commande voyage rapide refusée avec message")
@@ -3929,7 +4092,16 @@ func _host_coop_c1_absence() -> void:
 	check(guest_offers.is_empty() and arena.coop_gold_view(NetSync.GUEST_SLOT).x == gold
 		and arena._coop_sector_profile_rewards.is_empty(),
 		"C1 : aucun nouveau piédestal, or ou XP pour l’invité absent")
-	if not await _coop_c1_cross(BiomeLayout.FORET_EXIT):
+	if _has_arg("--cb16-exit"):
+		# Fixture dédiée : le dernier passage interne C1 est un témoin séparé.
+		# Charger le vrai secteur de sortie, sans simuler la porte de retour ni son action.
+		arena.load_sector(BiomeLayout.FORET_EXIT, String(BiomeLayout.FORET_BOSS))
+		await get_tree().physics_frame
+		check(arena.encounter == BiomeLayout.FORET_EXIT, "CB16 : fixture de préparation, vraie salle de sortie chargée après le boss")
+		if arena.encounter != BiomeLayout.FORET_EXIT:
+			_finish(1)
+			return
+	elif not await _coop_c1_cross(BiomeLayout.FORET_EXIT):
 		_finish(1)
 		return
 	var locked_visit := arena.sector_version
@@ -3947,9 +4119,15 @@ func _host_coop_c1_absence() -> void:
 		var at_exit := await wait_until(func() -> bool: return exit_gate.contains(host_hero()), 15.0)
 		await wait_s(SectorGate.HOLD_TIME + 0.3)
 		check(at_exit and arena.sector_version == locked_visit and exit_gate.hold == 0.0
-			and arena.gate_hint == TestArena.COOP_C1_EXIT_HINT,
+			and arena.gate_hint.begins_with(TestArena.COOP_C1_EXIT_HINT),
 			"C1 : sortie physique refusée malgré maintien")
 		_stop_coop_door_bot()
+	if _has_arg("--cb16-exit"):
+		if is_instance_valid(exit_gate):
+			await _cb16_wallet_exit(exit_gate, reserved_token, gold, initial_xp)
+		else:
+			_finish(1)
+		return
 	if _has_arg("--c1-return"):
 		net.test_grid_delay_ms = 2500
 	var marker := _arg("--marker", "")
@@ -3981,6 +4159,102 @@ func _host_coop_c1_absence() -> void:
 			and arena.coop_gold_view(NetSync.GUEST_SLOT).x == gold,
 			"C1 : sans retour, l'hôte reste à la dernière salle de son biome")
 	var code: int = 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)
+
+
+func _cb16_send_interact() -> void:
+	var press := InputEventAction.new()
+	press.action = &"interact"
+	press.pressed = true
+	Input.parse_input_event(press)
+	Input.flush_buffered_events()
+	var release := InputEventAction.new()
+	release.action = &"interact"
+	release.pressed = false
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+	await get_tree().physics_frame
+
+
+func _cb16_wallet_exit(gate: SectorGate, token: String, gold: int, initial_xp: int) -> void:
+	var visit := arena.sector_version
+	var path := arena._cb16_exit_wallet_path(token)
+	var absent_ms := net.cb16_guest_absent_ms()
+	await _cb16_send_interact()
+	check(absent_ms >= 0 and absent_ms < TestArena.CB16_EXIT_MIN_MS
+		and arena.sector_version == visit and net._guest_token == token and not FileAccess.file_exists(path)
+		and arena.gate_hint.contains("Continuer seul dans"),
+		"CB16 : vrai appui avant l’échéance sans retour ni écriture (%d ms)" % absent_ms)
+	var before_deadline := await wait_until(func() -> bool:
+		return net.cb16_guest_absent_ms() >= TestArena.CB16_EXIT_MIN_MS - 1800, 130.0)
+	var near_ms := net.cb16_guest_absent_ms()
+	await _cb16_send_interact()
+	check(before_deadline and near_ms < TestArena.CB16_EXIT_MIN_MS and arena.sector_version == visit,
+		"CB16 : deuxième appui avant 120 s également refusé (%d ms)" % near_ms)
+	var elapsed := await wait_until(func() -> bool: return arena._cb16_exit_gate_ready(gate), 8.0)
+	var after_ms := net.cb16_guest_absent_ms()
+	# La boucle de mesure tourne avant la mise à jour des invites de la même image.
+	await get_tree().physics_frame
+	check(elapsed and after_ms >= 120000 and arena.sector_version == visit and net._guest_token == token
+		and not FileAccess.file_exists(path) and arena.gate_hint.contains("Continuer seul :"),
+		"CB16 : à %d ms, choix visible après l’image suivante, visite/place/avoir inchangés sans appui" % after_ms)
+	if not elapsed:
+		_finish(1)
+		return
+	gate.is_open = false
+	await _cb16_send_interact()
+	check(arena.sector_version == visit, "CB16 : porte fermée, même après l'échéance")
+	gate.is_open = true
+	var tmp := ProjectSettings.globalize_path(path + ".tmp")
+	var blocked := DirAccess.make_dir_absolute(tmp) == OK
+	await _cb16_send_interact()
+	check(blocked and arena.sector_version == visit and net._guest_token == token
+		and arena.coop_gold_view(NetSync.GUEST_SLOT).x == gold and arena.hud.banner.contains("place reste réservée"),
+		"CB16 : I/O refusée, l'ancien jeton et le solde restent réservés")
+	if blocked:
+		DirAccess.remove_absolute(tmp)
+	await _cb16_send_interact()
+	var record := arena._cb16_read_wallet(token)
+	var held: bool = record.get("holds", {}).values().any(func(row: Dictionary) -> bool: return row["gold"] == gold)
+	var archived_hash := FileAccess.get_sha256(path)
+	check(held and not archived_hash.is_empty() and arena.encounter == SectorDefs.START
+		and arena.sector_version == visit + 1 and net._guest_token.is_empty() and guest_hero() == null,
+		"CB16 : vrai choix → Refuge, ancien avoir relu, place libre (%d or)" % gold)
+	var marker := _arg("--marker", "")
+	if marker != "":
+		var done := FileAccess.open(marker, FileAccess.WRITE)
+		if done != null:
+			done.store_line("%d %d %s" % [gold, initial_xp, archived_hash])
+			done.close()
+	var new_ready := await wait_until(_coop_confirmed, 25.0)
+	var new_wallet := await report()
+	check(new_ready and net._guest_token != token and new_wallet.get("enc") == SectorDefs.START
+		and new_wallet.get("cb16_preserved_gold", -9) == -1 and new_wallet.get("coop_gold") == Vector2i.ZERO
+		and not str(new_wallet.get("coop_gold_text", "")).contains("Or conservé"),
+		"CB16 : autre jeton accepté au Refuge, solde d’expédition zéro et pas d’avoir de l’ancien")
+	var code := 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)
+
+
+func _cb16_wallet_restart() -> void:
+	var ready := await wait_until(_coop_confirmed, 25.0)
+	var wallet_gold := int(_arg("--cb16-gold", "-1"))
+	var profile_xp := int(_arg("--cb16-xp", "-1"))
+	var wallet_hash := _arg("--cb16-wallet-hash", "")
+	var view := await report_until(func(v: Dictionary) -> bool:
+		return v.get("cb16_preserved_gold", -1) == wallet_gold and str(v.get("coop_gold_text", "")).contains("non dépensable ici"))
+	var old_path := arena._cb16_exit_wallet_path(net._guest_token)
+	check(ready and wallet_gold > 0 and not wallet_hash.is_empty() and FileAccess.get_sha256(old_path) == wallet_hash
+		and not view.is_empty() and view.get("enc") == SectorDefs.START and view.get("coop_gold") == Vector2i.ZERO
+		and view.get("xp", -2) == profile_xp,
+		"CB16 : nouvel hôte lancé → ancien jeton retrouve %d or au Refuge, fichier inchangé et XP du même profil préservés" % wallet_gold)
+	var code := 0 if _failed == 0 else 1
 	if net.guest_connected():
 		c_quit.rpc_id(net._guest_peer, code)
 		await wait_s(0.5)

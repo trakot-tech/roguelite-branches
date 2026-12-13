@@ -86,8 +86,10 @@ func _ready() -> void:
 	if not _puits_smoke.is_empty() and not _prepare_puits_smoke():
 		return
 	add_child(Sfx.new())
+	var show_version_refusal := _has_version_refusal()
 	_build_ui()
-	show_screen(&"main" if GameSettings.intro_seen or not _puits_smoke.is_empty() else &"about")
+	# Une première connexion incompatible doit afficher le correctif avant l'écran « À propos ».
+	show_screen(&"main" if show_version_refusal or GameSettings.intro_seen or not _puits_smoke.is_empty() else &"about")
 	if not _puits_smoke.is_empty():
 		_start_puits_smoke.call_deferred()
 
@@ -268,7 +270,13 @@ func _build_main() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(340, 0)
 	box.add_child(_status)
+	if _has_version_refusal():
+		box.move_child(_status, 1)  # sous le titre, visible sans défiler
 	last_message = ""
+
+
+static func _has_version_refusal() -> bool:
+	return last_message.begins_with("Refusé : " + NetSync.VERSION_REFUSAL_PREFIX)
 
 
 func _build_join() -> void:

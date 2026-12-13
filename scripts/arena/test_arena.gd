@@ -278,6 +278,8 @@ const ORGANICA_STOCK_PIN_FIELD: String = "organica_stock_pin"
 var experimental_biomes: bool = false
 const ROOM_CHEST_GOLD: int = 15
 const ROOM_POST: StringName = &"biome_spawn_post"
+const LEGACY_REWARD_POST := &"legacy_reward_post"
+var _legacy_reward_spawn_ordinal: int = 0
 var _room_won: bool = false
 var _retenue_art: Sprite2D
 var _final_pending: bool = false
@@ -345,6 +347,11 @@ var _g08_welcome: NpcActor
 var branch_altar: BranchAltar
 var biome_merchant: BiomeMerchant
 var _client_coop_gold: Vector2i = Vector2i.ZERO
+var _cb16_client_preserved_gold: int = -1
+var _cb16_exit_closing: bool = false
+var _cb16_exit_close_save_ok: bool = false
+var _cb16_cached_owner: String = ""
+var _cb16_cached_exit_gold: int = -1
 var _weapon_altar_taken: bool = false
 var _altar_request: int = 0
 var _altar_reply: Dictionary = {}
@@ -1258,6 +1265,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	_corruption_arrival = ""
 	_route_reward_elite = &""
 	sector_version += 1
+	_legacy_reward_spawn_ordinal = 0
 	if not _is_remote_view():
 		_enforce_hero_locks()
 	_current_def = {}
@@ -1539,7 +1547,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			if returns:
 				beast.set_meta(ROOM_POST, beast.position)
 			actors.add_child(beast)
-			beast.defeated.connect(_on_enemy_defeated)
+			_bind_enemy_defeat(beast)
 			_remaining += 1
 	for pos: Vector2 in inhabitants["grunts"]:
 		if returns and BiomeRoomState.defeated(room_state, pos):
@@ -1548,7 +1556,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		if returns:
 			grunt.set_meta(ROOM_POST, pos)
 		(grunt as Grunt).detect_scale = MistDefs.detect_scale(misty)
-		grunt.defeated.connect(_on_enemy_defeated)
+		_bind_enemy_defeat(grunt)
 		_remaining += 1
 	for pos: Vector2 in inhabitants["lanceurs"]:
 		if returns and BiomeRoomState.defeated(room_state, pos):
@@ -1556,7 +1564,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		var l: Enemy = _spawn(LANCEUR_SCENE, pos)
 		if returns:
 			l.set_meta(ROOM_POST, pos)
-		l.defeated.connect(_on_enemy_defeated)
+		_bind_enemy_defeat(l)
 		_remaining += 1
 	for pos: Vector2 in def["trouvailles"]:
 		var t := Trouvaille.new()
@@ -1588,7 +1596,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			b.rng_seed = boss_seed
 			b.position = def["boss"]
 			actors.add_child(b)
-			b.defeated.connect(_on_enemy_defeated)
+			_bind_enemy_defeat(b)
 			boss = b
 			_remaining += 1
 	if returns:
@@ -2443,6 +2451,8 @@ func _track_run(id: StringName, def: Dictionary) -> bool:
 			_coop_threshold_rewards.clear()
 		var rewards_recoverable := rewards_saved or _patch_coop_threshold_rewards()
 		var both_saved: bool = rewards_recoverable and _save_world()
+		if _cb16_exit_closing:
+			_cb16_exit_close_save_ok = both_saved and rewards_saved
 		if save_dir != "" and both_saved and rewards_saved:
 			_clear_closed_recovery(run, world.world_seed)
 		_coop_reward_closure_saved = save_dir != "" and both_saved and not rewards_saved
@@ -2726,7 +2736,7 @@ func _spawn_tier_boss(def: Dictionary) -> void:
 		b.show_banner = false
 	actors.add_child(b)
 	b.setup_team(present_heroes().size())
-	b.defeated.connect(_on_enemy_defeated)
+	_bind_enemy_defeat(b)
 	tier_boss = b
 	_remaining += 1
 	if biome_run or geolier_test:
@@ -2795,7 +2805,7 @@ func _place_team(at: Vector2, keep_expedition: bool = false) -> void:
 
 
 ## Passage d'un secteur à l'autre : l'équipe garde ses PV (pas de soin en changeant de branche).
-func _take_gate(gate: SectorGate) -> void:
+func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false) -> void:
 	if _is_organica_web_trial() and encounter == SectorDefs.START:
 		gate_hint = "Pour relancer l’essai, reviens au menu et choisis « Essayer Organica »."
 		gate.hold = 0.0
@@ -2828,7 +2838,7 @@ func _take_gate(gate: SectorGate) -> void:
 			return
 		var absent := _coop_c1_guest_absent()
 		if absent:
-			if not _coop_c1_internal_gate(gate):
+			if not _coop_c1_internal_gate(gate) and not (voluntary_solo_exit and _cb16_exit_gate_ready(gate)):
 				gate_hint = COOP_C1_EXIT_HINT
 				gate.hold = 0.0
 				return
@@ -4319,6 +4329,133 @@ var _coop_c1_rejoin_visit: int = -1
 const COOP_C1_EXIT_HINT := "Ton partenaire est absent : les sorties du biome et les voyages rapides sont bloqués."
 
 
+const CB16_WALLET_KIND := "avoir_coop_sortie_v4"
+const CB16_EXIT_MIN_MS := int(NetSync.RESERVE_TIME * 1000.0)
+
+
+func _cb16_exit_gate_candidate(gate: SectorGate) -> bool:
+	if OS.has_feature("web") or not _coop_c1_guest_absent() or _coop_gate_in_progress \
+			or not _coop_travel_pending.is_empty() or not is_instance_valid(gate) or not gates.has(gate) \
+			or not gate.is_open or not gate.visible or gate.data.get("to") != SectorDefs.START:
+		return false
+	var host := hero_for_slot(NetSync.HOST_SLOT)
+	var entries: Dictionary = ENCOUNTERS[SectorDefs.START].get("entries", {})
+	return is_instance_valid(host) and not host.absent and not host.is_dead() and gate.contains(host) \
+		and entries.get(gate.data.get("entry", "")) is Vector2
+
+
+func _cb16_exit_gate_ready(gate: SectorGate) -> bool:
+	# La réentrée synchrone dans _take_gate arrive avant que _coop_gate_in_progress soit posé.
+	return _cb16_exit_gate_candidate(gate) and net.cb16_guest_absent_ms() >= CB16_EXIT_MIN_MS
+
+
+func _cb16_exit_gate_hint(gate: SectorGate) -> String:
+	if not _cb16_exit_gate_candidate(gate):
+		return COOP_C1_EXIT_HINT
+	var elapsed := net.cb16_guest_absent_ms()
+	if elapsed < 0:
+		return COOP_C1_EXIT_HINT
+	if elapsed < CB16_EXIT_MIN_MS:
+		return "%s Continuer seul dans %d s." % [COOP_C1_EXIT_HINT, ceili(float(CB16_EXIT_MIN_MS - elapsed) / 1000.0)]
+	return "%s · Continuer seul : retourner au Refuge et libérer la place." % InputHints.key(&"interact")
+
+
+func _cb16_exit_wallet_path(token: String) -> String:
+	if save_dir.is_empty() or not NetSync.is_valid_token(token):
+		return ""
+	return save_dir.path_join("avoir_sortie_%s.sav" % token.sha256_text())
+
+
+func _cb16_validate_wallet(payload: Dictionary, owner: String) -> bool:
+	if payload.get("owner") != owner or not payload.get("holds") is Dictionary:
+		return false
+	for key: Variant in payload["holds"]:
+		var hold: Variant = payload["holds"][key]
+		if not key is String or key.is_empty() or not SaveStore._defeat_run_id_valid(key) or not hold is Dictionary \
+				or not hold.get("gold") is int or hold["gold"] < 0 or not hold.get("expedition") is int \
+				or hold["expedition"] < 0 or not hold.get("techniques") is Array:
+			return false
+	return true
+
+
+func _cb16_read_wallet(token: String) -> Dictionary:
+	var path := _cb16_exit_wallet_path(token)
+	if path.is_empty():
+		return {}
+	return SaveStore.read(path, CB16_WALLET_KIND, _cb16_validate_wallet.bind(token.sha256_text()))
+
+
+func _cb16_save_wallet(token: String) -> bool:
+	var path := _cb16_exit_wallet_path(token)
+	var expedition: Variant = run.get("expedition")
+	var key: Variant = run.get(SaveStore.DEFEAT_RUN_ID)
+	if path.is_empty() or not key is String or key.is_empty() or not SaveStore._defeat_run_id_valid(key) or not expedition is int or expedition < 0:
+		return false
+	var owner := token.sha256_text()
+	var payload: Dictionary = {"owner": owner, "holds": {}}
+	if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak"):
+		payload = _cb16_read_wallet(token)
+		# Une éventuelle copie plus ancienne ne permet pas de confirmer tous les avoirs.
+		if payload.is_empty() or not SaveStore.last_error.is_empty():
+			return false
+	var gold := BiomeRoomState.coop_gold(run, NetSync.GUEST_SLOT)
+	payload["holds"][key] = {"gold": gold, "expedition": expedition, "techniques": net._guest_earned.duplicate()}
+	var verify := _cb16_validate_wallet.bind(owner)
+	return verify.call(payload) and SaveStore.write(path, CB16_WALLET_KIND, payload, false, true, verify) \
+		and _cb16_read_wallet(token) == payload and SaveStore.last_error.is_empty()
+
+
+func _cb16_exit_guest_gold() -> int:
+	var token: String = net._guest_token
+	if not net.guest_connected() or not NetSync.is_valid_token(token):
+		return -1
+	var owner := token.sha256_text()
+	if owner != _cb16_cached_owner:
+		_cb16_cached_owner = owner
+		_cb16_cached_exit_gold = -1
+		var newest: int = -1
+		var payload := _cb16_read_wallet(token)
+		for hold: Dictionary in payload.get("holds", {}).values():
+			if hold["expedition"] >= newest:
+				newest = hold["expedition"]
+				_cb16_cached_exit_gold = hold["gold"]
+	return _cb16_cached_exit_gold
+
+
+func _cb16_exit_preserved_techniques(token: String) -> Array[StringName]:
+	var techniques: Array[StringName] = []
+	for hold: Dictionary in _cb16_read_wallet(token).get("holds", {}).values():
+		for id: StringName in PlayerProfile.network_techniques(hold["techniques"]):
+			if not techniques.has(id):
+				techniques.append(id)
+	return techniques
+
+
+func _cb16_exit_confirm() -> bool:
+	for gate: SectorGate in gates:
+		if not _cb16_exit_gate_ready(gate):
+			continue
+		var owner: String = net._guest_token
+		if not _cb16_save_wallet(owner):
+			hud.banner = "Impossible de conserver l’or du partenaire. La place reste réservée."
+			return true
+		_cb16_cached_owner = ""
+		_cb16_exit_close_save_ok = false
+		_cb16_exit_closing = true
+		gate.hold = 1.0  # uniquement ce choix volontaire, après contrôle de la vraie porte
+		_take_gate(gate, true)
+		_cb16_exit_closing = false
+		if encounter == SectorDefs.START:
+			if _cb16_exit_close_save_ok and net.cb16_release_refuge_reservation(owner):
+				hud.banner = "Retour au Refuge : place libérée, avoir de ton partenaire conservé."
+			else:
+				hud.banner = "Retour au Refuge : sauvegarde à vérifier, place encore réservée."
+		elif is_instance_valid(gate):
+			gate.hold = 0.0
+		return true
+	return false
+
+
 func _coop_c1_reward_excluded(slot: int) -> bool:
 	return slot == NetSync.GUEST_SLOT and (_coop_c1_guest_absent() \
 		or (_coop_c1_scope() and net.guest_connected() and net._guest_gated() \
@@ -4364,7 +4501,7 @@ func _process_gates(delta: float) -> void:
 			gate.hold = 0.0
 			continue
 		if _coop_c1_guest_absent() and not _coop_c1_internal_gate(gate):
-			hint = COOP_C1_EXIT_HINT
+			hint = _cb16_exit_gate_hint(gate)
 			gate.hold = 0.0
 			continue
 		if not down.is_empty():
@@ -4461,6 +4598,8 @@ func _process(_delta: float) -> void:
 		if wallet.y > 0:
 			gold_text += " · Votre part du nettoyage +%d" % wallet.y
 		hud.corruption_text += ("\n" if hud.corruption_text != "" else "") + gold_text
+	if _is_remote_view() and encounter == SectorDefs.START and not _client_loading and _cb16_client_preserved_gold >= 0:
+		hud.corruption_text = "Or conservé de la dernière expédition quittée : %d (non dépensable ici)" % _cb16_client_preserved_gold
 	hud.ping_ms = net.rtt_ms if net.is_client() else -1.0
 	for g: SectorGate in gates:
 		g.request_visual_redraw()
@@ -4565,9 +4704,14 @@ func _on_biome_miniboss_defeated(enemy: Enemy, biome: StringName, kind: StringNa
 	Sfx.play(&"victory")
 	if coop_biomes_active and net.is_host():
 		_award_kill(enemy)
-		var recipient := net.coop_reward_recipient(enemy.last_hero_hit_slot)
+		var last_slot := enemy.last_hero_hit_slot
+		# Un projectile lancé avant la coupure peut finir le mini-boss après
+		# le départ ; la place réservée n'est pas une présence au moment du gain.
+		if last_slot == NetSync.GUEST_SLOT and (not net.guest_connected() or _coop_c1_reward_excluded(last_slot)):
+			return
+		var recipient := net.coop_reward_recipient(last_slot)
 		if not recipient.is_empty():
-			var id := "%s:%s:ame:%s" % [_coop_reward_expedition(), enemy.last_hero_hit_slot, biome]
+			var id := "%s:%s:ame:%s" % [_coop_reward_expedition(), last_slot, biome]
 			var batch := {recipient: {id: {"soul_biome": biome, "soul_boss": kind}}}
 			if not net.queue_coop_profile_rewards(batch):
 				_merge_coop_threshold_rewards(batch)
@@ -4590,6 +4734,16 @@ func _on_biome_miniboss_defeated(enemy: Enemy, biome: StringName, kind: StringNa
 		# L'âme reste en mémoire et sera réécrite à la prochaine sauvegarde du profil (fin d'expédition).
 		hud.banner += "\nAttention : le profil n'a pas pu être écrit, nouvel essai au retour au refuge"
 	session_note("mini-boss %s vaincu (%s)" % [kind, "nouvelle âme" if fresh else "âme déjà gagnée"])
+
+
+## Le poste identifie l'ennemi créé par le chargement, pas sa position mouvante
+## au moment de la mort. L'ordinal distingue aussi deux mêmes corps superposés.
+func _bind_enemy_defeat(enemy: Enemy) -> void:
+	if net.is_host() and not biome_run:
+		enemy.set_meta(LEGACY_REWARD_POST,
+			"%s:%d:%s" % [enemy.net_type(), _legacy_reward_spawn_ordinal, var_to_str(enemy.position)])
+		_legacy_reward_spawn_ordinal += 1
+	enemy.defeated.connect(_on_enemy_defeated)
 
 
 func _on_enemy_defeated(enemy: Enemy) -> void:
@@ -4688,7 +4842,7 @@ func _on_enemy_defeated(enemy: Enemy) -> void:
 				for slot: int in heroes.keys():
 					var hh := hero_for_slot(slot)
 					if hh != null and hh.data != null:
-						award(slot, hh.data.hero_id, 0, 0, HORDE_ESSENCE, {})
+						award(slot, hh.data.hero_id, 0, 0, HORDE_ESSENCE, {}, "horde")
 	encounter_cleared.emit(encounter)
 
 
@@ -6629,6 +6783,8 @@ func meta() -> Dictionary:
 	if coop_biomes_active:
 		data["coop_maps"] = coop_maps()
 		data["coop_gold"] = coop_gold_view(NetSync.GUEST_SLOT)
+		if encounter == SectorDefs.START:
+			data["cb16_preserved_gold"] = _cb16_exit_guest_gold()
 		if not _coop_travel_pending.is_empty():
 			var preview := _coop_travel_pending.duplicate()
 			preview.erase("deadline")
@@ -6864,6 +7020,8 @@ func _apply_meta_now(m: Dictionary) -> void:
 		_coop_client_maps = m.get("coop_maps", {})
 		var wallet: Variant = m.get("coop_gold", Vector2i.ZERO)
 		_client_coop_gold = wallet if wallet is Vector2i else Vector2i.ZERO
+		var saved_gold: Variant = m.get("cb16_preserved_gold", -1)
+		_cb16_client_preserved_gold = saved_gold if saved_gold is int else -1
 		var preview: Dictionary = m.get("coop_travel_preview", {})
 		if preview.is_empty():
 			_coop_prepared_arrival = {}
@@ -7126,6 +7284,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if pause_menu != null and pause_menu.visible:
 		return
+	if event.is_action_pressed("interact") and _cb16_exit_confirm():
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("swap_hero"):
 		ask_swap_hero()
 	elif _is_remote_view():
@@ -7364,7 +7525,9 @@ func _award_kill(enemy: Enemy) -> void:
 		var st: Dictionary = {&"kills": 1}
 		if elite:
 			st[&"elites"] = 1
-		award(int(slot), h.data.hero_id, roundi(threat * ProgressDefs.XP_PER_THREAT), roundi(threat * ProgressDefs.GOLD_PER_THREAT), essence, st)
+		var post: String = enemy.get_meta(LEGACY_REWARD_POST, "")
+		award(int(slot), h.data.hero_id, roundi(threat * ProgressDefs.XP_PER_THREAT),
+			roundi(threat * ProgressDefs.GOLD_PER_THREAT), essence, st, ("kill:" + post) if not post.is_empty() else "")
 
 
 func _on_progress_stat(stat: StringName, h: Hero) -> void:
@@ -7373,7 +7536,7 @@ func _on_progress_stat(stat: StringName, h: Hero) -> void:
 
 
 ## Donne XP, or, essence et compteurs de défis à un joueur : le local dans son profil, l'invité par le réseau.
-func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st: Dictionary) -> void:
+func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st: Dictionary, legacy_event: String = "") -> void:
 	# Revue ChatGPT (lot 5) : la salle d'essai du Geôlier ne touche à aucun profil (hôte ni invité).
 	if encounter == SectorDefs.GEOLIER_TEST or _coop_c1_reward_excluded(slot):
 		return
@@ -7406,7 +7569,15 @@ func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st:
 		for p: StringName in opened:
 			hud.banner = "Voie débloquée : %s (à choisir au refuge)" % ProgressDefs.PATHS[p]["label"]
 	elif slot == NetSync.GUEST_SLOT and net.is_host():
-		net.queue_guest_rewards(hero_id, xp, gold, essence, st)
+		var identity := ""
+		if not legacy_event.is_empty() and not biome_run and expedition_live():
+			var run_id: String = str(run.get(SaveStore.DEFEAT_RUN_ID, ""))
+			# Les anciennes reprises sans nonce ont encore une graine et un n° d'expédition persistés.
+			identity = JSON.stringify([str(world.world_seed), run.get("expedition", 0), run_id, String(encounter), legacy_event]).sha256_text()
+		if not net.queue_guest_rewards(hero_id, xp, gold, essence, st, identity):
+			const ERROR := "GAINS DE L’INVITÉ NON SAUVEGARDÉS : laissez le jeu ouvert."
+			if _save_alert != ERROR:
+				_note_save_problem(ERROR)
 
 
 func _merge_coop_threshold_rewards(staged: Dictionary) -> void:

@@ -54,18 +54,21 @@ const WEB_DEFEAT_REMOVE: String = """
 # Vérifier le principal dans une transaction de lecture après le remplacement atomique.
 const WEB_RECOVERY_CHECK: String = """
 ((path, spec) => {
-	const {expected, absent = [], also = {}, background = false, write_receipt = false} =
+	const {expected, absent = [], also = {}, background = false, write_receipt = false, profile_ack = false} =
 		typeof spec === "string" ? {expected: spec} : spec;
 	// Existing checks outside the Organica Web preview stay unchanged.
 	const preview = path.slice(0, path.lastIndexOf("/")).endsWith("/organica_web");
 	// IDBFS can return a signed Wasm view. Compare the raw octets (e.g. UTF-8 accents).
 	const matchesBytes = (contents, expected) => {
-		const actual = preview && ArrayBuffer.isView(contents)
+		const actual = (preview || profile_ack) && ArrayBuffer.isView(contents)
 			? new Uint8Array(contents.buffer, contents.byteOffset, contents.byteLength) : contents;
 		return actual?.length === expected.length && expected.every((byte, i) => byte === actual[i]);
 	};
 	const states = (window.__rbFileSync ??= new Map());
-	states.get(path)?.cancel();
+	const previous = states.get(path);
+	if (profile_ack && previous?.profile_ack && previous.expected === expected
+		&& (previous.status === "confirmed" || previous.status === "pending")) return;
+	previous?.cancel();
 	const warnBeforeLeaving = event => {
 		event.preventDefault();
 		event.returnValue = "";
@@ -76,7 +79,7 @@ const WEB_RECOVERY_CHECK: String = """
 		clearTimeout(timeout);
 		window.removeEventListener("beforeunload", warnBeforeLeaving);
 	};
-	const write = {path, status: "pending", cancel: () => finish("superseded")};
+	const write = {path, profile_ack, expected: profile_ack ? expected : null, status: "pending", cancel: () => finish("superseded")};
 	states.set(path, write);
 	if (path.endsWith("/reprise.sav")) window.__rbRecoverySync = write;
 	if (!background) window.addEventListener("beforeunload", warnBeforeLeaving);
@@ -339,6 +342,28 @@ static func _web_path(path: String) -> bool:
 static func _web_check_file(path: String, spec: Variant) -> void:
 	JavaScriptBridge.eval(WEB_RECOVERY_CHECK % [
 		JSON.stringify(ProjectSettings.globalize_path(path)), JSON.stringify(spec)], true)
+
+
+## L'ACK réseau exige le profil principal exact dans IndexedDB, y compris au renvoi
+## d'un ID déjà en mémoire. Un changement de fichier invalide le contrôle précédent.
+static func coop_profile_synced(path: String, ids: Array[String]) -> bool:
+	if not OS.has_feature("web"):
+		return true
+	if not _web_path(path) or not FileAccess.file_exists(path):
+		return false
+	var current := FileAccess.get_file_as_string(path)
+	if current.is_empty() or ids.is_empty():
+		return false
+	var previous_error := last_error
+	var payload := _decode_envelope(current, "profil")
+	last_error = previous_error
+	var receipts: Variant = payload.get("coop_receipts")
+	if not receipts is Dictionary or not ids.all(func(id: String) -> bool: return receipts.get(id) == true):
+		return false
+	if web_recovery_status(path) == "failed":
+		JavaScriptBridge.force_fs_sync()
+	_web_check_file(path, {"expected": current, "profile_ack": true, "background": true})
+	return web_recovery_status(path) == "confirmed"
 
 
 ## État de la dernière écriture de ce fichier dans IndexedDB, distinct des autres.

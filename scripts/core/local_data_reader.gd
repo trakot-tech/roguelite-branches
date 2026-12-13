@@ -296,7 +296,7 @@ class Cursor:
 		while not take(125):
 			var k: Variant = value(depth + 1)
 			space()
-			if not error.is_empty() or typeof(k) not in [TYPE_STRING, TYPE_STRING_NAME, TYPE_INT, TYPE_BOOL, TYPE_VECTOR2I] or out.has(k) or not take(58):
+			if not error.is_empty() or typeof(k) not in [TYPE_STRING, TYPE_STRING_NAME, TYPE_INT, TYPE_BOOL, TYPE_VECTOR2, TYPE_VECTOR2I] or out.has(k) or not take(58):
 				fail("clé absente, répétée ou hors schéma")
 				return {}
 			var v: Variant = value(depth + 1)

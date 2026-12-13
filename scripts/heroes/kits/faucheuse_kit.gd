@@ -737,46 +737,80 @@ func tech(hero: Hero) -> bool:
 	var rect := Rect2(hero.global_position + Vector2(0.0 if f > 0 else -hook_range, -15.0 - HOOK_HEIGHT / 2.0), Vector2(hook_range, HOOK_HEIGHT))
 	var target: Enemy = null
 	var best: float = INF
+	var origin := hero.global_position + Vector2(0, -15.0)
 	for e: Enemy in enemies_in(hero, rect):
 		var d: float = absf(e.global_position.x - hero.global_position.x)
-		if d < best:
+		if d < best and _hook_wall(hero, origin, e.global_position + Vector2(0, -10.0)).is_empty():
 			best = d
 			target = e
 	var tip := Vector2(f * hook_range, -15.0)
 	hero.act_target = Vector2.INF
 	if target != null:
 		tip = target.global_position - hero.global_position + Vector2(0, -10)
+		# Le client prédit uniquement le geste : l'acceptation et les déplacements
+		# sont autoritaires, pour les petites cibles comme pour les massives.
 		if not hero.predicting:
 			var info := DamageInfo.from_player(hero.player_slot, _d(hero, HOOK_PCT), &"faucheuse_crochet", Vector2.ZERO)
-			target.receive_hit(info, hero)
-		if is_massive(target):
-			# Propulsée vers lui : s'arrête juste devant.
-			hero.act_target = target.global_position - Vector2(f * HOOK_PULL_GAP, 0)
-			hero.begin_act(Hero.Act.QUICK, 0.0)
-		elif not hero.predicting and target.is_alive():
-			target.global_position.x = hero.global_position.x + f * HOOK_PULL_GAP
-			target.velocity = Vector2.ZERO
-			hero.lock(0.2, 0.0)
-		else:
-			hero.lock(0.2, 0.0)
+			if target.receive_hit(info, hero) and target.is_alive():
+				if is_massive(target):
+					var dest_x := target.global_position.x - f * HOOK_PULL_GAP
+					if _hook_path_clear(hero, dest_x - hero.global_position.x):
+						hero.act_target = Vector2(dest_x, hero.global_position.y)
+						hero.begin_act(Hero.Act.QUICK, 0.0)
+				else:
+					var dx := hero.global_position.x + f * HOOK_PULL_GAP - target.global_position.x
+					if _hook_path_clear(target, dx):
+						target.move_and_collide(Vector2(dx, 0), false, 0.03)
+						target.velocity = Vector2.ZERO
 	else:
+		var wall := _hook_wall(hero, origin, hero.global_position + tip)
+		if not wall.is_empty():
+			tip = (wall["position"] as Vector2) - hero.global_position
+	if hero.act != Hero.Act.QUICK or hero.act_target == Vector2.INF:
 		hero.lock(0.2, 0.0)
 	if not hero.replaying:
 		_fx.append({"chain": tip, "t": FX_TIME * 2.5})
 	return true
 
 
-func _tick_hook_dash(hero: Hero) -> void:
+## Les ennemis et plates-formes traversables ne sont pas un mur pour la chaîne.
+func _hook_wall(hero: Hero, from: Vector2, to: Vector2) -> Dictionary:
+	var query := PhysicsRayQueryParameters2D.create(from, to, Combat.WORLD_MASK)
+	query.hit_from_inside = true
+	return hero.get_world_2d().direct_space_state.intersect_ray(query)
+
+
+## Le corps teste le volume réel (y compris les petits obstacles sous la chaîne).
+## Le trajet horizontal doit rester au niveau d'un appui, pas seulement ses extrémités.
+func _hook_path_clear(body: CharacterBody2D, dx: float) -> bool:
+	if body.test_move(body.global_transform, Vector2(dx, 0), null, 0.03):
+		return false
+	var space := body.get_world_2d().direct_space_state
+	var start := body.global_position
+	var samples := maxi(1, ceili(absf(dx) / 2.0))
+	var query := PhysicsRayQueryParameters2D.create(Vector2.ZERO, Vector2.DOWN, Combat.WORLD_MASK | Combat.PLATFORM_MASK)
+	for i: int in range(samples + 1):
+		var foot := start + Vector2(dx * float(i) / float(samples), 0)
+		query.from = foot + Vector2(0, -2.0)
+		query.to = foot + Vector2(0, 4.0)
+		var floor_hit := space.intersect_ray(query)
+		if floor_hit.is_empty() or (floor_hit["normal"] as Vector2).dot(Vector2.UP) < 0.7:
+			return false
+	return true
+
+
+func _tick_hook_dash(hero: Hero, delta: float) -> void:
 	if hero.act_target == Vector2.INF or hero.act_time >= HOOK_DASH_MAX:
 		hero.velocity = Vector2.ZERO
 		hero.cancel_act()
 		return
 	var dx: float = hero.act_target.x - hero.global_position.x
-	if absf(dx) < 8.0:
+	var step := clampf(dx, -HOOK_DASH_SPEED * delta, HOOK_DASH_SPEED * delta)
+	if absf(dx) < 8.0 or delta <= 0.0 or not _hook_path_clear(hero, step):
 		hero.velocity = Vector2.ZERO
 		hero.cancel_act()
 		return
-	hero.velocity = Vector2(signf(dx) * HOOK_DASH_SPEED, 0.0)
+	hero.velocity = Vector2(step / delta, 0.0)
 
 
 func tick_act(hero: Hero, delta: float) -> void:
@@ -787,7 +821,7 @@ func tick_act(hero: Hero, delta: float) -> void:
 			if hero.act_time >= Hero.PARRY_TIME:
 				hero.cancel_act()
 		Hero.Act.QUICK:
-			_tick_hook_dash(hero)
+			_tick_hook_dash(hero, delta)
 		Hero.Act.CHARGE:
 			if not hero.is_on_floor():
 				hero.cancel_act()

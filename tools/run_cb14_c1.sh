@@ -12,6 +12,7 @@ run_case() {
   local case_id=$1 port=$2 dir="$root/$1" h c hc cc args=()
   mkdir -p "$dir"
   [ "$case_id" != retour ] || args=(--c1-return)
+  [ "$case_id" != ame ] || args=(--cb16-soul)
   local token=jeton-c1-"$case_id"
   run --host --bind=127.0.0.1 --port="$port" --hero=sabreur --net-test=coop_c1_absence --save-dir="$dir/hote" --marker="$dir/ready" "${args[@]}" >"$dir/hote.log" 2>&1 &
   h=$!
@@ -49,6 +50,7 @@ if ! [[ "$port_base" =~ ^[1-9][0-9]{3,4}$ ]] || (( port_base > 65534 )); then
 fi
 echo "CB14 preuves : $root"
 case ${1:-both} in
+  ame) run_case ame "$port_base" ;;
   sans-retour) run_case sans-retour "$port_base" ;;
   retour) run_case retour "$((port_base + 1))" ;;
   both) run_case sans-retour "$port_base"; run_case retour "$((port_base + 1))" ;;
