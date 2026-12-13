@@ -733,7 +733,7 @@ const PRESSURE_CONTACT_META := &"p04_pressure_contact_accepted"
 var _pressure_contact_skipped: Dictionary = {}
 
 
-func _allows_hero_contact(hero: Hero, actual_overlap: bool) -> bool:
+func _allows_hero_contact(hero: Hero) -> bool:
 	if not EnemyTactics.is_pilot(self) or not multiplayer.is_server() or not Combat.same_world(self, hero):
 		return true
 	var id := hero.get_instance_id()
@@ -746,9 +746,8 @@ func _allows_hero_contact(hero: Hero, actual_overlap: bool) -> bool:
 	# Un nouvel acteur d'un autre secteur n'hérite pas du dernier contact de l'ancien.
 	if born_frame > when or Engine.get_physics_frames() - when >= EnemyTactics.PRESSURE_RIPOSTE_FRAMES:
 		return true
-	if actual_overlap:
-		# Ce coup est sauté pour ce héros, pas reporté en fin d'animation.
-		_pressure_contact_skipped[id] = true
+	# Ce coup est sauté pour ce héros, pas reporté en fin d'animation.
+	_pressure_contact_skipped[id] = true
 	return false
 
 

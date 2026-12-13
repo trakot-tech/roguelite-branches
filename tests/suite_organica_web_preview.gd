@@ -40,7 +40,7 @@ func run(t: Node) -> void:
 	tree.current_scene = web  # le pilote reste un frère vivant pendant les vrais changements de scène
 	var button := _button(web)
 	t.check(button != null and button.text == "Essayer Organica (solo, essai)"
-		and button.get_parent().get_child(button.get_index() - 1).text.begins_with("Essayer la refonte : les Puits"),
+		and button.get_parent().get_child(button.get_index() - 1).name == &"TryPuits",
 		"Organica Web : bouton forcé derrière l’essai Les Puits")
 	await _exercise_travel(t, tree, preview)
 	_test_archive_source_change(t)

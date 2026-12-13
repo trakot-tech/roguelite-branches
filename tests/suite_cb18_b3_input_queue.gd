@@ -84,6 +84,11 @@ func run(t: Node) -> void:
 	t.check(mage["peak"] == 0 and not mage["starts"].is_empty()
 		and mage["starts"].all(func(x: Array) -> bool: return x[0] < 24),
 		"B3 Mage : tir maintenu fonctionnel, aucun appui mis en file, rien après relâchement")
+	# CB22 : le C d'esquive encore en recharge ne garde pas le tour du T.
+	var mixed := await play(t, HEROES[1], {0: "C", 3: "D", 7: "T", 8: "C"})
+	var just_heavy := await play(t, HEROES[1], {0: "C", 3: "D", 7: "T"})
+	t.check(mixed["starts"] == [[0, "C"], [9, "T"]] and mixed["starts"] == just_heavy["starts"],
+		"CB22 Mage : sans faux C, la lourde commence au même pas que le témoin T seul")
 	CombatPreview.set_enabled(false)
 
 

@@ -73,9 +73,9 @@ Le guide ne s'active qu'à la **première expédition d'un appareil** qui ne l'a
   - `guide.carton.1` : « Le Hautcreux. Une montagne creusée par l'eau,\npuis par ceux qui avaient soif. »
   - `guide.carton.2` : « En haut, les Crêtes n'ont plus rien à boire.\nEn bas, le Puits garde ses cuves. »
   - `guide.carton.3` : « Entre les deux, un refuge où l'on ne se bat pas.\nC'est là que vous arrivez. »
-- **Passage** : chaque carton avance seul après 4 s ou sur `ui_accept` / `jump` / `attack`.
+- **Passage** : chaque carton attend un nouvel appui sur `ui_accept` / `jump` / `attack`. La commande de suite est affichée au clavier ou à la manette.
   `{pause}` (ou `ui_cancel`) passe les trois d'un coup. Petite mention « {pause} : passer » en bas.
-- **Durée max** : 12 s ; joueur pressé : 1 s.
+- **Sans délai automatique** : une touche maintenue ou répétée n’avance pas de carton supplémentaire. Le joueur peut toujours tout passer via la commande de pause indiquée.
 
 ### E1 — Bouger
 - **Invite** : `guide.invite.bouger` « {move} : se déplacer »

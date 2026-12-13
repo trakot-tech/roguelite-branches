@@ -27,6 +27,7 @@ var _btn_a: Button
 var _btn_b: Button
 var _btn_opt: Button
 var _btn_help: Button
+var _btn_hud_help: Button
 var _btn_menu: Button
 ## « Passer le guide » : seulement pendant le début guidé (DEBUT_GUIDE.md §5).
 var _btn_guide: Button
@@ -83,6 +84,15 @@ func _ready() -> void:
 	_title.add_theme_font_size_override("font_size", GameSettings.FONT_ENLARGED)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_title)
+	_btn_hud_help = Button.new()
+	_btn_hud_help.text = "Afficher l’aide à l’écran"
+	_btn_hud_help.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
+	_btn_hud_help.pressed.connect(func() -> void:
+		if arena != null and arena.hud != null:
+			arena.hud.show_commands_help()
+			close())
+	_btn_hud_help.hide()
+	box.add_child(_btn_hud_help)
 	_text = Label.new()
 	_text.add_theme_font_size_override("font_size", GameSettings.font(11))
 	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -158,6 +168,7 @@ func confirms_checkpoint_exit() -> bool:
 
 
 func close() -> void:
+	_btn_hud_help.hide()
 	_hide_biome_map()
 	_hide_world_map()
 	visible = false
@@ -212,6 +223,7 @@ func _show_options() -> void:
 
 ## Carnet des repères (essai P04 G07) : même fonctionnement que l'aide, « Retour » ramène à la pause.
 func _show_carnet() -> void:
+	_btn_hud_help.hide()
 	_hide_ultimate_choices()
 	_hide_world_map()
 	if _btn_map != null:
@@ -243,12 +255,16 @@ func _show_help() -> void:
 		if c != null:
 			c.visible = false
 	_title.text = "Comment jouer"
-	_text.text = HowToPlay.text()
+	_text.text = HowToPlay.text(arena.local_hero() if is_instance_valid(arena) else null)
+	_text.add_theme_font_size_override("font_size", GameSettings.font(12))
+	_btn_hud_help.add_theme_font_size_override("font_size", GameSettings.font(12))
+	_btn_hud_help.show()
 	_btn_a.text = "Retour"
-	_btn_a.grab_focus()
+	_btn_hud_help.grab_focus()
 
 
 func _show_pause() -> void:
+	_btn_hud_help.hide()
 	_hide_biome_map()
 	_hide_world_map()
 	if arena != null and arena.can_view_biome_map():
@@ -297,6 +313,7 @@ func _show_pause() -> void:
 	helping = false
 	to_menu = false
 	_title.text = "Pause"
+	_text.add_theme_font_size_override("font_size", GameSettings.font(11))
 	_text.text = "La partie est arrêtée." if arena.pause_stops_world() else "Coop en ligne : la partie continue pendant que ce menu est ouvert."
 	_refresh_ultimate_choices()
 	_btn_a.text = "Reprendre"
@@ -503,6 +520,7 @@ func on_main_page() -> bool:
 
 
 func _show_confirm() -> void:
+	_btn_hud_help.hide()
 	_hide_ultimate_choices()
 	# Relecture GPT de Floz : depuis le Carnet (ou l'aide) aussi, le bouton de confirmation revient,
 	# et « Annuler » ne doit pas se croire encore sur la page précédente.

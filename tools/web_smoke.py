@@ -6,6 +6,8 @@ Vérifie : le moteur démarre sans erreur fatale ; « Jouer en solo » mène au 
 après rechargement de la page, la sauvegarde (monde + profil) est toujours là. Code de sortie 0 si tout passe.
 """
 import asyncio, sys
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
 from playwright.async_api import async_playwright
 
 URL, OUT = sys.argv[1], sys.argv[2]
@@ -35,7 +37,10 @@ async def main() -> int:
         logs = []
         pg.on("console", lambda m: logs.append(f"[{m.type}] {m.text}"))
         pg.on("pageerror", lambda e: logs.append(f"[pageerror] {e}"))
-        await pg.goto(URL, wait_until="load", timeout=120000)
+        url = urlsplit(URL)
+        query = [pair for pair in parse_qsl(url.query, keep_blank_values=True) if pair[0] != "parcours"]
+        query.append(("parcours", "1"))  # télémétrie seule, sans pilote
+        await pg.goto(url._replace(query=urlencode(query)).geturl(), wait_until="load", timeout=120000)
         if not await wait_for_log(logs, "Godot Engine v", 90):
             fails.append("le moteur n'a pas démarré")
         await pg.wait_for_timeout(8000)
@@ -43,7 +48,13 @@ async def main() -> int:
         await pg.mouse.click(480, 270)
         await pg.keyboard.press("Enter"); await pg.wait_for_timeout(2500)      # présentation -> menu
         await pg.keyboard.press("ArrowDown"); await pg.wait_for_timeout(800)   # Héros -> Jouer en solo
-        await pg.keyboard.press("Enter"); await pg.wait_for_timeout(15000)
+        await pg.keyboard.press("Enter")
+        await pg.wait_for_timeout(3000)
+        for _ in range(3):
+            await pg.keyboard.press("Enter", delay=80)
+            await pg.wait_for_timeout(300)
+        if not await wait_for_log(logs, "[parcours] secteur=refuge ", 120):
+            fails.append("Refuge non atteint après les cartons")
         await pg.keyboard.down("KeyD"); await pg.wait_for_timeout(1500); await pg.keyboard.up("KeyD")
         await pg.screenshot(path=f"{OUT}/2_refuge.png")
         files = await pg.evaluate(LIST_FILES)

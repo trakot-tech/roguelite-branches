@@ -41,6 +41,9 @@ func run(t: Node) -> void:
 	var fresh := await _run_pair(t, "nouvelle_morsure", 2, true, false, 53)
 	t.check(fresh["legal"] and _labels(fresh["hits"][0]) == ["A", "B"] and fresh["hits"][0][1]["tick"] > 53
 		and not fresh["skipped_a_hero"], "P1 : seul ce coup est annulé ; la nouvelle morsure de la même bête porte")
+	await _dodge_credit(t, true)
+	EnemyTactics.pressure_pilot = false
+	await _dodge_credit(t, false)
 	EnemyTactics.pressure_pilot = old
 
 
@@ -132,3 +135,60 @@ func _run_pair(t: Node, name: String, delay: int, converge: bool,
 	print("CB21CONTACT ", JSON.stringify(result))
 	await t._cleanup(world)
 	return result
+
+
+## Deux vraies zones de mêlée et premier dégât réel. La fixture retire uniquement
+## l'invulnérabilité du dégât précédent pour isoler l'arbitrage dans ses 21 images.
+func _dodge_credit(t: Node, pilot: bool) -> void:
+	var world: Node2D = t._make_world()
+	var mage: Hero = t._spawn_hero(world, MAGE, 120.0)
+	var a: RatGeant = Bestiary.create(&"rat_geant") as RatGeant
+	var b: RatGeant = Bestiary.create(&"rat_geant") as RatGeant
+	a.position = Vector2(108.0, 320.0)
+	b.position = Vector2(108.0, 320.0)
+	world.add_child(a)
+	world.add_child(b)
+	for node: Node in [a, b, mage]:
+		node.set_physics_process(false)
+	await t._frames(3)
+	for rat: RatGeant in [a, b]:
+		rat.facing = 1
+		rat.target = mage
+		rat.start_attack(rat.bite)
+	var start_hp := mage.health.hp
+	var hit := a.hit_heroes_in(a.telegraph_rects()[0])
+	var stamp: Array = mage.get_meta(Beast.PRESSURE_CONTACT_META, []).duplicate()
+	var stamp_ok: bool = stamp.is_empty() if not pilot else (
+		stamp.size() == 3 and stamp[0] == world.get_world_2d().get_instance_id()
+		and stamp[1] == a.get_instance_id() and stamp[2] == Engine.get_physics_frames())
+	mage.health.invulnerable_time = 0.0
+	mage.intent.move = 1.0
+	var dodged := mage.try_dodge()
+	var zone: Rect2 = b.telegraph_rects()[0]
+	var origin_hit := mage._body_rect().intersects(zone)
+	var tick_hit := Engine.get_physics_frames()
+	for i: int in 6:
+		if not mage._body_rect().intersects(zone):
+			break
+		mage._physics_process(DT)
+		await t.get_tree().physics_frame
+	var no_overlap := not mage._body_rect().intersects(zone)
+	var still_dodging := mage.state == Hero.State.DODGE
+	var gap := Engine.get_physics_frames() - tick_hit
+	var kit := mage.kit as MageKit
+	var no_bonus_before := mage.perfect_dodges == 0 and kit._perfect_dodge_window == 0.0
+	var hit_b := b.hit_heroes_in(zone)
+	var bonus := kit._perfect_dodge_window
+	var count := mage.perfect_dodges
+	b.hit_heroes_in(zone)
+	t.check(hit == 1 and mage.health.hp == start_hp - 4 and stamp_ok,
+		"CB23 B05 %s : vrai premier contact distinct, pas de dégâts ajoutés" % pilot)
+	t.check(dodged and no_bonus_before and origin_hit and no_overlap and still_dodging
+		and gap > 0 and gap < EnemyTactics.PRESSURE_RIPOSTE_FRAMES and hit_b == 0,
+		"CB23 B05 %s : départ dans la zone, sortie physique en esquive avant 21 images" % pilot)
+	t.check(count == 1 and bonus > 0.0 and mage.perfect_dodges == 1
+		and kit._perfect_dodge_window == bonus and mage.get_meta(Beast.PRESSURE_CONTACT_META, []) == stamp,
+		"CB23 B05 %s : crédit et lien Mage une fois, registre de contacts inchangé" % pilot)
+	print("CB23EVADE ", JSON.stringify({"pilot": pilot, "gap": gap, "credit": count,
+		"kit": bonus, "hp": mage.health.hp, "origin": origin_hit, "clear": no_overlap}))
+	await t._cleanup(world)

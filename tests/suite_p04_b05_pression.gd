@@ -19,6 +19,13 @@ var t: Node
 
 func run(runner: Node) -> void:
 	t = runner
+	if OS.get_cmdline_user_args().has("--cb23-same-side-only"):
+		var previous := EnemyTactics.pressure_pilot
+		EnemyTactics.pressure_pilot = true
+		for terrain: String in ["mur", "vide"]:
+			await _check_same_side(terrain)
+		EnemyTactics.pressure_pilot = previous
+		return
 	if OS.get_cmdline_user_args().has("--cb21-b2-only"):
 		await _check_b2()
 		return
@@ -336,15 +343,27 @@ func _check_b2() -> void:
 			"B2 · %s : au moins 2 paires en tenaille réelle, contact → annonce ≥ %d images (%d paires, min %d)"
 			% [terrain, MIN_GAP, r["pairs"].size(), r["min_notice"]])
 		if terrain != "plat":
-			var control := await _b2_bench(terrain, false)
-			print("CB21B2TEMOIN ", terrain, " ", JSON.stringify(control))
-			t.check(control["fixture_ok"] and control["paires_independantes_cote"] >= 2
-				and control["min_notice_tous"] >= MIN_GAP and control["min_hit_tous"] >= MIN_GAP,
-				"B2 · %s : contrôle historique même côté, distinct de la preuve de tenaille" % terrain)
+			await _check_same_side(terrain)
 	EnemyTactics.pressure_pilot = previous
 
 
-func _b2_bench(terrain: String, opposed: bool = true) -> Dictionary:
+func _check_same_side(terrain: String) -> void:
+	var control := await _b2_bench(terrain, false)
+	print("CB21B2TEMOIN ", terrain, " ", JSON.stringify(control))
+	t.check(control["fixture_ok"] and control["paires_independantes_cote"] >= 2
+		and control["min_notice_tous"] >= MIN_GAP and control["min_hit_tous"] >= MIN_GAP,
+		"B2 · %s : contrôle historique même côté, distinct de la preuve de tenaille" % terrain)
+	# Même départ ne suffit pas : dans le témoin historique les rats peuvent traverser.
+	# Ici une séparation physique bloque uniquement les rats du côté gauche du héros.
+	var locked := await _b2_bench(terrain, false, true)
+	print("CB23B2MEMECOTE ", terrain, " ", JSON.stringify(locked))
+	t.check(locked["fixture_ok"] and locked["paires_independantes_cote"] >= 2 and locked["passages_cote_droit"] == 0
+		and locked["pairs"].is_empty() and locked["rejets_cote_ou_traversee"] == locked["paires_independantes_cote"],
+		"CB23 B05 · %s : %d paires de contacts réels du même côté, zéro paire admissible en tenaille"
+		% [terrain, locked["paires_independantes_cote"]])
+
+
+func _b2_bench(terrain: String, opposed: bool = true, lock_side: bool = false) -> Dictionary:
 	const ANCHOR := 400.0
 	var limit_x: float = 430.0 if opposed else (435.0 if terrain == "mur" else 424.0)
 	var world: Node2D = t._make_world()
@@ -365,6 +384,17 @@ func _b2_bench(terrain: String, opposed: bool = true) -> Dictionary:
 		floor_body.position.x = 0.0
 		floor_shape.size.x = limit_x * 2.0
 	var h: Hero = t._spawn_hero(world, SABREUR, ANCHOR)
+	var partition: StaticBody2D
+	if lock_side:
+		partition = StaticBody2D.new()
+		var shape := RectangleShape2D.new()
+		shape.size = Vector2(4, 140)
+		var collision := CollisionShape2D.new()
+		collision.shape = shape
+		partition.position = Vector2(ANCHOR + 6.0, t.FLOOR_Y - 70)
+		partition.add_child(collision)
+		world.add_child(partition)
+		h.add_collision_exception_with(partition)
 	h.health.max_hp = 100000
 	h.health.reset()
 	var enemies: Array[Beast] = []
@@ -393,6 +423,7 @@ func _b2_bench(terrain: String, opposed: bool = true) -> Dictionary:
 	var r := {"min_notice": 9999, "min_hit": 9999, "pairs": [], "contacts": 0, "annonces": 0,
 		"rejets_cote_ou_traversee": 0, "fixture_ok": false, "x_depart": [starts[0], ANCHOR, starts[1]],
 		"paires_independantes_cote": 0, "min_notice_tous": 9999, "min_hit_tous": 9999,
+		"passages_cote_droit": 0,
 		"x_limite_droite": limit_x if terrain != "plat" else null, "x_file_nominale": ANCHOR + throat_pixels}
 	for frame: int in 420:
 		await t.get_tree().physics_frame
@@ -412,6 +443,8 @@ func _b2_bench(terrain: String, opposed: bool = true) -> Dictionary:
 		for index: int in enemies.size():
 			var b := enemies[index]
 			var other := enemies[1 - index]
+			if lock_side and b.global_position.x >= h.global_position.x:
+				r["passages_cote_droit"] += 1
 			var before: int = states.get(b, Enemy.Phase.IDLE)
 			var before_crossing: bool = crossing.get(b, false)
 			if before != Enemy.Phase.WINDUP and b.phase == Enemy.Phase.WINDUP:

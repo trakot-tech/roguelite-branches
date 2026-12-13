@@ -21,13 +21,13 @@ const ARENA_SCENE: PackedScene = preload("res://scenes/arena/test_arena.tscn")
 const TOKEN_PATH: String = "user://net_token.txt"
 const NET_TEST_DRIVER: String = "res://tests/net_test_driver.gd"
 const SAVE_DIR: String = "user://save"
-const ABOUT_TEXT: String = """Cette version est une DÉMONSTRATION de test, pas le jeu complet.
+const ABOUT_TEXT: String = """Cette démo ne contient pas le jeu complet. Les graphismes et les sons sont provisoires.
 
-• En solo ou à deux, explorez les Puits oubliés depuis le Refuge et affrontez le Geôlier. Dans les Crêtes brisées, franchissez la corniche et affrontez le Souverain. Dans la Forêt engloutie, traversez la galerie des racines et affrontez l’Esprit. Battez les trois boss dans la même expédition pour ouvrir la Retenue et affronter le Veilleur. En coop, restez tous les deux debout à la même porte ou au même repère pour partir.
-• Graphismes, sons et textes sont PROVISOIRES (premier pixel art, sons synthétiques).
-• Coop à deux : testée en réseau local simulé ; le jeu par Internet n'a pas encore été vérifié.
-• Une pause (Échap, Start ou Options) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
-• Un journal de session est écrit sur cet ordinateur seulement (aucun envoi), pour vos retours de test."""
+%s
+
+%s
+
+%s"""
 
 ## Message laissé par l'arène lors d'un retour au menu (déconnexion, refus…).
 static var last_message: String = ""
@@ -205,7 +205,7 @@ func _screen(id: StringName) -> VBoxContainer:
 func _build_main() -> void:
 	var box := _screen(&"main")
 	box.add_child(_title("Roguelite à embranchements"))
-	box.add_child(_label("Prototype V1", 12))
+	box.add_child(_label("Démo jouable", 12))
 	_hero_button = _button("Héros : Sabreur   (changer)", _toggle_hero)
 	box.add_child(_hero_button)
 	_first_focus[&"main"] = _hero_button
@@ -234,24 +234,24 @@ func _build_main() -> void:
 	_solo_button = _button("Jouer en solo", func() -> void:
 		_launch({"mode": "solo"}))
 	box.add_child(_solo_button)
-	# V3 (en développement) : la Faucheuse se joue seulement en mode essai, sur les mannequins, sans toucher à la sauvegarde.
 	if coop_available():
 		box.add_child(_button("Héberger une partie (coop)", func() -> void: _launch({"mode": "host"})))
 		box.add_child(_button("Rejoindre une partie (coop)…", func() -> void: show_screen(&"join")))
-	else:
-		box.add_child(_label("Version navigateur : solo uniquement (la coop en ligne est dans la version PC).", 11))
-	# V3 (en développement) : la Faucheuse se joue seulement en mode essai, sur les mannequins, sans toucher à la sauvegarde.
+	elif OS.has_feature("web"):
+		box.add_child(_label("Navigateur : jeu en solo uniquement. La coop à deux se joue sur PC.", 11))
 	# Placé après la coop pour ne pas décaler la navigation au clavier des boutons existants.
-	box.add_child(_button("Essayer la Faucheuse (mode essai, V3 en cours)", func() -> void: _launch(TRIAL_CONFIG.duplicate())))
+	box.add_child(_button("Essayer la Faucheuse (entraînement)", func() -> void: _launch(TRIAL_CONFIG.duplicate())))
 	# Refonte V4 (essai, solo) : Refuge → les Puits → boss du biome, sans communautés. Sauvegarde À PART : la partie
 	# normale n'est jamais touchée. Placé en dernier des modes de jeu pour ne pas décaler la navigation existante.
-	box.add_child(_button("Essayer la refonte : les Puits (solo, essai)", func() -> void: _launch(refonte_config())))
+	var try_puits := _button("Essayer les Puits (solo)", func() -> void: _launch(refonte_config()))
+	try_puits.name = &"TryPuits"
+	box.add_child(try_puits)
 	if organica_web_available():
 		var try_organica := _button("Essayer Organica (solo, essai)", _launch_organica_web)
 		try_organica.name = &"TryOrganicaWeb"
 		box.add_child(try_organica)
 	if P04_PREVIEW.available():
-		var try_p04 := _button("Essayer Production 04 (candidats solo)", _launch_production04_web)
+		var try_p04 := _button("Essayer les nouveautés (solo)", _launch_production04_web)
 		try_p04.name = &"TryProduction04Web"
 		box.add_child(try_p04)
 	if not storage_persistent():
@@ -408,8 +408,10 @@ func _build_room_switch() -> void:
 func _build_about() -> void:
 	var box := _screen(&"about")
 	box.add_child(_title("À propos de cette démo"))
-	var log_line := "" if OS.has_feature("web") else "\n\nJournal de session : " + ProjectSettings.globalize_path(SessionLog.DIR)
-	var t := _label(ABOUT_TEXT + log_line, 11)
+	var log_line := "" if OS.has_feature("web") else "\n\nJournal de session (sur cet ordinateur uniquement) : " + ProjectSettings.globalize_path(SessionLog.DIR)
+	var t := _label((ABOUT_TEXT % [HowToPlay.ROUTE, HowToPlay.HEROES, HowToPlay.platform_text(OS.has_feature("web"))])
+		+ "\n\nCommandes modifiables dans Options → Commandes. « Comment jouer » détaille le clavier et la manette."
+		+ log_line, 11)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t.custom_minimum_size = Vector2(350, 0)
 	box.add_child(t)

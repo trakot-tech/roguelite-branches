@@ -22,6 +22,8 @@ func run(t) -> void:
 		"CB21 P2 : toutes les bêtes attaquent, même après retrait et nouvelle candidature")
 	t.check(on["strike_to_other_windup"] >= EnemyTactics.PRESSURE_RIPOSTE_FRAMES,
 		"CB21 P2 : aucune nouvelle annonce adverse avant la fin des 21 images de riposte")
+	t.check(on["windups_during_other_withdrawal"] > 0,
+		"CB23 B05 : un autre candidat annonce un vrai coup pendant le retrait d’une bête")
 
 
 func _stress(t, pilot: bool) -> Dictionary:
@@ -45,7 +47,7 @@ func _stress(t, pilot: bool) -> Dictionary:
 	var last_strike := -1
 	var last_striker := -1
 	var r := {"continuous": 0, "ticket_jumps": 0, "yields": 0, "repositioned": 0, "yield_starts": 0,
-		"retried": 0, "strike_to_other_windup": 9999, "delay_to_next_viable_attack": 0, "windups": 0}
+		"retried": 0, "strike_to_other_windup": 9999, "delay_to_next_viable_attack": 0, "windups": 0, "windups_during_other_withdrawal": 0}
 	for frame: int in 1100:
 		await t.get_tree().physics_frame
 		h.health.reset()
@@ -92,6 +94,11 @@ func _stress(t, pilot: bool) -> Dictionary:
 			if b.phase == Enemy.Phase.WINDUP and int(s["phase"]) != Enemy.Phase.WINDUP:
 				attackers[i] = true
 				r["windups"] += 1
+				for other: Beast in beasts:
+					if other != b and other.target == b.target and other.pressure_queue_since < 0 \
+							and other.pressure_yield_until >= Engine.get_physics_frames():
+						r["windups_during_other_withdrawal"] += 1
+						break
 				if last_strike >= 0 and last_striker != i:
 					r["strike_to_other_windup"] = mini(r["strike_to_other_windup"], frame - last_strike)
 				if s.has("delay_frame"):

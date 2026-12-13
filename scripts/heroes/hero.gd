@@ -1804,21 +1804,26 @@ func _dispatch_b3_attack() -> void:
 	if _b3_dodge_c:
 		var exit_window := float(kit.link_state().get("exit", 0.0))
 		if exit_window > 0.0 and state == State.NORMAL:
-			if kit is MageKit and riposte_time <= 0.0 and not primary_cd.is_ready():
+			var exit_ready := not (kit is MageKit and riposte_time <= 0.0 and not primary_cd.is_ready())
+			if exit_ready:
+				# Représenter le vrai front d'origine seulement le temps de résoudre
+				# le coup de sortie natif. Le Mage lit ce front dans tick_links :
+				# delta nul, donc aucun changement de cadence ni de durée de fenêtre.
+				var current_edge := intent.attack_pressed
+				intent.attack_pressed = true
+				if kit is MageKit:
+					kit.tick_links(self, 0.0)
+				var started := try_primary()
+				intent.attack_pressed = current_edge
+				if started:
+					_b3_dodge_c = false
+					return
+			# Un C indisponible ne doit pas gaspiller la fenêtre du premier T
+			# en file. Sans ce T, le C garde sa réservation native inchangée.
+			if _b3_inputs.is_empty() or _b3_inputs[0] != B3_HEAVY:
 				return
-			# Représenter le vrai front d'origine seulement le temps de résoudre
-			# le coup de sortie natif. Le Mage lit ce front dans tick_links :
-			# delta nul, donc aucun changement de cadence ni de durée de fenêtre.
-			var current_edge := intent.attack_pressed
-			intent.attack_pressed = true
-			if kit is MageKit:
-				kit.tick_links(self, 0.0)
-			var started := try_primary()
-			intent.attack_pressed = current_edge
-			if started:
-				_b3_dodge_c = false
-			return
-		_b3_dodge_c = false
+		else:
+			_b3_dodge_c = false
 	if _b3_inputs.is_empty():
 		# La cadence de tir maintenu reste celle du kit, sans front fictif
 		# ni dernier tir mémorisé après le relâchement.
@@ -1835,5 +1840,8 @@ func _dispatch_b3_attack() -> void:
 	_b3_head_ticks = 0 if _b3_inputs.is_empty() else B3_INPUT_TICKS
 	_b3_in_heavy = kind == B3_HEAVY
 	_b3_promoted = not _b3_inputs.is_empty()
-	if _b3_in_heavy and kit is MageKit:
-		_heavy_buffer = 0.0
+	if _b3_in_heavy:
+		# La lourde a pris la sortie, donc pas de C rétroactif après sa récupération.
+		_b3_dodge_c = false
+		if kit is MageKit:
+			_heavy_buffer = 0.0

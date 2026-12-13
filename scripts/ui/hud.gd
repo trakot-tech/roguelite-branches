@@ -1,11 +1,10 @@
 class_name Hud
 extends CanvasLayer
 ## HUD de prototype. Polices internes >= 12 px (= 36 px à l'écran en plein écran 1080p, x3).
-## Les états de combat restent en haut. L’aide est masquable (F1) et se replie seule.
+## Les commandes de départ attendent un premier déplacement réel. F1 rouvre l'aide.
 
 const STATUS_FONT_SIZE: int = 14
 const HELP_FONT_SIZE: int = 12
-const HELP_AUTO_HIDE: float = 12.0
 ## Début guidé, E8 : taille de l'invite « prendre » / « boire » renforcée (au lieu de HELP_FONT_SIZE).
 const GUIDE_EMPHASIS_FONT_SIZE: int = 14
 const HELP_TEXT := "Flèches/ZQSD : bouger · Espace : saut · Bas + Espace : descendre\nJ ou X : attaque · K ou C : zone · L, V ou Maj : esquive · E : prendre / relever\nSabreur / Mage : I lourde · U défense / bouclier · O percée / éclats · P ultime\nÉchap : pause (aide, options) · Tab : héros (refuge) · F1 : aide\nManette : A saut · X attaque · Y zone · B esquive · LB interagir · Start pause\nSabreur / Mage : RT lourde · LT défense · clic stick G rapide · clic stick D ultime · stick D : visée du Mage"
@@ -66,7 +65,11 @@ var _run: Label
 var _encounter: Label
 var _help_panel: PanelContainer
 var _help_requested: bool = true
-var _help_timer: float = HELP_AUTO_HIDE
+var _intro_help: bool = true
+var _help_hero: Hero
+var _help_encounter: String = ""
+var _help_motion_x: float = 0.0
+var _help_walked: float = 0.0
 var _boss_bar: Control
 var _boss_label: Label
 var _banner: Label
@@ -304,11 +307,14 @@ func _build_help() -> void:
 	var label := Label.new()
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_help_panel.size.x = 624
-	label.text = help_text()
+	label.text = _commands_help_text()
 	_help_label = label
 	label.add_theme_font_size_override("font_size", GameSettings.font(HELP_FONT_SIZE))
 	_help_panel.add_child(label)
 	add_child(_help_panel)
+	_help_requested = GameSettings.help_at_start
+	_intro_help = _help_requested
+	_help_panel.visible = _help_requested
 
 
 func _build_boss_bar() -> void:
@@ -369,12 +375,81 @@ static func help_text() -> String:
 		InputRemap.pad_text(&"heavy"), InputRemap.pad_text(&"guard"), InputRemap.pad_text(&"tech"), InputRemap.pad_text(&"ultimate")]
 
 
+func _commands_help_text() -> String:
+	if _intro_help:
+		return "%s : bouger · %s : sauter\nAide complète : %s → Comment jouer" % [
+			InputHints.key(&"move"), InputHints.key(&"jump"), InputHints.key(&"pause")]
+	if GameSettings.large_text:
+		# La liste complète est déroulante dans « Comment jouer » ; en jeu,
+		# l'aide agrandie tient au-dessus du terrain, sans rapetisser les lettres.
+		return "%s bouger · %s sauter · %s esquiver\n%s attaque · %s lourde · %s zone\n%s défense · %s interagir · %s aide complète" % [
+			InputHints.key(&"move"), InputHints.key(&"jump"), InputHints.key(&"dodge"),
+			InputHints.key(&"attack"), InputHints.key(&"heavy"), InputHints.key(&"zone"),
+			InputHints.key(&"guard"), InputHints.key(&"interact"), InputHints.key(&"pause")]
+	var lines := help_text().split("\n")
+	return "\n".join(lines.slice(4) if InputHints.using_pad else lines.slice(0, 4))
+
+
+func _refresh_help() -> void:
+	var controls := _commands_help_text()
+	if _help_label.text != controls:
+		_help_label.text = controls
+	var size := GameSettings.font(HELP_FONT_SIZE)
+	if _help_label.get_theme_font_size("font_size") != size:
+		_help_label.add_theme_font_size_override("font_size", size)
+	_help_panel.size.y = _help_panel.get_combined_minimum_size().y
+
+
+func show_commands_help() -> void:
+	_intro_help = false
+	_help_requested = true
+	_refresh_help()
+
+
 func toggle_help() -> void:
-	if _help_label != null:
-		_help_label.text = help_text()
-	_help_requested = not _help_panel.visible
-	_help_panel.visible = _help_requested
-	_help_timer = INF
+	if _help_requested:
+		_intro_help = false
+		_help_requested = false
+		_help_panel.hide()
+	else:
+		show_commands_help()
+
+
+func _help_confirm_movement() -> void:
+	if _intro_help:
+		_intro_help = false
+		_help_requested = false
+		_help_panel.hide()
+
+
+func _on_help_gesture(id: StringName) -> void:
+	if id == &"jump":
+		_help_confirm_movement()
+
+
+func _watch_help_movement() -> void:
+	if not _intro_help or not _help_requested or not is_instance_valid(hero):
+		return
+	if _help_hero != hero or _help_encounter != encounter_name:
+		if is_instance_valid(_help_hero) and _help_hero != hero:
+			_help_hero.gesture.disconnect(_on_help_gesture)
+		_help_hero = hero
+		if not hero.gesture.is_connected(_on_help_gesture):
+			hero.gesture.connect(_on_help_gesture)
+		_help_encounter = encounter_name
+		_help_motion_x = hero.global_position.x
+		_help_walked = 0.0
+		return
+	var dx := hero.global_position.x - _help_motion_x
+	_help_motion_x = hero.global_position.x
+	# Une touche contre un mur, un recul subi et une téléportation de secteur ne valent pas une marche.
+	if hero.state == Hero.State.NORMAL and absf(hero.intent.move) > 0.3 \
+			and signf(dx) == signf(hero.intent.move) and absf(dx) <= 16.0:
+		_help_walked += absf(dx)
+	else:
+		_help_walked = 0.0
+	if _help_walked >= 8.0:
+		_help_confirm_movement()
 
 
 func _input(event: InputEvent) -> void:
@@ -403,9 +478,9 @@ func _boss() -> Enemy:
 
 
 func _process(delta: float) -> void:
-	_help_timer -= delta
-	if _help_timer <= 0.0:
-		_help_requested = false
+	_watch_help_movement()
+	if _help_requested:
+		_refresh_help()
 	_encounter.text = encounter_name
 	_hint.text = gate_hint
 	var parts: Array[String] = []

@@ -17,6 +17,7 @@ var _buttons: Dictionary = {}  # "id|k" ou "id|p" -> Button
 var _listen_id: StringName = &""
 var _listen_pad: bool = false
 var _listen_left: float = 0.0
+var _listen_seconds: int = 0
 var _stick: Button
 var _preset: Button
 ## Gâchettes déjà enfoncées au début de l'attente (« manette|code ») : ignorées jusqu'à leur relâchement.
@@ -28,10 +29,14 @@ func _ready() -> void:
 	var title := _label("Commandes", GameSettings.FONT_ENLARGED)
 	title.add_theme_font_override("font", GameSettings.TITLE_FONT)
 	add_child(title)
-	var hint := _label("Choisir une case puis appuyer sur la nouvelle commande (Échap ou %s : annuler)." % InputRemap.pad_name(JOY_BUTTON_START), 12)
+	var hint := _label("Choisissez une case, puis la nouvelle commande. Échap et Start (Options) sont fixes : la pause reste toujours accessible. Pendant l’attente, ils annulent.", 12)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size = Vector2(430, 0)
 	add_child(hint)
+	_status = _label("", 12)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.custom_minimum_size = Vector2(430, 0)
+	add_child(_status)
 	var pad_row := HBoxContainer.new()
 	pad_row.add_theme_constant_override("separation", 8)
 	add_child(pad_row)
@@ -65,10 +70,6 @@ func _ready() -> void:
 		_grid.add_child(action_label)
 		_buttons["%s|k" % id] = _cell(id, false)
 		_buttons["%s|p" % id] = _cell(id, true)
-	_status = _label("", 12)
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.custom_minimum_size = Vector2(430, 0)
-	add_child(_status)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	add_child(row)
@@ -151,6 +152,7 @@ func _start_listening(id: StringName, pad: bool) -> void:
 	_listen_id = id
 	_listen_pad = pad
 	_listen_left = LISTEN_TIMEOUT
+	_listen_seconds = 0
 	_held_triggers.clear()
 	for d: int in Input.get_connected_joypads():
 		for axis: JoyAxis in [JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
@@ -158,13 +160,22 @@ func _start_listening(id: StringName, pad: bool) -> void:
 				_held_triggers["%d|%d" % [d, InputRemap.PAD_AXIS_BASE + axis]] = true
 	var b: Button = _buttons["%s|%s" % [id, "p" if pad else "k"]]
 	b.text = "Appuyez sur…"
-	_say("%s : appuyez sur %s (Échap ou %s : annuler)." % [InputRemap.label_of(id), "un bouton ou une gâchette" if pad else "une touche", InputRemap.pad_name(JOY_BUTTON_START)])
+	_show_countdown()
+
+
+func _show_countdown() -> void:
+	var seconds := ceili(_listen_left)
+	if seconds == _listen_seconds:
+		return
+	_listen_seconds = seconds
+	_say("%s : appuyez sur %s · %d s." % [InputRemap.label_of(_listen_id), "un bouton ou une gâchette" if _listen_pad else "une touche", seconds])
 
 
 func cancel_listening() -> void:
 	if is_listening():
 		var cell: Button = _buttons["%s|%s" % [_listen_id, "p" if _listen_pad else "k"]]
 		_listen_id = &""
+		_say("Attente annulée. Commande inchangée.")
 		refresh()
 		if is_visible_in_tree():
 			cell.grab_focus()
@@ -175,7 +186,9 @@ func _process(delta: float) -> void:
 		_listen_left -= delta
 		if _listen_left <= 0.0:
 			cancel_listening()
-			_say("Attente annulée.")
+			_say("Temps écoulé. Commande inchangée.")
+		else:
+			_show_countdown()
 
 
 ## Applique la commande captée (appelée par _input ; publique pour les tests).
@@ -222,7 +235,6 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		if k.physical_keycode == KEY_ESCAPE:
 			cancel_listening()
-			_say("Attente annulée.")
 		elif not _listen_pad:
 			commit(int(k.physical_keycode))
 	elif event is InputEventJoypadButton:
@@ -232,7 +244,6 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		if j.button_index == JOY_BUTTON_START:
 			cancel_listening()
-			_say("Attente annulée.")
 		elif _listen_pad:
 			commit(int(j.button_index))
 

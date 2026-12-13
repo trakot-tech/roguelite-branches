@@ -779,6 +779,7 @@ func test_u6_old_settings_file_compatible() -> void:
 func test_u6_options_panel_remap_flow() -> void:
 	_u6_reset_all()
 	var panel := OptionsPanel.new()
+	panel.process_mode = Node.PROCESS_MODE_ALWAYS  # même contexte hérité que PauseMenu
 	var closed: Array[bool] = []
 	panel.closed.connect(func() -> void: closed.append(true))
 	t.add_child(panel)
@@ -806,6 +807,7 @@ func test_u6_options_panel_remap_flow() -> void:
 	var pjump: Button = rp._buttons["jump|p"]
 	var pleft: Button = rp._buttons["move_left|p"]
 	t.check(kjump.focus_mode == Control.FOCUS_ALL and pjump.focus_mode == Control.FOCUS_ALL and pleft.disabled, "U6 : cases clavier et manette navigables ; deplacement manette non modifiable")
+	var initial_cfg := FileAccess.get_file_as_bytes(GameSettings.path())
 	kjump.pressed.emit()
 	t.check(rp.is_listening(), "U6 : valider une case attend la nouvelle commande")
 	var ev := InputEventKey.new()
@@ -813,13 +815,38 @@ func test_u6_options_panel_remap_flow() -> void:
 	ev.pressed = true
 	rp._input(ev)
 	t.check(not rp.is_listening() and _u6_has_key(&"jump", KEY_G) and kjump.text == "G", "U6 : touche captee -> appliquee immediatement et affichee")
-	# Echap annule sans rien changer, et ne ferme pas le panneau.
+	# Le compte à rebours est visible immédiatement et suit le temps écoulé.
+	var saved_commands := FileAccess.get_file_as_bytes(GameSettings.path())
+	var saved_cfg := ConfigFile.new()
+	t.check(saved_cfg.load(GameSettings.path()) == OK and saved_cfg.get_value("commandes", "clavier_jump") == [KEY_G]
+		and saved_commands != initial_cfg, "D5 : une affectation validée, elle, est enregistrée")
+	var before_remap := InputRemap.custom.duplicate(true)
+	var viewport := rp.get_viewport()
+	var fixed_copy: String = (rp.get_child(1) as Label).text
+	t.check(fixed_copy.contains("Échap et Start (Options) sont fixes") and fixed_copy.contains("pause reste toujours accessible"), "D5 : commandes fixes et raison visibles")
 	kjump.pressed.emit()
+	t.check(rp._status.is_visible_in_tree() and rp._status.text.contains("6 s."), "D5 : 6 s affichées dès l'entrée en capture")
+	var was_paused := t.get_tree().paused
+	t.get_tree().paused = true
+	await t.get_tree().create_timer(1.1).timeout
+	t.check(rp.is_listening() and rp._status.text.contains("5 s."), "D5 : le délai descend à 5 s pendant une pause réelle")
+	# Echap traverse la vraie chaîne d'événements et annule sans fermer le panneau.
 	var esc := InputEventKey.new()
 	esc.physical_keycode = KEY_ESCAPE
 	esc.pressed = true
-	rp._input(esc)
-	t.check(not rp.is_listening() and _u6_has_key(&"jump", KEY_G) and closed.is_empty(), "U6 : Echap annule l'attente sans modifier ni quitter")
+	viewport.push_input(esc)
+	t.check(not rp.is_listening() and rp.is_visible_in_tree() and kjump.has_focus() and closed.is_empty()
+		and rp._status.text.contains("Commande inchangée") and InputRemap.custom == before_remap
+		and _u6_has_key(&"jump", KEY_G) and FileAccess.get_file_as_bytes(GameSettings.path()) == saved_commands,
+		"D5 : Échap annule en place, rend le focus, ne modifie ni commande active ni fichier")
+	kjump.pressed.emit()
+	await t.get_tree().create_timer(5.1).timeout
+	t.check(rp.is_listening() and rp._status.text.contains("1 s."), "D5 : dernière seconde visible sans 0 intermédiaire")
+	await t.get_tree().create_timer(1.0).timeout
+	t.get_tree().paused = was_paused
+	t.check(not rp.is_listening() and rp._status.text.contains("Temps écoulé") and kjump.has_focus()
+		and InputRemap.custom == before_remap and FileAccess.get_file_as_bytes(GameSettings.path()) == saved_commands,
+		"D5 : expiration à 6 s, sans écrire ni changer la commande")
 	# Manette : bouton capte ; Start annule.
 	pjump.pressed.emit()
 	var jb := InputEventJoypadButton.new()
@@ -832,8 +859,13 @@ func test_u6_options_panel_remap_flow() -> void:
 	var st := InputEventJoypadButton.new()
 	st.button_index = JOY_BUTTON_START
 	st.pressed = true
-	rp._input(st)
-	t.check(not rp.is_listening() and _u6_has_pad(&"jump", JOY_BUTTON_LEFT_SHOULDER), "U6 : Start annule l'attente a la manette")
+	var saved_pad := FileAccess.get_file_as_bytes(GameSettings.path())
+	viewport.push_input(st)
+	t.check(not rp.is_listening() and rp.is_visible_in_tree() and pjump.has_focus() and _u6_has_pad(&"jump", JOY_BUTTON_LEFT_SHOULDER)
+		and FileAccess.get_file_as_bytes(GameSettings.path()) == saved_pad, "D5 : Start annule sans modifier ni écrire la commande manette")
+	t.check(esc.is_action_pressed(&"pause") and st.is_action_pressed(&"pause")
+		and InputRemap.is_reserved(KEY_ESCAPE, false) and InputRemap.is_reserved(JOY_BUTTON_START, true),
+		"D5 : Échap et Start restent réservés et liés à Pause après remappage")
 	# Une touche clavier n'est pas prise pour une commande manette (et inversement).
 	pjump.pressed.emit()
 	rp._input(ev)

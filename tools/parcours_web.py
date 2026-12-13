@@ -242,6 +242,9 @@ async def main() -> int:
         t_play = time.time()
         await pg.wait_for_timeout(3000)
         await shot(pg, "cartons")
+        for _ in range(3):
+            await tap(pg, "Enter")
+            await pg.wait_for_timeout(300)
         s = await until(pg, lambda s: s.get("secteur") == "refuge", 120)
         timings["jouer_vers_refuge_s"] = round(time.time() - t_play, 1)
         record("menu -> Jouer en solo -> refuge (cartons compris)", s is not None, t, f"{timings['jouer_vers_refuge_s']} s")

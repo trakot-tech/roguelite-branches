@@ -39,6 +39,7 @@ func run(runner: Node) -> void:
 	await test_bag_no_damage()
 	await test_invites_devices()
 	await test_cards()
+	await test_controls_help()
 	await test_fast_departure_normal_launch()
 	await test_review_fixes()
 	await test_skip()
@@ -541,6 +542,7 @@ func test_cards() -> void:
 		and c.current_text() == GuideTexts.text("guide.carton.1") and c.skip_text() == GuideTexts.shown("guide.carton.passer") and c.skip_text().contains("Échap"),
 		"E0 : cartons joués entre « Jouer » et l'arrivée au Refuge (aucune arène dessous), mention « %s »" % (c.skip_text() if c else ""))
 	t.check(m.get_tree().auto_accept_quit, "E0 : la fermeture de la fenêtre reste prioritaire (système, sans confirmation détournée)")
+	t.check(c.continue_text().contains("Entrée"), "E0 : la touche réellement liée de suite est affichée au clavier")
 	var screen0: StringName = m.current_screen()
 	var focus0: Control = m.get_viewport().gui_get_focus_owner()
 	key_event(KEY_TAB, true)
@@ -550,13 +552,34 @@ func test_cards() -> void:
 	await t._frames(2)
 	t.check(m.current_screen() == screen0 and m.get_viewport().gui_get_focus_owner() == focus0 and launched.is_empty(),
 		"E0 : Tab et les flèches n'atteignent ni le menu ni le jeu pendant les cartons")
-	await t._frames(int(GuideCards.CARD_TIME * 60.0) + 4)
-	t.check(c.index == 1 and c.current_text() == GuideTexts.text("guide.carton.2"), "E0 : le carton avance seul après 4 s")
+	await t._frames(13 * 60)
+	t.check(is_instance_valid(c) and c.index == 0 and launched.is_empty(), "E0 : après 13 s sans commande, aucun carton ne s'avance")
 	key_event(KEY_SPACE, true)
 	await t._frames(1)
-	key_event(KEY_SPACE, false)
+	var echo := InputEventKey.new()
+	echo.keycode = KEY_SPACE
+	echo.physical_keycode = KEY_SPACE
+	echo.pressed = true
+	echo.echo = true
+	Input.parse_input_event(echo)
+	key_event(KEY_SPACE, true)
 	await t._frames(2)
-	t.check(c.index == 2 and c.current_text() == GuideTexts.text("guide.carton.3"), "E0 : Espace (saut) avance au carton 3")
+	t.check(c.index == 1 and c.current_text() == GuideTexts.text("guide.carton.2"),
+		"E0 : Espace avance une fois ; écho et deuxième pression sans relâcher ne font rien")
+	key_event(KEY_SPACE, false)
+	await t._frames(1)
+	var saved_style := GameSettings.pad_style_mode
+	GameSettings.pad_style_mode = 2
+	pad_event(JOY_BUTTON_A, true)
+	await t._frames(1)
+	pad_event(JOY_BUTTON_A, true)
+	await t._frames(1)
+	t.check(c.index == 2 and c.current_text() == GuideTexts.text("guide.carton.3")
+		and c.continue_text().contains("Croix") and c.continue_text().contains("jouer") and c.skip_text().contains("Options"),
+		"E0 : bouton physique simulé (Croix/Options réels), nouvel appui seulement, indication du dernier carton")
+	pad_event(JOY_BUTTON_A, false)
+	GameSettings.pad_style_mode = saved_style
+	await t._frames(2)
 	# Fermer le dernier carton avec l'attaque MAINTENUE : rien ne part tant qu'elle n'est pas relâchée.
 	act(&"attack", true)
 	await t._frames(20)
@@ -590,6 +613,52 @@ func test_cards() -> void:
 	m3.queue_free()
 	await t._frames(2)
 	fresh_player()
+
+
+func test_controls_help() -> void:
+	var settings := [GameSettings.help_at_start, GameSettings.large_text]
+	GameSettings.help_at_start = true
+	GameSettings.large_text = false
+	InputHints.using_pad = false
+	var arena := await new_arena(false, {"guide": false})
+	var hud := arena.hud
+	var hero := arena.local_hero()
+	await t._frames(13 * 60)
+	var view := arena.get_viewport().get_visible_rect()
+	t.check(hud.is_help_visible() and hud._intro_help and hud._help_label.get_theme_font_size("font_size") == 12
+		and view.size.x > view.size.y and view.encloses(hud._help_panel.get_rect()),
+		"D3 : aide initiale visible dans le paysage au-delà de 12 s, taille 12",
+		{"viewport": str(view), "panel": str(hud._help_panel.get_rect())})
+	hero.set_physics_process(false)
+	hero.intent.move = 1.0
+	await t._frames(5)
+	t.check(hud.is_help_visible() and hud._intro_help, "D3 : l'intention bloquée sans déplacement n'efface pas l'aide")
+	hero.set_physics_process(true)
+	var old_x := hero.position.x
+	await t._frames(22)
+	t.check(hero.position.x - old_x >= 8.0 and not hud.is_help_visible() and not hud._intro_help,
+		"D3 : une vraie marche confirmée replie la consigne initiale")
+	GameSettings.large_text = true
+	key_event(KEY_ESCAPE, true)
+	await t._frames(1)
+	key_event(KEY_ESCAPE, false)
+	t.check(arena.pause_menu.visible, "D3 : vraie commande Échap ouvre la pause")
+	arena.pause_menu._btn_help.pressed.emit()
+	await t._frames(1)
+	t.check(arena.pause_menu._title.text == "Comment jouer" and arena.pause_menu._btn_hud_help.is_visible_in_tree()
+		and arena.pause_menu._text.get_theme_font_size("font_size") == 24,
+		"D3 : chemin Comment jouer en pause, texte agrandi effectif et relance proposée")
+	arena.pause_menu._btn_hud_help.pressed.emit()
+	hero.intent.move = 0.0
+	await t._frames(5)
+	t.check(not arena.pause_menu.visible and not arena.get_tree().paused and hud.is_help_visible()
+		and hud._help_label.get_theme_font_size("font_size") == 24
+		and view.encloses(hud._help_panel.get_rect()),
+		"D3 : réouverture visible en jeu dans le paysage, taille 24 réelle",
+		{"viewport": str(view), "panel": str(hud._help_panel.get_rect())})
+	GameSettings.help_at_start = settings[0]
+	GameSettings.large_text = settings[1]
+	await free_arena(arena)
 
 
 ## Départ rapide par le parcours de lancement NORMAL (menu -> cartons -> Refuge), solo puis hôte : sorti en < 5 s.
