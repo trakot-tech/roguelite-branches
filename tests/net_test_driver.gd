@@ -86,6 +86,11 @@ func _ready() -> void:
 		# 9 : dernière version avant l’activation du Geôlier en coop.
 		net.test_protocol = int(_arg("--protocol", "99"))
 	match scenario:
+		"relay_client":
+			if _has_arg("--rescue-reaper-profile"):
+				_lot5_unlock_reaper()
+				check(arena.profile.faucheuse_unlocked() and arena.profile.save(arena.profile_path),
+					"Secours Faucheuse : vrai profil initial débloqué dans le dossier invité de recette")
 		"rescue_restart":
 			_verify_rescue_restart.call_deferred()
 		"rescue_full_peer":
@@ -3353,6 +3358,12 @@ func _exercise_coop_rescue() -> void:
 	if mode == "replace_off":
 		await _rescue_check_off_peers()
 		return
+	var lock_reaper := mode == "hero_lock"
+	if lock_reaper:
+		check(net.guest_faucheuse_unlocked and guest.data.hero_id == &"faucheuse",
+			"Secours Faucheuse : l’invité joue réellement la Faucheuse avant la coupure")
+		guest.health.hp = 37
+		guest.loadout.add(&"echo_frappe")
 	var visit: int = arena.sector_version
 	var path := SaveStore.recovery_path(arena.save_dir)
 	var before := _split_disk_fingerprints()
@@ -3417,6 +3428,9 @@ func _exercise_coop_rescue() -> void:
 	var missile_foot := missile.global_position
 	var hp := host.health.hp
 	var reserve := net._reserve_left
+	var reaper_hp := guest.health.hp
+	var reaper_max := guest.health.max_hp
+	var reaper_gear := guest.loadout.to_net()
 	# Laisser le vrai versement arriver à échéance pendant le gel. L’écriture
 	# est déjà bloquée par le candidat ; restaurer uniquement cette fixture.
 	const PROBE_GAIN := "recette-secours-gel"
@@ -3436,7 +3450,7 @@ func _exercise_coop_rescue() -> void:
 	check(not queued and net._coop_pending_batch("host").has(PROBE_GAIN)
 		and _split_profile() == host_xp and net._coop_reward_retry_ms == 0,
 		"Secours : un reçu prêt à verser n’est ni écrit, ni payé, ni consommé pendant le gel")
-	if mode != "return":
+	if mode not in ["return", "hero_lock"]:
 		net._coop_reward_outbox = rewards_before
 		net._coop_reward_retry_ms = retry_before
 		net._coop_reward_dirty = dirty_before
@@ -3489,6 +3503,42 @@ func _exercise_coop_rescue() -> void:
 			and arena.world.expedition_log.size() == closes + 1 and arena.world.expedition_log.back().get("outcome") == "abandon",
 			"Secours : Abandonner confirmé lève le gel et clôture une seule fois")
 		return
+	if mode == "menu":
+		await wait_s(0.65)  # laisser sortir le refus fiable avant de fermer l’hôte
+		arena.hud._rescue_menu.pressed.emit()
+		check(arena.pause_menu.visible and arena.pause_menu.to_menu
+			and arena.pause_menu._confirmed_quit_effect == &"abandon" and arena.pause_menu._btn_a.has_focus(),
+			"Secours menu : vrai bouton, abandon annoncé, Annuler par défaut")
+		arena.pause_menu._btn_a.pressed.emit()
+		arena.pause_menu._btn_a.pressed.emit()  # de retour dans Pause, Reprendre donne le focus au secours
+		await wait_s(0.25)
+		check(arena.coop_rescue_waiting() and get_tree().paused and _split_disk_fingerprints() == before
+			and deadline == arena._coop_rescue_deadline_ms and arena.hud._rescue_menu.is_visible_in_tree(),
+			"Secours menu : Annuler conserve le gel, la limite et les fichiers")
+		arena.hud._rescue_menu.pressed.emit()
+		var tree := get_tree()
+		var root_save := arena.save_dir
+		var world_file := SaveStore.world_path(root_save)
+		var run_id: String = arena.run[SaveStore.DEFEAT_RUN_ID]
+		var closes: int = arena.world.expedition_log.size()
+		var passed := _passed
+		var failed := _failed
+		GameSettings.intro_seen = true  # fixture : tester le vrai menu, pas le premier accueil
+		tree.scene_changed.connect(func() -> void:
+			await tree.create_timer(0.25).timeout
+			var menu := tree.current_scene as MainMenu
+			var history: Array = SaveStore.read(world_file, "monde").get("world", {}).get("expedition_log", [])
+			var count := history.filter(func(e: Dictionary) -> bool:
+				return e.get("outcome") == "abandon" and e.get(SaveStore.DEFEAT_RUN_ID) == run_id).size()
+			var ok := menu != null and not tree.paused and not SaveStore.recovery_exists(root_save)
+			ok = ok and history.size() == closes + 1 and count == 1
+			print("NET %s Secours menu : vrai écran principal, moteur dégelé, abandon durable unique" % ["ok   " if ok else "ECHEC"])
+			print("NETRESULT: %d ok, %d echec(s)" % [passed + int(ok), failed + int(not ok)])
+			tree.quit(0 if ok and failed == 0 else 1), CONNECT_ONE_SHOT)
+		arena.pause_menu._btn_b.pressed.emit()
+		await tree.create_timer(5.0).timeout
+		check(false, "Secours menu : la confirmation n’a pas ouvert le menu")
+		return
 	if mode == "quit":
 		var closes: int = arena.world.expedition_log.size()
 		arena.quit_after_abandon = false
@@ -3506,11 +3556,11 @@ func _exercise_coop_rescue() -> void:
 			and arena.world.expedition_log.size() == closes + 1 and arena.world.expedition_log.back().get("outcome", "") == "abandon",
 			"Secours : fermeture confirmée déverrouille le moteur et clôt l’expédition en abandon")
 		return
-	if mode in ["return", "late"]:
+	if mode in ["return", "late", "hero_lock"]:
 		# Fixture : exiger un registre de clan jamais reçu, pour que son
 		# arrivée soit capable de réécrire la reprise sans le gel.
 		arena._guest_roster_received = false
-		if mode == "return":
+		if mode in ["return", "hero_lock"]:
 			_write_marker("premier retour interrompu")
 			var first := await wait_until(net.guest_connected, 9.0)
 			check(first and net._guest_gated() and arena._coop_rescue_countdown_until == -1,
@@ -3540,6 +3590,10 @@ func _exercise_coop_rescue() -> void:
 		check(arena.coop_rescue_waiting() and net._guest_gated() and get_tree().paused
 			and arena._coop_rescue_countdown_until == -1 and guest.global_position == foot,
 			"Secours : même jeton accepté, même pied ; aucune reprise avant ACK de carte")
+		if lock_reaper:
+			check(not net.guest_faucheuse_unlocked and guest.data.hero_id == &"faucheuse"
+				and guest.health.hp == reaper_hp and guest.health.max_hp == reaper_max and guest.loadout.to_net() == reaper_gear,
+				"Secours Faucheuse : profil revenu verrouillé, héros/PV/équipement intacts avant l’ACK")
 		if mode == "late":
 			arena._coop_rescue_deadline_ms = Time.get_ticks_msec() + 750  # fixture : tester le bord séparément
 			var expired := await wait_until(func() -> bool: return not arena.coop_rescue_waiting(), 3.0)
@@ -3563,6 +3617,11 @@ func _exercise_coop_rescue() -> void:
 		var guest_view := await report()
 		check(guest_view.get("rescue_frozen", false) and guest_view.get("local_pos", Vector2.INF) == foot,
 			"Secours : le vrai client reçoit le gel, reste au pied exact et ne prédit pas")
+		if lock_reaper:
+			var remote: Dictionary = guest_view.get("heroes", {}).get(NetSync.GUEST_SLOT, {})
+			check(guest_view.get("my_hero", &"") == &"faucheuse" and remote.get("hp") == reaper_hp
+				and guest_view.get("my_loadout", []) == reaper_gear and guest.data.hero_id == &"faucheuse",
+				"Secours Faucheuse : le client voit aussi son héros intact pendant le 3")
 		check(net._rescue_roster_peer == net._guest_peer and not arena._guest_roster_received and _split_disk_fingerprints() == before,
 			"Secours : arrivée du vrai registre de clan différée sans écriture")
 		for digit: int in [2, 1]:
@@ -3570,6 +3629,10 @@ func _exercise_coop_rescue() -> void:
 			check(seen and get_tree().paused and guest.global_position == foot
 				and guest.health.invulnerable_time <= 0.0 and _split_disk_fingerprints() == before,
 				"Secours : %d affiché, simulation et disque toujours gelés" % digit)
+			if lock_reaper:
+				check(guest.data.hero_id == &"faucheuse" and guest.health.hp == reaper_hp
+					and guest.health.max_hp == reaper_max and guest.loadout.to_net() == reaper_gear,
+					"Secours Faucheuse : héros/PV/équipement restent figés pendant le %d" % digit)
 		var back := await wait_until(func() -> bool: return not arena.coop_rescue_waiting(), 2.0)
 		check(back and not get_tree().paused and Time.get_ticks_msec() >= ready_at
 			and Time.get_ticks_msec() - ready_at <= 150 and guest.health.invulnerable_time <= 0.0
@@ -3579,9 +3642,17 @@ func _exercise_coop_rescue() -> void:
 		if not back:
 			arena._end_coop_rescue()
 			return
+		if lock_reaper:
+			var scaled := floori(float(reaper_hp) * guest.health.max_hp / reaper_max)
+			check(guest.data.hero_id == &"sabreur" and guest.health.max_hp == 100
+				and guest.health.hp == scaled and guest.loadout.to_net() == reaper_gear,
+				"Secours Faucheuse : premier instant dégelé déjà en Sabreur, PV proportionnels et relique compatible conservée")
 		var resumed := await report_until(func(v: Dictionary) -> bool: return not v.get("rescue_frozen", true), 2.0)
 		check(not resumed.is_empty() and arena._guest_roster_received and net._rescue_roster_peer == 0,
 			"Secours : le client confirme sa sortie de gel ; registre appliqué une fois")
+		if lock_reaper:
+			check(resumed.get("my_hero", &"") == &"sabreur" and resumed.get("my_loadout", []) == reaper_gear,
+				"Secours Faucheuse : le vrai client ne récupère les commandes qu’en Sabreur")
 		var want_xp := int(host_xp.get("xp", 0)) + 7
 		var paid := await wait_until(func() -> bool: return not net._coop_pending_batch("host").has(PROBE_GAIN), 3.0)
 		check(paid and _profile_xp() == want_xp, "Secours : le vrai reçu en attente verse 7 XP une fois au dégel")

@@ -1,0 +1,16 @@
+{
+"version": 2,
+"members": {"sabreur": 123, "mage": 456},
+"techniques": [&"prison_givre"],
+"expeditions_played": 11,
+"counted": ["51:10", "51:11"],
+"progress": {
+  "gold": 125, "essence": 5,
+  "heroes": {
+    &"faucheuse": {"xp": 700, "nodes": [&"serviteurs_renforces", &"fureur_des_morts"], "paths": [&"necromancienne"], "path": &"necromancienne", "weapon": 1, "stats": {&"raises": 107}}
+  }
+},
+"coop_receipts": {"fixture-duo-001": true, "fixture-duo-002": true},
+"retenue_note": true,
+"reaper_quest": {"version": 1, "souls": {"biome_puits": true, "biome_cretes": true, "biome_foret": true}, "secret_boss_defeated": true}
+}

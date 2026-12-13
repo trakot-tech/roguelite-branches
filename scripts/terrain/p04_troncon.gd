@@ -1,7 +1,7 @@
 class_name P04Troncon
 extends RefCounted
 ## Dossier P04 : lit un tronçon candidat (JSON) et le convertit en TerrainGrid + points d'apparition,
-## au format déjà attendu par SectorValidator. Rien ici n'est branché sur les parties.
+## au format attendu par SectorValidator, puis raccord optionnel à la Descente native.
 
 const PILOT_PATH: String = "res://data/p04/troncon_pilote.json"
 
@@ -62,3 +62,69 @@ static func build(data: Dictionary) -> Dictionary:
 		"grid": grid,
 		"spawns": {"entry": Vector2(float(entry[0]), float(entry[1])), "exit": Vector2(float(exit_foot[0]), float(exit_foot[1]))},
 	}
+
+
+const PILOT_ID := "rb2_puits_niche"
+const PILOT_SHA := "61c023b39aaf0511dfaf2b8b28dfea6b25d98f3b6c1d50d1243b00fe011c1d3f"
+const RUN_FIELD := "p04_g04_descente"
+const FLAG := "p04_g04_puits"
+const SAVE_DIR := "user://p04_g04_puits"
+static var test_save_dir: String = ""
+
+
+static func save_dir() -> String:
+	if not OS.has_feature("web") and test_save_dir.begins_with("user://test_p04_g04_"):
+		return test_save_dir
+	return SAVE_DIR
+
+
+static func requested(cfg: Dictionary) -> bool:
+	return (not OS.has_feature("web") and cfg.get(FLAG) == true and cfg.get("mode") == "solo"
+		and not cfg.get("organica_trial", false) and not cfg.get("organica_web_trial", false)
+		and not cfg.get("dev", false) and not cfg.has("encounter"))
+
+
+## Variante de terrain de la Descente native, pas un nouveau nœud du graphe.
+## Première tranche = franchissement physique. Pas de rencontre ou de récompense ajoutée.
+static func assemble_descente(def: Dictionary) -> Dictionary:
+	if def.is_empty() or not def["entries"].has("from_antre"):
+		return {}
+	var data := load_data()
+	if data.get("id") != PILOT_ID or geometry_sha256(data) != PILOT_SHA:
+		return {}
+	var built := build(data)
+	if built.is_empty():
+		return {}
+	var grid: TerrainGrid = built["grid"]
+	var feet: Dictionary = built["spawns"]
+	var west: Vector2 = feet["entry"]
+	var east: Vector2 = feet["exit"]
+	var arrive := west + Vector2(32, 0)
+	var from_antre := east - Vector2(32, 0)
+	if not grid.body_clear(arrive) or not grid.body_clear(from_antre):
+		return {}
+	var gates: Array = def["gates"]
+	if gates.size() != 2 or gates[0]["id"] != &"puits_passage" or gates[1]["id"] != &"puits_retour":
+		return {}
+	gates[0]["rect"] = Rect2(east - Vector2(14, 60), Vector2(28, 60))
+	gates[0]["requires_clear"] = false
+	gates[1]["rect"] = Rect2(west - Vector2(14, 60), Vector2(28, 60))
+	def["entries"] = {"arrival": arrive, "from_antre": from_antre}
+	def["title"] = "Les Puits — Descente (tronçon d’essai)"
+	def["kind"] = "room"
+	def["terrain"] = grid
+	def["solid"] = SectorBuilder.solid_rects(grid)
+	def["platforms"] = grid.one_way_rects()
+	def["hazards"] = grid.hazard_rects()
+	var size := grid.size_px()
+	def["width"] = size.x
+	def["height"] = size.y
+	def["top"] = grid.origin.y
+	def["bottom"] = grid.origin.y + size.y
+	for key: String in ["grunts", "lanceurs", "dummies", "trouvailles", "sources", "fragile"]:
+		def[key] = []
+	for key: String in ["nav_terrain", "nav", "nav_main_plan", "miniboss_post", "tier_boss"]:
+		def.erase(key)
+	def["boss"] = null
+	def["room_terrain"] = {"p": PILOT_ID, "v": 1, "c": SiteDug.identity_checksum(grid, def)}
+	return def

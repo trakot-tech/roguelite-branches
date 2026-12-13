@@ -554,6 +554,10 @@ func _is_organica_web_trial() -> bool:
 	return not dev_mode and save_dir == MainMenu.organica_web_save_dir() and MainMenu.is_organica_web_launch(net_config)
 
 
+func _is_p04_g04_trial() -> bool:
+	return save_dir == P04Troncon.save_dir() and P04Troncon.requested(net_config)
+
+
 func _open_organica_web_recovery(snap: Dictionary, path: String) -> void:
 	if snap.is_empty() and not SaveStore.recovery_exists(save_dir):
 		_start_organica_web_trial()
@@ -1133,7 +1137,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 				if descent.is_empty():
 					descent = SectorBuilder.draw_puits_descent(world.world_seed, int(run["expedition"]))
 				room = BiomeLayout.room_def(id, descent, _layout_has_returns(), _layout_has_secret(),
-					_layout_has_altar(), _layout_has_merchant())
+					_layout_has_altar(), _layout_has_merchant(), run.get(P04Troncon.RUN_FIELD, "") == P04Troncon.PILOT_ID)
 				if not room.is_empty():
 					run["puits_descent"] = descent
 			elif _organica_room_id(id) >= 0:
@@ -1566,7 +1570,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if id == SectorDefs.START and _arrival_banner != "":
 		hud.banner = _arrival_banner
 		_arrival_banner = ""
-		if not _arrival_report.is_empty() and not _is_remote_view():
+		if not _arrival_report.is_empty() and not _is_remote_view() and not _coop_rescue_leaving_to_menu:
 			hud.show_report(_arrival_report)
 		_arrival_report = {}
 	if _save_alert != "":
@@ -2732,6 +2736,8 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 				break
 		if destination == BiomeLayout.ENTRY:
 			run["puits_layout_version"] = BiomeLayout.MERCHANT_VERSION
+			if _solo_biome_rooms() and _is_p04_g04_trial() and not coop_biomes_active:
+				run[P04Troncon.RUN_FIELD] = P04Troncon.PILOT_ID
 			if _coop_map_travel:
 				var identity: Dictionary = _coop_travel_pending.get("identity", {})
 				var params: Dictionary = identity.get("params", {})
@@ -2751,6 +2757,8 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 		_poulie_crossing = false
 		if starts_rooms:
 			run.erase("puits_layout_version")
+			if destination == BiomeLayout.ENTRY and _is_p04_g04_trial():
+				run.erase(P04Troncon.RUN_FIELD)
 			if coop_biomes_active:
 				run.erase("puits_descent")
 			run["biome"] = previous_biome
@@ -5311,6 +5319,9 @@ func _recovery_header_problem(snap: Dictionary) -> String:
 	var close_rooms := room_format and bool(net_config.get("close_room_recovery", false))
 	var coop := _is_coop_recovery(snap)
 	var saved_run: Dictionary = snap["run"]
+	if saved_run.has(P04Troncon.RUN_FIELD) and (saved_run[P04Troncon.RUN_FIELD] != P04Troncon.PILOT_ID
+			or not _is_p04_g04_trial() or not room_format or coop):
+		return "reprise réservée au tronçon G04"
 	if saved_run.has(WorldGraph.EXTENDED_FIELD) and (not WorldGraph.extended_enabled(saved_run)
 			or (coop and not organica_rooms) or not room_format):
 		return "version du parcours étendu indisponible"
@@ -5421,7 +5432,8 @@ func _room_recovery_problem(snap: Dictionary) -> String:
 		return "état de visite des Puits invalide"
 	if not pin.get("fingerprint") is String or pin.get("fingerprint") != BiomeLayout.fingerprint(plan):
 		return "empreinte du plan des Puits incompatible"
-	var def := BiomeLayout.room_def(id, descent, returns, secret, altar, merchant)
+	var pilot: bool = saved_run.get(P04Troncon.RUN_FIELD, "") == P04Troncon.PILOT_ID
+	var def := BiomeLayout.room_def(id, descent, returns, secret, altar, merchant, pilot)
 	if def.is_empty() or (id != BiomeLayout.DESCENTE and BiomeLayout.descent_def(descent).is_empty()):
 		return "terrain des Puits indisponible ou incompatible"
 	if not entry is String or not def["entries"].has(entry):
@@ -5962,6 +5974,7 @@ var _coop_rescue_countdown_until: int = -1
 var _coop_rescue_countdown_peer: int = 0
 var _coop_rescue_net_mode: ProcessMode
 var _coop_rescue_hud_mode: ProcessMode
+var _coop_rescue_leaving_to_menu: bool = false
 
 
 func coop_rescue_waiting() -> bool:
@@ -5992,6 +6005,7 @@ func _try_coop_rescue(guest: Hero) -> bool:
 	if pause_menu != null and pause_menu.visible:
 		pause_menu.close() # le secours prend le focus, sans arrêter la fenêtre
 	hud.rescue_abandon_confirmed.connect(_abandon_coop_rescue)
+	hud.rescue_menu_requested.connect(_open_coop_rescue_menu)
 	_set_rescue_banner("Partenaire déconnecté – attente 1:00")
 	tree.paused = true
 	return true
@@ -6003,6 +6017,10 @@ func _end_coop_rescue(returned: bool = false) -> void:
 	_coop_rescue_deadline_ms = -1
 	_coop_rescue_countdown_until = -1
 	_coop_rescue_countdown_peer = 0
+	# Le profil du dernier pair est connu. Fixer son héros tant que la simulation
+	# est encore en pause : le premier instantané et les premières commandes concordent.
+	if returned:
+		_enforce_hero_locks()
 	var tree := get_tree()
 	if tree != null:
 		if tree.process_frame.is_connected(_tick_coop_rescue):
@@ -6012,9 +6030,17 @@ func _end_coop_rescue(returned: bool = false) -> void:
 	hud.process_mode = _coop_rescue_hud_mode
 	if hud.rescue_abandon_confirmed.is_connected(_abandon_coop_rescue):
 		hud.rescue_abandon_confirmed.disconnect(_abandon_coop_rescue)
+	if hud.rescue_menu_requested.is_connected(_open_coop_rescue_menu):
+		hud.rescue_menu_requested.disconnect(_open_coop_rescue_menu)
 	hud.hide_rescue_panel()
 	hud.banner = ""
 	net._finish_rescue_roster(returned)
+
+
+func _open_coop_rescue_menu() -> void:
+	if coop_rescue_waiting() and not pause_menu.visible:
+		_open_pause(false)
+		pause_menu.open_menu_confirmation()
 
 
 func _set_rescue_banner(message: String) -> void:
@@ -6725,7 +6751,9 @@ func confirm_return_to_menu() -> void:
 			_write_rescue_abandon()
 		_arrival_reason = "echec" if not rescue_abandon and not _fallen_this_run.is_empty() else "abandon"
 		_voluntary_quit = _arrival_reason == "abandon"
+		_coop_rescue_leaving_to_menu = rescue_abandon and quit_after_abandon
 		load_sector(SectorDefs.START)
+		_coop_rescue_leaving_to_menu = false
 		save_log.append("abandon volontaire (retour au menu)")
 	if session_log != null:
 		session_log.close("retour au menu")
@@ -6734,6 +6762,8 @@ func confirm_return_to_menu() -> void:
 		if protected_exit:
 			MainMenu.suppress_direct_launch_once = true
 			MainMenu.last_message = "Dernier seuil commun d’Organica conservé."
+		elif rescue_abandon:
+			MainMenu.suppress_direct_launch_once = true
 		elif _organica_web_checkpoint_exit():
 			MainMenu.last_message = "Pour retrouver le dernier seuil enregistré, choisis « Essayer Organica »."
 		get_tree().change_scene_to_file(MENU_SCENE)

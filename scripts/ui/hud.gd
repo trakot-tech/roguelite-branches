@@ -18,11 +18,13 @@ const MASTERY_NOTICE_TIME: float = 2.2
 const RunMastery = Hero.RunMastery
 
 signal rescue_abandon_confirmed
+signal rescue_menu_requested
 
 var _rescue_panel: PanelContainer
 var _rescue_message: Label
 var _rescue_prompt: Label
 var _rescue_start: Button
+var _rescue_menu: Button
 var _rescue_cancel: Button
 var _rescue_confirm: Button
 var _rescue_confirmation: HBoxContainer
@@ -194,10 +196,14 @@ func _build_rescue_panel() -> void:
 	header.add_child(_rescue_message)
 	var actions := HBoxContainer.new()
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	actions.add_theme_constant_override("separation", 8)
 	rows.add_child(actions)
 	_rescue_start = _rescue_button("Abandonner")
 	actions.add_child(_rescue_start)
 	_rescue_start.pressed.connect(func() -> void: _set_rescue_confirmation(true))
+	_rescue_menu = _rescue_button("Retour au menu…")
+	actions.add_child(_rescue_menu)
+	_rescue_menu.pressed.connect(func() -> void: rescue_menu_requested.emit())
 	_rescue_prompt = _rescue_label("L’expédition comptera comme un échec.", 14)
 	rows.add_child(_rescue_prompt)
 	_rescue_confirmation = HBoxContainer.new()
@@ -216,6 +222,7 @@ func _build_rescue_panel() -> void:
 
 func _set_rescue_confirmation(active: bool) -> void:
 	_rescue_start.visible = not active
+	_rescue_menu.visible = not active
 	_rescue_prompt.visible = active
 	_rescue_confirmation.visible = active
 	focus_rescue_panel()

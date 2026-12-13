@@ -1,0 +1,15 @@
+{
+"version": 2,
+"members": {"sabreur": 123, "mage": 456},
+"techniques": [&"taillade_montante", &"prison_givre"],
+"expeditions_played": 64,
+"counted": ["314159:63", "314159:64"],
+"progress": {
+  "gold": 742, "essence": 17,
+  "heroes": {
+    &"sabreur": {"xp": 1900, "nodes": [&"maitrise_katana", &"combo_plus", &"saignement"], "paths": [&"berserker"], "path": &"berserker", "weapon": 2, "stats": {&"kills": 67}},
+    &"mage": {"xp": 1000, "nodes": [&"maitrise_grimoire", &"trait_percant"], "paths": [&"cryomancien"], "path": &"cryomancien", "weapon": 1, "stats": {&"perfect_guards": 16}}
+  }
+},
+"champ_extension_inconnue": {"version": 7, "donnees": ["ne pas reformater la progression", 17]}
+}

@@ -624,6 +624,8 @@ func _parse_args() -> Dictionary:
 			cfg["loss"] = float(arg.get_slice("=", 1))
 		elif arg == "--net-test-legacy-coop":
 			cfg["net_test_legacy_coop"] = true
+		elif arg == "--p04-g04-puits":
+			cfg[P04Troncon.FLAG] = true
 		elif arg == "--organica-trial":
 			cfg["organica_trial"] = true
 		elif arg == "--organica-split-trial":
@@ -729,6 +731,11 @@ func _launch(cfg: Dictionary) -> void:
 			cfg.get_or_add("recovery", "resume")
 		else:
 			cfg.erase("organica_trial")
+	if P04Troncon.requested(cfg):
+		cfg.merge({"save_dir": P04Troncon.save_dir(), "recovery": "resume",
+			"biomes": true, "biome_rooms": true, "resolved_room_dir": true, "guide": false}, true)
+	else:
+		cfg.erase(P04Troncon.FLAG)
 	var configured := cfg.duplicate()
 	_configure_flow(configured, experimental_rooms and not bool(cfg.get("resolved_room_dir", false)))
 	var dir: String = configured.get("save_dir", "")

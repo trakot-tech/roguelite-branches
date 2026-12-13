@@ -530,7 +530,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	_guest_ready_visit = -1  # nouveau pair : sa carte doit être confirmée
 	_reset_input_tracking()
 	if returning:
-		arena._enforce_hero_locks()
+		if not arena.coop_rescue_waiting():
+			arena._enforce_hero_locks()
 		guest_returned.emit(GUEST_SLOT)
 	else:
 		arena.forget_organica_guest_state()

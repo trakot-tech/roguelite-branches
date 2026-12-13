@@ -884,7 +884,13 @@ run_coop_rescue() {
 		verdict "Secours OFF : hôte" "$hc"
 		return
 	fi
-	run "${guest[@]}" "${common[@]}" > "$OUT/${label}_invite.log" 2>&1
+	local first_invite=()
+	local returning_invite=()
+	if [ "$mode" = hero_lock ]; then
+		first_invite=(--hero=faucheuse --rescue-reaper-profile)
+		returning_invite=(--save-dir="$root/invite_sans_deblocage")
+	fi
+	run "${guest[@]}" "${common[@]}" "${first_invite[@]}" > "$OUT/${label}_invite.log" 2>&1
 	local c1=$?
 	if [ "$c1" -eq 137 ] && grep -q '^NET COUPURE SECOURS' "$OUT/${label}_invite.log"; then verdict "Secours $mode : vraie coupure invité" 0
 	else verdict "Secours $mode : vraie coupure invité ($c1)" 1; fi
@@ -900,21 +906,21 @@ run_coop_rescue() {
 			verdict "Secours $mode : autre invité refusé" "$?"
 		else verdict "Secours $mode : marqueur de gel absent" 1; fi
 	fi
-	if [ "$mode" = return ]; then
+	if [ "$mode" = return ] || [ "$mode" = hero_lock ]; then
 		for _ in $(seq 1 80); do
 			grep -q 'premier retour interrompu' "$marker" 2>/dev/null && break
 			kill -0 "$h" 2>/dev/null || break
 			sleep 0.2
 		done
 		if grep -q 'premier retour interrompu' "$marker" 2>/dev/null; then
-			run "${guest[@]}" "${common[@]}" --rescue-hold-map-ms=9000 > "$OUT/${label}_retour_coupe.log" 2>&1
+			run "${guest[@]}" "${common[@]}" "${returning_invite[@]}" --rescue-hold-map-ms=9000 > "$OUT/${label}_retour_coupe.log" 2>&1
 			local cut_early=$?
 			if [ "$cut_early" -eq 137 ] && grep -q '^NET COUPURE SECOURS' "$OUT/${label}_retour_coupe.log"; then
 				verdict "Secours : vrai retour coupé avant l’ACK" 0
 			else verdict "Secours : vrai retour coupé avant l’ACK ($cut_early)" 1; fi
 		else verdict "Secours : marqueur de retour à interrompre absent" 1; fi
 	fi
-	if [ "$mode" = return ] || [ "$mode" = late ]; then
+	if [ "$mode" = return ] || [ "$mode" = late ] || [ "$mode" = hero_lock ]; then
 		for _ in $(seq 1 80); do
 			grep -q 'même jeton autorisé' "$marker" 2>/dev/null && break
 			kill -0 "$h" 2>/dev/null || break
@@ -923,7 +929,7 @@ run_coop_rescue() {
 		if grep -q 'même jeton autorisé' "$marker" 2>/dev/null; then
 			local rejoin=(--rescue-hold-map-ms=1600)
 			if [ "$mode" = late ]; then rejoin=(--rescue-hold-map-ms=3500 --net-test=rescue_late_peer); fi
-			run "${guest[@]}" "${common[@]}" "${rejoin[@]}" > "$OUT/${label}_retour.log" 2>&1
+			run "${guest[@]}" "${common[@]}" "${returning_invite[@]}" "${rejoin[@]}" > "$OUT/${label}_retour.log" 2>&1
 			local c2=$?
 			if [ "$mode" = late ]; then
 				verdict "Secours : refus et verdict si carte trop tardive" "$c2"
@@ -970,5 +976,7 @@ run_coop_rescue abandon 24817
 run_coop_rescue late 24818
 run_coop_rescue abandon_fault 24819
 run_coop_rescue replace_off 24820
+run_coop_rescue hero_lock 24821
+run_coop_rescue menu 24822
 
 exit $FAIL

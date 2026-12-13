@@ -244,7 +244,7 @@ static func descent_def(identity: Dictionary) -> Dictionary:
 
 ## Terrains prévalidés, réemployés avec des arrivées et des portes propres aux salles.
 static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = false,
-		secret: bool = false, altar: bool = false, merchant: bool = false) -> Dictionary:
+		secret: bool = false, altar: bool = false, merchant: bool = false, pilot: bool = false) -> Dictionary:
 	var def: Dictionary
 	if id == DESCENTE:
 		def = descent_def(descent)
@@ -325,6 +325,8 @@ static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = f
 	def["sources"] = []
 	for key: String in ["generated", "gen", "phenomena"]:
 		def.erase(key)
+	if pilot and id == DESCENTE:
+		return P04Troncon.assemble_descente(def)
 	return def
 
 
