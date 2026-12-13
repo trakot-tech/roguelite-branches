@@ -382,7 +382,7 @@ func _replace_terrain(id: int, variant: int) -> void:
 		var terrain := TerrainSkin.new()
 		terrain.position = OrganicaGridTerrain.cell_origin(cell)
 		node.add_child(terrain)
-		terrain.build(source)
+		terrain.build(source, true)
 		for rect: Rect2 in source.merged_rects(TerrainGrid.SOLID):
 			_add_collision(terrain, rect, false)
 		for rect: Rect2 in source.one_way_rects():

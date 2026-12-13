@@ -401,6 +401,9 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_cb41_organica_heart_scars.gd")
 	await _suite("res://tests/suite_cb41_organica_camera_cache.gd")
 	await _suite("res://tests/suite_cb41_organica_occupancy_cache.gd")
+	await _suite("res://tests/suite_cb43_organica_terrain_art.gd")
+	await _suite("res://tests/suite_cb43_organica_heart_sprite.gd")
+	await _suite("res://tests/suite_cb43_organica_ambience.gd")
 
 
 # --- Aides ----------------------------------------------------------------

@@ -45,6 +45,49 @@ var hostility: StringName = OrganicaHostility.DORMANCE
 
 ## Rendu du bloc expérimental, décidé par l'hôte. Aucun effet sur les PV ni l'IA.
 var block_visible_scars := false
+var organica_beat_art := false
+
+
+const BEAT_SHEET := "res://art/environment/organica/heart.png"
+const BEAT_CELL := Vector2(64, 64)
+const BEAT_SHEET_SIZE := Vector2(256, 64)
+const BEAT_CYCLE_SECONDS := 1.8
+# Quatre dessins du même cœur : repos, contraction, détente, ouverture du
+# second battement. Deux accents courts, puis un repos nettement plus long.
+const BEAT_POSES: Array[int] = [0, 1, 2, 0, 1, 3, 2, 0]
+const BEAT_ENDS: Array[float] = [0.18, 0.26, 0.36, 0.51, 0.59, 0.70, 0.82]
+static var _beat_asset_looked_up := false
+static var _beat_asset: Texture2D
+
+
+static func _beat_frame(seconds: float) -> int:
+	if not is_finite(seconds):
+		return 0
+	var elapsed := fposmod(maxf(seconds, 0.0), BEAT_CYCLE_SECONDS)
+	for i: int in BEAT_ENDS.size():
+		if elapsed < BEAT_ENDS[i]:
+			return BEAT_POSES[i]
+	return BEAT_POSES.back()
+
+
+static func _beat_source(seconds: float) -> Rect2:
+	return Rect2(Vector2(float(_beat_frame(seconds)) * BEAT_CELL.x, 0), BEAT_CELL)
+
+
+static func _beat_sheet_compatible(texture: Texture2D) -> bool:
+	return texture != null and texture.get_size() == BEAT_SHEET_SIZE
+
+
+func _block_beat_texture() -> Texture2D:
+	if not (block_visible_scars or organica_beat_art) or not SpriteArt.enabled:
+		return null
+	if not _beat_asset_looked_up:
+		_beat_asset_looked_up = true
+		if ResourceLoader.exists(BEAT_SHEET, "Texture2D"):
+			var texture := ResourceLoader.load(BEAT_SHEET, "Texture2D") as Texture2D
+			if _beat_sheet_compatible(texture):
+				_beat_asset = texture
+	return _beat_asset
 
 
 ## À appeler avant l'ajout à la scène : les PV sont fixés au premier _ready.
@@ -235,14 +278,15 @@ func consequence() -> StringName:
 	return FACTS[kind]["consequence"]
 
 
-## Pas encore de planche dédiée : le corps est dessiné à la main.
+## Le cœur du bloc a une animation spéciale, pas la planche de l’Esprit.
 func art_id() -> StringName:
 	return &""
 
 
 func _draw_simple_body() -> float:
-	var beat: float = 1.0 + 0.06 * sin(_clock * TAU * 1.2)
-	var radius: float = 22.0 * beat
+	var atlas := _block_beat_texture()
+	var beat := 1.0 if atlas != null else 1.0 + 0.06 * sin(_clock * TAU * 1.2)
+	var radius := 22.0 * beat
 	var center := Vector2(0, -body_size.y / 2.0)
 	if phase == Phase.DEAD:
 		radius *= clampf(phase_time / RETREAT_TIME, 0.3, 1.0)
@@ -250,18 +294,30 @@ func _draw_simple_body() -> float:
 		radius *= 0.9
 	elif phase == Phase.ACTIVE:
 		radius *= 1.15
-	var flesh: Color = body_color
-	if _flash > 0.0 and phase != Phase.DEAD and GameSettings.effects_scale() > 0.0:
-		flesh = GameSettings.flash_color(body_color)
-	draw_circle(center, radius + 3.0, Color("#30151e"))
-	draw_circle(center, radius, flesh)
-	draw_circle(center + Vector2(-6, -6), radius * 0.3, Color("#d26b70"))
-	if boss_phase == 2 and phase == Phase.RECOVERY:
-		draw_circle(center, radius * 0.45, Color("#e6d9bd"))
-	if block_visible_scars:
-		_draw_block_scars(center, radius)
+	var flashes := _flash > 0.0 and phase != Phase.DEAD and GameSettings.effects_scale() > 0.0
+	if atlas == null:
+		var flesh := GameSettings.flash_color(body_color) if flashes else body_color
+		draw_circle(center, radius + 3.0, Color("#30151e"))
+		draw_circle(center, radius, flesh)
+		draw_circle(center + Vector2(-6, -6), radius * 0.3, Color("#d26b70"))
 	else:
-		_draw_scars(center, radius)
+		# Même emprise centrée que le disque historique de 50 px, avec son
+		# échelle de phase. Aucun des dessins ne change les colliders.
+		var half := Vector2.ONE * (radius * 25.0 / 22.0)
+		draw_texture_rect_region(atlas, Rect2(center - half, half * 2.0), _beat_source(SpriteArt.now() if GameSettings.effects_scale() > 0.0 else 0.0),
+			Color.WHITE, false, true)
+		if flashes:
+			draw_arc(center, radius, 0.0, TAU, 28, GameSettings.flash_color(body_color), 1.5)
+	if boss_phase == 2 and phase == Phase.RECOVERY:
+		if atlas == null:
+			draw_circle(center, radius * 0.45, Color("#e6d9bd"))
+		else:
+			# Garde le repère d'ouverture sans repeindre le sprite en blanc.
+			draw_arc(center, radius * 0.45, 0.0, TAU, 22, Color("#e6d9bd"), 1.5)
+	if block_visible_scars:
+		_draw_block_scars(center, radius, atlas != null)
+	else:
+		_draw_scars(center, radius, atlas != null)
 	return center.y - radius
 
 
@@ -283,13 +339,19 @@ const SCARS: Array = [
 ]
 
 
-func _draw_scars(center: Vector2, radius: float) -> void:
+static func atlas_scar_point(p: Vector2) -> Vector2:
+	# La chair peinte n’est pas circulaire : garder la fente dans son alpha,
+	# même dans les poses plus étroites. Le secours conserve ses repères.
+	return p * Vector2(0.74, 0.75) + Vector2(0, 0.10)
+
+
+func _draw_scars(center: Vector2, radius: float, painted: bool = false) -> void:
 	if phase == Phase.DEAD:
 		return
 	for index: int in scar_tier(health.hp, health.max_hp):
 		var line := PackedVector2Array()
 		for point: Vector2 in SCARS[index]:
-			line.append(center + point * radius)
+			line.append(center + (atlas_scar_point(point) if painted else point) * radius)
 		draw_polyline(line, Color("#1a0a10"), 2.0)
 
 
@@ -317,16 +379,16 @@ const BLOCK_SCAR_LIP := Color("#ffc39c")
 const BLOCK_SCAR_CLEFT := Color("#210d19")
 
 
-func _draw_block_scars(center: Vector2, radius: float) -> void:
+func _draw_block_scars(center: Vector2, radius: float, painted: bool = false) -> void:
 	if phase == Phase.DEAD:
 		return
-	var width := maxf(2.5, radius * 0.14)
+	var width := maxf(2.5, radius * 0.14) * (0.85 if painted else 1.0)
 	for index: int in scar_tier(health.hp, health.max_hp):
 		for stroke: Array in BLOCK_SCAR_SHAPES[index]:
 			var line := PackedVector2Array()
 			for point: Vector2 in stroke:
-				line.append(center + point * radius)
-			draw_polyline(line, BLOCK_SCAR_LIP, width + 2.4, false)
+				line.append(center + (atlas_scar_point(point) if painted else point) * radius)
+			draw_polyline(line, BLOCK_SCAR_LIP, width + (1.8 if painted else 2.4), false)
 			draw_polyline(line, BLOCK_SCAR_CLEFT, width, false)
 
 
@@ -344,12 +406,15 @@ func net_state() -> Dictionary:
 	snapshot["heart_traits"] = traits
 	if block_visible_scars:
 		snapshot["block_visible_scars"] = true
+	elif organica_beat_art:
+		snapshot["organica_beat_art"] = true
 	return snapshot
 
 
 func apply_net_state(snapshot: Dictionary) -> void:
 	var visual: Variant = snapshot.get("block_visible_scars", false)
 	block_visible_scars = visual is bool and visual
+	organica_beat_art = snapshot.get("organica_beat_art", false) == true
 	var received := StringName(str(snapshot.get("heart_kind", kind)))
 	if FACTS.has(received):
 		kind = received

@@ -607,6 +607,7 @@ const BLOCK_ROOM_MARGIN := 7.0
 const BLOCK_MAP_FIELD := "organica_block_chart"
 const BLOCK_ACTIVE_HEART_FIELD := "organica_block_active_heart"
 const BLOCK_AUTO_CHECKPOINT_MS := 1500
+var _organica_habillage: OrganicaAmbience
 var _block_checkpoint_due := false
 var _block_checkpoint_attempts := 0
 var _block_checkpoint_last_auto_ms := -BLOCK_AUTO_CHECKPOINT_MS
@@ -1105,6 +1106,8 @@ func _block_display_focus(next: int, record_visit: bool) -> void:
 	_block_drop_other_portals()
 	var mount := organica_block_mount
 	for child: Node in level.get_children():
+		if child == _organica_habillage:
+			continue # Le décor suit la caméra, pas l’identité de la salle résidente.
 		level.remove_child(child)
 		child.queue_free()
 	gates.clear()
@@ -2082,6 +2085,9 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if generated_routes and terrain == null and site_skin_enabled and SiteGrid.has_site(id):
 		site_grid = _site_grid(id, def)
 	var skinned: bool = terrain != null or site_grid != null
+	_organica_habillage = null
+	if block_room >= 0 or id == BiomeLayout.ORGANICA_WAITING:
+		_organica_habillage = OrganicaAmbience.mount_art(level, camera)
 	if in_block:
 		terrain_skin = organica_block_mount.primary_skin(block_room)
 	elif skinned:
@@ -2097,14 +2103,14 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		else:
 			terrain_skin = TerrainSkin.new()
 			level.add_child(terrain_skin)
-			terrain_skin.build(skin_grid)
+			terrain_skin.build(skin_grid, _organica_room_id(id) >= 0 or id == BiomeLayout.ORGANICA_WAITING)
 		# Fond peint du lieu s'il existe (comme J7) ; sinon le dégradé et les silhouettes de TerrainSkin restent.
 		var decor_id: StringName = SectorDefs.LAIR if geolier_test else id
 		if not room.is_empty() and run.get("biome", "") == String(BiomeLayout.PUITS):
 			decor_id = &"a1" if id == BiomeLayout.DESCENTE else SectorDefs.LAIR
 		var place: StringName = SectorDecor.place_for(decor_id)
 		_decor_place = &""
-		if SectorDecor.has_place(place):
+		if _organica_habillage == null and SectorDecor.has_place(place):
 			var painted := SectorDecor.make_backdrop(place, camera)
 			if painted != null:
 				# Horizon au sol de référence (y 360), comme J7 ; si du ciel descend plus bas (fosses ouvertes), le bas de
@@ -2113,7 +2119,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 				painted.name = "Backdrop"
 				terrain_skin.use_painted_backdrop(painted)
 				_decor_place = place  # obstacles destructibles : même lieu que le fond
-	else:
+	elif _organica_habillage == null:
 		_add_backdrop(width, height, def["tint"], id)
 	if not in_block:
 		for rect: Rect2 in def["solid"]:
@@ -3952,6 +3958,7 @@ func _spawn_organica_heart(room_id: int, def: Dictionary, guest_actors: Node2D =
 	var mirror := guest_actors != null
 	var block_scoped := not mirror and organica_block_mount != null
 	heart.block_visible_scars = block_scoped
+	heart.organica_beat_art = true
 	heart.defeated.connect(func(_enemy: Enemy) -> void:
 		var text: String = organica.announce_contraction(room_id)
 		if not text.is_empty():
@@ -4394,6 +4401,7 @@ func coop_maps() -> Dictionary:
 		if organica_block_mount != null:
 			chart["block_corridors"] = _block_seen_corridors.get(NetSync.GUEST_SLOT, {}).duplicate()
 		maps["organica_chart"] = chart
+		maps["organica_art_rank"] = OrganicaHostility.rank(organica.hostility())
 	return maps
 
 
@@ -5630,6 +5638,11 @@ func _process_gates(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	if is_instance_valid(_organica_habillage) and _organica_habillage.is_inside_tree():
+		if _is_remote_view():
+			_organica_habillage.show_rank(_coop_client_maps.get("organica_art_rank", 0))
+		elif organica != null:
+			_organica_habillage.show_rank(OrganicaHostility.rank(organica.hostility()))
 	_update_retenue_art()
 	_update_organica_minimap()
 	if not _coop_travel_pending.is_empty():

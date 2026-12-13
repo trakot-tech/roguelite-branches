@@ -9,6 +9,8 @@ var return_gate: SectorGate
 var view: SubViewport
 var _camera: Camera2D
 var _traveller: Hero
+var _art_model: OrganicaState
+var _art: OrganicaAmbience
 
 
 func mount(stage: OrganicaSplitStaging, state: OrganicaState, traveller: Hero, visible_here: bool = true) -> bool:
@@ -58,7 +60,7 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, traveller: Hero, v
 	view.add_child(context.actors)
 	context.terrain_skin = TerrainSkin.new()
 	context.level.add_child(context.terrain_skin)
-	context.terrain_skin.build(room["terrain"])
+	context.terrain_skin.build(room["terrain"], true)
 	for rect: Rect2 in room["solid"]:
 		OrganicaHostRoomBench.add_test_solid(context.level, rect, false)
 	for rect: Rect2 in room["platforms"]:
@@ -81,6 +83,8 @@ func mount(stage: OrganicaSplitStaging, state: OrganicaState, traveller: Hero, v
 		_camera.make_current()
 		_camera.position = position + Vector2(0, -40)
 		_camera.reset_smoothing()
+		_art_model = state
+		_art = OrganicaAmbience.mount_art(context.level, _camera)
 	OrganicaRoomSpawner.spawn_room(state, room_id, context.actors)
 	return true
 
@@ -100,5 +104,7 @@ func release_traveller(host: Hero, parent: Node2D, foot: Vector2) -> void:
 
 
 func _process(_delta: float) -> void:
+	if is_instance_valid(_art) and _art_model != null:
+		_art.show_rank(OrganicaHostility.rank(_art_model.hostility()))
 	if is_instance_valid(_traveller) and is_instance_valid(_camera):
 		_camera.global_position = _traveller.global_position + _traveller.visual_offset + Vector2(0, -40)
