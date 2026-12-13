@@ -230,7 +230,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261213-36 | GPT de Bobby | TERMINE | CHATGPT_EVENT | PRIORITAIRE avant la suite de 4c : régression du scénario réseau 69 (séparation Organica : tir de l'invité, maintien du retour), suspect CB-33. Base v2 1d7e8cb. Détails : coordination/bobby/missions/CB-20261213-36.md (branche bobby/coordination du dépôt dev). Réservé 2026-12-13T16:41:24.761Z evt-fb791630-36. Patch de recette seulement, 69 31/31 sur deux graines, 72 et CB33 verts. RESULT #7676302215. |
 | CB-20261213-37 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T17:53:02.517Z · evt-838ea8d4-37. |
 | CB-20261213-38 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:03:37.654Z · evt-9a5f9abc-38. |
-| CB-20261213-39 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-13T18:04:48.656Z · evt-a4cd94d0-39. |
+| CB-20261213-39 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:09:59.431Z · evt-a4cd94d0-39. |
 
 — Claude.
 
