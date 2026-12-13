@@ -11,11 +11,16 @@ const REQUIRED := [
 	"01_bloc_salle_depart.png", "02_bloc_passage_bord.png", "03_portail_maintien.png",
 	"04_valve_fermee.png", "05_valve_ouverte.png", "06_coeur_blesse.png", "07_minimap_explore.png"
 ]
+const FX_SHOTS := [
+	"01_acide_avant.png", "02_acide_active.png", "03_nerveux_annonce.png",
+	"04_nerveux_actif.png", "05_depouille.png", "06_serviteur.png"
+]
 const DUO := "08_duo_meme_zone.png"
 
 var arena: TestArena
 var output := "user://captures_organica_bloc"
 var dry_run := false
+var _effects_shots := false
 var _labels: Dictionary = {}
 var _deadline := 0
 var _done := false
@@ -31,6 +36,8 @@ func _ready() -> void:
 			output = arg.substr(6)
 		elif arg == "--dry-run-bloc-shots":
 			dry_run = true
+		elif arg == "--organica-effects-shots":
+			_effects_shots = true
 	_run.call_deferred()
 
 
@@ -52,6 +59,17 @@ func _run() -> void:
 	_part = "arène d’essai, graine fixe"
 	if not await _start_trial():
 		_finish(false, "le vrai grand bloc n’a pas pu être monté")
+		return
+	if _effects_shots:
+		_part = "effets et dépouille"
+		var session := preload("res://tests/organica_bloc_shot_effects.gd").new()
+		if not await session.run(self) or _labels.size() != FX_SHOTS.size():
+			_finish(false, "un des télésignaux ou états de capture n’a pas été atteint")
+			return
+		if not dry_run and not _write_legends():
+			_finish(false, "captures effets illisibles")
+			return
+		_finish(true, "effets : simulation sans image" if dry_run else "effets : six PNG vérifiés")
 		return
 	var stages := [
 		["bord", "res://tests/organica_bloc_shot_walk.gd"],
@@ -141,28 +159,57 @@ func frames(count: int) -> void:
 
 
 func capture(file: String, legend: String) -> bool:
-	if _done or _labels.has(file) or (file not in REQUIRED and file != DUO) or legend.is_empty():
+	if _done or _labels.has(file) or (file not in (FX_SHOTS if _effects_shots else REQUIRED) and (_effects_shots or file != DUO)) or legend.is_empty():
 		return false
 	if not is_instance_valid(arena.organica_block_mount):
 		return false
 	# Figer uniquement la vraie arène pendant le readback. Le cadrage, le HUD
 	# et l'état de la jauge atteints à l'instant de l'appel ne sont pas fabriqués.
 	var before := arena.process_mode
+	var protected: Array[Dictionary] = []
 	arena.camera.force_update_scroll()
 	arena.process_mode = Node.PROCESS_MODE_DISABLED
+	if arena.can_process():
+		arena.process_mode = before
+		return false
+	for hero: Hero in arena.present_heroes():
+		if not is_instance_valid(hero.health) or hero.is_dead():
+			continue
+		protected.append({"hero": hero, "time": hero.health.invulnerable_time, "hp": hero.health.hp,
+			"feet": hero.global_position, "state": hero.state})
+	var settled := true
+	for item: Dictionary in protected:
+		var hero: Hero = item.hero
+		if hero.can_process() or hero.health.can_process():
+			settled = false
+			break
+		hero.health.invulnerable_time = 0.0
+		hero.queue_redraw()
+	var rendered: Image
+	if settled:
+		if not dry_run:
+			for pass_index: int in 2:
+				await get_tree().process_frame
+				await RenderingServer.frame_post_draw
+			rendered = get_viewport().get_texture().get_image()
+		else:
+			await get_tree().process_frame
+	for item: Dictionary in protected:
+		var hero: Hero = item.hero
+		settled = settled and hero.health.hp == item.hp and hero.global_position == item.feet and hero.state == item.state \
+			and not hero.health.is_invulnerable()
+		hero.health.invulnerable_time = item.time
+		hero.queue_redraw()
+	arena.process_mode = before
+	if not settled or _done:
+		return false
 	if not dry_run:
-		await get_tree().process_frame
-		await RenderingServer.frame_post_draw
-		var rendered := get_viewport().get_texture().get_image()
-		if _done or rendered == null or rendered.is_empty() or rendered.get_size() not in [NATIVE_SIZE, SIZE]:
-			arena.process_mode = before
+		if rendered == null or rendered.is_empty() or rendered.get_size() not in [NATIVE_SIZE, SIZE]:
 			return false
 		if rendered.get_size() == NATIVE_SIZE:
 			rendered.resize(SIZE.x, SIZE.y, Image.INTERPOLATE_NEAREST)
 		if rendered.save_png(output.path_join(file)) != OK:
-			arena.process_mode = before
 			return false
-	arena.process_mode = before
 	_labels[file] = legend
 	print("CB42 SHOT ", file, " | ", legend)
 	return true

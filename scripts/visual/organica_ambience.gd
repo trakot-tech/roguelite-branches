@@ -82,6 +82,8 @@ func _draw() -> void:
 	var artery: Color = [FLESH[1].darkened(0.3), FLESH[2], FLESH[3], NERVE[2]][step]
 	var glow: float = [0.0, 0.35, 0.55, 0.7][step] * beat * effects
 	var width: float = [1.0, 2.0, 3.0, 3.0][step]
+	if step == 3:
+		width = agony_width(clock, 0, effects)
 	for line: PackedVector2Array in _veins:
 		if line.size() < 2:
 			continue
@@ -197,15 +199,18 @@ func _draw_somatic_signs(anchor: Vector2, step: int) -> void:
 		var points := PackedVector2Array()
 		for p: Vector2 in route:
 			points.append(anchor + p)
-		draw_polyline(points, Color("#301b2c"), width + 2.0)
 		var route_width := width
 		var art_color := ART_ARTERY[step]
-		if _bowel_pilot:
+		if step == 3:
+			route_width = agony_width(float(_art_tick) * 0.1, i, GameSettings.effects_scale())
+		elif _bowel_pilot:
 			var t := float(_art_tick) * 0.1
 			var fx := GameSettings.effects_scale()
 			route_width = bowel_width(step, t, i, fx)
 			art_color = art_color.lerp(Color("#80424c"), 0.22 * fx *
 				(0.5 - 0.5 * cos(t * 0.8 - float(i) * 0.63)))
+		# La silhouette (pas la luminosité) porte la pulsation en Agonie.
+		draw_polyline(points, Color("#301b2c"), route_width + 2.0)
 		draw_polyline(points, art_color, route_width)
 	if step < 2:
 		return
@@ -229,3 +234,17 @@ static func bowel_width(step: int, elapsed: float, branch: int, effects: float) 
 	var travelling := 0.5 - 0.5 * cos(elapsed * 1.15 - float(branch) * 0.72)
 	var local := 0.5 - 0.5 * cos(elapsed * (1.45 + float(branch) * 0.08) - float(branch) * 2.3)
 	return float([1, 2, 3, 5][step]) + effects * (first + second + 0.60 * travelling + 0.28 * local)
+
+
+## Agonie : deux poussées larges à l’œil, une pente douce, puis un vrai repos.
+## Le rang reste identifiable par le calibre statique et les os si FX = 0.
+static func agony_width(elapsed: float, branch: int, effects: float) -> float:
+	var t := fposmod(elapsed - float(branch) * 0.077, 2.45)
+	var first := _soft_beat(t, 0.39, 0.36)
+	var second := _soft_beat(t, 1.05, 0.34)
+	return 5.5 + clampf(effects, 0.0, 1.0) * (4.0 * first + 2.7 * second)
+
+
+static func _soft_beat(t: float, peak: float, radius: float) -> float:
+	var x := 1.0 - clampf(absf(t - peak) / radius, 0.0, 1.0)
+	return x * x * (3.0 - 2.0 * x)

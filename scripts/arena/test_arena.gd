@@ -650,6 +650,9 @@ func _mount_organica_block(id: int) -> bool:
 			return false
 		add_child(mount)
 		organica_block_mount = mount
+		if not OS.has_feature("web") and net.mode == NetSync.Mode.SOLO and world.world_seed == OrganicaBlockMount.FLESH_PILOT_WORLD_SEED \
+				and OS.get_cmdline_user_args().has("--organica-flesh-pilot"):
+			mount.set_flesh_pilot_enabled(true)
 		_block_seen_corridors = _block_read_corridors(run.get(BLOCK_MAP_FIELD), mount)
 		if not organica.bestiary.monster_fate_changed.is_connected(_on_block_bestiary_fate):
 			organica.bestiary.monster_fate_changed.connect(_on_block_bestiary_fate)

@@ -2,6 +2,13 @@ class_name OrganicaBlockMount
 extends Node2D
 ## Resident cells and beasts without changing the saved Organica model.
 
+const FLESH_PILOT = preload("res://scripts/visual/organica_membrane_pilot.gd")
+const FLESH_PILOT_ROOM := 11
+const FLESH_PILOT_WORLD_SEED := 51803
+var _flesh_pilot_enabled := false
+
+const CONTRACTION_DRAW = preload("res://scripts/visual/organica_contraction_ripple.gd")
+
 var stream := OrganicaBlockStream.new()
 var layout: Dictionary = {}
 var _geometry: Dictionary = {}
@@ -372,13 +379,20 @@ func _load_zone(id: int, variant: int) -> void:
 func _replace_terrain(id: int, variant: int) -> void:
 	var zone: Dictionary = _zones[id]
 	var node: Node2D = zone["node"]
-	for old: TerrainSkin in zone["terrain"]:
+	var previous: Array = zone["terrain"]
+	var animate: bool = not previous.is_empty() and zone["variant"] != variant and GameSettings.effects_scale() > 0.0
+	var anchors := PackedVector2Array()
+	for old: TerrainSkin in previous:
 		node.remove_child(old)
 		old.queue_free()
 	var skins: Array[TerrainSkin] = []
+	var index := 0
 	for cell: Vector2i in stream.footprint(id):
 		var source := OrganicaGridTerrain.cell_grid(_geometry, cell, variant)
 		assert(source != null)
+		if animate and index < previous.size():
+			anchors.append_array(CONTRACTION_DRAW.changed_edges(previous[index].grid, source, OrganicaGridTerrain.cell_origin(cell)))
+		index += 1
 		var terrain := TerrainSkin.new()
 		terrain.position = OrganicaGridTerrain.cell_origin(cell)
 		node.add_child(terrain)
@@ -391,6 +405,47 @@ func _replace_terrain(id: int, variant: int) -> void:
 	zone["terrain"] = skins
 	zone["skin"] = skins.front()
 	zone["variant"] = variant
+	if id == FLESH_PILOT_ROOM and _flesh_pilot_enabled:
+		_update_flesh_pilot()
+	# Spawn only on a retained zone whose actual terrain has just changed.
+	# No pre-animation while the old authorities are still checking body safety.
+	if not anchors.is_empty():
+		var previous_ripple := node.get_node_or_null("ContractionVisual")
+		if previous_ripple != null:
+			node.remove_child(previous_ripple)
+			previous_ripple.queue_free()
+		var ripple := CONTRACTION_DRAW.new()
+		ripple.name = "ContractionVisual"
+		ripple.setup(anchors, GameSettings.effects_scale())
+		node.add_child(ripple)
+
+
+## Expérimentation native seulement. Le même montage peut alterner ses visuels
+## sans créer une nouvelle salle, relancer le terrain, ou toucher au modèle.
+func set_flesh_pilot_enabled(enabled: bool) -> void:
+	if _flesh_pilot_enabled == enabled:
+		return
+	_flesh_pilot_enabled = enabled
+	_update_flesh_pilot()
+
+
+func _update_flesh_pilot() -> void:
+	if not _zones.has(FLESH_PILOT_ROOM):
+		return
+	for skin: TerrainSkin in _zones[FLESH_PILOT_ROOM]["terrain"]:
+		var previous := skin.get_node_or_null("MembranePilot")
+		if _flesh_pilot_enabled and previous == null:
+			var visual := FLESH_PILOT.new()
+			visual.name = "MembranePilot"
+			visual.setup(skin.grid, skin.position)
+			skin.set_meta(&"flesh_pilot_previous_tiles", skin.solid_layer.visible)
+			skin.solid_layer.hide()
+			skin.add_child(visual)
+		elif not _flesh_pilot_enabled and previous != null:
+			skin.remove_child(previous)
+			previous.queue_free()
+			skin.solid_layer.visible = bool(skin.get_meta(&"flesh_pilot_previous_tiles"))
+			skin.remove_meta(&"flesh_pilot_previous_tiles")
 
 
 static func _add_collision(parent: Node2D, rect: Rect2, one_way: bool) -> StaticBody2D:

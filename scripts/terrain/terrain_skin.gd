@@ -309,7 +309,11 @@ func _paint_cell(x: int, y: int, erase: bool = true) -> void:
 			grid.in_bounds(x, y - 1) and not grid.is_solid(x, y - 1),
 			grid.in_bounds(x, y + 1) and not grid.is_solid(x, y + 1))
 		if role >= 0:
-			solid_layer.set_cell(c, _organica_source_id, BOWEL_ATLAS.atlas_cell(_bowel_world_cell + c, role))
+			var world_cell := _bowel_world_cell + c
+			var finish := BOWEL_ATLAS.finish_for(world_cell, role,
+				grid.in_bounds(x - 1, y) and not grid.is_solid(x - 1, y),
+				grid.in_bounds(x + 1, y) and not grid.is_solid(x + 1, y))
+			solid_layer.set_cell(c, _organica_source_id, BOWEL_ATLAS.atlas_cell(world_cell, role, finish), finish)
 		return
 	if cell != TerrainGrid.SOLID:
 		var sup: int = grid.get_support(x, y)

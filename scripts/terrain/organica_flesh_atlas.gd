@@ -1,9 +1,14 @@
 extends RefCounted
-## Visual-only Organica pilot. The layout is eight columns of 8 px
+## Visual-only Organica terrain. The layout is eight columns of 8 px
 ## (four paired variants) by four rows of 8 px (surface, fill, ceiling, platform).
 const PIXEL_SIZE := Vector2i(64, 32)
 const CELL_SIZE := Vector2i(8, 8)
 enum Role { SURFACE, FILL, CEILING, PLATFORM }
+enum Finish { NATURAL, FOLD, SHADE, LEFT_WALL, RIGHT_WALL, LEFT_CORNER, RIGHT_CORNER, NARROW }
+const INK: Array[Color] = [
+	Color.WHITE, Color("#f0cad8"), Color("#cba8b5"), Color("#c99eaa"),
+	Color("#d2b3c5"), Color("#f7d1d2"), Color("#f3c4d2"), Color("#dfbcc7"),
+]
 
 
 static func supports(texture: Texture2D) -> bool:
@@ -18,7 +23,11 @@ static func make_source(texture: Texture2D) -> TileSetAtlasSource:
 	source.texture_region_size = CELL_SIZE
 	for y: int in 4:
 		for x: int in 8:
-			source.create_tile(Vector2i(x, y))
+			var coord := Vector2i(x, y)
+			source.create_tile(coord)
+			for id: int in range(1, INK.size()):
+				source.create_alternative_tile(coord, id)
+				source.get_tile_data(coord, id).modulate = INK[id]
 	return source
 
 
@@ -32,27 +41,43 @@ static func exposed_role(solid: bool, platform: bool, open_above: bool, open_bel
 	return Role.CEILING if open_below else Role.FILL
 
 
-static func atlas_cell(world_cell: Vector2i, role: int) -> Vector2i:
-	var pair_x: int = floori(world_cell.x * 0.5)
-	var phase: int = posmod(pair_x, 32)
-	var wave: int = mini(phase, 32 - phase)
-	# Lips keep paired silhouettes. Fill uses fewer, wider banks so the
-	# contour's relief is distinct from the shape of the surrounding mass.
-	var bank_width: float = 7.0 if role == Role.FILL else 4.0
-	var bank: int = floori(float(pair_x + floori(world_cell.y * 0.25)) / bank_width)
-	var stratum: int = floori(float(world_cell.y - floori(wave * 0.375)) / 6.0)
-	var group: int = floori(bank * 0.25)
-	# Stable, aperiodic at room scale, no RNG, no checkerboard. Each local
-	# group visits all four variants without a fixed 0,1,2,3 stripe cycle.
-	var mixed: int = _bank_mix(group, stratum)
-	var offset: int = (mixed >> 12) & 3
-	var ordering: int = 1 if ((mixed >> 15) & 1) == 0 else 3
-	var variant: int = posmod(offset + bank * ordering, 4)
-	return Vector2i(2 * variant + posmod(world_cell.x, 2), role)
+## Domain separation: lip silhouettes stay paired in world space, while
+## folds under them drift with depth instead of repeating a fixed sine wave.
+static func atlas_cell(world_cell: Vector2i, role: int, finish: int = Finish.NATURAL) -> Vector2i:
+	var pair_x := floori(float(world_cell.x) / 2.0)
+	var stratum := floori(float(world_cell.y) / (5.0 if role == Role.FILL else 3.0))
+	var domain := floori(float(pair_x) / 7.0)
+	var span := 2 + (_mix(domain, stratum, role, 97) % 4)
+	var half_i: int = int(posmod(pair_x, 7) >= span)
+	var bank := _mix(domain, stratum, role, 1871) & 3
+	if half_i == 1:
+		bank = posmod(bank + 1 + (_mix(domain, stratum, role, 5179) % 3), 4)
+	# Paint exposed shapes from distinct palettes of the authored atlas.
+	# Non-edge pairs still share an unbroken silhouette and ink.
+	if finish == Finish.LEFT_CORNER or finish == Finish.RIGHT_CORNER:
+		bank = (bank & 2) + int(finish == Finish.RIGHT_CORNER)
+	elif finish == Finish.NARROW:
+		bank = 3
+	return Vector2i(2 * bank + posmod(world_cell.x, 2), role)
 
 
-static func _bank_mix(group: int, stratum: int) -> int:
-	# Bounded integer mixing: stable on both 32- and 64-bit Godot targets.
-	var n: int = posmod(group * 4093 + stratum * 6151, 1048576)
-	n = ((n ^ (n >> 9)) * 7919) & 1048575
-	return ((n ^ (n >> 7)) * 8191) & 1048575
+static func finish_for(cell: Vector2i, role: int, open_left: bool, open_right: bool) -> int:
+	if role != Role.PLATFORM:
+		if open_left and open_right:
+			return Finish.NARROW
+		if open_left:
+			return Finish.LEFT_WALL if role == Role.FILL else Finish.LEFT_CORNER
+		if open_right:
+			return Finish.RIGHT_WALL if role == Role.FILL else Finish.RIGHT_CORNER
+	var pair_x := floori(float(cell.x) / 2.0)
+	var base := _mix(floori(float(pair_x) / 3.0), floori(float(cell.y) / 5.0), role, 10781)
+	if base % 7 < 2:
+		return Finish.SHADE
+	return Finish.FOLD if base % 7 < 4 else Finish.NATURAL
+
+
+static func _mix(x: int, y: int, role: int, salt: int) -> int:
+	# Positive integer, deterministic on Web, PC and co-op; no camera/clock.
+	var n: int = (x * 73856093 ^ y * 19349663 ^ (role + salt) * 83492791) & 2147483647
+	n = ((n ^ (n >> 15)) * 1160201) & 2147483647
+	return n ^ (n >> 11)
