@@ -136,6 +136,7 @@ var _coop_plan_blocked: bool = false
 var coop_client_fingerprint: String = ""
 var test_coop_plan_difference: bool = false
 var test_hold_organica_travel_reply: bool = false
+var test_hold_g04_travel_reply: bool = false
 var test_refuse_organica_commit_load: bool = false
 ## Biome de départ jouable de la tranche et son boss (WorldGraph).
 const BIOME_START: StringName = &"biome_puits"
@@ -377,19 +378,8 @@ func _ready() -> void:
 	Input.joy_connection_changed.connect(_on_joy_connection)
 	dev_mode = bool(net_config.get("dev", false))
 	add_child(Sfx.new())
-	if net_config.has("mode") and not net_config.has("net_test") and not bool(net_config.get("no_journal", false)):
-		session_log = SessionLog.new()
-		add_child(session_log)
-		session_log.open("Mode : %s ; héros choisi : %s%s" % [net_config.get("mode", "?"), net_config.get("hero", "?"), " ; mode développeur" if dev_mode else ""])
-		sector_entered.connect(func(id: StringName, _e: String) -> void:
-			var title: String = ENCOUNTERS[id]["title"] if ENCOUNTERS.has(id) else sector_def()["title"]
-			session_log.sector(String(id), title))
-		encounter_outcome.connect(func(o: Dictionary) -> void: session_log.note("issue de la rencontre %s : %s" % [o["enc"], "victoire" if o["result"] == "victory" else "équipe à terre"]))
-		if String(net_config.get("mode", "")) != "client":
-			_watch_local_hero(hero)
-		GameSettings.ensure_loaded()
-		if not GameSettings.help_at_start and hud.is_help_visible():
-			hud.toggle_help()
+	if not (net_config.get("mode") == "client" and P04Troncon.duo_requested(net_config)):
+		_open_session_log_if_enabled()
 	pause_menu = PauseMenu.new()
 	pause_menu.arena = self
 	add_child(pause_menu)
@@ -435,7 +425,7 @@ func _ready() -> void:
 	if net_config.has("net_test") and test_profile is Dictionary and not test_profile.is_empty():
 		profile = PlayerProfile.from_dict(test_profile)
 	profile_path = net_config.get("coop_profile_path", "")
-	if not profile_path.is_empty():
+	if not profile_path.is_empty() and not (mode == "client" and P04Troncon.duo_requested(net_config)):
 		profile = PlayerProfile.load_or_migrate(profile_path, {})
 	# Invité : le profil (catalogue personnel + membres de clan) est chargé dans _start_client.
 	if mode != "client":
@@ -656,6 +646,37 @@ func _start_client() -> void:
 	Trouvaille.local_slot = local_slot
 	HealSource.local_slot = local_slot
 	RewardPedestal.local_slot = local_slot
+	if not P04Troncon.duo_requested(net_config):
+		_load_client_profile()
+	var token: String = net_config.get("token", "")
+	var err := net.join(String(net_config.get("address", "127.0.0.1")), int(net_config.get("port", NetSync.DEFAULT_PORT)), token, net_config.get("hero", &"mage"))
+	hud.banner = "Connexion à l'hôte…" if err == OK else "Connexion impossible"
+	net.joined.connect(func(_s: int) -> void: hud.banner = "")
+	net.join_refused.connect(func(reason: String) -> void:
+		if reason == P04Troncon.DUO_REFUSAL:
+			MainMenu.suppress_direct_launch_once = true
+		_leave_with_message("Refusé : %s" % reason))
+	net.connection_failed.connect(func() -> void: _leave_with_message("Hôte injoignable"))
+	net.server_lost.connect(func() -> void: _leave_with_message("Connexion à l'hôte perdue"))
+
+
+func _open_session_log_if_enabled() -> void:
+	if net_config.has("mode") and not net_config.has("net_test") and not bool(net_config.get("no_journal", false)):
+		session_log = SessionLog.new()
+		add_child(session_log)
+		session_log.open("Mode : %s ; héros choisi : %s%s" % [net_config.get("mode", "?"), net_config.get("hero", "?"), " ; mode développeur" if dev_mode else ""])
+		sector_entered.connect(func(id: StringName, _e: String) -> void:
+			var title: String = ENCOUNTERS[id]["title"] if ENCOUNTERS.has(id) else sector_def()["title"]
+			session_log.sector(String(id), title))
+		encounter_outcome.connect(func(o: Dictionary) -> void: session_log.note("issue de la rencontre %s : %s" % [o["enc"], "victoire" if o["result"] == "victory" else "équipe à terre"]))
+		if String(net_config.get("mode", "")) != "client":
+			_watch_local_hero(hero)
+		GameSettings.ensure_loaded()
+		if not GameSettings.help_at_start and hud.is_help_visible():
+			hud.toggle_help()
+
+
+func _load_client_profile() -> void:
 	if save_dir != "":
 		profile_path = PlayerProfile.path_for(save_dir)
 		var local_save := SaveStore.read(SaveStore.world_path(save_dir), "monde")
@@ -665,17 +686,33 @@ func _start_client() -> void:
 			_save_guest_profile()
 	elif not profile_path.is_empty() and (profile.ensure_members() or profile.origin != "relu"):
 		_save_guest_profile()
-	var token: String = net_config.get("token", "")
-	var err := net.join(String(net_config.get("address", "127.0.0.1")), int(net_config.get("port", NetSync.DEFAULT_PORT)), token, net_config.get("hero", &"mage"))
 	profile.ensure_members()
-	hud.banner = "Connexion à l'hôte…" if err == OK else "Connexion impossible"
-	net.joined.connect(func(_s: int) -> void: hud.banner = "")
-	net.join_refused.connect(func(reason: String) -> void:
-		if reason == P04Troncon.DUO_REFUSAL:
-			MainMenu.suppress_direct_launch_once = true
-		_leave_with_message("Refusé : %s" % reason))
-	net.connection_failed.connect(func() -> void: _leave_with_message("Hôte injoignable"))
-	net.server_lost.connect(func() -> void: _leave_with_message("Connexion à l'hôte perdue"))
+
+
+## Le transport a choisi le mode avant l'envoi du jeton et du catalogue.
+func select_g04_client_identity(trial: bool) -> String:
+	var token_path: String = net_config.get("g04_native_token_path", MainMenu.TOKEN_PATH)
+	if trial:
+		var dir := P04Troncon.duo_dir("client")
+		save_dir = ""
+		net_config["save_dir"] = ""
+		profile_path = dir.path_join("profil_coop_v4.sav")
+		net_config["coop_profile_path"] = profile_path
+		if is_instance_valid(guide):
+			guide.local_enabled = false
+		token_path = dir.path_join("jeton.txt")
+	else:
+		net_config.erase(P04Troncon.FLAG)
+		_open_session_log_if_enabled()
+	if not profile_path.is_empty() and save_dir == "":
+		profile = PlayerProfile.load_or_migrate(profile_path, {})
+	_load_client_profile()
+	var token: String = net_config.get("token", "")
+	if token.is_empty():
+		token = MainMenu._load_or_create_token(token_path) if token_path != "" \
+			else "essai-v4-%08x%08x" % [randi(), randi()]
+	net_config["token"] = token
+	return token
 
 
 func save_guest_techniques(ids: Variant) -> void:
@@ -3590,11 +3627,11 @@ func _process_organica_split_return(delta: float) -> void:
 	if (not offline and not _coop_team_ready()) or not destination.contains_return(hero_for_slot(NetSync.HOST_SLOT)):
 		gate_hint = ""
 		gate.hold = 0.0
-		gate.queue_redraw()
+		gate.request_visual_redraw()
 		return
 	gate_hint = ORGANICA_SPLIT_OFFLINE_HINT if offline else ""
 	gate.hold += delta / (ORGANICA_SPLIT_OFFLINE_HOLD if offline else SectorGate.HOLD_TIME)
-	gate.queue_redraw()
+	gate.request_visual_redraw()
 	if gate.hold >= 1.0:
 		_organica_split_return_pending = true
 		_commit_organica_split_return.call_deferred(destination, sector_version, offline)
@@ -3663,10 +3700,10 @@ func _process_organica_mirror_return(delta: float) -> void:
 	var host := hero_for_slot(NetSync.HOST_SLOT)
 	if not _coop_team_ready() or host.is_dead() or not destination.contains_return(hero_for_slot(NetSync.GUEST_SLOT)):
 		gate.hold = 0.0
-		gate.queue_redraw()
+		gate.request_visual_redraw()
 		return
 	gate.hold = minf(1.0, gate.hold + delta / SectorGate.HOLD_TIME)
-	gate.queue_redraw()
+	gate.request_visual_redraw()
 	if gate.hold >= 1.0:
 		_organica_split_return_pending = true
 		_commit_organica_mirror_return.call_deferred(destination, sector_version)
@@ -3957,7 +3994,7 @@ func _on_room_block_broken(block: Breakable) -> void:
 	if secret_gate != null and block.rect == BiomeLayout.SECRET_WALL:
 		secret_gate.is_open = true
 		secret_gate.show()
-		secret_gate.queue_redraw()
+		secret_gate.request_visual_redraw()
 		_secret_hint_pending = false
 
 
@@ -4127,7 +4164,7 @@ func _process_gates(delta: float) -> void:
 		for gate: SectorGate in gates:
 			if gate.hold > 0.0:
 				gate.hold = 0.0
-				gate.queue_redraw()
+				gate.request_visual_redraw()
 		return
 	if organica_split_active():
 		if organica_mirror_active():
@@ -4189,7 +4226,7 @@ func _process_gates(delta: float) -> void:
 			gate.hold = 0.0
 			continue
 		gate.hold += delta / SectorGate.HOLD_TIME
-		gate.queue_redraw()
+		gate.request_visual_redraw()
 		if gate.hold >= 1.0:
 			gate_hint = ""
 			_reset_organica_split_hold()
@@ -4252,7 +4289,7 @@ func _process(_delta: float) -> void:
 		hud.corruption_text += ("\n" if hud.corruption_text != "" else "") + gold_text
 	hud.ping_ms = net.rtt_ms if net.is_client() else -1.0
 	for g: SectorGate in gates:
-		g.queue_redraw()
+		g.request_visual_redraw()
 
 
 func _offer_organica_recovery_menu() -> void:
@@ -6331,7 +6368,7 @@ func _client_check_coop_travel(preview: Dictionary) -> void:
 	if serial <= _coop_checked_travel:
 		return
 	_coop_checked_travel = serial
-	if preview.has("g04_gate") and preview.get("visit", -1) != _client_sector_version:
+	if preview.has("g04_gate") and (preview.get("visit", -1) != _client_sector_version or test_hold_g04_travel_reply):
 		return
 	if test_hold_organica_travel_reply and preview.has("organica_gate"):
 		return  # recette : client qui disparaît avant de répondre

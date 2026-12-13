@@ -704,9 +704,12 @@ func _launch(cfg: Dictionary) -> void:
 		if not trial_dir.is_empty():
 			cfg["coop_profile_path"] = trial_dir.path_join("profil_coop_v4.sav")
 		cfg.merge({"save_dir": trial_dir if mode == "host" else "", "guide": false, "no_journal": true}, true)
-		if mode == "client" and not cfg.has("token") and not P04Troncon.duo_requested(cfg):
-			cfg["token"] = _load_or_create_token(trial_dir.path_join("jeton.txt")) if not trial_dir.is_empty() \
-				else "essai-v4-%08x%08x" % [randi(), randi()]
+		if mode == "client" and not cfg.has("token"):
+			if P04Troncon.duo_requested(cfg):
+				cfg["g04_native_token_path"] = trial_dir.path_join("jeton.txt") if not trial_dir.is_empty() else ""
+			else:
+				cfg["token"] = _load_or_create_token(trial_dir.path_join("jeton.txt")) if not trial_dir.is_empty() \
+					else "essai-v4-%08x%08x" % [randi(), randi()]
 	if not is_organica_web_launch(cfg) and not cfg.has("hero") and ParcoursWeb.hero_override() != &"":
 		cfg["hero"] = ParcoursWeb.hero_override()  # parcours automatique de la CI : héros demandé par l'URL (?heros=mage)
 	if not cfg.has("hero"):
@@ -734,16 +737,16 @@ func _launch(cfg: Dictionary) -> void:
 		else:
 			cfg.erase("organica_trial")
 	if P04Troncon.duo_requested(cfg):
-		var g04_mode: String = cfg["mode"]
-		var g04_dir := P04Troncon.duo_dir(g04_mode)
-		cfg.merge({"save_dir": g04_dir if g04_mode == "host" else "",
-			"coop_profile_path": g04_dir.path_join("profil_coop_v4.sav"),
-			"recovery": "resume", "guide": false, "no_journal": true}, true)
-		if g04_mode == "client" and not cfg.has("token"):
-			cfg["token"] = _load_or_create_token(g04_dir.path_join("jeton.txt"))
+		if cfg["mode"] == "host":
+			var g04_dir := P04Troncon.duo_dir("host")
+			cfg.merge({"save_dir": g04_dir, "coop_profile_path": g04_dir.path_join("profil_coop_v4.sav"),
+				"guide": false, "no_journal": true}, true)
+			cfg.get_or_add("recovery", "resume")
+		# L'invité garde la configuration normale sans l'ouvrir ; ENet tranche avant le join.
 	elif P04Troncon.requested(cfg):
-		cfg.merge({"save_dir": P04Troncon.save_dir(), "recovery": "resume",
-			"biomes": true, "biome_rooms": true, "resolved_room_dir": true, "guide": false}, true)
+		cfg.merge({"save_dir": P04Troncon.save_dir(), "biomes": true, "biome_rooms": true,
+			"resolved_room_dir": true, "guide": false}, true)
+		cfg.get_or_add("recovery", "resume")
 	else:
 		cfg.erase(P04Troncon.FLAG)
 	var configured := cfg.duplicate()
@@ -884,7 +887,7 @@ func _start_arena(cfg: Dictionary) -> void:
 
 
 ## Jeton de reconnexion persistant : un invité qui relance le jeu retrouve sa place.
-func _load_or_create_token(path: String = TOKEN_PATH) -> String:
+static func _load_or_create_token(path: String = TOKEN_PATH) -> String:
 	var t := FileAccess.get_file_as_string(path).strip_edges() if FileAccess.file_exists(path) else ""
 	if (t.length() >= 8 if path == TOKEN_PATH else NetSync.is_valid_token(t)):
 		return t

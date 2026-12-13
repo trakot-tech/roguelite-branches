@@ -136,6 +136,19 @@ func _ready() -> void:
 			_timeout = 210.0
 			if _arg("--hero", "") == "faucheuse":
 				_lot5_unlock_reaper()
+		"cb07_mode_h":
+			_timeout = 60.0
+			net.test_omit_g04_mode_offer = _has_arg("--cb07-legacy-host")
+			_cb07_mode_host.call_deferred()
+		"cb07_mode_c":
+			_timeout = 60.0
+			_cb07_seed_client_files()
+		"cb07_gate_h":
+			_timeout = 70.0
+			_cb07_gate_host.call_deferred()
+		"cb07_gate_c":
+			_timeout = 70.0
+			arena.test_hold_g04_travel_reply = true
 		"coop_rescue":
 			process_mode = Node.PROCESS_MODE_ALWAYS
 			_timeout = 150.0
@@ -530,6 +543,14 @@ func client_view() -> Dictionary:
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
 		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
 		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp(), "mage_pa": _mage_remote_path()}
+	if scenario == "cb07_mode_c":
+		var pilot := _has_arg("--cb07-expect-pilot")
+		var want := _cb07_profile_path(pilot)
+		var other := _cb07_profile_path(not pilot)
+		view["cb07_identity_ok"] = arena.profile_path == want \
+			and net._join_token == ("cb07-pilot-jeton" if pilot else "cb07-natif-jeton") \
+			and FileAccess.get_sha256(other) == String(get_meta("cb07_other_sha")) \
+			and P04Troncon.duo_requested(arena.net_config) == pilot
 	view["rescue_frozen"] = net.client_rescue_frozen
 	if arena.net_config.get("organica_split_trial", false):
 		view["split_profile"] = _split_profile()
@@ -6995,7 +7016,8 @@ func _host_p04_g04() -> void:
 	arena.world.world_seed = 12345
 	var refuge_visit := arena.sector_version
 	if scenario == "p04_g04_refusal_h":
-		var rejected := await wait_until(func() -> bool: return net.refusals > 0, 10.0)
+		var rejected := await wait_until(func() -> bool: return net.refusals > 0,
+			float(_arg("--g04-test-join-seconds", "10")))
 		check(rejected and not net.guest_connected() and net._guest_token.is_empty()
 			and arena.encounter == SectorDefs.START and arena.sector_version == refuge_visit
 			and not SaveStore.recovery_exists(arena.save_dir), "G04 : client sans capacité G04 refusé sans place ni seuil consommé")
@@ -7304,3 +7326,81 @@ func _g10_shot(role: String, scale: int) -> bool:
 	f.store_string(JSON.stringify(data))
 	f.close()
 	return await wait_until(func() -> bool: return FileAccess.file_exists(_shots_dir.path_join(file + ".done")), 14.0)
+
+func _cb07_profile_path(pilot: bool) -> String:
+	return P04Troncon.duo_dir("client").path_join("profil_coop_v4.sav") if pilot \
+		else PlayerProfile.path_for("user://cb07-natif")
+
+
+func _cb07_seed_client_files() -> void:
+	var pilot := _has_arg("--cb07-expect-pilot")
+	for trial: bool in [true, false]:
+		var path := _cb07_profile_path(trial)
+		var token_path := P04Troncon.duo_dir("client").path_join("jeton.txt") if trial else MainMenu.TOKEN_PATH
+		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+		var profile := PlayerProfile.new()
+		profile.ensure_members()
+		profile.save(path)
+		var f := FileAccess.open(token_path, FileAccess.WRITE)
+		if f != null:
+			f.store_string("cb07-pilot-jeton" if trial else "cb07-natif-jeton")
+			f.close()
+	set_meta("cb07_other_sha", FileAccess.get_sha256(_cb07_profile_path(not pilot)))
+
+
+func _cb07_mode_host() -> void:
+	var pilot := P04Troncon.duo_requested(arena.net_config)
+	var tag := "cb07-pilot-jeton" if pilot else "cb07-natif-jeton"
+	net.reserve_for(tag)
+	var ready := await wait_until(_coop_confirmed, 38.0)
+	check(ready and net._guest_token == tag and net.refusals == 0,
+		"CB07 : retour à la place du bon jeton, sans refus")
+	if ready:
+		var view := await report()
+		check(view.get("cb07_identity_ok", false) == true,
+			"CB07 : mode, profil et jeton concordent ; autre profil non réécrit")
+	await _lot7_finish()
+
+
+func _cb07_gate_host() -> void:
+	var ready := await wait_until(_coop_confirmed, 38.0)
+	if ready:
+		ready = arena._travel_to_sector(BiomeLayout.ENTRY, "arrival", true) and await wait_until(_coop_confirmed, 8.0)
+	if ready:
+		ready = arena._travel_to_sector(BiomeLayout.CACHOT, "arrival") and await wait_until(_coop_confirmed, 8.0)
+	check(ready, "CB07 : duo au seuil amont du pilote")
+	if not ready:
+		await _lot7_finish()
+		return
+	for node: Node in arena.actors.get_children():
+		node.queue_free()
+	var gate := arena.gate_by_id(&"puits_passage")
+	gate.is_open = true  # fixture : combat amont déjà terminé
+	arena.smoke_gate_filter = func(id: StringName) -> bool: return id == &"puits_passage"
+	var visit: int = arena.sector_version
+	var original := arena.current_gen.duplicate(true)
+	var path := SaveStore.recovery_path(arena.save_dir)
+	var sha := FileAccess.get_sha256(path)
+	var cancelled := [false]
+	arena.coop_travel_cancelled.connect(func(_serial: int, v: int, disconnected: bool) -> void:
+		if v == visit and not disconnected:
+			cancelled[0] = true)
+	_coop_travel_place(RunGraph.gate_foot(gate.data))
+	var waiting := await wait_until(func() -> bool:
+		return arena._coop_travel_pending.has("g04_gate") or arena.sector_version != visit, 4.0)
+	check(waiting and arena._coop_travel_pending.has("g04_gate") and arena.sector_version == visit,
+		"CB07 : la porte prépare la Descente, mais n’avance pas sans accord")
+	var unchanged := true
+	var until := Time.get_ticks_msec() + TestArena.COOP_TRAVEL_TIMEOUT_MS + 1200
+	while waiting and not cancelled[0] and Time.get_ticks_msec() < until:
+		unchanged = unchanged and arena.sector_version == visit and arena.encounter == BiomeLayout.CACHOT \
+			and arena.current_gen == original and FileAccess.get_sha256(path) == sha
+		await get_tree().physics_frame
+	arena.smoke_gate_filter = func(_id: StringName) -> bool: return false
+	check(unchanged and cancelled[0] and sha != "" and FileAccess.get_sha256(path) == sha
+		and arena.sector_version == visit and arena.current_gen == original,
+		"CB07 : l’accord retenu expire sans changement de visite ni de reprise")
+	var view := await report()
+	check(view.get("enc") == BiomeLayout.CACHOT and view.get("map", {}).get("sv", -1) == visit,
+		"CB07 : l’invité est toujours dans le Cachot à l’annulation")
+	await _lot7_finish()

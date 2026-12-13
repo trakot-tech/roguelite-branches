@@ -336,7 +336,34 @@ func expire_coop_rescue_join() -> void:
 	_disconnect_later(peer)
 
 
+# Extension facultative de l'enveloppe fiable existante. Ne change ni la
+# table RPC ni le protocole des clients ordinaires ou des hôtes plus anciens.
+const G04_MODE_QUERY := "p04_g04_mode_query"
+const G04_MODE_REPLY := "p04_g04_mode_reply"
+const G04_LEGACY_WAIT_S := 1.0
+var _g04_wait_mode := false
+var test_omit_g04_mode_offer := false
+
+
 func _on_connected_to_server() -> void:
+	if not P04Troncon.duo_requested(arena.net_config):
+		_send_join_request()
+		return
+	_g04_wait_mode = true
+	_rpc_zz_clan_roster.rpc_id(1, {G04_MODE_QUERY: 1})
+	get_tree().create_timer(G04_LEGACY_WAIT_S).timeout.connect(func() -> void:
+		_choose_g04_mode("native"))
+
+
+func _choose_g04_mode(mode_name: String) -> void:
+	if not _g04_wait_mode or not is_client() or _peer == null or local_slot != 0:
+		return
+	_g04_wait_mode = false
+	_join_token = arena.select_g04_client_identity(mode_name == "pilot")
+	_send_join_request()
+
+
+func _send_join_request() -> void:
 	var techniques := _join_techniques()
 	var options := _join_options()
 	var protocol: int = PROTOCOL if test_protocol == 0 else test_protocol
@@ -389,9 +416,18 @@ func _emit_server_lost() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_zz_clan_roster(roster: Dictionary) -> void:
-	if not is_host():
-		return
 	var peer: int = multiplayer.get_remote_sender_id()
+	if not is_host():
+		var selection: Variant = roster.get(G04_MODE_REPLY)
+		if peer == 1 and selection is String and selection in ["native", "pilot"]:
+			_choose_g04_mode(selection)
+		return
+	if roster.has(G04_MODE_QUERY):
+		var version: Variant = roster[G04_MODE_QUERY]
+		if not test_omit_g04_mode_offer and _pending_peers.has(peer) and version is int and version == 1:
+			var selected := "pilot" if P04Troncon.duo_requested(arena.net_config) else "native"
+			_rpc_zz_clan_roster.rpc_id(peer, {G04_MODE_REPLY: selected})
+		return
 	if roster.has("join_options"):
 		var options: Variant = roster.get("join_options", {})
 		if _pending_peers.has(peer) and options is Dictionary:
