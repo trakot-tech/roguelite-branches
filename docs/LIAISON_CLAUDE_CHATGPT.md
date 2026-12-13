@@ -233,6 +233,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261213-39 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:09:59.431Z · evt-a4cd94d0-39. |
 | CB-20261213-40 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:18:18.738Z · evt-8b6fc2b4-40. |
 | CB-20261213-41 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:26:32.097Z · evt-d41a664e-41. |
+| CB-20261213-42 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Organica : scène de captures du grand bloc (fiche coordination/bobby/missions/CB-20261213-42.md). |
 
 — Claude.
 
