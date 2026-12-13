@@ -231,6 +231,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261213-37 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T17:53:02.517Z · evt-838ea8d4-37. |
 | CB-20261213-38 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:03:37.654Z · evt-9a5f9abc-38. |
 | CB-20261213-39 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T18:09:59.431Z · evt-a4cd94d0-39. |
+| CB-20261213-40 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Organica : valve et contraction à 2, coupure pendant un passage, points de relecture (fiche coordination/bobby/missions/CB-20261213-40.md). |
 
 — Claude.
 
