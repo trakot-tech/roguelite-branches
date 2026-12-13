@@ -1,5 +1,7 @@
 class_name SaveStore
 extends RefCounted
+
+const LocalData = preload("res://scripts/core/local_data_reader.gd")
 ## Fichiers de sauvegarde (J6). Deux fichiers, deux rôles distincts [V] :
 ## - « monde » : sauvegarde NORMALE, écrite au refuge entre deux expéditions (monde, déblocages,
 ##   conséquences du conflit, jalons). Jamais écrite en pleine expédition.
@@ -11,6 +13,13 @@ extends RefCounted
 ## Format : texte Godot (var_to_str : types conservés, aucun objet) dans une enveloppe versionnée
 ## avec somme de contrôle. Écriture atomique : fichier temporaire, puis remplacement ; la version
 ## précédente est gardée en « .bak » et relue si le fichier principal est illisible ou altéré.
+
+## Réutilise uniquement une enveloppe déjà décodée et strictement identique.
+## Un write relit le temporaire, le principal et le secours : mêmes octets,
+## pas besoin de reparcourir tout le corps. Ni checksum seul ni rejet en cache.
+const DECODE_CACHE_LIMIT: int = 3
+const DECODE_CACHE_TEXT_LIMIT: int = 128 * 1024
+static var _decoded_cache: Dictionary = {}
 
 const FORMAT: int = 1
 const WORLD_FILE: String = "monde.sav"
@@ -498,34 +507,58 @@ static func _read_one(path: String, kind: String, expected_body: String = "", va
 	if not FileAccess.file_exists(path):
 		last_error = "absent"
 		return {}
-	return _decode_envelope(FileAccess.get_file_as_string(path), kind, expected_body, validate)
+	var file := LocalData.read_text(path, LocalData.SAVE_LIMIT)
+	if not file.has("text"):
+		last_error = "contenu non autorisé (%s)" % file.get("error")
+		return {}
+	return _decode_envelope(file["text"], kind, expected_body, validate)
 
 
 static func _decode_envelope(text: String, kind: String, expected_body: String = "", validate: Callable = Callable()) -> Dictionary:
-	# Une sauvegarde ne contient que des données : tout objet sérialisé est refusé d'emblée.
-	var forbidden := RegEx.create_from_string("(Object|Resource|SubResource|ExtResource)\\s*\\(")
-	if forbidden.search(text) != null:
-		last_error = "contenu non autorisé"
+	var cached: Variant = _decoded_cache.get(text)
+	if cached is Dictionary and cached["kind"] == kind:
+		if expected_body != "" and cached["body"] != expected_body:
+			last_error = "le fichier relu ne contient pas la nouvelle écriture"
+			return {}
+		var copy: Dictionary = cached["payload"].duplicate(true)
+		return _validate_payload(copy, validate)
+	var decoded := LocalData.decode(text)
+	if not decoded.has("value"):
+		last_error = "contenu non autorisé (%s)" % decoded.get("error")
 		return {}
-	var env: Variant = str_to_var(text)
-	if not (env is Dictionary) or not (env as Dictionary).has("body"):
+	if not decoded["value"] is Dictionary:
 		last_error = "illisible"
 		return {}
-	var e: Dictionary = env
-	if int(e.get("format", -1)) != FORMAT or String(e.get("kind", "")) != kind:
+	var e: Dictionary = decoded["value"]
+	if e.size() != 4 or not e.get("format") is int or e["format"] != FORMAT 			or not e.get("kind") is String or e["kind"] != kind:
 		last_error = "format ou nature inattendus"
 		return {}
-	var body: String = String(e["body"])
-	if body.hash() != int(e.get("check", 0)):
+	if not e.get("body") is String or not e.get("check") is int:
+		last_error = "contenu invalide"
+		return {}
+	var body: String = e["body"]
+	if body.hash() != e["check"]:
 		last_error = "somme de contrôle invalide (fichier altéré)"
 		return {}
 	if expected_body != "" and body != expected_body:
 		last_error = "le fichier relu ne contient pas la nouvelle écriture"
 		return {}
-	var payload: Variant = str_to_var(body)
-	if not (payload is Dictionary):
+	decoded = LocalData.decode(body)
+	if not decoded.has("value"):
+		last_error = "contenu non autorisé (%s)" % decoded.get("error")
+		return {}
+	if not decoded["value"] is Dictionary:
 		last_error = "contenu invalide"
 		return {}
+	var payload: Dictionary = decoded["value"]
+	if text.length() <= DECODE_CACHE_TEXT_LIMIT and text.to_utf8_buffer().size() <= DECODE_CACHE_TEXT_LIMIT:
+		if _decoded_cache.size() >= DECODE_CACHE_LIMIT:
+			_decoded_cache.erase(_decoded_cache.keys()[0])
+		_decoded_cache[text] = {"kind": kind, "body": body, "payload": payload.duplicate(true)}
+	return _validate_payload(payload, validate)
+
+
+static func _validate_payload(payload: Dictionary, validate: Callable) -> Dictionary:
 	if validate.is_valid() and not validate.call(payload):
 		last_error = "contenu de reprise invalide"
 		return {}

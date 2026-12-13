@@ -89,6 +89,7 @@ var _latest_fallen_name: String = ""
 var _world_from_file: bool = false
 ## Dernier problème de sauvegarde (échec ou avertissement), montré au joueur tant qu'une écriture complète n'a pas réussi.
 var _save_alert: String = ""
+var _startup_save_notices: Array[String] = []
 ## Vrai si le profil est à jour ET écrit/relu : condition pour effacer une reprise « périmée ».
 var _profile_synced: bool = false
 
@@ -454,7 +455,8 @@ func _ready() -> void:
 	if save_dir != "" and mode != "client":
 		_load_world_only()
 		var path := SaveStore.recovery_path(save_dir)
-		var snap := SaveStore.apply_recovery_defeat(path, SaveStore.read(path, "reprise"))
+		var snap := _read_startup_recovery(path, mode)
+		var recovery_read_problem := SaveStore.last_error
 		if snap.is_empty() and not SaveStore.recovery_exists(save_dir):
 			SaveStore.retire_orphaned_defeat(path, SaveStore.world_path(save_dir))
 		if _is_organica_web_trial():
@@ -494,7 +496,10 @@ func _ready() -> void:
 			load_sector(start_encounter)
 			return
 		_load_profile()
-		if _new_coop_biomes or _is_coop_recovery(snap):
+		if snap.is_empty() and SaveStore.recovery_exists(save_dir) and mode == "solo":
+			_discard_invalid_recovery(recovery_read_problem)
+			return
+		if mode == "host":
 			net.load_coop_reward_outbox(profile_path)
 		if not snap.is_empty() and not snap.has("biome_layout"):
 			problem = recovery_problem(snap)  # ancien format : même calcul qu'avant, profil déjà relu
@@ -538,9 +543,26 @@ func _ready() -> void:
 				return
 	if close_rooms and mode == "host":
 		_start_host()
-	if save_dir.is_empty() and coop_biomes_active:
+	if save_dir.is_empty() and mode == "host":
 		net.load_coop_reward_outbox(profile_path)
 	load_sector(start_encounter)
+
+
+## Lecture d'entrée compatible avec la priorité du principal, du secours et de la défaite.
+## Les cas coop et les modes d'essai gardent leurs propres règles de reprise.
+func _read_startup_recovery(path: String, mode: String) -> Dictionary:
+	var raw := SaveStore.read(path, "reprise")
+	var read_error := SaveStore.last_error
+	var snap := SaveStore.apply_recovery_defeat(path, raw)
+	if mode != "solo" or _is_organica_web_trial():
+		SaveStore.last_error = read_error
+		return snap
+	if not snap.is_empty() and read_error != "":
+		_startup_save_notice("Copie de secours de la reprise relue.")
+	# Un seuil décodable mais invalidé par le gameplay garde son issue historique.
+	# Seule la lecture du fichier, ci-dessus, autorise le secours.
+	SaveStore.last_error = read_error
+	return snap
 
 
 const ORGANICA_WEB_SAVE_DIR := "user://organica_web"
@@ -640,7 +662,9 @@ func _start_host() -> void:
 		hud.banner = "Invité déconnecté — sa place est gardée"
 		if is_instance_valid(tier_boss) and tier_boss is Geolier:
 			(tier_boss as Geolier).leave_team())
-	net.guest_returned.connect(func(_s: int) -> void: hud.banner = "Invité de retour")
+	net.guest_returned.connect(func(_s: int) -> void:
+		_coop_c1_rejoin_visit = sector_version
+		hud.banner = "Invité de retour")
 	net.guest_joined.connect(func(_s: int) -> void: hud.banner = "")
 
 
@@ -721,7 +745,7 @@ func select_g04_client_identity(trial: bool) -> String:
 
 
 func save_guest_techniques(ids: Variant) -> void:
-	if profile_path.is_empty() or profile == null:
+	if profile_path.is_empty() or profile == null or profile.archive_blocked:
 		return
 	var next := PlayerProfile.from_dict(profile.to_dict())
 	if next.add_techniques(PlayerProfile.network_techniques(ids)) == 0:
@@ -1628,6 +1652,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_final_delay = 0.0
 	elif id == BiomeLayout.ORGANICA_WAITING:
 		hud.banner = "Essai solo : franchis la porte vers Organica." if _is_organica_web_trial() else "La suite d’Organica est en préparation."
+	_show_startup_save_notices()
 	sector_entered.emit(id, entry)
 
 
@@ -1779,7 +1804,7 @@ func _has_altar_weapon_offer(slot: int) -> bool:
 
 func _offer_altar_weapons(point: Vector2, reserved: Array, slot: int = NetSync.HOST_SLOT, count: int = 3) -> void:
 	var h: Hero = hero_for_slot(slot)
-	if h == null or h.data == null:
+	if _coop_c1_reward_excluded(slot) or h == null or h.data == null:
 		return
 	var biome := StringName(String(run.get("biome", "")))
 	var seed: int = hash([world.world_seed, int(run.get("expedition", 0)), String(encounter), String(biome), "autel"])
@@ -1972,12 +1997,13 @@ func climate_region(id: StringName) -> StringName:
 ## SON carnet (hôte et invité, chacun sur sa machine, chacun dans son profil ; rien sur le réseau).
 ## La première fois près d'un repère inconnu, et sans ennemi proche, une invite montre la touche (une fois par profil).
 func _step_landmarks() -> void:
-	if not p04_landmarks or profile == null:
-		return
+	# Le message local est aussi utilisé hors G07 pour le crédit confirmé.
 	if _landmark_notice_left > 0.0:
 		_landmark_notice_left -= get_physics_process_delta_time()
 		if _landmark_notice_left <= 0.0:
 			hud.local_notice = ""
+	if not p04_landmarks or profile == null:
+		return
 	var h := local_hero()
 	# Chez l'invité, l'intention du héros n'est pas toujours remplie (prédiction coupée) : on lit sa manette.
 	var held: bool = Input.is_action_pressed("interact") if _is_remote_view() or h == null else h.intent.interact_held
@@ -2798,9 +2824,18 @@ func _take_gate(gate: SectorGate) -> void:
 		if not gate.is_open or not gates.has(gate) or not (_solo_biome_rooms() or coop_biomes_active):
 			return
 	if coop_biomes_active:
-		if _coop_gate_in_progress or not gates.has(gate) or not gate.visible or not gate.is_open \
-				or gate.hold < 1.0 or not _coop_team_ready() \
-				or not gate.contains_standing_pair(hero_for_slot(NetSync.HOST_SLOT), hero_for_slot(NetSync.GUEST_SLOT)):
+		if _coop_gate_in_progress or not gates.has(gate) or not gate.visible or not gate.is_open or gate.hold < 1.0:
+			return
+		var absent := _coop_c1_guest_absent()
+		if absent:
+			if not _coop_c1_internal_gate(gate):
+				gate_hint = COOP_C1_EXIT_HINT
+				gate.hold = 0.0
+				return
+			var host := hero_for_slot(NetSync.HOST_SLOT)
+			if not is_instance_valid(host) or host.absent or host.is_dead() or not gate.contains(host):
+				return
+		elif not _coop_team_ready() or not gate.contains_standing_pair(hero_for_slot(NetSync.HOST_SLOT), hero_for_slot(NetSync.GUEST_SLOT)):
 			return
 		if not (starts_rooms or _room_entry != ""):
 			return
@@ -3450,7 +3485,7 @@ func _coop_travel_refusal(world_travel: bool, destination: StringName, visit: in
 	if not coop_biomes_active or not net.is_host() or _coop_gate_in_progress or visit != sector_version:
 		return "Cette demande de voyage a expiré."
 	if not _coop_team_ready():
-		return "Le voyage attend que les deux héros soient connectés et prêts."
+		return COOP_C1_EXIT_HINT if _coop_c1_guest_absent() else "Le voyage attend que les deux héros soient connectés et prêts."
 	var host := hero_for_slot(NetSync.HOST_SLOT)
 	var guest := hero_for_slot(NetSync.GUEST_SLOT)
 	if not is_instance_valid(host) or not is_instance_valid(guest) or host.is_dead() or guest.is_dead():
@@ -4253,6 +4288,43 @@ func _coop_team_ready() -> bool:
 	return host != null and guest != null and not host.absent and not guest.absent
 
 
+## Pendant une vraie coupure V4, on n'assimile jamais le chargement de carte à une absence.
+## Les essais spéciaux, le Refuge et la Retenue gardent leur arbitrage.
+func _coop_c1_scope() -> bool:
+	return coop_biomes_active and net.is_host() and not _room_entry.is_empty() \
+		and not organica_rooms_on() and not _is_g04_duo_host() and not coop_rescue_waiting() \
+		and StringName(run.get("biome", "")) in [BiomeLayout.PUITS, BiomeLayout.CRETES, BiomeLayout.FORET]
+
+
+func _coop_c1_guest_absent() -> bool:
+	if not _coop_c1_scope() or net.guest_connected():
+		return false
+	var guest := hero_for_slot(NetSync.GUEST_SLOT)
+	return is_instance_valid(guest) and guest.absent
+
+func _coop_c1_internal_gate(gate: SectorGate) -> bool:
+	if not _coop_c1_guest_absent() or not gates.has(gate):
+		return false
+	var biome := StringName(run.get("biome", ""))
+	var destination: StringName = gate.data.get("to", &"")
+	var plan := BiomeLayout.regional_plan(biome, world.world_seed)
+	if biome == BiomeLayout.PUITS:
+		plan = BiomeLayout.build_puits(run.get("puits_descent", {}), _room_returns(), _layout_has_secret(),
+			int(run.get("puits_layout_version", 0)))
+	var rooms: Dictionary = plan.get("rooms", {})
+	return destination != encounter and rooms.has(encounter) and rooms.has(destination)
+
+
+var _coop_c1_rejoin_visit: int = -1
+const COOP_C1_EXIT_HINT := "Ton partenaire est absent : les sorties du biome et les voyages rapides sont bloqués."
+
+
+func _coop_c1_reward_excluded(slot: int) -> bool:
+	return slot == NetSync.GUEST_SLOT and (_coop_c1_guest_absent() \
+		or (_coop_c1_scope() and net.guest_connected() and net._guest_gated() \
+			and _coop_c1_rejoin_visit == sector_version))
+
+
 ## Passage de groupe : toute l'équipe présente, debout, dans la même sortie ouverte.
 func _process_gates(delta: float) -> void:
 	if _organica_split_awaiting_guest:
@@ -4273,7 +4345,7 @@ func _process_gates(delta: float) -> void:
 	if _organica_split_pending:
 		return
 	if coop_biomes_active and (_coop_gate_in_progress or _coop_travel_pending.has("organica_gate")
-			or _coop_travel_pending.has("g04_gate") or not _coop_team_ready()):
+			or _coop_travel_pending.has("g04_gate") or (not _coop_team_ready() and not _coop_c1_guest_absent())):
 		gate_hint = ""
 		_reset_organica_split_hold()
 		for gate: SectorGate in gates:
@@ -4289,6 +4361,10 @@ func _process_gates(delta: float) -> void:
 			continue
 		var inside: Array[Hero] = team.filter(func(h: Hero) -> bool: return gate.contains(h) and not h.is_dead())
 		if not gate.is_open or inside.is_empty() or (coop_biomes_active and not gate.visible):
+			gate.hold = 0.0
+			continue
+		if _coop_c1_guest_absent() and not _coop_c1_internal_gate(gate):
+			hint = COOP_C1_EXIT_HINT
 			gate.hold = 0.0
 			continue
 		if not down.is_empty():
@@ -4795,6 +4871,7 @@ func _credit_route_corruption() -> Vector2i:
 	var paid := _corruption_paid()
 	var reward_key := _biome_route_key(encounter)
 	var gold := CORRUPTION_ROUTE_GOLD if _route_corruption_target and not _route_gold_paid() else 0
+	var host_only := _coop_c1_reward_excluded(NetSync.GUEST_SLOT)
 	if not first_clear and gold == 0:
 		return Vector2i.ZERO
 	var previous := run_corruption()
@@ -4806,7 +4883,7 @@ func _credit_route_corruption() -> Vector2i:
 		run["corruption"] = total
 	if gold > 0:
 		if coop_biomes_active:
-			BiomeRoomState.credit_coop_clear(run, reward_key, gold)
+			BiomeRoomState.credit_coop_clear(run, reward_key, gold, host_only)
 		else:
 			paid[reward_key] = true
 			run[CORRUPTION_PAID] = paid
@@ -4828,7 +4905,7 @@ func _credit_route_corruption() -> Vector2i:
 			saved_run["corruption_cleared"] = cleared.duplicate()
 			if gold > 0:
 				if coop_biomes_active:
-					BiomeRoomState.credit_coop_clear(saved_run, reward_key, gold)
+					BiomeRoomState.credit_coop_clear(saved_run, reward_key, gold, host_only)
 					return
 				var saved_paid: Variant = saved_run.get(CORRUPTION_PAID, {})
 				if saved_paid is Dictionary and saved_paid.has(reward_key):
@@ -4852,7 +4929,7 @@ func _spawn_rewards(anchor: Vector2, reseed: bool = true, elite: StringName = &"
 	var i: int = 0
 	for slot: int in slots:
 		var h := hero_for_slot(slot)
-		if h == null:
+		if _coop_c1_reward_excluded(slot) or h == null:
 			continue
 		var offer := roll_offer(h, elite)
 		if offer.is_empty():
@@ -4875,7 +4952,7 @@ func _spawn_boss_relics(boss_id: StringName, anchor: Vector2) -> void:
 	var i: int = 0
 	for slot: int in slots:
 		var h := hero_for_slot(slot)
-		if h == null:
+		if _coop_c1_reward_excluded(slot) or h == null:
 			continue
 		var offer: Dictionary = {"kind": &"bonus", "id": relic}
 		if relic == &"" or h.stat_relics.has(relic) or h.stat_relics.size() >= RelicDefs.SLOTS:
@@ -5048,6 +5125,12 @@ func _record_outcome(result: String) -> Dictionary:
 func _load_profile() -> void:
 	profile_path = net_config.get("coop_profile_path", PlayerProfile.path_for(save_dir))
 	profile = PlayerProfile.load_or_migrate(profile_path, world.to_dict() if _world_from_file else {})
+	if profile.archive_blocked:
+		_startup_save_notice("Profil : copie de sécurité impossible. Le fichier d’origine est conservé et ne sera pas remplacé.")
+	elif profile.origin == "secours":
+		_startup_save_notice("Profil chargé depuis sa copie de secours.")
+	elif profile.origin == "illisible":
+		_startup_save_notice("Profil illisible : fichier archivé. Un profil de remplacement utilise les données disponibles du monde.")
 	# Réparation après une panne entre les deux écritures : le monde relu est fusionné dans le profil.
 	var repaired: bool = profile.ensure_members()
 	if _world_from_file and profile.origin in ["relu", "secours"]:
@@ -5060,7 +5143,7 @@ func _load_profile() -> void:
 	_profile_synced = true
 	if profile.origin != "relu" or repaired:
 		_profile_synced = profile.save(profile_path)
-		if not _profile_synced:
+		if not _profile_synced and not profile.archive_blocked:
 			_note_save_problem("Profil non enregistré (%s)" % SaveStore.last_error)
 		elif SaveStore.last_warning != "":
 			_note_save_problem("Attention : " + SaveStore.last_warning)
@@ -5106,6 +5189,18 @@ func _load_world_only() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	world.world_seed = rng.randi()
+
+
+func _startup_save_notice(text: String) -> void:
+	if not _startup_save_notices.has(text):
+		_startup_save_notices.append(text)
+		save_log.append("ALERTE : " + text)
+
+
+func _show_startup_save_notices() -> void:
+	for text: String in _startup_save_notices:
+		if not hud.banner.contains(text):
+			hud.banner += ("\n" if hud.banner != "" else "") + text
 
 
 ## Rend un problème de sauvegarde VISIBLE (bannière du HUD, y compris à l'arrivée au refuge).
@@ -5427,6 +5522,7 @@ func _restore_sector_recovery(snap: Dictionary, sector: StringName) -> void:
 		_resume_warning = ""
 	if sector == BiomeLayout.ORGANICA_WAITING and not _is_organica_web_trial():
 		_record_extended_retenue_note()
+	_show_startup_save_notices()
 	save_log.append("reprise restaurée : %s" % sector)
 	_enforce_hero_locks()  # une reprise ne rend jamais une Faucheuse non débloquée
 
@@ -5583,6 +5679,9 @@ func _open_room_recovery(snap: Dictionary, resume: bool) -> void:
 		abandon_recovery(snap, _terminal_recovery_reason(snap))
 		return
 	var problem := _room_recovery_problem(snap)
+	if problem != "" and String(net_config.get("mode", "")) == "solo":
+		_discard_invalid_recovery(problem)
+		return
 	if not resume or problem != "":
 		abandon_recovery(snap)
 		if problem != "":
@@ -5837,15 +5936,36 @@ func _room_progress_problem(saved_run: Dictionary) -> String:
 ## Point de reprise inutilisable : on ne peut ni le reprendre ni rejouer l'épisode ; l'expédition
 ## est comptée comme abandonnée sur le monde de la dernière sauvegarde normale.
 func _discard_invalid_recovery(problem: String) -> void:
-	var path: String = SaveStore.recovery_path(save_dir)
-	DirAccess.copy_absolute(path, path + ".illisible")
-	SaveStore.clear(path)
-	world.expeditions_started += 1  # l'expédition interrompue a bien eu lieu
+	var path := SaveStore.recovery_path(save_dir)
+	var originals: Array[String] = []
+	for candidate: String in [path, path + ".bak"]:
+		if FileAccess.file_exists(candidate):
+			originals.append(candidate)
+	# Copier tous les originaux avant d'en retirer un seul. Ne pas effacer le reçu de
+	# défaite ni les fichiers temporaires : ils ne font pas partie de cette décision.
+	for candidate: String in originals:
+		if PlayerProfile.archive_unreadable(candidate).is_empty():
+			_startup_save_notice("Point de reprise illisible (%s). Copie impossible : fichiers conservés, session sans sauvegarde." % problem)
+			_protect_damaged_recovery()
+			return
+	for candidate: String in originals:
+		if DirAccess.remove_absolute(candidate) != OK:
+			_startup_save_notice("Point de reprise illisible (%s). Archive créée, mais retrait du fichier impossible : session sans sauvegarde." % problem)
+			_protect_damaged_recovery()
+			return
+	world.expeditions_started += 1
 	world.end_expedition()
 	world.record_expedition_end("abandon", {"note": "point de reprise illisible : " + problem})
-	save_log.append("reprise illisible : " + problem)
+	_startup_save_notice("Point de reprise illisible (%s), archivé : expédition comptée comme abandonnée." % problem)
 	load_sector(start_encounter)
-	hud.banner = "Point de reprise illisible (%s) : expédition comptée comme abandonnée" % problem
+
+
+func _protect_damaged_recovery() -> void:
+	save_dir = ""
+	profile_path = ""
+	_profile_synced = false
+	profile.archive_blocked = true
+	load_sector(start_encounter)
 
 
 func _recovery_matches_live_expedition(snap: Dictionary) -> bool:
@@ -7255,7 +7375,7 @@ func _on_progress_stat(stat: StringName, h: Hero) -> void:
 ## Donne XP, or, essence et compteurs de défis à un joueur : le local dans son profil, l'invité par le réseau.
 func award(slot: int, hero_id: StringName, xp: int, gold: int, essence: int, st: Dictionary) -> void:
 	# Revue ChatGPT (lot 5) : la salle d'essai du Geôlier ne touche à aucun profil (hôte ni invité).
-	if encounter == SectorDefs.GEOLIER_TEST:
+	if encounter == SectorDefs.GEOLIER_TEST or _coop_c1_reward_excluded(slot):
 		return
 	if coop_biomes_active and _room_entry != "" and gold > 0:
 		BiomeRoomState.add_coop_gold(run, slot, gold)
@@ -7342,7 +7462,16 @@ func commit_coop_profile_rewards(batch: Dictionary) -> Array[String]:
 	if profile == null:
 		return []
 	var had_note: bool = profile.retenue_note
-	var confirmed := profile.commit_coop_rewards(profile_path, batch)
+	var legacy_notices: Array[Dictionary] = []
+	var confirmed := profile.commit_coop_rewards(profile_path, batch, legacy_notices)
+	if _is_remote_view():
+		# La bannière principale est répliquée par l'hôte. Un gain privé confirmé
+		# ne doit pas être effacé à la prochaine méta réseau.
+		for notice: Dictionary in legacy_notices:
+			if int(notice["level"]) > 0:
+				_landmark_notice("Niveau %d atteint : un point de talent à placer au refuge" % notice["level"])
+			for path_id: StringName in notice["paths"]:
+				_landmark_notice("Voie débloquée : %s (à choisir au refuge)" % ProgressDefs.PATHS[path_id]["label"])
 	if _is_remote_view() and not had_note and profile.retenue_note:
 		hud.show_final_carton()
 	if confirmed.is_empty() and not batch.is_empty() and not profile_path.is_empty():
@@ -7391,7 +7520,7 @@ func _offer_upgrades(anchor: Vector2) -> void:
 	var row: int = 0
 	for slot: int in slots:
 		var h := hero_for_slot(slot)
-		if h == null or h.data == null or h.run_upgrades.size() >= ProgressDefs.UPGRADES_PER_RUN:
+		if _coop_c1_reward_excluded(slot) or h == null or h.data == null or h.run_upgrades.size() >= ProgressDefs.UPGRADES_PER_RUN:
 			continue
 		var pool: Array[StringName] = []
 		pool.assign(ProgressDefs.upgrades_of(h.data.hero_id).filter(func(u: StringName) -> bool: return not h.run_upgrades.has(u)))

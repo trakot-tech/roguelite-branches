@@ -160,6 +160,13 @@ func _ready() -> void:
 			process_mode = Node.PROCESS_MODE_ALWAYS
 			_timeout = 150.0
 			_host_coop_rescue.call_deferred()
+		"cb14_c3":
+			set_physics_process(false)
+			var probe := preload("res://tests/cb14_c3_rewards_probe.gd").new()
+			probe.arena = arena
+			probe.phase = _arg("--cb14-phase", "")
+			probe.marker_dir = _arg("--cb14-markers", "")
+			add_child(probe)
 		"core":
 			_host_core.call_deferred()
 		"disconnect":
@@ -247,6 +254,8 @@ func _ready() -> void:
 			_host_coop_biomes.call_deferred()
 		"coop_biomes_client":
 			_client_coop_biomes.call_deferred()
+		"coop_c1_absence":
+			_host_coop_c1_absence.call_deferred()
 		"coop_biomes_lot2":
 			_host_coop_biomes_lot2.call_deferred()
 		"coop_biomes_lot3":
@@ -3862,6 +3871,133 @@ func _exercise_coop_rescue() -> void:
 	arena._on_hero_died()
 	check(_rescue_count_defeats() == defeats + 1, "Secours : répéter le signal de défaite n’écrit pas une seconde issue")
 
+
+
+## C1 : coupe vraiment le processus invité après le seuil de la salle précédant le boss,
+## puis passe par les deux vraies portes. La mise à mort du boss est une fixture, pas
+## une preuve de combat. Le jeton, les ACK de carte et les gains restent ceux du jeu.
+func _host_coop_c1_absence() -> void:
+	arena.world.world_seed = 12345
+	var ready := await wait_until(_coop_confirmed, 25.0)
+	check(ready and arena.coop_biomes_active, "C1 : départ V4 depuis le Refuge avec deux processus")
+	if not ready or not arena.coop_biomes_active:
+		_finish(1)
+		return
+	if not await _coop_cross(&"exit_c", BiomeLayout.FORET_ENTRY, "arrival") \
+			or not await _coop_cross(BiomeLayout.FORET_ROOTS, BiomeLayout.FORET_ROOTS, String(BiomeLayout.FORET_ENTRY)) \
+			or not await _coop_cross(BiomeLayout.FORET_PASSAGE, BiomeLayout.FORET_PASSAGE, String(BiomeLayout.FORET_ROOTS)):
+		_finish(1)
+		return
+	var initial := await report()
+	var initial_xp: int = initial.get("xp", -1)
+	arena.award(NetSync.GUEST_SLOT, guest_hero().data.hero_id, 0, 7, 0, {})
+	var gold := arena.coop_gold_view(NetSync.GUEST_SLOT).x
+	var reserved_token := net._guest_token
+	var present := await report_until(func(v: Dictionary) -> bool:
+		return v.get("coop_gold", Vector2i.ZERO).x == gold)
+	check(gold >= 7 and not present.is_empty() and initial_xp >= 0, "C1 : part déjà acquise par l'invité avant coupure")
+	c_rescue_cut.rpc_id(net._guest_peer)
+	var absent := await wait_until(arena._coop_c1_guest_absent, 30.0)
+	check(absent and net._guest_token == reserved_token, "C1 : coupure réelle ; la place reste réservée")
+	if not absent:
+		_finish(1)
+		return
+	check(not arena.teleport_in_biome(BiomeLayout.FORET_ENTRY) and arena.hud.banner == TestArena.COOP_C1_EXIT_HINT,
+		"C1 : commande voyage rapide refusée avec message")
+	if not await _coop_c1_cross(BiomeLayout.FORET_BOSS):
+		_finish(1)
+		return
+	check(is_instance_valid(arena.tier_boss), "C1 : vrai boss à l'arrivée, raccourci de test interdit pour les portes")
+	if not is_instance_valid(arena.tier_boss):
+		_finish(1)
+		return
+	arena.award(NetSync.GUEST_SLOT, guest_hero().data.hero_id, 57, 13, 9, {&"kills": 1})
+	var host_gold := arena.coop_gold_view(NetSync.HOST_SLOT).x
+	arena._route_corruption_target = true  # fixture d'un nettoyage qui verse le crédit d'or normal
+	arena._credit_route_corruption()
+	arena._route_corruption_target = false
+	var host_delta := arena.coop_gold_view(NetSync.HOST_SLOT).x - host_gold
+	var gold_saved: Dictionary = SaveStore.read(SaveStore.recovery_path(arena.save_dir), "reprise").get("run", {})
+	check(host_delta in [2, 3] and BiomeRoomState.valid_coop_economy(gold_saved)
+		and BiomeRoomState.coop_gold(gold_saved, NetSync.HOST_SLOT) == host_gold + host_delta
+		and BiomeRoomState.coop_gold(gold_saved, NetSync.GUEST_SLOT) == gold,
+		"C1 : au nettoyage, part hôte normale et aucun or invité, également dans le seuil")
+	arena.tier_boss._die()
+	await wait_s(0.25)
+	var guest_offers := _coop_room_offers().keys().filter(func(key: String) -> bool:
+		return key.begins_with("[%d," % NetSync.GUEST_SLOT))
+	check(guest_offers.is_empty() and arena.coop_gold_view(NetSync.GUEST_SLOT).x == gold
+		and arena._coop_sector_profile_rewards.is_empty(),
+		"C1 : aucun nouveau piédestal, or ou XP pour l’invité absent")
+	if not await _coop_c1_cross(BiomeLayout.FORET_EXIT):
+		_finish(1)
+		return
+	var locked_visit := arena.sector_version
+	check(not arena.travel_world_map(BiomeLayout.PUITS) and arena.hud.banner == TestArena.COOP_C1_EXIT_HINT,
+		"C1 : demande de changement de biome refusée avec message")
+	var exit_gate := arena.gate_by_id(&"retour_refuge")
+	if not is_instance_valid(exit_gate):
+		for candidate: SectorGate in arena.gates:
+			if candidate.data.get("to") == SectorDefs.START:
+				exit_gate = candidate
+				break
+	check(is_instance_valid(exit_gate) and exit_gate.is_open, "C1 : porte physique de sortie présente et ouverte")
+	if is_instance_valid(exit_gate):
+		_coop_host_door(exit_gate.id())
+		var at_exit := await wait_until(func() -> bool: return exit_gate.contains(host_hero()), 15.0)
+		await wait_s(SectorGate.HOLD_TIME + 0.3)
+		check(at_exit and arena.sector_version == locked_visit and exit_gate.hold == 0.0
+			and arena.gate_hint == TestArena.COOP_C1_EXIT_HINT,
+			"C1 : sortie physique refusée malgré maintien")
+		_stop_coop_door_bot()
+	if _has_arg("--c1-return"):
+		net.test_grid_delay_ms = 2500
+	var marker := _arg("--marker", "")
+	if marker != "":
+		var done := FileAccess.open(marker, FileAccess.WRITE)
+		if done != null:
+			done.store_line("C1:DEUX_SEUILS")
+			done.close()
+	if _has_arg("--c1-return"):
+		var loading := await wait_until(func() -> bool:
+			return net.guest_connected() and net._guest_gated(), 35.0)
+		if loading:
+			arena.award(NetSync.GUEST_SLOT, guest_hero().data.hero_id, 57, 13, 9, {&"kills": 1})
+		check(loading and not arena._coop_c1_guest_absent() and arena._coop_c1_reward_excluded(NetSync.GUEST_SLOT)
+			and arena.coop_gold_view(NetSync.GUEST_SLOT).x == gold and arena._coop_sector_profile_rewards.is_empty(),
+			"C1 : invité reconnecté sans ACK carte : ni traversée solo ni nouveau gain")
+		var reconnect := await wait_until(_coop_confirmed, 35.0)
+		check(reconnect and net._guest_token == reserved_token, "C1 : même jeton et carte confirmée au retour")
+		if reconnect:
+			var view := await report_until(func(v: Dictionary) -> bool:
+				var map: Dictionary = v.get("map", {})
+				return v.get("enc") == BiomeLayout.FORET_EXIT and map.get("sv") == locked_visit)
+			check(not view.is_empty() and view.get("coop_gold", Vector2i.ZERO).x == gold
+				and view.get("xp", -1) == initial_xp and not guest_hero().absent,
+				"C1 : revenu dans la salle actuelle, or conservé et aucun XP nouveau")
+	else:
+		await wait_s(1.0)
+		check(not net.guest_connected() and arena.sector_version == locked_visit
+			and arena.coop_gold_view(NetSync.GUEST_SLOT).x == gold,
+			"C1 : sans retour, l'hôte reste à la dernière salle de son biome")
+	var code: int = 0 if _failed == 0 else 1
+	if net.guest_connected():
+		c_quit.rpc_id(net._guest_peer, code)
+		await wait_s(0.5)
+	_finish(code)
+
+
+func _coop_c1_cross(target: StringName) -> bool:
+	var visit: int = arena.sector_version
+	_coop_host_door(target)
+	var moved := await wait_until(func() -> bool: return arena.sector_version != visit, 25.0)
+	_stop_coop_door_bot()
+	var path := SaveStore.recovery_path(arena.save_dir)
+	var checkpoint := SaveStore.read(path, "reprise")
+	var exact: bool = moved and arena.encounter == target and arena.sector_version == visit + 1 \
+		and checkpoint.get("sector") == target and int(checkpoint.get("sector_version", -1)) == visit + 1
+	check(exact, "C1 : porte interne %s réellement franchie, seuil écrit" % target)
+	return exact
 
 
 func _host_coop_biomes_lot2() -> void:

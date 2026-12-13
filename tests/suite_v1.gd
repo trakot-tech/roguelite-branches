@@ -952,8 +952,12 @@ func test_u7_profile_file() -> void:
 	var r := PlayerProfile.load_or_migrate(path, {})
 	t.check(r.origin == "secours" and r.techniques == [techs[0]], "U7 : fichier altere -> copie de secours relue")
 	DirAccess.remove_absolute(path + ".bak")
+	var is_archive := func(f: String) -> bool:
+		return f.begins_with(path.get_file() + ".") and f.ends_with(".illisible")
+	var archives_before := Array(DirAccess.get_files_at(path.get_base_dir())).filter(is_archive).size()
 	var r2 := PlayerProfile.load_or_migrate(path, wd)
-	t.check(r2.origin == "illisible" and FileAccess.file_exists(path + ".illisible") and r2.techniques == [techs[0]],
+	var archives_after := Array(DirAccess.get_files_at(path.get_base_dir())).filter(is_archive).size()
+	t.check(r2.origin == "illisible" and archives_after > archives_before and r2.techniques == [techs[0]],
 		"U7 : fichier illisible sans secours -> mis de cote, profil refait depuis le monde (rien de perdu)")
 	_wipe(dir)
 

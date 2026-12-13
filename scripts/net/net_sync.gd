@@ -129,7 +129,8 @@ var guest_faucheuse_unlocked: bool = false
 var guest_techniques: Array[StringName] = []
 ## V2.5 : talents, voie et arme de l'invité (un résumé par héros, revalidé ici) ; récompenses en attente pour lui.
 var guest_progress: Dictionary = {}
-var _guest_rewards: Dictionary = {}
+## La place active annonce la capacité nécessaire aux gains hors salles.
+var _guest_durable_legacy_gains: bool = false
 ## Capacité facultative annoncée avec le registre de clans en protocole 5.
 var guest_regional_loot: bool = false
 var _guest_earned: Array[StringName] = []
@@ -387,7 +388,7 @@ func _join_techniques() -> Array[StringName]:
 func _join_options() -> Dictionary:
 	if test_omit_coop_capability:
 		return {}
-	var options := {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
+	var options := {"coop_v4": true, "durable_legacy_gains": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
 		"faucheuse_unlocked": arena.profile != null and arena.profile.faucheuse_unlocked()}
 	if P04Troncon.duo_requested(arena.net_config):
 		options[P04Troncon.DUO_WIRE] = P04Troncon.duo_signature()
@@ -433,6 +434,7 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 		if _pending_peers.has(peer) and options is Dictionary:
 			_pending_join_options[peer] = {
 				"coop_v4": options.get("coop_v4", false) == true,
+				"durable_legacy_gains": options.get("durable_legacy_gains", false) == true,
 				"boss_esprit": options.get("boss_esprit", false) == true,
 				"boss_veilleur": options.get("boss_veilleur", false) == true,
 				"organica": options.get("organica", false) == true,
@@ -451,7 +453,7 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 			if peer == _split_fence_peer and seq is int and seq == _split_fence_seq:
 				_split_fence_ack = true
 			return
-		if arena.coop_biomes_active and roster.has("coop_reward_ack"):
+		if roster.has("coop_reward_ack"):
 			var ids: Variant = roster.get("coop_reward_ack", [])
 			if ids is Array and ids.size() <= COOP_REWARD_BATCH:
 				_ack_coop_profile_rewards(coop_reward_recipient(GUEST_SLOT), ids)
@@ -544,6 +546,7 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 			_rpc_join_refused.rpc_id(peer, refusal)
 			_disconnect_later(peer)
 		return
+	_guest_durable_legacy_gains = options.get("durable_legacy_gains", false) == true
 	_guest_coop_capable = capable
 	_guest_esprit_capable = esprit_capable
 	_guest_final_capable = final_capable
@@ -1728,11 +1731,13 @@ func _save_coop_reward_outbox() -> bool:
 	return not _coop_reward_dirty
 
 
-func _coop_pending_batch(recipient: String) -> Dictionary:
+func _coop_pending_batch(recipient: String, include_legacy: bool = true) -> Dictionary:
 	var pending: Variant = _coop_reward_outbox.get(recipient, {})
 	var batch: Dictionary = {}
 	if pending is Dictionary:
 		for id: Variant in pending:
+			if id is String and id.begins_with("legacy:") and not include_legacy:
+				continue  # un ancien client V4 ignorerait l'or mais pourrait acquitter le gain
 			batch[id] = pending[id]
 			if batch.size() >= COOP_REWARD_BATCH:
 				break
@@ -1742,7 +1747,7 @@ func _coop_pending_batch(recipient: String) -> Dictionary:
 func _pump_coop_profile_rewards(now: int) -> void:
 	if arena.coop_rescue_waiting():
 		return
-	if not arena.coop_biomes_active or arena.organica_split_checkpoint_protected() or now < _coop_reward_retry_ms \
+	if arena.organica_split_checkpoint_protected() or now < _coop_reward_retry_ms \
 			or (_coop_reward_outbox.is_empty() and not _coop_reward_dirty):
 		return
 	_coop_reward_retry_ms = now + 1000
@@ -1752,8 +1757,8 @@ func _pump_coop_profile_rewards(now: int) -> void:
 	var local_batch := _coop_pending_batch("host")
 	if not local_batch.is_empty():
 		_ack_coop_profile_rewards("host", arena.commit_coop_profile_rewards(local_batch))
-	if _guest_peer != 0 and _split_fence_peer == 0:
-		var batch := _coop_pending_batch(coop_reward_recipient(GUEST_SLOT))
+	if _guest_peer != 0 and _split_fence_peer == 0 and (arena.coop_biomes_active or _guest_durable_legacy_gains):
+		var batch := _coop_pending_batch(coop_reward_recipient(GUEST_SLOT), _guest_durable_legacy_gains)
 		if not batch.is_empty():
 			var peer: int = _guest_peer
 			_emit(func() -> void:
@@ -1779,7 +1784,7 @@ func _ack_coop_profile_rewards(recipient: String, ids: Array) -> void:
 
 
 func _receive_coop_profile_rewards(batch: Variant) -> void:
-	if not arena.coop_biomes_active or not batch is Dictionary or batch.size() > COOP_REWARD_BATCH:
+	if not batch is Dictionary or batch.size() > COOP_REWARD_BATCH:
 		return
 	if _client_split_rewards_frozen:
 		if arena.net_config.has("net_test"):
@@ -1796,31 +1801,22 @@ func _receive_coop_profile_rewards(batch: Variant) -> void:
 			_rpc_zz_clan_roster.rpc_id(1, {"coop_reward_ack": ids}), false)
 
 
-## Hôte : récompenses de l'invité regroupées par héros ; envoyées tout de suite s'il est là, sinon à son retour.
+## Hôte : gains hors salles durables et réservés au jeton qui jouait à l'octroi.
+## L'or des salles ne passe pas ici : il reste dans le portefeuille par place.
 func queue_guest_rewards(hero_id: StringName, xp: int, gold: int, essence: int, stats: Dictionary) -> void:
-	if not is_host() or _guest_token.is_empty():
+	if not is_host() or not ProgressDefs.TREES.has(hero_id) or (xp <= 0 and gold <= 0 and essence <= 0 and stats.is_empty()):
 		return
-	var r: Dictionary = _guest_rewards.get(hero_id, {"xp": 0, "gold": 0, "essence": 0, "stats": {}})
-	r["xp"] = int(r["xp"]) + xp
-	r["gold"] = int(r["gold"]) + gold
-	r["essence"] = int(r["essence"]) + essence
-	for k: Variant in stats:
-		r["stats"][String(k)] = int(r["stats"].get(String(k), 0)) + int(stats[k])
-	_guest_rewards[hero_id] = r
-	_flush_guest_rewards()
+	var recipient := coop_reward_recipient(GUEST_SLOT)
+	if recipient.is_empty():
+		return
+	var id := "legacy:" + Crypto.new().generate_random_bytes(16).hex_encode()
+	queue_coop_profile_rewards({recipient: {id: {"hero": hero_id, "xp": clampi(xp, 0, 5000),
+		"legacy_gold": clampi(gold, 0, 5000), "essence": clampi(essence, 0, 500), "stats": stats.duplicate(true)}}})
 
 
 func _flush_guest_rewards() -> void:
-	if arena.coop_rescue_waiting():
-		return
-	if _guest_peer == 0 or _split_fence_peer != 0 or arena.organica_split_checkpoint_protected() or _guest_rewards.is_empty():
-		return
-	var payload: Dictionary = {}
-	for h: StringName in _guest_rewards:
-		payload[String(h)] = _guest_rewards[h]
-	_rpc_guest_rewards.rpc_id(_guest_peer, payload)
-	_guest_rewards.clear()
-
+	# La pompe normale envoie seulement après la sauvegarde, jusqu'au reçu.
+	_coop_reward_retry_ms = 0
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_guest_rewards(raw: Variant) -> void:

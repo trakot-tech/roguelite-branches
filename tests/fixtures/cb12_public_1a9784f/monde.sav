@@ -1,0 +1,59 @@
+{
+"body": "{
+\"saved_at\": \"2026-12-13T08:44:19\",
+\"world\": {
+\"amber_progress\": 0,
+\"chief_defeats\": {
+&\"cretes\": 0,
+&\"puits\": 0
+},
+\"conflicts_resolved\": 0,
+\"content_end_returns\": 0,
+\"corruption\": {
+\"A\": 10,
+\"B\": 20
+},
+\"discoveries\": Array[String]([]),
+\"expedition_log\": Array[Dictionary]([]),
+\"expeditions_completed\": 0,
+\"expeditions_started\": 0,
+\"factions\": {
+&\"cretes\": {
+\"strength\": 12,
+\"water\": 18
+},
+&\"puits\": {
+\"strength\": 12,
+\"water\": 70
+}
+},
+\"fallen_members\": Array[Dictionary]([]),
+\"hautcreux_completed\": 0,
+\"history\": Array[Dictionary]([]),
+\"last_attacker\": &\"\",
+\"mist_progress\": 0,
+\"phenomena_witnessed\": 0,
+\"prototype_content_end\": false,
+\"relations\": {
+&\"cretes\": {
+\"debt\": 0,
+\"grudge\": 0
+},
+&\"puits\": {
+\"debt\": 0,
+\"grudge\": 0
+}
+},
+\"supernatural_intro_pending\": false,
+\"supernatural_intro_seen\": false,
+\"techniques_unlocked\": Array[StringName]([]),
+\"tension\": 0,
+\"tier_boss_defeats\": 0,
+\"witness_log\": Array[Dictionary]([]),
+\"world_seed\": 2018335095
+}
+}",
+"check": 4076651047,
+"format": 1,
+"kind": "monde"
+}

@@ -26,6 +26,9 @@ var counted: Array[String] = []
 const COUNTED_MAX: int = 24
 ## Diagnostic : "", "neuf", "relu", "migre", "secours" ou "illisible" (fichier mis de côté, profil neuf).
 var origin: String = ""
+## Diagnostic de session uniquement : aucune nouvelle écriture si la copie des octets a échoué.
+var archive_blocked: bool = false
+var read_problem: String = ""
 ## Refonte : quête de la Faucheuse (ReaperQuest.to_dict). Vide tant qu'aucune âme n'est gagnée :
 ## l'ancien profil reste écrit à l'identique.
 var reaper_quest: Dictionary = {}
@@ -136,11 +139,12 @@ static func from_dict(d: Dictionary) -> PlayerProfile:
 
 ## Applique un lot sur une copie. Le profil actif ne change qu'après l'écriture
 ## commune aux gains et à leurs reçus. Un lot déjà enregistré est confirmable tel quel.
-func commit_coop_rewards(path: String, batch: Dictionary) -> Array[String]:
+func commit_coop_rewards(path: String, batch: Dictionary, legacy_notices: Array[Dictionary] = []) -> Array[String]:
 	var confirmed: Array[String] = []
-	if path.is_empty():
+	if path.is_empty() or archive_blocked:
 		return confirmed
 	var next := from_dict(to_dict())
+	var staged_notices: Array[Dictionary] = []
 	var changed := false
 	for id: Variant in batch:
 		var reward: Variant = batch.get(id, {})
@@ -157,7 +161,24 @@ func commit_coop_rewards(path: String, batch: Dictionary) -> Array[String]:
 					continue
 				next.record_soul(biome, species)
 			elif ProgressDefs.TREES.has(hero_id):
+				var legacy: bool = id.begins_with("legacy:")
+				var level_before := ProgressBook.level(next.progress, hero_id) if legacy else 0
+				var paths_before: Array = ProgressBook.hero(next.progress, hero_id)["paths"].duplicate() if legacy else []
 				ProgressBook.apply_coop_reward(next.progress, hero_id, reward)
+				# L'or hors salles est permanent et appartient au même reçu que l'XP.
+				# Les lots de salles n'ont jamais cette clé (or dans le portefeuille).
+				var legacy_gold: Variant = reward.get("legacy_gold", 0)
+				if legacy and legacy_gold is int and legacy_gold > 0:
+					ProgressBook.add_rewards(next.progress, hero_id, 0, mini(legacy_gold, 5000), 0)
+				if legacy:
+					var level_after := ProgressBook.level(next.progress, hero_id)
+					var opened: Array[StringName] = []
+					for path_id: StringName in ProgressBook.hero(next.progress, hero_id)["paths"]:
+						if not paths_before.has(path_id):
+							opened.append(path_id)
+					if level_after > level_before or not opened.is_empty():
+						staged_notices.append({"level": level_after if level_after > level_before else 0,
+							"paths": opened})
 			else:
 				continue
 			next.coop_receipts[id] = true
@@ -171,6 +192,7 @@ func commit_coop_rewards(path: String, batch: Dictionary) -> Array[String]:
 			reaper_quest = next.reaper_quest
 			coop_receipts = next.coop_receipts
 			retenue_note = next.retenue_note
+			legacy_notices.append_array(staged_notices)
 	return confirmed
 
 
@@ -301,20 +323,45 @@ static func network_techniques(raw: Variant) -> Array[StringName]:
 	return result
 
 
-## Charge le profil. Absent : migration depuis le monde existant (`world_dict`, peut être vide) :
-## ses techniques débloquées sont COPIÉES (le monde reste intact et jouable). Illisible : fichier
-## mis de côté (.illisible), profil neuf (ou migré depuis le monde s'il y en a un).
+## Copie un fichier brut, sans le décoder. Aucun historique n'est écrasé et l'appelant
+## ne peut retirer l'original que si la copie est relue et identique.
+static func archive_unreadable(path: String) -> String:
+	var stamp := Time.get_datetime_string_from_system(true).replace(":", "-")
+	var nonce := "%s-%d-%d" % [stamp, OS.get_process_id(), Time.get_ticks_usec()]
+	var digest := FileAccess.get_sha256(path)
+	if digest.is_empty():
+		return ""
+	for index: int in range(32):
+		var destination := "%s.%s-%d.illisible" % [path, nonce, index]
+		if FileAccess.file_exists(destination) or DirAccess.dir_exists_absolute(destination):
+			continue
+		if DirAccess.copy_absolute(path, destination) != OK or FileAccess.get_sha256(destination) != digest \
+				or FileAccess.get_sha256(path) != digest:
+			return ""
+		return destination
+	return ""
+
+
+## Charge le profil ou récupère les informations disponibles dans le monde existant.
 static func load_or_migrate(path: String, world_dict: Dictionary) -> PlayerProfile:
 	var d := SaveStore.read(path, KIND)
+	var problem := SaveStore.last_error
+	var principal_exists := FileAccess.file_exists(path)
+	var backup_exists := FileAccess.file_exists(path + ".bak")
 	if not d.is_empty():
 		var p := from_dict(d)
-		p.origin = "secours" if SaveStore.last_error != "" else "relu"
+		p.origin = "secours" if problem != "" else "relu"
+		p.read_problem = problem
+		if p.origin == "secours" and principal_exists:
+			p.archive_blocked = archive_unreadable(path).is_empty()
 		return p
-	var existed: bool = FileAccess.file_exists(path)
-	if existed:
-		DirAccess.copy_absolute(path, path + ".illisible")
 	var p := PlayerProfile.new()
-	p.origin = "illisible" if existed else "neuf"
+	p.origin = "illisible" if principal_exists or backup_exists else "neuf"
+	p.read_problem = problem if p.origin == "illisible" else ""
+	if principal_exists and archive_unreadable(path).is_empty():
+		p.archive_blocked = true
+	if backup_exists and archive_unreadable(path + ".bak").is_empty():
+		p.archive_blocked = true
 	if not world_dict.is_empty():
 		var w: Variant = world_dict.get("techniques_unlocked", [])
 		p.add_techniques(w if w is Array else [])
@@ -327,6 +374,9 @@ static func load_or_migrate(path: String, world_dict: Dictionary) -> PlayerProfi
 
 
 func save(path: String) -> bool:
+	if archive_blocked:
+		SaveStore.last_error = "copie de sécurité impossible ; fichier de profil d’origine conservé"
+		return false
 	return SaveStore.write(path, KIND, to_dict())
 
 
