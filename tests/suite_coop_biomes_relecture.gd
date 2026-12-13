@@ -220,6 +220,7 @@ func _test_gains(t: Node, arena: TestArena, dir: String, block_shadow: bool) -> 
 		var shadow := SaveStore.read(shadow_path, "gains_coop_v4")
 		t.check(shadow.get("pending", {}).get(recipient, {}) == expected and not SaveStore.recovery_exists(dir),
 			"Gains : le secours conserve les trois lots et permet d’effacer la reprise")
+	arena.net.close()  # libère le port fixe avant le redémarrage (sinon « Couldn't create an ENet host »)
 	await t._cleanup(arena)
 
 	arena = _open(t, dir)

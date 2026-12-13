@@ -347,6 +347,8 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_p04_g04_launch.gd")
 	await _suite("res://tests/suite_g02_poulie.gd")
 	await _suite("res://tests/suite_p04_b05_pression.gd")
+	await _suite("res://tests/suite_cb21_p1_beast_contact.gd")
+	await _suite("res://tests/suite_cb21_pressure_queue.gd")
 	await _suite("res://tests/suite_p04_g05_poulie.gd")
 	await _suite("res://tests/suite_p04_g07_climat.gd")
 	await _suite("res://tests/suite_p04_g07_reperes.gd")
@@ -357,10 +359,13 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_p04_b03_mage.gd")
 	await _suite("res://tests/suite_cb18_b3_input_queue.gd")
 	await _suite("res://tests/suite_cb18_b4_defense.gd")
+	await _suite("res://tests/suite_cb20_b4_mage_impact.gd")
 	await _suite("res://tests/suite_ci_reseau.gd")
 	await _suite("res://tests/suite_cb12_safe_data.gd")
 	await _suite("res://tests/suite_cb12_save_visibility.gd")
 	await _suite("res://tests/suite_cb12_release_fixtures.gd")
+	await _suite("res://tests/suite_cb19_f1_murmure.gd")
+	await _suite("res://tests/suite_cb19_f3_organica_bounds.gd")
 
 
 # --- Aides ----------------------------------------------------------------

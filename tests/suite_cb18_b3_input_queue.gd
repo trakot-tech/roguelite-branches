@@ -23,9 +23,17 @@ func run(t: Node) -> void:
 		var order_a := await play(t, data, {0: "C", unlock - 3: "C", unlock - 2: "T"}, unlock - 2)
 		var order_b := await play(t, data, {0: "C", unlock - 3: "T", unlock - 2: "C"}, unlock - 2)
 		var together := await play(t, data, {0: "C", unlock - 2: "CT"})
-		t.check(actions(order_a) == ["C", "C", "T"], "B3 %s C puis T partent dans l'ordre %s" % [data.hero_id, order_a["starts"]])
-		t.check(actions(order_b) == ["C", "T", "C"], "B3 %s T puis C partent dans l'ordre %s" % [data.hero_id, order_b["starts"]])
-		t.check(actions(together) == ["C", "C", "T"], "B3 %s fronts simultanés : C avant T" % data.hero_id)
+		# CB20 : la fin du blocage compte désormais dans les douze vrais pas.
+		var c_then_t := ["C", "C", "T"] if data.hero_id == &"faucheuse" else ["C", "C"]
+		t.check(actions(order_a) == c_then_t, "CB20 %s C puis T, le second expire s'il reste bloqué %s"
+			% [data.hero_id, order_a["starts"]])
+		t.check(actions(order_b) == ["C", "T"], "CB20 %s T puis C : C expire avant la fin de lourde %s"
+			% [data.hero_id, order_b["starts"]])
+		var departure: int = order_b["starts"][1][0]
+		t.check(order_b["queue"].get(departure) == 12 and order_b["queue"].get(departure + 1) == 11
+			and order_b["queue"].get(departure + 11) == 1 and not order_b["queue"].has(departure + 12),
+			"CB20 %s départ T=%d : deuxième appui expire exactement à T+12 alors que le héros est bloqué" % [data.hero_id, departure])
+		t.check(actions(together) == c_then_t, "B3 %s fronts simultanés : C avant T" % data.hero_id)
 		t.check(order_a["snap"] and order_b["snap"], "B3 %s snapshot copié complet, ancien sans clé = vide" % data.hero_id)
 		var capped := await play(t, data, mash)
 		t.check(native["peak"] == 0, "B3 %s drapeaux OFF : état réseau historique inchangé" % data.hero_id)
@@ -52,10 +60,27 @@ func run(t: Node) -> void:
 		var guard := await play(t, data, {0: "C", unlock - 4: "C", unlock - 3: "T", unlock - 2: "G"})
 		t.check(guard["guards"] == 1 and actions(guard) == ["C"], "B3 %s annulation par garde vide la file" % data.hero_id)
 		t.check(sample["m02"] == (data.hero_id != &"mage"), "B3 %s périmètre M02" % data.hero_id)
+		var heavy_8 := await play(t, data, {0: "H", heavy_free - 8: "T"})
+		var heavy_7 := await play(t, data, {0: "H", heavy_free - 7: "T"})
+		t.check(actions(heavy_8) == (["T"] if data.hero_id == &"mage" else ["T", "T"])
+			and actions(heavy_7) == ["T", "T"], "CB20 %s lourde : 8/7 images, le Mage garde sa limite native"
+			% data.hero_id)
+		var early_exit := await play(t, data, {0: "D", 1: "C"}, 1)
+		var first_free: int = free_tick(early_exit)
+		var native_exit := await play(t, data, {0: "D", first_free: "C"})
+		var pose: String = {"sabreur": "dash_exit", "mage": "shot_dash_exit", "faucheuse": "reap_dash_exit"}[data.hero_id]
+		t.check(early_exit["dodge_snap"] and early_exit["early_dodge"], "CB20 %s un vrai C au premier pas verrouillé, répliqué ; ancien snapshot = vide" % data.hero_id)
+		t.check(early_exit["starts"] == [[first_free, "C"]] and early_exit["details"] == native_exit["details"]
+			and early_exit["details"][0][0] == pose and early_exit["hits"] == native_exit["hits"]
+			and not early_exit["hits"].is_empty(), "CB20 %s vraie sortie au tick %d %s, mêmes dégâts/CD que le front natif : %s"
+			% [data.hero_id, first_free, pose, early_exit["hits"]])
 	var held: Dictionary = {}
 	for tick: int in 24:
 		held[tick] = "held"
 	var mage := await play(t, HEROES[1], held)
+	var dodge_held := await play(t, HEROES[1], {0: "D", 1: "held", 2: "held", 3: "held"})
+	t.check(dodge_held["starts"].is_empty() and dodge_held["peak"] == 0,
+		"CB20 Mage : maintenir pendant l'esquive, relâcher avant sortie, aucun tir mémorisé")
 	t.check(mage["peak"] == 0 and not mage["starts"].is_empty()
 		and mage["starts"].all(func(x: Array) -> bool: return x[0] < 24),
 		"B3 Mage : tir maintenu fonctionnel, aucun appui mis en file, rien après relâchement")
@@ -65,13 +90,23 @@ func run(t: Node) -> void:
 func play(t: Node, data: HeroData, schedule: Dictionary, snap_tick: int = -1) -> Dictionary:
 	var world: Node2D = t._make_world()
 	var hero: Hero = t._spawn_hero(world, data)
-	t._spawn_dummy(world, hero.position.x + DRIVER.DUMMY_OFFSET)
+	var dummy: TrainingDummy = t._spawn_dummy(world, hero.position.x + DRIVER.DUMMY_OFFSET)
+	var is_dodge: bool = schedule.get(0) == "D"
+	if is_dodge:
+		dummy.position.x = hero.position.x + data.dodge_speed * data.dodge_duration + 20
+	var hits: Array[int] = []
+	dummy.health.damaged.connect(func(info: DamageInfo, _hp: int) -> void: hits.append(info.amount))
 	await t._frames(5)
 	var frame_ref: Array[int] = [-1]
 	var starts: Array = []
+	var details: Array = []
+	var queue: Dictionary = {}
+	var dodge_snap := false
+	var early_dodge := false
 	hero.gesture.connect(func(id: StringName) -> void:
 		if id == &"attack":
-			starts.append([frame_ref[0], "C"]))
+			starts.append([frame_ref[0], "C"])
+			details.append([String(hero.kit.locked_pose), hero.primary_cd.remaining]))
 	var peak := 0
 	var peak_heavy := 0
 	var guards := 0
@@ -86,6 +121,12 @@ func play(t: Node, data: HeroData, schedule: Dictionary, snap_tick: int = -1) ->
 		hero.intent.attack_held = hero.intent.attack_pressed or letter == "held"
 		hero.intent.heavy_pressed = letter in ["T", "H", "CT"]
 		hero.intent.guard_pressed = letter == "G"
+		hero.intent.dodge_pressed = letter == "D"
+		if is_dodge:
+			hero.intent.move = 1.0 if letter == "D" else 0.0
+		if hero.is_dodging() and hero.intent.attack_pressed:
+			early_dodge = true
+		var was_dodging := hero.is_dodging()
 		hero.intent.shoot = HeroIntent.encode_aim(Vector2.RIGHT)
 		if letter == "H":
 			hold_until = tick + DRIVER.HOLD
@@ -93,6 +134,8 @@ func play(t: Node, data: HeroData, schedule: Dictionary, snap_tick: int = -1) ->
 		var before := hero.act
 		var guard_before := hero.guard_cd.remaining
 		await t.get_tree().physics_frame
+		if is_dodge and was_dodging and not hero.is_dodging():
+			dummy.global_position.x = hero.global_position.x + 23.0
 		if hero.guard_cd.remaining > guard_before:
 			guards += 1
 		if before != Hero.Act.CHARGE and hero.act == Hero.Act.CHARGE:
@@ -102,6 +145,18 @@ func play(t: Node, data: HeroData, schedule: Dictionary, snap_tick: int = -1) ->
 		var movement := hero.movement_state()
 		var links: Dictionary = movement[33] if movement.size() > 33 else {}
 		var payload: Array = links.get("b3_input", [[], 0, false, false])
+		if not payload[0].is_empty():
+			queue[tick] = payload[1]
+		if tick == snap_tick and links.get("b3_dodge_c", false):
+			var remote: Array = bytes_to_var(var_to_bytes(movement))
+			var old := remote.duplicate(true)
+			old[33].erase("b3_dodge_c")
+			hero.set_movement_state(old)
+			var empt := hero.movement_state()
+			var old_cleared: bool = empt.size() <= 33 or not empt[33].has("b3_dodge_c")
+			hero.set_movement_state(remote)
+			var restored := hero.movement_state()
+			dodge_snap = old_cleared and restored.size() > 33 and restored[33].get("b3_dodge_c", false)
 		peak = maxi(peak, payload[0].size())
 		if payload[2]:
 			peak_heavy = maxi(peak_heavy, payload[0].size())
@@ -119,7 +174,8 @@ func play(t: Node, data: HeroData, schedule: Dictionary, snap_tick: int = -1) ->
 			snap = old_cleared and restored.size() > 33 and restored[33].get("b3_input") == payload
 	var m02: bool = hero._m02_on()
 	await t._cleanup(world)
-	return {"starts": starts, "peak": peak, "peak_heavy": peak_heavy, "snap": snap, "free": free, "m02": m02, "guards": guards}
+	return {"starts": starts, "peak": peak, "peak_heavy": peak_heavy, "snap": snap, "free": free, "m02": m02,
+		"guards": guards, "queue": queue, "dodge_snap": dodge_snap, "early_dodge": early_dodge, "details": details, "hits": hits}
 
 
 func actions(trace: Dictionary) -> Array:

@@ -162,8 +162,9 @@ func link_state() -> Dictionary:
 		"exit": _dash_exit_window, "exit_direction": _exit_direction}
 	if _perfect_dodge_window > 0.0:
 		links["perfect_dodge"] = _perfect_dodge_window
-	if _pilot_combo > 0 or _pilot_new_press or _pilot_f4:
-		links["pc"] = [_pilot_combo, _pilot_new_press, _pilot_since_shot, _pilot_f4]
+	if _pilot_combo > 0 or _pilot_new_press or _pilot_f4 or _pilot_h3:
+		# L'ancien lecteur attend dans pc[3] l'indicateur commun F4/H3.
+		links["pc"] = [_pilot_combo, _pilot_new_press, _pilot_since_shot, _pilot_f4 or _pilot_h3]
 	if _pilot_h3:
 		links["ch3"] = true
 	if _return_from_heavy and _return_window > 0.0:  # hors du retour, il ne sert à rien : ne pas l'envoyer
@@ -189,9 +190,11 @@ func restore_links(state: Dictionary) -> void:
 	_pilot_combo = clampi(int(pc[0]), 0, 4) if ok and pc[0] is int else 0
 	_pilot_new_press = ok and pc[1] == true
 	_pilot_since_shot = float(pc[2]) if ok and pc[2] is float else 0.0
-	# Les anciennes traces portaient H3 dans pc[3] aussi, sans lien C→T actif.
-	_pilot_h3 = state.get("ch3", false) == true or (ok and pc[3] == true and not _linked_heavy)
-	_pilot_f4 = ok and pc[3] == true and _linked_heavy
+	# ch3 fait foi quand il existe ; les anciennes traces n'avaient que le bit
+	# commun, avec le lien C→T actif pour F4 et absent pour H3.
+	var legacy_finisher: bool = ok and pc[3] == true
+	_pilot_h3 = state.get("ch3", legacy_finisher and not _linked_heavy) == true
+	_pilot_f4 = legacy_finisher and _linked_heavy and not _pilot_h3
 	_return_from_heavy = state.get("rfh", false) == true
 	_restore_pose(state, ATTACK_POSES)
 
@@ -493,6 +496,7 @@ func _riposte(hero: Hero) -> bool:
 
 
 func _heavy_shot(hero: Hero, charged: bool) -> void:
+	var track_b4 := hero.act == Hero.Act.CHARGE and Hero.b4_heavy_enabled(HeroData.Kind.MAGE)
 	var linked: bool = _linked_heavy
 	var finish: bool = pilot_p04 and pilot_b04 and _pilot_f4 and not charged
 	var recovery: float = P04_HEAVY_TIMING.recovery_seconds() if pilot_p04 and pilot_b04 and not _pilot_h3 and not charged else HEAVY_LOCK
@@ -511,11 +515,13 @@ func _heavy_shot(hero: Hero, charged: bool) -> void:
 		if finish and GameSettings.effects_scale() > 0.0:
 			_fx.append({"shield": false, "t": FX_TIME})
 	if visual_only:
+		if track_b4:
+			hero.b4_start_mage_bolt(null, PROJ_LIFETIME)
 		return
-	_emit_heavy_bolt(hero, dir, charged, finish)
+	_emit_heavy_bolt(hero, dir, charged, finish, track_b4)
 
 
-func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool, finish: bool = false) -> void:
+func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool, finish: bool = false, track_b4: bool = false) -> void:
 	var info := DamageInfo.from_player(hero.player_slot, CHARGED_DAMAGE if charged else HEAVY_DAMAGE,
 		&"mage_charged" if charged else &"mage_heavy", Vector2(signf(dir.x) * (160.0 if charged else 80.0), -30.0))
 	info.tag = SabreurKit.GUARD_BREAK
@@ -524,6 +530,8 @@ func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool, finish: bool = fa
 	bolt.pierce = int(hero.stats[&"pierce"])
 	bolt.radius = CHARGED_RADIUS if charged else HEAVY_RADIUS
 	bolt.setup(dir * PROJ_SPEED, info, PROJ_LIFETIME, MAGIC_COLOR)
+	if track_b4:
+		hero.b4_start_mage_bolt(bolt, PROJ_LIFETIME)
 	hero.get_parent().add_child(bolt)
 	bolt.global_position = _muzzle(hero)
 	Sfx.play(&"break" if finish else &"swing", 0.8)
@@ -594,7 +602,18 @@ func tick(hero: Hero, delta: float) -> void:
 	_fx = _fx.filter(func(fx: Dictionary) -> bool: return float(fx["t"]) > 0.0)
 
 
+var _b4_owner: WeakRef
+
+
+func bind_b4_owner(hero: Hero) -> void:
+	_b4_owner = weakref(hero)
+
+
 func clear_pending() -> void:
+	var owner: Hero = _b4_owner.get_ref() as Hero if _b4_owner != null else null
+	if owner != null and owner.kit == self:
+		owner.b4_clear_mage_bolt()
+	_b4_owner = null
 	clear_links()
 	_target_id = 0
 	_pending.clear()

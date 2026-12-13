@@ -89,13 +89,14 @@ func _run_on(t: Node, data: HeroData) -> void:
 	var plain := await _probe(t, data, {0: "H"}, "", 30)
 	t.check(plain["heavy"] == [30] and _last_heavy_damage(plain) > 0,
 		"%s : relâchement à 30, départ réel du coup à 30" % data.hero_id)
+	var impact: int = int(plain["hits"].back()[0]) if not plain["hits"].is_empty() else 30
 	for add: int in [1, limit - 1, limit]:
-		var run := await _probe(t, data, {0: "H", 30 + add: "G"}, "", 30)
-		t.check(run["heavy"] == [30] and run["guards"] == ([30 + add] if add == limit else []),
-			"%s : garde %s à impact/émission + %d" % [data.hero_id, "acceptée" if add == limit else "refusée", add])
+		var run := await _probe(t, data, {0: "H", impact + add: "G"}, "", 30)
+		t.check(run["heavy"] == [30] and run["guards"] == ([impact + add] if add == limit else []),
+			"%s : garde %s à impact + %d" % [data.hero_id, "acceptée" if add == limit else "refusée", add])
 		if add == limit - 1:
 			print("B4RECOVERY ", JSON.stringify({"hero": str(data.hero_id), "case": "relache_a_30",
-				"strike": 30, "last_refusal": 30 + add, "first_allowed": 30 + limit, "hits": run["hits"]}))
+				"strike": 30, "impact": impact, "last_refusal": impact + add, "first_allowed": impact + limit, "hits": run["hits"]}))
 	for sequence: String in ["CT", "CTT", "CCCT"]:
 		var control := await _probe(t, data, {}, sequence)
 		var heavy: Array = control["heavy"]
@@ -104,12 +105,14 @@ func _run_on(t: Node, data: HeroData) -> void:
 			"%s %s : départs réels des lourdes : %s" % [data.hero_id, sequence, heavy])
 		if last < 0:
 			continue
+		var last_impact: int = int(control["hits"].back()[0]) if not control["hits"].is_empty() else last
 		for add: int in [limit - 1, limit]:
-			var sample := await _probe(t, data, {last + add: "G"}, sequence)
-			t.check(sample["heavy"] == heavy and sample["guards"] == ([last + add] if add == limit else []),
-				"%s %s : garde %s au départ + %d" % [data.hero_id, sequence, "acceptée" if add == limit else "refusée", add])
+			var sample := await _probe(t, data, {last_impact + add: "G"}, sequence)
+			t.check(sample["heavy"] == heavy and sample["guards"] == ([last_impact + add] if add == limit else []),
+				"%s %s : garde %s à impact + %d" % [data.hero_id, sequence, "acceptée" if add == limit else "refusée", add])
 		print("B4RECOVERY ", JSON.stringify({"hero": str(data.hero_id), "case": sequence,
-			"strike": last, "last_refusal": last + limit - 1, "first_allowed": last + limit, "hits": control["hits"]}))
+			"strike": last, "impact": last_impact, "last_refusal": last_impact + limit - 1,
+			"first_allowed": last_impact + limit, "hits": control["hits"]}))
 
 
 func _roundtrip(t: Node, data: HeroData) -> void:

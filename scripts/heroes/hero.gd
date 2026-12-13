@@ -39,6 +39,10 @@ const B4_REFUSED_TICKS: int = 7
 var _b4_preparation: int = 0
 var _b4_recovery: int = 0
 var _b4_refused := Vector4i.ZERO
+var _b4_bolt: WeakRef
+var _b4_bolt_generation: int = 0
+var _b4_mage_unlock_frame: int = -1
+var _b4_predicted_flight: int = 0
 ## Parade (V2.2) : fenêtre parfaite du début, courte protection ensuite (attaque à plusieurs images), riposte offerte.
 const PARRY_PERFECT: float = 0.15
 const PARRY_TIME: float = 0.3
@@ -123,7 +127,9 @@ const B3_HEAVY := 2
 var _b3_inputs: Array[int] = []
 var _b3_head_ticks: int = 0
 var _b3_in_heavy: bool = false
-var _b3_follow_armed: bool = false
+# Le second appui promu ne peut pas repousser son échéance par répétition.
+var _b3_promoted: bool = false
+var _b3_dodge_c: bool = false
 var _combo_window: float = 0.0
 var _lock_time: float = 0.0
 var _lock_move_factor: float = 1.0
@@ -378,6 +384,7 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	_cancel_revive()
 	hurt.emit(info)
 	if health.is_dead():
+		_b4_reset()
 		state = State.DEAD
 		revive_progress = 0.0
 		velocity = Vector2(info.knockback.x * 0.5, -120.0)
@@ -518,7 +525,9 @@ func movement_state() -> Array:
 		if _attack_first:
 			links["m02_af"] = true
 		if _b3_input_on() and (not _b3_inputs.is_empty() or _b3_in_heavy):
-			links["b3_input"] = [_b3_inputs.duplicate(), _b3_head_ticks, _b3_in_heavy, _b3_follow_armed]
+			links["b3_input"] = [_b3_inputs.duplicate(), _b3_head_ticks, _b3_in_heavy, _b3_promoted]
+		if _b3_input_on() and _b3_dodge_c:
+			links["b3_dodge_c"] = true
 		if not links.is_empty():
 			movement.append(links)
 	return movement
@@ -569,6 +578,7 @@ func set_movement_state(m: Array) -> void:
 		var links: Dictionary = payload if payload is Dictionary else {}
 		_attack_first = links.get("m02_af", false) == true
 		_restore_b3_inputs(links.get("b3_input"))
+		_b3_dodge_c = _b3_input_on() and links.get("b3_dodge_c", false) == true
 		_b4_restore_links(links.get("b4_heavy"))
 		kit.restore_links(links)
 		if predicted:
@@ -693,7 +703,7 @@ func step(delta: float) -> void:
 		elif touchdown and is_on_floor() and art.pose_snapshot() >= 0:
 			art.play_pose(&"land", HeroArt.LAND_TIME)
 	_interact_was_held = intent.interact_held
-	if _b4_preparation > 0 or _b4_recovery > 0 or _b4_refused != Vector4i.ZERO:
+	if _b4_preparation > 0 or _b4_recovery > 0 or _b4_refused != Vector4i.ZERO or _b4_predicted_flight > 0:
 		_b4_finish_step()
 	queue_redraw()
 
@@ -933,7 +943,7 @@ func committed() -> bool:
 
 ## Technique rapide : recharge à l'appui, perdue si elle est interrompue (comme l'ultime).
 func try_tech() -> bool:
-	if _b4_recovery > 0 and _b4_on():
+	if _b4_on() and _b4_recovery_locked():
 		return false
 	if committed() or not tech_cd.is_ready():
 		return false
@@ -952,7 +962,7 @@ func try_tech() -> bool:
 
 ## V3.4b — bouton de voie (compétences actives de la Faucheuse) : le kit gère ses propres recharges.
 func try_voie(high: bool = false) -> bool:
-	if _b4_recovery > 0 and _b4_on():
+	if _b4_on() and _b4_recovery_locked():
 		return false
 	if committed():
 		return false
@@ -1195,51 +1205,117 @@ func _b4_blocks_defense(action: B4Defense) -> bool:
 	if not _b4_on():
 		return false
 	var allowed_held := intent.heavy_held and action in [B4Defense.GUARD, B4Defense.DODGE]
-	var blocked := _b4_recovery > 0 or (act == Act.CHARGE and (_b4_preparation > 0 or not allowed_held))
+	var blocked := _b4_recovery_locked() or (act == Act.CHARGE and (_b4_preparation > 0 or not allowed_held))
 	if blocked:
 		# Une mémoire bornée n'est pas une file. Aucun code ne rejoue cet appui.
 		_b4_refused[action] = B4_REFUSED_TICKS
 	return blocked
 
 
+func _b4_recovery_locked() -> bool:
+	return _b4_recovery > 0 or _b4_predicted_flight > 0 or _b4_live_bolt() != null \
+		or _b4_mage_unlock_frame > Engine.get_physics_frames()
+
+
+func _b4_live_bolt() -> Projectile:
+	return _b4_bolt.get_ref() as Projectile if _b4_bolt != null else null
+
+
+## Appelé au départ d'une lourde préparée du Mage. Aucun projectile n'est créé en prédiction.
+func b4_start_mage_bolt(bolt: Projectile, lifetime: float) -> void:
+	if not _b4_on() or not kit is MageKit:
+		return
+	(kit as MageKit).bind_b4_owner(self)
+	b4_clear_mage_bolt()
+	if bolt == null:
+		# Borne locale conservative, remplacée par chaque instantané autoritaire.
+		_b4_predicted_flight = ceili(lifetime * Engine.physics_ticks_per_second) + 2
+		return
+	_b4_bolt = weakref(bolt)
+	bolt.flight_resolved.connect(_b4_mage_bolt_resolved.bind(_b4_bolt_generation), CONNECT_ONE_SHOT)
+	bolt.tree_exiting.connect(_b4_mage_bolt_discarded.bind(_b4_bolt_generation), CONNECT_ONE_SHOT)
+
+
+func b4_clear_mage_bolt() -> void:
+	_b4_bolt_generation += 1
+	_b4_bolt = null
+	_b4_predicted_flight = 0
+	_b4_mage_unlock_frame = -1
+	if data != null and data.kind == HeroData.Kind.MAGE:
+		_b4_recovery = 0
+
+
+func _b4_mage_bolt_resolved(_hit: bool, generation: int) -> void:
+	if generation != _b4_bolt_generation or _b4_bolt == null:
+		return
+	_b4_bolt = null
+	if not is_dead() and _b4_on():
+		# Le projectile tourne après Hero et NetSync. L'échéance absolue résiste
+		# aussi aux multiples pas d'intentions réseau effectués dans la même image.
+		_b4_mage_unlock_frame = Engine.get_physics_frames() + B4_MAGE_RECOVERY
+
+
+func _b4_mage_bolt_discarded(generation: int) -> void:
+	if generation == _b4_bolt_generation and _b4_bolt != null:
+		# Retrait explicite avant résolution (changement de secteur, nettoyage).
+		b4_clear_mage_bolt()
+
+
 func _b4_try_timed_act(delta: float) -> void:
-	var release := _b4_on() and act == Act.CHARGE
+	var release := act == Act.CHARGE and _b4_on() and data.kind != HeroData.Kind.MAGE
 	kit.tick_act(self, delta)
 	# Un coup terminé quitte CHARGE et pose un verrou ; une annulation sans coup
 	# (perte du sol) rend directement NORMAL. Pas de re-timing des effets du kit.
 	if release and act == Act.NONE and state == State.LOCKED:
-		_b4_recovery = B4_MAGE_RECOVERY if data.kind == HeroData.Kind.MAGE else B4_MELEE_RECOVERY
+		_b4_recovery = B4_MELEE_RECOVERY
 
 
 func _b4_finish_step() -> void:
 	_b4_preparation = maxi(_b4_preparation - 1, 0)
 	_b4_recovery = maxi(_b4_recovery - 1, 0)
+	if _b4_predicted_flight > 0:
+		_b4_predicted_flight -= 1
+		if _b4_predicted_flight == 0:
+			_b4_recovery = B4_MAGE_RECOVERY - 1
 	for action: int in range(4):
 		# Appui mémorisé sur son image et au plus six autres.
 		_b4_refused[action] = maxi(_b4_refused[action] - 1, 0)
 
 
 func _b4_reset() -> void:
+	b4_clear_mage_bolt()
 	_b4_preparation = 0
 	_b4_recovery = 0
 	_b4_refused = Vector4i.ZERO
 
 
 func _b4_links() -> Array:
-	if _b4_on() and (_b4_preparation > 0 or _b4_recovery > 0 or _b4_refused != Vector4i.ZERO):
-		return [_b4_preparation, _b4_recovery, _b4_refused]
+	if not _b4_on():
+		return []
+	var recovery := maxi(_b4_recovery, _b4_mage_unlock_frame - Engine.get_physics_frames() - 1)
+	var bolt := _b4_live_bolt()
+	var flight := maxi(1, ceili(bolt.lifetime * Engine.physics_ticks_per_second)) if bolt != null else _b4_predicted_flight
+	if _b4_preparation > 0 or recovery > 0 or _b4_refused != Vector4i.ZERO or flight > 0:
+		var result: Array = [_b4_preparation, recovery, _b4_refused]
+		if flight > 0:
+			result.append(flight)
+		return result
 	return []
 
 
 func _b4_restore_links(raw: Variant) -> void:
 	_b4_reset()
-	if not _b4_on() or not raw is Array or raw.size() != 3:
+	if not _b4_on() or not raw is Array or not raw.size() in [3, 4]:
 		return
 	if not raw[0] is int or not raw[1] is int or not raw[2] is Vector4i:
 		return
 	_b4_preparation = clampi(raw[0], 0, B4_PREPARATION)
 	_b4_recovery = clampi(raw[1], 0, B4_MELEE_RECOVERY)
 	_b4_refused = (raw[2] as Vector4i).clamp(Vector4i.ZERO, Vector4i.ONE * B4_REFUSED_TICKS)
+	if kit is MageKit:
+		(kit as MageKit).bind_b4_owner(self)
+		if raw.size() == 4 and raw[3] is int:
+			_b4_predicted_flight = clampi(raw[3], 0, Engine.physics_ticks_per_second * 2)
 
 
 ## Appelé par le kit : immobilise partiellement le héros pendant une attaque.
@@ -1549,6 +1625,7 @@ func _affliction_damage(amount: int, id: StringName) -> void:
 	hurt.emit(info)
 	if health.hp == 0:
 		afflictions.clear()
+		_b4_reset()
 		state = State.DEAD
 		revive_progress = 0.0
 		velocity = Vector2(0.0, -120.0)
@@ -1650,7 +1727,8 @@ func _clear_b3_inputs() -> void:
 	_b3_inputs.clear()
 	_b3_head_ticks = 0
 	_b3_in_heavy = false
-	_b3_follow_armed = false
+	_b3_promoted = false
+	_b3_dodge_c = false
 
 
 func _restore_b3_inputs(raw: Variant) -> void:
@@ -1671,47 +1749,76 @@ func _restore_b3_inputs(raw: Variant) -> void:
 	_b3_inputs.assign(actions)
 	_b3_head_ticks = raw[1]
 	_b3_in_heavy = raw[2]
-	_b3_follow_armed = raw[3]
+	# CB18 envoyait déjà ce bit. Il ne suspend plus le temps en réception.
+	_b3_promoted = raw[3]
 
 
 func _sample_b3_inputs() -> void:
 	if _b3_in_heavy and state == State.NORMAL and act not in [Act.CHARGE, Act.PLUNGE]:
 		_b3_in_heavy = false
-	# La tête seule vieillit. Si aucun départ ne survient, la séquence
-	# entière expire : une ancienne pression en 2e place ne ressurgit pas.
+	if state not in [State.NORMAL, State.DODGE]:
+		_b3_dodge_c = false
+	# La tête avance à chaque pas réel, y compris si le coup précédent bloque
+	# encore. Le second commence à vieillir dès le départ du premier.
 	if not _b3_inputs.is_empty():
-		if not _b3_follow_armed:
-			_b3_head_ticks -= 1
-			if _b3_head_ticks <= 0:
-				_b3_inputs.clear()
-		elif state == State.NORMAL and act == Act.NONE:
-			# Le départ du premier arme le suivant. Son premier pas compté
-			# est celui où la récupération du premier autorise une commande.
-			_b3_follow_armed = false
-	# Les vrais fronts seulement. C est prioritaire lorsque les deux
-	# fronts sont vus au même pas ; une pression T antérieure reste devant.
+		_b3_head_ticks -= 1
+		if _b3_head_ticks <= 0 or (kit is MageKit and _b3_inputs[0] == B3_HEAVY and _heavy_buffer <= 0.0):
+			_b3_inputs.clear()
+			_b3_head_ticks = 0
+			_b3_promoted = false
+		elif kit is MageKit and _heavy_buffer <= 0.0:
+			# La lourde Mage utilise son budget natif même si elle attend derrière C.
+			_b3_inputs.erase(B3_HEAVY)
+	# De vrais fronts seulement ; C prioritaire en cas de simultanéité.
 	if intent.attack_pressed:
-		_enqueue_b3_input(B3_PRIMARY)
+		if state == State.DODGE:
+			_b3_dodge_c = true
+		else:
+			_enqueue_b3_input(B3_PRIMARY)
 	if intent.heavy_pressed:
 		_enqueue_b3_input(B3_HEAVY)
 
 
 func _enqueue_b3_input(kind: int) -> void:
 	var capacity := 1 if _b3_in_heavy or act in [Act.CHARGE, Act.PLUNGE] else 2
+	var mage_heavy := kind == B3_HEAVY and kit is MageKit
 	# Le nouveau front du même bouton remplace son propre front en attente,
-	# sans réserver un 2e départ. Le bouton redevient réservable après le départ.
+	# sauf un second appui déjà promu dont le délai ne peut pas repartir.
 	if not _b3_inputs.is_empty() and _b3_inputs.back() == kind:
-		if _b3_inputs.size() == 1 and not _b3_follow_armed:
-			_b3_head_ticks = B3_INPUT_TICKS
+		if _b3_inputs.size() > 1 or not _b3_promoted:
+			if mage_heavy:
+				_heavy_buffer = HEAVY_BUFFER
+			if _b3_inputs.size() == 1:
+				_b3_head_ticks = B3_INPUT_TICKS
 		return
 	if _b3_inputs.size() >= capacity:
 		return
+	if mage_heavy:
+		_heavy_buffer = HEAVY_BUFFER
 	if _b3_inputs.is_empty():
 		_b3_head_ticks = B3_INPUT_TICKS
 	_b3_inputs.append(kind)
 
 
 func _dispatch_b3_attack() -> void:
+	if _b3_dodge_c:
+		var exit_window := float(kit.link_state().get("exit", 0.0))
+		if exit_window > 0.0 and state == State.NORMAL:
+			if kit is MageKit and riposte_time <= 0.0 and not primary_cd.is_ready():
+				return
+			# Représenter le vrai front d'origine seulement le temps de résoudre
+			# le coup de sortie natif. Le Mage lit ce front dans tick_links :
+			# delta nul, donc aucun changement de cadence ni de durée de fenêtre.
+			var current_edge := intent.attack_pressed
+			intent.attack_pressed = true
+			if kit is MageKit:
+				kit.tick_links(self, 0.0)
+			var started := try_primary()
+			intent.attack_pressed = current_edge
+			if started:
+				_b3_dodge_c = false
+			return
+		_b3_dodge_c = false
 	if _b3_inputs.is_empty():
 		# La cadence de tir maintenu reste celle du kit, sans front fictif
 		# ni dernier tir mémorisé après le relâchement.
@@ -1727,4 +1834,6 @@ func _dispatch_b3_attack() -> void:
 	_b3_inputs.pop_front()
 	_b3_head_ticks = 0 if _b3_inputs.is_empty() else B3_INPUT_TICKS
 	_b3_in_heavy = kind == B3_HEAVY
-	_b3_follow_armed = not _b3_inputs.is_empty()
+	_b3_promoted = not _b3_inputs.is_empty()
+	if _b3_in_heavy and kit is MageKit:
+		_heavy_buffer = 0.0

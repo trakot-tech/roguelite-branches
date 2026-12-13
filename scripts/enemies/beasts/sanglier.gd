@@ -29,6 +29,10 @@ func attacks() -> Array[AttackSpec]:
 
 
 func _pick_attack(d: Vector2) -> AttackSpec:
+	return _pressure_spec_at(d)
+
+
+func _pressure_spec_at(d: Vector2) -> AttackSpec:
 	if absf(d.x) <= 30.0:
 		return gore
 	if absf(d.x) >= 70.0 and absf(d.y) < 24.0:

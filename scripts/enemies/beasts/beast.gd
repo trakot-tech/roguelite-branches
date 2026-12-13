@@ -63,7 +63,15 @@ var _home: Vector2 = Vector2.ZERO
 var _patrol_dir: int = -1
 var _rest: float = 0.0
 ## P04 · B05 : temps (s) passé à attendre son tour avec un coup prêt ; remis à 0 dès qu'il attaque.
-var pressure_wait: float = 0.0
+var pressure_wait_frames: int = 0
+var pressure_queue_since: int = -1
+var pressure_yield_until: int = -1
+const PRESSURE_YIELD_FRAMES := 12
+var pressure_wait: float:
+	get:
+		return float(pressure_wait_frames) / EnemyTactics.PRESSURE_TICKS_PER_SECOND
+var _pressure_contact_ids: Dictionary = {}
+var _pressure_attack_target: Hero
 var _pressure_target: Node = null
 ## Temps passé immobile en file ; au-delà de PRESSURE_SHIFT, la bête recule de 24 px puis revient.
 var _pressure_still: float = 0.0
@@ -180,6 +188,10 @@ func _think(delta: float) -> void:
 		_combat(delta, d)
 		return
 	_engaged = false
+	if EnemyTactics.is_pilot(self) and (pressure_queue_since >= 0 or pressure_yield_until >= 0):
+		_reset_pressure_wait()
+		pressure_yield_until = -1
+		_reset_pressure_formation()
 	var prey: Enemy = _find_prey()
 	if prey != null:
 		_hunt(delta, prey)
@@ -240,16 +252,38 @@ func _combat(delta: float, d: Vector2) -> void:
 	var spec: AttackSpec = _pick_attack(d) if _rest <= 0.0 and (flying or is_on_floor()) else null
 	if EnemyTactics.is_pilot(self):
 		_pressure_count(delta)
-		# Pas son tour (héros déjà menacé, ou une bête attend depuis plus longtemps) : elle reste en file,
-		# à distance, même hors de portée (sinon elle avancerait et reculerait sans fin).
-		if pressure_wait > 0.0 and not EnemyTactics.turn_free(self):
-			pressure_wait += delta
+		var now := Engine.get_physics_frames()
+		if now < pressure_yield_until:
+			_approach(delta, d, _pinch_distance() + 24.0)
+			return
+		var turn := EnemyTactics.turn_free(self)
+		var may_start := spec != null and turn and EnemyTactics.pressure_spec_safe(self, spec)
+		if pressure_queue_since >= 0 and now - pressure_queue_since >= EnemyTactics.PRESSURE_MAX_WAIT_FRAMES:
+			if not may_start or (PRESSURE_PINCER and pinch_crossing):
+				# Fin du tour de file, même si le héros est encore menacé ou hors d'atteinte.
+				# Le retrait est jouable : pas de réservation, de frappe ni de réinscription immédiate.
+				_reset_pressure_wait()
+				pressure_yield_until = now + PRESSURE_YIELD_FRAMES
+				_reset_pressure_formation()
+				_approach(delta, d, _pinch_distance() + 24.0)
+				return
+		if not turn and (pressure_wait_frames > 0 or spec != null):
+			_advance_pressure_wait()
 			_hold_queue(delta, d)
 			return
-		if spec != null and not EnemyTactics.may_start_beast(self, spec):
-			pressure_wait += delta  # coup pas encore annoncé : rien n'est annulé
+		# La fenêtre B2 retarde l'annonce, pas le placement du prochain attaquant.
+		if spec != null and EnemyTactics.pressure_riposte_pending(target, self):
+			if pressure_queue_since >= 0:
+				_advance_pressure_wait()
+			_approach(delta, d, _preferred_distance())
+			return
+		if spec != null and not may_start:
+			_advance_pressure_wait()
 			_hold_queue(delta, d)
 			return
+		if spec == null and pressure_queue_since >= 0:
+			# Encore en placement, sans pouvoir bloquer un autre candidat valide.
+			_advance_pressure_wait()
 		if PRESSURE_PINCER and pinch_crossing:
 			# Relevé du 11/12 (runs 48783091287, 48799509869) : attendre la fin de la traversée gardait
 			# le tour et allongeait l'attente des autres. Son tour venu, elle renonce à traverser ; une image
@@ -262,21 +296,54 @@ func _combat(delta: float, d: Vector2) -> void:
 		_pinch_side = 0.0
 		pinch_crossing = false
 	if spec != null:
-		pressure_wait = 0.0
+		_reset_pressure_wait()
 		velocity.x = 0.0
 		start_attack(spec)
 		return
 	_approach(delta, d, _preferred_distance())
 
 
+func _advance_pressure_wait() -> void:
+	if pressure_wait_frames == 0:
+		pressure_queue_since = Engine.get_physics_frames()
+	pressure_wait_frames = mini(pressure_wait_frames + 1, EnemyTactics.PRESSURE_MAX_WAIT_FRAMES)
+
+
+## Éligibilité instantanée sans choisir ni avancer le prochain coup de la bête.
+func pressure_ready_spec() -> AttackSpec:
+	if not is_alive() or phase != Phase.IDLE or pressure_queue_since < 0 \
+			or Engine.get_physics_frames() < pressure_yield_until or target == null or not _sees(target) \
+			or _rest > 0.000001 or (not flying and not is_on_floor()) or pinch_crossing:
+		return null
+	return _pressure_spec_at(target.global_position - global_position)
+
+
+## Prédicat de portée pur des trois espèces pilotes.
+func _pressure_spec_at(_d: Vector2) -> AttackSpec:
+	return null
+
+
+func _reset_pressure_formation() -> void:
+	_pressure_still = 0.0
+	_pressure_back = false
+	_pinch_side = 0.0
+	_pinch_ok = false
+	pinch_crossing = false
+
+
+func _reset_pressure_wait() -> void:
+	pressure_wait_frames = 0
+	pressure_queue_since = -1
+
+
 ## P04 · B05 : le temps d'attente ne compte que les images où la bête est bloquée par le tour de rôle
 ## (pas celles où elle se place seule). Il repart de 0 si elle change de héros ou sort du combat.
 func _pressure_count(_delta: float) -> void:
 	var now: int = Engine.get_physics_frames()
-	if target != _pressure_target or now - _pressure_frame > 2:
-		pressure_wait = 0.0
-		_pinch_side = 0.0
-		pinch_crossing = false
+	if target != _pressure_target or now - _pressure_frame > 1:
+		_reset_pressure_wait()
+		pressure_yield_until = -1
+		_reset_pressure_formation()
 	_pressure_target = target
 	_pressure_frame = now
 
@@ -463,6 +530,10 @@ func _on_attack_finished() -> void:
 
 func _on_staggered() -> void:
 	_rest = attack_rest
+	if EnemyTactics.is_pilot(self):
+		_reset_pressure_wait()
+		pressure_yield_until = -1
+		_reset_pressure_formation()
 
 
 ## Rectangle de coup devant la créature (coordonnées globales).
@@ -629,12 +700,77 @@ func _anim_transform() -> Transform2D:
 	return Transform2D(lean, Vector2(sx, sy), 0.0, Vector2(0.0, dy))
 
 
+func _find_target() -> Hero:
+	if EnemyTactics.is_pilot(self) and (phase == Phase.WINDUP or phase == Phase.ACTIVE):
+		# La trajectoire reste celle de l'annonce : le héros plus proche qui
+		# passe dans le dos n'en devient pas arbitrairement la cible.
+		# Un autre héros dans la zone ou réellement touché compte toujours.
+		if is_instance_valid(_pressure_attack_target) and Combat.same_world(self, _pressure_attack_target) \
+				and not _pressure_attack_target.is_dead():
+			return _pressure_attack_target
+		_pressure_attack_target = null
+		return null
+	_pressure_attack_target = null
+	return super()
+
+
+func _enter_active() -> void:
+	if EnemyTactics.is_pilot(self):
+		_pressure_contact_ids.clear()
+		_pressure_contact_skipped.clear()
+	super()
+	EnemyTactics.note_pressure_strike(self)
+
+
+func _enter_recovery() -> void:
+	_pressure_attack_target = null
+	super()
+
+
+# Cette horloge ne doit pas être écrasée par une simple entrée en ACTIVE : le
+# timestamp utilisé pour lancer les attaques inclut volontairement les coups évités.
+const PRESSURE_CONTACT_META := &"p04_pressure_contact_accepted"
+var _pressure_contact_skipped: Dictionary = {}
+
+
+func _allows_hero_contact(hero: Hero, actual_overlap: bool) -> bool:
+	if not EnemyTactics.is_pilot(self) or not multiplayer.is_server() or not Combat.same_world(self, hero):
+		return true
+	var id := hero.get_instance_id()
+	if _pressure_contact_skipped.has(id):
+		return false
+	var stamp: Array = hero.get_meta(PRESSURE_CONTACT_META, [])
+	if stamp.size() != 3 or stamp[0] != get_world_2d().get_instance_id() or stamp[1] == get_instance_id():
+		return true
+	var when: int = int(stamp[2])
+	# Un nouvel acteur d'un autre secteur n'hérite pas du dernier contact de l'ancien.
+	if born_frame > when or Engine.get_physics_frames() - when >= EnemyTactics.PRESSURE_RIPOSTE_FRAMES:
+		return true
+	if actual_overlap:
+		# Ce coup est sauté pour ce héros, pas reporté en fin d'animation.
+		_pressure_contact_skipped[id] = true
+	return false
+
+
+func _accepted_hero_contact(hero: Hero) -> void:
+	if not EnemyTactics.is_pilot(self) or not multiplayer.is_server() or not Combat.same_world(self, hero):
+		return
+	hero.set_meta(PRESSURE_CONTACT_META, [get_world_2d().get_instance_id(), get_instance_id(), Engine.get_physics_frames()])
+	var id := hero.get_instance_id()
+	if not _pressure_contact_ids.has(id):
+		_pressure_contact_ids[id] = true
+		EnemyTactics.note_pressure_contact(self, hero)
+
+
 func start_attack(spec: AttackSpec) -> void:
+	if EnemyTactics.is_pilot(self):
+		_pressure_attack_target = target
 	super(spec)
 	Sfx.play(CRIES.get(species, &"growl"), 1.0 / sqrt(maxf(body_size.x / 24.0, 0.5)))
 
 
 func _die() -> void:
+	_pressure_attack_target = null
 	var was_alive: bool = phase != Phase.DEAD
 	super()
 	if was_alive:

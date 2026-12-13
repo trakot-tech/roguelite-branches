@@ -2543,8 +2543,8 @@ func _host_combo_sim() -> void:
 
 
 ## P04 · B03/B04 : Mage de l'invité sous 150 ms par sens et 5 % de pertes. L'invité tape C, C, C puis T.
-## Avec une voie du Mage : le tir lourd final (F4) part 12 images après le début de la préparation chez
-## l'hôte, et l'invité reçoit la voie ("pa"). Sans voie : tir lourd normal (10 images), aucune voie reçue.
+## L'hôte mesure la préparation et les dégâts de F4 avec voie et de la lourde normale sans voie.
+## L'invité reçoit la voie (« pa ») uniquement dans le premier essai.
 func _host_mage_f4() -> void:
 	host_hero().use_device_input = false
 	var connected := await wait_until(net.guest_connected, 20.0)
@@ -2579,13 +2579,16 @@ func _host_mage_f4() -> void:
 	print("NET mesure Mage F4 a %d ms : avec voie %s ; sans voie %s" % [net.sim_latency_ms, JSON.stringify(with_path), JSON.stringify(no_path)])
 	check(with_path["bolts"] == 3 and with_path["heavies"] == 1 and no_path["bolts"] == 3 and no_path["heavies"] == 1,
 		"Mage F4 : chez l'hote, 3 tirs puis 1 tir lourd de l'invite, avec et sans voie (%d+%d, %d+%d)" % [with_path["bolts"], with_path["heavies"], no_path["bolts"], no_path["heavies"]])
-	check(with_path["fired"] == 1 and with_path["pilot"] and with_path["delay"] >= 11 and with_path["delay"] <= 13,
-		"Mage F4 : avec une voie, le tir lourd de l'invite part apres 12 pas de charge moteur (+-1) (%d)" % with_path["delay"])
-	# Relevé du 11/12 (6 runs) : 9, 9, 9, 8, 9, 8 à 150 ms et 5 % de pertes ; le début de la charge est vu
-	# chez l'hôte avec une image de retard quand un paquet se perd. On garde une marge d'une image de plus
-	# vers le bas ; avec une voie, toujours 12 : les deux cas restent bien distincts (au moins 1 image d'écart).
-	check(no_path["fired"] == 1 and not no_path["pilot"] and no_path["delay"] >= 8 and no_path["delay"] <= 11 and with_path["delay"] > no_path["delay"],
-		"Mage F4 : sans voie, tir lourd normal (10 pas de charge, -2/+1 avec pertes) et plus tôt qu'avec une voie (%d)" % no_path["delay"])
+	check(with_path["fired"] == 1 and with_path["pilot"],
+		"Mage F4 : avec voie, un seul déclenchement du coup final")
+	check(no_path["fired"] == 1 and not no_path["pilot"],
+		"Mage F4 : sans voie, un seul déclenchement de la lourde normale")
+	check(with_path["delay"] == 10 and no_path["delay"] == 10,
+		"Mage F4 : même préparation moteur que la lourde normale (%d = %d, attendu 10 = 10)" %
+		[with_path["delay"], no_path["delay"]])
+	check(with_path["damage"] > 0 and with_path["damage"] == no_path["damage"],
+		"Mage F4 : mêmes dégâts que la lourde normale (%d = %d)" %
+		[with_path["damage"], no_path["damage"]])
 	check(with_path["pa"] == "pyromancien" and no_path["pa"] == "",
 		"Mage F4 : l'invite recoit la voie de son Mage (%s), et plus rien sans voie (%s)" % [with_path["pa"], no_path["pa"]])
 	c_quit.rpc_id(net._guest_peer, 0)
@@ -2603,7 +2606,7 @@ func _mage_f4_run(path: StringName) -> Dictionary:
 	var lag: float = net.sim_latency_ms / 500.0
 	await wait_s(0.8 + lag)
 	var r := {"bolts": 0, "heavies": 0, "delay": -1, "pa": "?", "wall_frames": -1,
-		"steps": 0, "fired": 0, "pilot": false, "holds_at_windup": 0, "charge_ms": -1}
+		"steps": 0, "fired": 0, "pilot": false, "holds_at_windup": 0, "charge_ms": -1, "damage": -1}
 	# NetSync applique zéro, un ou plusieurs pas de ce héros par image hôte.
 	var kit := g.kit as MageKit
 	kit.test_charge_sample = func(elapsed: float, windup: float, held: bool, pilot: bool, fires: bool) -> void:
@@ -2612,7 +2615,7 @@ func _mage_f4_run(path: StringName) -> Dictionary:
 			r["holds_at_windup"] += 1
 		if fires:
 			r["fired"] += 1
-			r["delay"] = r["steps"]
+			r["delay"] = roundi(elapsed * Engine.physics_ticks_per_second)
 			r["pilot"] = pilot
 			r["charge_ms"] = roundi(elapsed * 1000.0)
 	var seen: Dictionary = {}
@@ -2631,6 +2634,7 @@ func _mage_f4_run(path: StringName) -> Dictionary:
 					continue
 				if p.info.ability_id == &"mage_heavy":
 					r["heavies"] += 1
+					r["damage"] = p.info.amount
 					if heavy_frame[0] < 0:
 						heavy_frame[0] = Engine.get_physics_frames()
 				else:
@@ -4715,17 +4719,21 @@ func _coop_travel_disconnected() -> void:
 			arena._coop_travel_pending.is_empty(), 8.0):
 		check(false, "Voyages V4 : l'hôte détecte la déconnexion et annule le chargement")
 		return
-	check(not arena.teleport_in_biome(BiomeLayout.RESERVE) and arena.sector_version == visit
-		and arena.hud.banner.contains("connectés"), "Voyages V4 : voyage rapide refusé après déconnexion")
+	check(not arena.teleport_in_biome(BiomeLayout.RESERVE) and arena._coop_travel_pending.is_empty(),
+		"Voyages V4 : voyage rapide refusé après déconnexion, sans nouvelle préparation")
+	check(arena.sector_version == visit, "Voyages V4 : le refus du voyage rapide laisse la visite inchangée")
+	check(arena.hud.banner.contains("partenaire est absent"), "Voyages V4 C1 : avis d’absence pour le voyage rapide")
 	# Place ensuite l'hôte dans la situation d'une sortie gagnée pendant l'absence.
 	arena.run["biome_boss_defeated"] = String(WorldGraph.biome(BiomeLayout.PUITS)["boss_id"])
 	BiomeRoomState.edit(arena.run, BiomeLayout.BOSS)["cleared"] = true
 	arena.load_sector(BiomeLayout.EXIT)
 	host_hero().position = arena._coop_travel_marker(arena.sector_def(), true)
 	visit = arena.sector_version
-	check(arena.can_travel_world_map(BiomeLayout.FORET) and not arena.travel_world_map(BiomeLayout.FORET)
-		and arena.sector_version == visit and arena.hud.banner.contains("connectés"),
-		"Voyages V4 : changement de biome refusé après déconnexion malgré une route ouverte")
+	check(arena.can_travel_world_map(BiomeLayout.FORET), "Voyages V4 : la route vers la Forêt est ouverte")
+	check(not arena.travel_world_map(BiomeLayout.FORET) and arena._coop_travel_pending.is_empty(),
+		"Voyages V4 : changement de biome refusé après déconnexion, sans nouvelle préparation")
+	check(arena.sector_version == visit, "Voyages V4 : le refus du changement de biome laisse la visite inchangée")
+	check(arena.hud.banner.contains("partenaire est absent"), "Voyages V4 C1 : avis d’absence pour le changement de biome")
 
 
 func _coop_profile_gold() -> int:
@@ -5116,6 +5124,10 @@ func _lot6_enter() -> void:
 	for fighter: Hero in arena.present_heroes():
 		fighter.health.grant_invulnerability(60.0)
 	if scenario == "coop_biomes_lot6_coupure":
+		# Reçu d'une salle précédente, pour vérifier la conservation d'un solde non nul.
+		BiomeRoomState.credit_coop_clear(arena.run, arena._biome_route_key(BiomeLayout.ENTRY), 5)
+		if not await _match_coop_gold(Vector2i(3, 3), Vector2i(2, 2)):
+			return
 		await _lot6_cut_during_crossing()
 		return
 	if not await _coop_cross(&"puits_passage", BiomeLayout.CACHOT, "arrival"):
@@ -5153,19 +5165,41 @@ func _lot6_cut_during_crossing() -> void:
 	if not crossed or not absent or not await _clear_gold_encounter(true, false):
 		return
 	var offers := _coop_room_offers()
-	var guest_offer := arena.actors.get_children().any(func(node: Node) -> bool:
-		return is_instance_valid(node) and node is RewardPedestal and node.owner_slot == NetSync.GUEST_SLOT)
-	check(guest_offer, "Reconnexion V4 : une offre est créée pour la place absente")
-	var gate := arena.gate_by_id(&"puits_passage")
-	check(is_instance_valid(gate) and gate.is_open, "Reconnexion V4 : le combat continue et ouvre la porte")
-	if not is_instance_valid(gate):
-		return
-	host_hero().global_position = RunGraph.gate_foot(gate.data)
-	arena._process_gates(SectorGate.HOLD_TIME)
+	var guest_offer := offers.keys().any(func(key: String) -> bool:
+		return key.begins_with("[%d," % NetSync.GUEST_SLOT))
+	check(not offers.is_empty(), "Reconnexion V4 : le nettoyage crée une offre pour l’hôte")
+	check(not guest_offer, "Reconnexion V4 C1 : aucune offre pour la place absente")
+	check(arena.coop_gold_view(NetSync.HOST_SLOT) == Vector2i(5, 2),
+		"Reconnexion V4 C1 : l’hôte reçoit sa part du nettoyage")
+	check(arena.coop_gold_view(NetSync.GUEST_SLOT) == Vector2i(2, 0),
+		"Reconnexion V4 C1 : l’absent conserve ses deux pièces et ne reçoit aucune nouvelle part")
 	var rapid := arena._coop_travel_refusal(false, BiomeLayout.RESERVE, visit)
 	var world := arena._coop_travel_refusal(true, BiomeLayout.CRETES, visit)
-	check(arena.sector_version == visit and gate.hold == 0.0 and rapid.contains("connectés") and world.contains("connectés"),
-		"Reconnexion V4 : porte et voyages bloqués pendant l’absence")
+	check(rapid.contains("partenaire est absent"), "Reconnexion V4 C1 : voyage rapide refusé pendant l’absence")
+	check(world.contains("partenaire est absent"), "Reconnexion V4 C1 : changement de biome refusé pendant l’absence")
+	check(arena.sector_version == visit, "Reconnexion V4 : les refus laissent la visite inchangée")
+	var gate := arena.gate_by_id(&"puits_passage")
+	check(is_instance_valid(gate) and gate.is_open and gate.visible,
+		"Reconnexion V4 : le combat continue et ouvre la porte interne")
+	if not is_instance_valid(gate) or not gate.is_open or not gate.visible:
+		return
+	var plan := BiomeLayout.coop_plan(arena._coop_plan_params())
+	var descent := BiomeLayout.coop_room_def(BiomeLayout.DESCENTE, plan)
+	var posts: Array = descent.get("grunts", [])
+	check(not posts.is_empty(), "Reconnexion V4 : la Descente possède un poste de rencontre")
+	if posts.is_empty():
+		return
+	_pin_gold_encounter(BiomeLayout.DESCENTE, posts[0])
+	var entry: String = gate.data["entry"]
+	host_hero().global_position = RunGraph.gate_foot(gate.data)
+	host_hero().velocity = Vector2.ZERO
+	arena._process_gates(SectorGate.HOLD_TIME)
+	visit += 1
+	var advanced := arena.sector_version == visit and arena.encounter == BiomeLayout.DESCENTE \
+		and arena._room_entry == entry and not net.guest_connected()
+	check(advanced, "Reconnexion V4 C1 : l’hôte franchit seul la porte interne en une visite")
+	if not advanced:
+		return
 	var marker := FileAccess.open(_arg("--marker", ""), FileAccess.WRITE)
 	if marker == null:
 		check(false, "Reconnexion V4 : synchronisation de la relance")
@@ -5176,10 +5210,20 @@ func _lot6_cut_during_crossing() -> void:
 	check(ready and guest_hero() == partner and not partner.absent, "Reconnexion V4 : le jeton retrouve son héros")
 	if ready:
 		var view := await report_until(func(v: Dictionary) -> bool:
-			var map: Dictionary = v.get("map", {})
-			return _lot6_map_matches(map, visit) and v.get("room_offers", {}) == offers)
-		check(not offers.is_empty() and not view.is_empty(), "Reconnexion V4 : nouvelle carte et offres individuelles confirmées")
-		await _match_coop_gold(Vector2i(3, 3), Vector2i(2, 2))
+			return v.get("enc", &"") == BiomeLayout.DESCENTE and _lot6_map_matches(v.get("map", {}), visit))
+		check(not view.is_empty(), "Reconnexion V4 : l’invité confirme la carte de la salle atteinte sans lui")
+		if not await _match_coop_gold(Vector2i(5, 0), Vector2i(2, 0)):
+			return
+		if not await _clear_gold_encounter(true):
+			return
+		var resumed_offers := _coop_room_offers()
+		var guest_reward := resumed_offers.keys().any(func(key: String) -> bool:
+			return key.begins_with("[%d," % NetSync.GUEST_SLOT))
+		view = await report_until(func(v: Dictionary) -> bool:
+			return _lot6_map_matches(v.get("map", {}), visit) and v.get("room_offers", {}) == resumed_offers)
+		check(guest_reward and not view.is_empty(),
+			"Reconnexion V4 : une nouvelle offre individuelle est créée et synchronisée après le retour")
+		await _match_coop_gold(Vector2i(8, 3), Vector2i(4, 2))
 
 
 func _lot6_map_matches(map: Dictionary, visit: int) -> bool:
@@ -5420,9 +5464,10 @@ func _lot7_forest_detour() -> void:
 	check(absent and partner.absent and arena.sector_version == visit, "Recette V4 : invité absent, détour conservé")
 	if not absent:
 		return
-	check(not arena.teleport_in_biome(BiomeLayout.FORET_ENTRY)
-		and arena.hud.banner.contains("connectés") and arena.sector_version == visit,
-		"Recette V4 : voyage rapide refusé pendant la coupure")
+	check(not arena.teleport_in_biome(BiomeLayout.FORET_ENTRY) and arena._coop_travel_pending.is_empty(),
+		"Recette V4 : voyage rapide refusé pendant la coupure, sans nouvelle préparation")
+	check(arena.sector_version == visit, "Recette V4 : le refus du voyage rapide laisse la visite inchangée")
+	check(arena.hud.banner.contains("partenaire est absent"), "Recette V4 C1 : avis d’absence pour le voyage rapide")
 	var guardian := arena.biome_miniboss
 	check(is_instance_valid(guardian), "Recette V4 : Souche présente dans le détour")
 	if not is_instance_valid(guardian) or not await _lot7_fight(&"", func() -> bool:

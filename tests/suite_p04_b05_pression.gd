@@ -11,8 +11,6 @@ const GRUNT_SCENE: PackedScene = preload("res://scenes/enemies/grunt.tscn")
 const FRAMES: int = 600
 const MIN_GAP: int = 21
 const MAX_WAIT: int = 150
-## [D] 11/12 Conseil : 210 images [T] seulement pour les groupes avec un sanglier (sa charge dure à elle seule ~150 images).
-const MAX_WAIT_SANGLIER: int = 210
 ## [D] 11/12 Conseil : la récupération d'une bête pilote libère la file ; on mesure préparation + coup.
 const BUSY := [Enemy.Phase.WINDUP, Enemy.Phase.ACTIVE]
 
@@ -21,6 +19,14 @@ var t: Node
 
 func run(runner: Node) -> void:
 	t = runner
+	if OS.get_cmdline_user_args().has("--cb21-b2-only"):
+		await _check_b2()
+		return
+	if OS.get_cmdline_user_args().has("--cb19-duo-diag"):
+		var duo_diag := await _bench([&"loup", &"loup", &"sanglier"], true, true, 120.0)
+		_check(&"duo diag", duo_diag)
+		_check_announced_target(duo_diag)
+		return
 	var before: bool = EnemyTactics.pressure_pilot
 	var off: Dictionary = await _bench([&"loup", &"loup", &"rat_geant"], false, false)
 	print("B05TRACE coupé ", JSON.stringify(off))
@@ -38,21 +44,37 @@ func run(runner: Node) -> void:
 	_check(&"Crêtes, 2 loups + rat", await _bench([&"loup", &"loup", &"rat_geant"], false, true))
 	_check(&"Puits, 3 rats", await _bench([&"rat_geant", &"rat_geant", &"rat_geant"], false, true))
 	var foret: Dictionary = await _bench([&"sanglier", &"loup", &"loup"], false, true)
-	_check(&"Forêt, sanglier + 2 loups", foret, MAX_WAIT_SANGLIER)
+	_check(&"Forêt, sanglier + 2 loups", foret)
 	_check(&"grunt + loup", await _bench([&"grunt", &"loup"], false, true))
-	_check(&"à deux, côte à côte", await _bench([&"loup", &"loup", &"sanglier"], true, true), MAX_WAIT_SANGLIER)
+	_check(&"à deux, côte à côte", await _bench([&"loup", &"loup", &"sanglier"], true, true))
 	# M06 : tenaille mesurée là où une bête attend vraiment plus de 90 images (Forêt, sol libre, un héros).
 	# Relecture GPT de Bobby (11/12) : le test exige au moins 60 images mesurées, sinon il ne prouve rien.
 	print("M06TRACE tenaille ", JSON.stringify(foret))
 	if Beast.PRESSURE_PINCER:
 		t.check(foret["pinch_frames"] >= 60 and foret["pinch_opposite"] * 10 >= foret["pinch_frames"] * 7,
 			"M06 · tenaille : après 90 images d'attente, la bête en file est du côté opposé à celle qui frappe (%d sur %d images ; 60 images au moins, 70 %% demandés)" % [foret["pinch_opposite"], foret["pinch_frames"]])
+	var loaded := await _bench([&"sanglier", &"loup", &"loup", &"rat_geant", &"loup"], false, true, 16.0, 1100)
+	print("CB19CAP ", JSON.stringify(loaded))
+	t.check(loaded["max_wait"] == MAX_WAIT and loaded["actual_wait"] >= MAX_WAIT
+		and loaded["capped_beasts"] > 0 and loaded["capped_attacked"] == loaded["capped_beasts"]
+		and loaded["max_busy"] <= 1 and loaded["attackers"] == loaded["enemies"],
+		"CB19 · saturation réelle observée, sans monopole ni attaque concurrente")
+	await _check_b2()
+	await _check_pressure_scope()
 	# Héros écartés de 80, 120 et 200 px (pas de tenaille exigée : l'autre héros peut occuper le côté opposé).
 	for gap: float in [80.0, 120.0, 200.0]:
-		_check(StringName("à deux, écartés de %d px" % int(gap)), await _bench([&"loup", &"loup", &"sanglier"], true, true, gap), MAX_WAIT_SANGLIER)
+		var measured := await _bench([&"loup", &"loup", &"sanglier"], true, true, gap)
+		_check(StringName("à deux, écartés de %d px" % int(gap)), measured)
+		if gap == 120.0:
+			_check_announced_target(measured)
 
 
-func _check(label: StringName, r: Dictionary, max_wait: int = MAX_WAIT) -> void:
+func _check_announced_target(r: Dictionary) -> void:
+	t.check(r["charge_closer_peer"] > 0 and r["charge_target_drift"] == 0,
+		"B2 · duo 120 : la charge conserve cible et axe annoncés quand l'autre héros devient le plus proche")
+
+
+func _check(label: StringName, r: Dictionary) -> void:
 	print("B05TRACE ", label, " ", JSON.stringify(r))
 	t.check(r["attackers"] == r["enemies"],
 		"B05 · %s : chaque ennemi finit par attaquer (%d sur %d, %d coups)" % [label, r["attackers"], r["enemies"], r["starts"]])
@@ -60,8 +82,9 @@ func _check(label: StringName, r: Dictionary, max_wait: int = MAX_WAIT) -> void:
 		"B05 · %s : au moins %d images entre deux coups sur un même héros (%d)" % [label, MIN_GAP, r["min_gap"]])
 	t.check(r["short_windups"] == 0 and r["cancelled"] == 0,
 		"B05 · %s : aucune annonce raccourcie ni annulée (%d, %d)" % [label, r["short_windups"], r["cancelled"]])
-	t.check(r["max_wait"] <= max_wait,
-		"B05 · %s : aucune bête n'attend son tour plus de %d images (%d)" % [label, max_wait, r["max_wait"]])
+	t.check(r["max_wait"] <= MAX_WAIT,
+		"B05 · %s : compteur moteur plafonné à %d images (%d), attente réelle observée %d" %
+		[label, MAX_WAIT, r["max_wait"], r["actual_wait"]])
 	t.check(r["max_busy"] <= 1,
 		"B05 · %s : au plus un coup en cours sur chaque héros à chaque image (%d)" % [label, r["max_busy"]])
 	if not Beast.PRESSURE_PINCER:
@@ -76,7 +99,7 @@ func _check(label: StringName, r: Dictionary, max_wait: int = MAX_WAIT) -> void:
 
 ## Banc plat : un héros passif (ou deux, côte à côte) et des ennemis autour. L'interrupteur n'est
 ## allumé que pendant ce banc, puis remis à sa valeur.
-func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 16.0) -> Dictionary:
+func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 16.0, frame_count: int = FRAMES) -> Dictionary:
 	var before: bool = EnemyTactics.pressure_pilot
 	EnemyTactics.pressure_pilot = pilot
 	var world: Node2D = t._make_world()
@@ -87,7 +110,7 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 		h.health.max_hp = 100000
 		h.health.reset()
 	var enemies: Array[Enemy] = []
-	var xs: Array[float] = [460.0, 340.0, 480.0]
+	var xs: Array[float] = [460.0, 340.0, 480.0, 320.0, 500.0]
 	for i: int in kinds.size():
 		var e: Enemy = GRUNT_SCENE.instantiate() if kinds[i] == &"grunt" else Bestiary.create(kinds[i])
 		e.position = Vector2(xs[i], t.FLOOR_Y)
@@ -97,6 +120,7 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 	var last: Dictionary = {}
 	var windup_frames: Dictionary = {}
 	var windup_need: Dictionary = {}
+	var last_context: Dictionary = {}
 	var last_start: Dictionary = {}  # héros -> image du dernier début de coup qui le concernait
 	var who: Dictionary = {}
 	var r := {"enemies": enemies.size(), "starts": 0, "attackers": 0, "min_gap": 9999, "short_windups": 0,
@@ -105,7 +129,14 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 		"in_reach": 0, "still_windows": 0, "pinch_frames": 0, "pinch_opposite": 0, "cross_starts": 0, "other_reach": 0, "diag": 0}
 	var wait_xs: Dictionary = {}  # bête -> positions x des images d'attente consécutives
 	var crossing_before: Dictionary = {}
-	for frame: int in FRAMES:
+	var announced_charges: Dictionary = {}
+	r["charge_closer_peer"] = 0
+	r["charge_target_drift"] = 0
+	var queue_start: Dictionary = {}
+	var capped: Dictionary = {}
+	var capped_then_attacked: Dictionary = {}
+	r["actual_wait"] = 0
+	for frame: int in frame_count:
 		await t.get_tree().physics_frame
 		for h: Hero in heroes:
 			h.health.reset()
@@ -123,6 +154,9 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 			if p == Enemy.Phase.WINDUP and was != Enemy.Phase.WINDUP:
 				windup_frames[id] = 0
 				windup_need[id] = int(round(e.current.windup * 60.0)) - 1
+				announced_charges.erase(id)
+				if e is Sanglier and e.current.id == &"sanglier_charge":
+					announced_charges[id] = [e.target, (e as Sanglier).aim_point]
 			if p == Enemy.Phase.WINDUP:
 				windup_frames[id] = int(windup_frames.get(id, 0)) + 1
 			if was == Enemy.Phase.WINDUP and p == Enemy.Phase.ACTIVE:
@@ -130,13 +164,34 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 					r["short_windups"] += 1
 				r["starts"] += 1
 				who[id] = true
+				if announced_charges.has(id):
+					var charge: Array = announced_charges[id]
+					var aimed: Hero = charge[0]
+					if is_instance_valid(aimed):
+						for other: Hero in heroes:
+							if other != aimed and e.global_position.distance_squared_to(other.global_position) \
+									< e.global_position.distance_squared_to(aimed.global_position):
+								r["charge_closer_peer"] += 1
+						if e.target != aimed or (e as Sanglier).aim_point != charge[1]:
+							r["charge_target_drift"] += 1
+				if capped.has(id):
+					capped_then_attacked[id] = true
 				for h: Hero in _concerned(e, heroes):
+					var context := [frame, (e as Beast).species if e is Beast else &"grunt", e.get_instance_id(),
+						e.current.id, heroes.find(e.target), e.global_position.x, h.global_position]
 					if last_start.has(h):
-						r["min_gap"] = mini(r["min_gap"], frame - int(last_start[h]))
+						var gap := frame - int(last_start[h])
+						if gap < MIN_GAP and pilot:
+							print("CB19GAP ", last_context.get(h, []), " -> ", context, " slot=", heroes.find(h))
+						r["min_gap"] = mini(r["min_gap"], gap)
 					last_start[h] = frame
+					last_context[h] = context
 			elif was == Enemy.Phase.WINDUP and p != Enemy.Phase.WINDUP:
 				r["cancelled"] += 1  # personne ne pare ni n'étourdit ici : une annonce ne doit jamais tomber
 			if p == Enemy.Phase.WINDUP and was != Enemy.Phase.WINDUP:
+				if OS.get_cmdline_user_args().has("--cb19-duo-diag"):
+					print("CB19WIND ", [frame, (e as Beast).species, id, e.current.id, heroes.find(e.target),
+						e.global_position, heroes.map(func(h: Hero) -> Vector2: return h.global_position)])
 				if bool(crossing_before.get(id, false)):
 					r["cross_starts"] += 1
 				if e.target is Node2D:
@@ -156,9 +211,21 @@ func _bench(kinds: Array[StringName], duo: bool, pilot: bool, duo_gap: float = 1
 					print("B05DIAG attente ", (e as Beast).species, " libre=%s trav=%s | %s" % [EnemyTactics.turn_free(e as Beast),
 						(e as Beast).pinch_crossing, " ; ".join(others)])
 				r["max_wait"] = maxi(r["max_wait"], waited)
+				# Horloge observée indépendante du compteur affiché ; on ne
+				# fait pas annoncer un coup hors de portée ou pendant un autre.
+				if waited > 0 and p == Enemy.Phase.IDLE and e.target is Hero and not EnemyTactics.turn_free(e as Beast):
+					if not queue_start.has(id):
+						queue_start[id] = frame
+					r["actual_wait"] = maxi(r["actual_wait"], frame - int(queue_start[id]) + 1)
+				else:
+					queue_start.erase(id)
+				if waited >= MAX_WAIT:
+					capped[id] = true
 				_queue_metrics(e as Beast, heroes, enemies, r, wait_xs)
 				crossing_before[id] = (e as Beast).pinch_crossing
 	r["attackers"] = who.size()
+	r["capped_beasts"] = capped.size()
+	r["capped_attacked"] = capped_then_attacked.size()
 	await t._cleanup(world)
 	EnemyTactics.pressure_pilot = before
 	return r
@@ -254,3 +321,236 @@ func _covers(e: Enemy, h: Hero) -> bool:
 		if r is Rect2 and (r as Rect2).grow(4.0).intersects(_body(h)):
 			return true
 	return false
+
+
+## B2 : vrai combat des bêtes, sans appeler start_attack ni régler phase/_rest.
+func _check_b2() -> void:
+	var previous := EnemyTactics.pressure_pilot
+	EnemyTactics.pressure_pilot = true
+	for terrain: String in ["plat", "mur", "vide"]:
+		var r := await _b2_bench(terrain)
+		print("CB21B2 ", terrain, " ", JSON.stringify(r))
+		t.check(r["fixture_ok"],
+			"B2 · %s : départs opposés sur sol libre et géométrie contraignante vérifiée" % terrain)
+		t.check(r["pairs"].size() >= 2 and r["min_notice"] >= MIN_GAP and r["min_hit"] >= MIN_GAP,
+			"B2 · %s : au moins 2 paires en tenaille réelle, contact → annonce ≥ %d images (%d paires, min %d)"
+			% [terrain, MIN_GAP, r["pairs"].size(), r["min_notice"]])
+		if terrain != "plat":
+			var control := await _b2_bench(terrain, false)
+			print("CB21B2TEMOIN ", terrain, " ", JSON.stringify(control))
+			t.check(control["fixture_ok"] and control["paires_independantes_cote"] >= 2
+				and control["min_notice_tous"] >= MIN_GAP and control["min_hit_tous"] >= MIN_GAP,
+				"B2 · %s : contrôle historique même côté, distinct de la preuve de tenaille" % terrain)
+	EnemyTactics.pressure_pilot = previous
+
+
+func _b2_bench(terrain: String, opposed: bool = true) -> Dictionary:
+	const ANCHOR := 400.0
+	var limit_x: float = 430.0 if opposed else (435.0 if terrain == "mur" else 424.0)
+	var world: Node2D = t._make_world()
+	var wall_rect := Rect2()
+	if terrain == "mur":
+		var wall := StaticBody2D.new()
+		var shape := RectangleShape2D.new()
+		shape.size = Vector2(30, 180)
+		var collision := CollisionShape2D.new()
+		collision.shape = shape
+		wall.position = Vector2(limit_x + shape.size.x / 2.0, t.FLOOR_Y - 90)
+		wall_rect = Rect2(wall.position - shape.size / 2.0, shape.size)
+		wall.add_child(collision)
+		world.add_child(wall)
+	elif terrain == "vide":
+		var floor_body := world.get_child(0) as StaticBody2D
+		var floor_shape: RectangleShape2D = (floor_body.get_child(0) as CollisionShape2D).shape
+		floor_body.position.x = 0.0
+		floor_shape.size.x = limit_x * 2.0
+	var h: Hero = t._spawn_hero(world, SABREUR, ANCHOR)
+	h.health.max_hp = 100000
+	h.health.reset()
+	var enemies: Array[Beast] = []
+	var starts: Array[float] = [384.0, 416.0 if opposed else 359.0]
+	for x: float in starts:
+		var b := Bestiary.create(&"rat_geant")
+		b.position = Vector2(x, t.FLOOR_Y)
+		world.add_child(b)
+		enemies.append(b)
+	var starts_ok := enemies[0].body_rect().end.x < ANCHOR and (enemies[1].body_rect().position.x > ANCHOR
+		if opposed else enemies[1].body_rect().end.x < ANCHOR)
+	for b: Beast in enemies:
+		if terrain == "mur":
+			starts_ok = starts_ok and not wall_rect.intersects(b.body_rect())
+		elif terrain == "vide":
+			starts_ok = starts_ok and b.body_rect().end.x < limit_x
+	var blocked: bool = terrain == "plat"
+	var spawn_support := false
+	var throat_pixels: float = enemies[1]._pinch_distance()
+	var states: Dictionary = {}
+	var crossing: Dictionary = {}
+	var windups: Dictionary = {}
+	var paired_windups: Dictionary = {}
+	var last_contact: Dictionary = {}
+	var already_hit: Dictionary = {}
+	var r := {"min_notice": 9999, "min_hit": 9999, "pairs": [], "contacts": 0, "annonces": 0,
+		"rejets_cote_ou_traversee": 0, "fixture_ok": false, "x_depart": [starts[0], ANCHOR, starts[1]],
+		"paires_independantes_cote": 0, "min_notice_tous": 9999, "min_hit_tous": 9999,
+		"x_limite_droite": limit_x if terrain != "plat" else null, "x_file_nominale": ANCHOR + throat_pixels}
+	for frame: int in 420:
+		await t.get_tree().physics_frame
+		if frame == 0:
+			# Les rayons interrogent cette fois le vrai World2D, décor déjà synchronisé.
+			spawn_support = _b2_floor(world, starts[0]) and _b2_floor(world, ANCHOR) and _b2_floor(world, starts[1])
+			if terrain == "mur":
+				var start := Vector2(416.0, t.FLOOR_Y - 6.0)
+				var end := Vector2(ANCHOR + throat_pixels, start.y)
+				var q := PhysicsRayQueryParameters2D.create(start, end, Combat.WORLD_MASK)
+				blocked = not world.get_world_2d().direct_space_state.intersect_ray(q).is_empty()
+			elif terrain == "vide":
+				blocked = not _b2_floor(world, ANCHOR + throat_pixels)
+		# Le personnage peut encaisser de vrais coups. Le maintien de l'ancrage se
+		# fait par les intentions réelles, sans repositionner ni figer un acteur.
+		h.intent.move = clampf((ANCHOR - h.global_position.x) / 8.0, -1.0, 1.0)
+		for index: int in enemies.size():
+			var b := enemies[index]
+			var other := enemies[1 - index]
+			var before: int = states.get(b, Enemy.Phase.IDLE)
+			var before_crossing: bool = crossing.get(b, false)
+			if before != Enemy.Phase.WINDUP and b.phase == Enemy.Phase.WINDUP:
+				windups.erase(b)
+				paired_windups.erase(b)
+				already_hit.erase(b)
+				if b.target == h and not b.telegraph_rects().is_empty():
+					r["annonces"] += 1
+					var wind := _b2_mark(frame, index, h, b, other, before_crossing)
+					windups[b] = wind
+					if not last_contact.is_empty() and last_contact["rat"] != index:
+						paired_windups[b] = last_contact
+			# _hit_targets n'est rempli que si le héros a accepté de vrais dégâts.
+			# Ce n'est pas le premier pas ACTIVE ni une intersection théorique.
+			var can_have_hit := b.phase == Enemy.Phase.ACTIVE or (before == Enemy.Phase.ACTIVE and b.phase == Enemy.Phase.RECOVERY)
+			if can_have_hit and b._hit_targets.has(h) and windups.has(b) and not already_hit.has(b):
+				already_hit[b] = true
+				r["contacts"] += 1
+				var hit := _b2_mark(frame, index, h, b, other, before_crossing)
+				var wind: Dictionary = windups[b]
+				hit["propre_annonce"] = wind
+				var first: Dictionary = paired_windups.get(b, {})
+				if not first.is_empty() and first == last_contact:
+					var gap: int = int(wind["image"]) - int(first["image"])
+					var impact_gap: int = int(hit["image"]) - int(first["image"])
+					r["paires_independantes_cote"] += 1
+					r["min_notice_tous"] = mini(r["min_notice_tous"], gap)
+					r["min_hit_tous"] = mini(r["min_hit_tous"], impact_gap)
+					var first_wind: Dictionary = first["propre_annonce"]
+					var is_pinch: bool = _b2_on_opposite_sides(first) and _b2_on_opposite_sides(wind) \
+						and _b2_on_opposite_sides(hit) and first["cote"] == first_wind["cote"] \
+						and first["cote"] == -wind["cote"] and wind["cote"] == hit["cote"]
+					if is_pinch:
+						r["min_notice"] = mini(r["min_notice"], gap)
+						r["min_hit"] = mini(r["min_hit"], impact_gap)
+						r["pairs"].append({"contact_a": first, "annonce_b": wind, "contact_b": hit,
+							"repli_avant_annonce": gap, "contacts_ecart": impact_gap})
+					else:
+						r["rejets_cote_ou_traversee"] += 1
+				last_contact = hit
+			states[b] = b.phase
+			crossing[b] = b.pinch_crossing
+	r["fixture_ok"] = starts_ok and spawn_support and blocked
+	await t._cleanup(world)
+	return r
+
+
+func _b2_floor(world: Node2D, x: float) -> bool:
+	var start := Vector2(x, t.FLOOR_Y - 8.0)
+	var end := start + Vector2(0, 20.0)
+	var q := PhysicsRayQueryParameters2D.create(start, end, Combat.WORLD_MASK)
+	return not world.get_world_2d().direct_space_state.intersect_ray(q).is_empty()
+
+
+func _b2_mark(frame: int, index: int, h: Hero, b: Beast, other: Beast, before_crossing: bool) -> Dictionary:
+	return {"image": frame, "rat": index, "x": b.global_position.x, "y": b.global_position.y,
+		"x_hero": h.global_position.x, "y_hero": h.global_position.y, "x_autre": other.global_position.x,
+		"cote": signf(b.global_position.x - h.global_position.x),
+		"cote_autre": signf(other.global_position.x - h.global_position.x),
+		"sol": b.is_on_floor(), "sol_autre": other.is_on_floor(),
+		"traverse": b.pinch_crossing, "traversait": before_crossing, "autre_traverse": other.pinch_crossing}
+
+
+func _b2_on_opposite_sides(mark: Dictionary) -> bool:
+	return mark["cote"] * mark["cote_autre"] == -1 and mark["sol"] and mark["sol_autre"] \
+		and not mark["traverse"] and not mark["traversait"]
+
+
+## Garde indépendante par héros et monde ; égalité à 150 n'abandonne pas
+## la priorité de l'ennemi entré dans la file le premier.
+func _check_pressure_scope() -> void:
+	var previous := EnemyTactics.pressure_pilot
+	EnemyTactics.pressure_pilot = true
+	var parent := Node2D.new()
+	t.add_child(parent)
+	var worlds: Array[SubViewport] = []
+	for i: int in 2:
+		var viewport := SubViewport.new()
+		viewport.world_2d = World2D.new()
+		parent.add_child(viewport)
+		worlds.append(viewport)
+	var w0 := Node2D.new()
+	var w1 := Node2D.new()
+	worlds[0].add_child(w0)
+	worlds[1].add_child(w1)
+	# Les tickets ne représentent des candidats mutuellement prioritaires
+	# que si eux-mêmes sont sur un vrai sol et à portée de leur morsure.
+	var floor := StaticBody2D.new()
+	var floor_collision := CollisionShape2D.new()
+	var floor_shape := RectangleShape2D.new()
+	floor_shape.size = Vector2(640.0, 40.0)
+	floor_collision.shape = floor_shape
+	floor.add_child(floor_collision)
+	floor.position = Vector2(400.0, t.FLOOR_Y + 20.0)
+	w0.add_child(floor)
+	var j1: Hero = t._spawn_hero(w0, SABREUR, 400.0)
+	var j2: Hero = t._spawn_hero(w0, MAGE, 545.0)
+	j2.player_slot = 2
+	var j1_other: Hero = t._spawn_hero(w1, SABREUR)
+	var source := Bestiary.create(&"rat_geant")
+	var older := Bestiary.create(&"rat_geant")
+	var newer := Bestiary.create(&"rat_geant")
+	var foreign := Bestiary.create(&"rat_geant")
+	source.position = Vector2(350.0, t.FLOOR_Y)
+	older.position = Vector2(386.0, t.FLOOR_Y)
+	newer.position = Vector2(414.0, t.FLOOR_Y)
+	for b: Beast in [source, newer, older]:
+		w0.add_child(b)
+		b.set_physics_process(false) # on n'exécute pas son IA pendant la vérification des tickets
+	foreign.process_mode = Node.PROCESS_MODE_DISABLED
+	w1.add_child(foreign)
+	await t._frames(3)
+	for b: Beast in [older, newer]:
+		b.velocity = Vector2.DOWN * 60.0
+		b.move_and_slide() # collision de sol réelle, sans appeler ni forcer une attaque
+		b.velocity = Vector2.ZERO
+	t.check(older.is_on_floor() and newer.is_on_floor()
+		and absf(older.global_position.x - j1.global_position.x) <= 18.0
+		and absf(newer.global_position.x - j1.global_position.x) <= 18.0,
+		"B2 · contrôle FIFO : les deux rats sont réellement au sol et à portée")
+	older.target = j1
+	newer.target = j1
+	source.target = j1
+	for b: Beast in [older, newer]:
+		b.pressure_wait_frames = EnemyTactics.PRESSURE_MAX_WAIT_FRAMES
+	older.pressure_queue_since = 1
+	newer.pressure_queue_since = 2
+	var old_ticket_first := EnemyTactics.turn_free(older) and not EnemyTactics.turn_free(newer)
+	EnemyTactics.note_pressure_contact(source, j1)
+	var spec: AttackSpec = older.attacks()[0]
+	t.check(old_ticket_first and not EnemyTactics.may_start_beast(older, spec)
+		and not EnemyTactics.pressure_riposte_pending(j2, older)
+		and not EnemyTactics.pressure_riposte_pending(j1_other, foreign)
+		and not EnemyTactics.pressure_riposte_pending(j1, foreign),
+		"B2 · priorité à 150 préservée, le délai bloque même l'ancien ticket et reste local au héros/monde")
+	await t._frames(20)
+	t.check(not EnemyTactics.may_start_beast(older, spec), "B2 · refus jusqu'à coup + 20, même avec compteur déjà au plafond")
+	await t._frames(1)
+	t.check(EnemyTactics.may_start_beast(older, spec) and not EnemyTactics.may_start_beast(newer, spec),
+		"B2 · coup + 21 : ancien ticket servi, sans monopolisation ni saut de file")
+	await t._cleanup(parent)
+	EnemyTactics.pressure_pilot = previous

@@ -55,6 +55,10 @@ func _combat(delta: float, d: Vector2) -> void:
 
 
 func _pick_attack(d: Vector2) -> AttackSpec:
+	return _pressure_spec_at(d)
+
+
+func _pressure_spec_at(d: Vector2) -> AttackSpec:
 	return bite if absf(d.x) <= 18.0 and absf(d.y) < 20.0 else null
 
 
