@@ -2,6 +2,7 @@ class_name TestArena
 extends Node2D
 
 const P04_PREVIEW := preload("res://scripts/core/production04_preview.gd")
+const G09 = preload("res://scripts/progression/p04_g09_profile_migration.gd")
 ## Monde de jeu du prototype : expédition (refuge → route A ou B → carrefour → repaire) et
 ## rencontres de test (touches 1/2/3). Solo, ou coop en ligne à deux (hôte autoritaire, NetSync).
 ## Géométrie placeholder construite en code depuis SectorDefs (validée par RunGraph).
@@ -68,6 +69,9 @@ const MAX_OUTCOMES: int = 20
 @export var boss_seed: int = 1
 ## Gardé jusqu'à la sortie de l'arène, après les écritures de fin de session.
 var save_session_lease: SaveSessionLease
+var g09_profile_result: G09.Result = G09.Result.OFF
+var g09_profile_notice: String = ""
+var _g09_attempts: Dictionary = {}
 ## Dossier des sauvegardes (J6). Vide = aucune écriture disque (tests, outils) ; le menu fournit
 ## « user://save ». Monde écrit au refuge ; point de reprise technique à l'entrée des secteurs.
 @export var save_dir: String = ""
@@ -441,7 +445,7 @@ func _ready() -> void:
 		profile = PlayerProfile.from_dict(test_profile)
 	profile_path = net_config.get("coop_profile_path", "")
 	if not profile_path.is_empty() and not (mode == "client" and P04Troncon.duo_requested(net_config)):
-		profile = PlayerProfile.load_or_migrate(profile_path, {})
+		profile = _load_local_profile(profile_path, {})
 	# Invité : le profil (catalogue personnel + membres de clan) est chargé dans _start_client.
 	if mode != "client":
 		hero.member = profile.member_for(hero.data.hero_id) if save_dir == "" else {}
@@ -754,7 +758,7 @@ func _load_client_profile() -> void:
 		profile_path = PlayerProfile.path_for(save_dir)
 		var local_save := SaveStore.read(SaveStore.world_path(save_dir), "monde")
 		var local_world: Variant = local_save.get("world", {})
-		profile = PlayerProfile.load_or_migrate(profile_path, local_world if local_world is Dictionary else {})
+		profile = _load_local_profile(profile_path, local_world if local_world is Dictionary else {})
 		if profile.ensure_members() or profile.origin != "relu":
 			_save_guest_profile()
 	elif not profile_path.is_empty() and (profile.ensure_members() or profile.origin != "relu"):
@@ -764,8 +768,10 @@ func _load_client_profile() -> void:
 
 
 func _refresh_guest_profile_notice() -> void:
-	var notice := ""
-	if profile.archive_blocked:
+	var notice := g09_profile_notice
+	if not notice.is_empty():
+		pass
+	elif profile.archive_blocked:
 		if profile.read_problem.begins_with(SaveStore.PROFILE_BUDGET_ERROR):
 			notice = "Profil invité trop volumineux pour être relu ici. Le fichier d’origine est conservé ; cette session ne peut pas enregistrer le profil."
 		else:
@@ -801,7 +807,7 @@ func select_g04_client_identity(trial: bool) -> String:
 		net_config.erase(P04Troncon.FLAG)
 		_open_session_log_if_enabled()
 	if not profile_path.is_empty() and save_dir == "":
-		profile = PlayerProfile.load_or_migrate(profile_path, {})
+		profile = _load_local_profile(profile_path, {})
 	_load_client_profile()
 	net_config["token"] = token
 	return token
@@ -2157,8 +2163,9 @@ func _read_selective_profile() -> Dictionary:
 func _profile_write_blocked() -> bool:
 	if profile == null or not profile.archive_blocked:
 		return false
-	SaveStore.last_error = profile.read_problem if profile.read_problem.begins_with(SaveStore.PROFILE_BUDGET_ERROR) \
-		else "copie de sécurité impossible ; fichier de profil d’origine conservé"
+	SaveStore.last_error = g09_profile_notice if not g09_profile_notice.is_empty() else (
+		profile.read_problem if profile.read_problem.begins_with(SaveStore.PROFILE_BUDGET_ERROR)
+		else "copie de sécurité impossible ; fichier de profil d’origine conservé")
 	return true
 
 
@@ -5439,13 +5446,56 @@ func _record_outcome(result: String) -> Dictionary:
 
 # --- Sauvegardes (J6) ---------------------------------------------------------------
 
+func _g09_result_for(path: String) -> G09.Result:
+	if path.is_empty():
+		return G09.Result.OFF
+	if OS.has_feature("web"):
+		var prepared: Variant = net_config.get("p04_g09_web_result", {})
+		if prepared is Dictionary and prepared.get("path", "") == path:
+			return int(prepared["result"]) as G09.Result
+		return G09.Result.OFF
+	if net_config.get("p04_g09", false) != true:
+		return G09.Result.OFF
+	if save_session_lease == null or not save_session_lease.owns_directory(path.get_base_dir()):
+		return G09.Result.LOCK_REQUIRED
+	if not FileAccess.file_exists(path):
+		return int(G09.plan_file(path, true)["result"]) as G09.Result
+	return G09.migrate_file(path, true)
+
+
+func _g09_failure_notice(status: G09.Result) -> String:
+	var why := ""
+	match status:
+		G09.Result.UNREADABLE: why = "profil principal illisible ou manquant"
+		G09.Result.UNSUPPORTED: why = "version ou ancien rang non reconnu"
+		G09.Result.BACKUP_FAILED: why = "impossible de vérifier la copie de sécurité"
+		G09.Result.WRITE_FAILED: why = "écriture du nouveau profil impossible"
+		G09.Result.LOCK_REQUIRED: why = "verrou de profil indisponible"
+	if why.is_empty():
+		return ""
+	return "Migration G09 reportée : %s. Profil conservé ; pas d’écriture de profil pendant cette partie." % why
+
+
+## Tous les sites ci-dessous chargent le profil local ; l'hôte ne reçoit que
+## le catalogue et les reçus de l'invité, jamais son chemin ni son fichier.
+func _load_local_profile(path: String, local_world: Dictionary) -> PlayerProfile:
+	if not _g09_attempts.has(path):
+		_g09_attempts[path] = _g09_result_for(path)
+	g09_profile_result = int(_g09_attempts[path]) as G09.Result
+	g09_profile_notice = _g09_failure_notice(g09_profile_result)
+	return PlayerProfile.load_or_migrate(path, local_world, not g09_profile_notice.is_empty())
+
+
 ## Profil du joueur local (unité 7) : fichier séparé. Absent : créé depuis le monde relu (migration
 ## sans perte). Ses techniques sont ajoutées au monde chargé (catalogue personnel conservé d'un monde
 ## à l'autre). Jamais chez l'invité (son monde est celui de l'hôte).
 func _load_profile() -> void:
 	profile_path = net_config.get("coop_profile_path", PlayerProfile.path_for(save_dir))
-	profile = PlayerProfile.load_or_migrate(profile_path, world.to_dict() if _world_from_file else {})
-	if profile.archive_blocked:
+	profile = _load_local_profile(profile_path, world.to_dict() if _world_from_file else {})
+	if not g09_profile_notice.is_empty():
+		hud.profile_notice = g09_profile_notice
+		_startup_save_notice(g09_profile_notice)
+	elif profile.archive_blocked:
 		_startup_save_notice("Profil : copie de sécurité impossible. Le fichier d’origine est conservé et ne sera pas remplacé.")
 	elif profile.origin == "secours":
 		_startup_save_notice("Profil chargé depuis sa copie de secours.")

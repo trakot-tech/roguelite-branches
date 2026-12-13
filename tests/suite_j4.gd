@@ -22,6 +22,7 @@ func run(runner: Node) -> void:
 	await test_visual_offset_smoothing()
 	await test_host_input_queue()
 	await test_host_stale_inputs_do_not_advance_ack()
+	await test_host_watchdog_before_first_ack()
 	await test_extended_input_after_lost_packet()
 	await test_guest_cannot_accelerate()
 	await test_guest_invulnerability_uses_host_time()
@@ -239,6 +240,42 @@ func test_host_stale_inputs_do_not_advance_ack() -> void:
 	t.check(net._last_applied_seq == 2 and guest.global_position == impact_position and guest.velocity == impact_velocity,
 		"CB30 : sans nouvel ordre, le recul reçu reste mémorisé sans déplacer le héros")
 	net._guest_peer = 0
+	net.mode = NetSync.Mode.SOLO
+	arena.queue_free()
+	await frames(2)
+
+
+func test_host_watchdog_before_first_ack() -> void:
+	var arena: TestArena = ARENA_SCENE.instantiate()
+	arena.start_encounter = SectorDefs.START
+	t.add_child(arena)
+	await frames(2)
+	var guest := arena.spawn_guest(&"mage")
+	await frames(5)
+	var net := arena.net
+	net.set_physics_process(false)
+	for child: Node in net.get_children():
+		if child is NetSnapshotPump:
+			child.set_physics_process(false)
+	guest.set_physics_process(false)
+	net.mode = NetSync.Mode.HOST
+	net._reset_input_tracking()
+	net._guest_peer = 321
+	net._guest_token = "cb33-fixture"
+	net._last_input_ms = Time.get_ticks_msec() - NetSync.INPUT_STALE_MS - 1
+	guest.global_position += Vector2(0.0, -72.0)
+	guest.velocity = Vector2(0.0, -60.0)
+	var start := guest.global_position
+	var delta := 1.0 / Engine.physics_ticks_per_second
+	net._physics_process(delta)
+	guest._physics_process(delta)
+	t.check(net.guest_connected() and net._last_applied_seq == -1 and guest.global_position == start
+		and guest.input_driven, "CB33 : pas de chute sans premier ACK")
+	net._input_ack_clock_ms = Time.get_ticks_msec() - NetSync.INPUT_ACK_TIMEOUT_MS - 1
+	net._physics_process(delta)
+	t.check(not net.guest_connected() and guest.absent and net._last_applied_seq == -1
+		and net._guest_token == "cb33-fixture" and net.reserve_left() > 0.0,
+		"CB33 : le délai sans premier ACK libère le transport, pas la place")
 	net.mode = NetSync.Mode.SOLO
 	arena.queue_free()
 	await frames(2)

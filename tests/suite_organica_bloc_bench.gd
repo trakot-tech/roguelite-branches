@@ -33,7 +33,7 @@ func run(t: Node) -> void:
 	var occupied: Dictionary = {}
 	for cell: Array in cells:
 		occupied[Vector2i(int(cell[0]), int(cell[1]))] = true
-	var adjacent := occupied.size() == plan["rooms"].size()
+	var adjacent: bool = occupied.size() == plan["rooms"].size()
 	if adjacent:
 		for link: Dictionary in plan["links"]:
 			if link["kind"] in [&"artery", &"detour"]:

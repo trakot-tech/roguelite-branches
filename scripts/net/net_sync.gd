@@ -48,6 +48,9 @@ const INPUT_STALE_MS: int = 250
 ## Au-delà de ce silence d'ACK (hors portes/chargement/secours), on libère le transport,
 ## pas la place : le même jeton peut reprendre avec des séquences remises à zéro.
 const INPUT_ACK_TIMEOUT_MS: int = 3000
+## Après plusieurs instantanés au même ACK (ou sans premier ACK), limiter
+## l'avance spéculative du client sans interrompre l'envoi de ses commandes.
+const PREDICTION_ACK_SILENCE_MS: int = 160
 ## Sans instantané depuis ce délai, l'invité considère l'hôte perdu.
 const SNAPSHOT_STALE_MS: int = 3000
 ## Détection de coupure ENet (ms) : plus courte que le défaut (~30 s).
@@ -202,6 +205,8 @@ var _join_hero: StringName = &"mage"
 var _seq: int = 0
 var _edge_counts: Array[int] = NetSync.zero_counts()
 var _last_snapshot_ms: int = 0
+var _prediction_ack: int = -1
+var _prediction_ack_clock_ms: int = 0
 var client_rescue_frozen: bool = false
 var _rescue_roster_peer: int = 0
 var _rescue_roster: Dictionary = {}
@@ -876,6 +881,10 @@ func _rpc_map_ready(visit: int) -> void:
 			and (not arena.coop_biomes_active or visit == arena.guest_view_visit()):
 		var first_confirmation: bool = _guest_ready_visit != visit
 		_guest_ready_visit = visit
+		if first_confirmation and visit == arena.guest_view_visit():
+			# La carte vient seulement de devenir jouable. Donner une fenêtre entière au
+			# premier ACK, même après un chargement long ou une pause du moteur.
+			_input_ack_clock_ms = Time.get_ticks_msec()
 		if first_confirmation and arena.coop_biomes_active and _guest_organica_capable and not arena.coop_rescue_waiting():
 			arena.observe_organica_guest()
 
@@ -1213,10 +1222,10 @@ func _physics_process(delta: float) -> void:
 			# qui porte les fronts cumulés. Rafale : au plus MAX_INPUT_QUEUE pas par image ; au-delà d'un retard
 			# de MAX_INPUT_BACKLOG, les plus anciennes sont fusionnées (aucun appui perdu, retard borné).
 			var live: bool = not _input_queue.is_empty() or (_last_input_ms > 0 and now - _last_input_ms <= INPUT_STALE_MS)
-			# Tant que l'invité est connecté après sa première entrée, un silence de transport
-			# neutralise les commandes périmées, mais ne génère pas de pas sans nouvel ACK.
-			# Sinon gravité, vitesse et recharges changent sous le même ACK et l'invité les rejoue.
-			var waiting_on_input: bool = not live and _guest_peer != 0 and _last_applied_seq > 0
+			# Dès que la place est occupée, même avant le premier ACK de la visite,
+			# ne pas laisser Hero avancer ou chuter sans commande. Seul le watchdog
+			# est suspendu lorsque la confirmation de carte est encore attendue.
+			var waiting_on_input: bool = not live and _guest_peer != 0
 			guest.input_driven = live or waiting_on_input
 			# Seau de jetons : +1 pas par image de l'hôte, réserve de MAX_INPUT_QUEUE ; impossible
 			# d'accélérer le héros en envoyant plus d'intentions (ou des séquences « trouées »).
@@ -1227,7 +1236,7 @@ func _physics_process(delta: float) -> void:
 				if _input_queue.is_empty():
 					starved_frames += 1
 				# Horloges d'autorité au temps hôte, même dans la grâce avant le neutre.
-				if _input_queue.is_empty() and _last_applied_seq > 0:
+				if _input_queue.is_empty() and _guest_peer != 0:
 					guest.tick_remote_input_silence(delta)
 				else:
 					guest.health.tick(delta)
@@ -1332,6 +1341,14 @@ func _predict(sim: HeroIntent, delta: float) -> void:
 	var h := predicted_hero()
 	if h == null or arena._client_loading:
 		return  # carte de l'hôte pas encore validée : héros figé, rien à prédire
+	var now := Time.get_ticks_msec()
+	if _prediction_ack_clock_ms == 0:
+		_prediction_ack_clock_ms = now
+	if now - _prediction_ack_clock_ms >= PREDICTION_ACK_SILENCE_MS:
+		# L'hôte ne rattrapera pas toutes les images perdues. Conserver l'historique déjà
+		# prédit, mais cesser de l'allonger jusqu'à ce qu'un ACK neuf arrive. _send_input
+		# continue de tourner : l'invité peut reprendre dès que sa liaison remarchera.
+		return
 	var entry: Array = [_seq, sim, []]
 	_history.append(entry)
 	if _history.size() > MAX_PREDICTION_HISTORY:
@@ -1617,6 +1634,8 @@ var _pending_reconcile: Array = []
 func client_reset_prediction() -> void:
 	_pending_reconcile.clear()
 	_history.clear()
+	_prediction_ack = -1
+	_prediction_ack_clock_ms = 0
 
 
 func queue_reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool, disruptions: int = -1) -> void:
@@ -1630,7 +1649,11 @@ func _apply_pending_reconcile() -> void:
 	var p: Array = _pending_reconcile
 	_pending_reconcile = []
 	if is_instance_valid(p[0]) and (p[0] as Hero).predicted:
-		reconcile(p[0], p[1], p[2], p[3], p[4])
+		var ack: int = p[2]
+		if ack > _prediction_ack:
+			_prediction_ack = ack
+			_prediction_ack_clock_ms = Time.get_ticks_msec()
+		reconcile(p[0], p[1], ack, p[3], p[4])
 
 
 ## Adresses IPv4 LOCALES (réseau domestique) de cette machine, pour l'hôte (J7). Ce ne sont PAS des

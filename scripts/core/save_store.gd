@@ -171,7 +171,9 @@ static func recovery_exists(dir: String) -> bool:
 ## Une issue terminale peut remplacer aussi le secours une fois le principal vérifié.
 ## Une réparation depuis le secours protège cette copie pendant le remplacement.
 ## Le filtre facultatif contrôle aussi l’état du principal avant sa copie en secours.
-static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false, keep_previous: bool = true, validate: Callable = Callable()) -> bool:
+## Un fichier de préparation privé peut différer le sync Web jusqu'à son installation finale.
+static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false, keep_previous: bool = true,
+		validate: Callable = Callable(), sync_web: bool = true) -> bool:
 	if test_count_all_writes:
 		test_all_write_calls += 1
 	if not test_count_write_path.is_empty() and path == test_count_write_path:
@@ -225,7 +227,7 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 		return false
 	if terminal:
 		last_warning = "" if _refresh_backup(path, kind) else "issue non recopiée dans le secours"
-	if OS.has_feature("web") and path.begins_with("user://"):
+	if sync_web and OS.has_feature("web") and path.begins_with("user://"):
 		# Demander la persistance du fichier final après le remplacement et le secours.
 		JavaScriptBridge.force_fs_sync()
 		if kind == "reprise" or kind == DEFEAT_KIND:

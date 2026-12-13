@@ -360,7 +360,9 @@ static func archive_unreadable(path: String) -> String:
 
 
 ## Charge le profil ou récupère les informations disponibles dans le monde existant.
-static func load_or_migrate(path: String, world_dict: Dictionary) -> PlayerProfile:
+## Une candidate ayant refusé G09 peut lire un secours en mémoire, mais ne doit
+## ni archiver ni remplacer l'un des fichiers pendant la session.
+static func load_or_migrate(path: String, world_dict: Dictionary, protect_original: bool = false) -> PlayerProfile:
 	var d := SaveStore.read(path, KIND)
 	var problem := SaveStore.last_error
 	var principal_exists := FileAccess.file_exists(path)
@@ -369,10 +371,12 @@ static func load_or_migrate(path: String, world_dict: Dictionary) -> PlayerProfi
 		var p := from_dict(d)
 		p.origin = "secours" if problem != "" else "relu"
 		p.read_problem = problem
-		if p.origin == "secours" and principal_exists:
+		p.archive_blocked = protect_original
+		if not protect_original and p.origin == "secours" and principal_exists:
 			p.archive_blocked = archive_unreadable(path).is_empty()
 		return p
 	var p := PlayerProfile.new()
+	p.archive_blocked = protect_original
 	if problem.begins_with(SaveStore.PROFILE_BUDGET_ERROR):
 		p.origin = "illisible"
 		p.read_problem = problem
@@ -380,9 +384,9 @@ static func load_or_migrate(path: String, world_dict: Dictionary) -> PlayerProfi
 		return p
 	p.origin = "illisible" if principal_exists or backup_exists else "neuf"
 	p.read_problem = problem if p.origin == "illisible" else ""
-	if principal_exists and archive_unreadable(path).is_empty():
+	if not protect_original and principal_exists and archive_unreadable(path).is_empty():
 		p.archive_blocked = true
-	if backup_exists and archive_unreadable(path + ".bak").is_empty():
+	if not protect_original and backup_exists and archive_unreadable(path + ".bak").is_empty():
 		p.archive_blocked = true
 	if not world_dict.is_empty():
 		var w: Variant = world_dict.get("techniques_unlocked", [])

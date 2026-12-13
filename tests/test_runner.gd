@@ -152,6 +152,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_progression_v2.gd")
 	print("--- P04 G09 (migration explicite, sans effet sur le jeu) ---")
 	await _suite("res://tests/suite_p04_g09_profile_migration.gd")
+	await _suite("res://tests/suite_p04_g09_runtime.gd")
 	await _suite("res://tests/suite_cb13_preserve_g09.gd")
 	print("--- Faucheuse V3 ---")
 	await _suite("res://tests/suite_faucheuse.gd")

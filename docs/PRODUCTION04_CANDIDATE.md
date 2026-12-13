@@ -7,7 +7,7 @@ Base privée `7c30f5c01a59e5a499aa1b2491a1665afb5352bc`. Proposition au Conseil,
 | À allumer dans le pilote Web isolé | À laisser coupé | À décider par Timothy avant de l’allumer |
 |---|---|---|
 | Les 10 réglages déjà actifs dans l’essai combat Web : combos et finisseurs des trois héros, B05/M06, M02/M03/M05. Les réutiliser sans changer leurs effets ni les ouvrir sur PC/ENet. | Préparation légère ; mémorisation/poulie G02/G05 ; G04 natif et ses contournements Web ; secours et protocoles Organica ; tests de performance portes ; climat et carnet G07 ; tout lot sans preuve adaptée. | G01 fait repartir un autre membre vivant après une victoire, alors que le choix [V] du 30/11 prévoit le même membre jusqu’à la défaite. Ne pas l’activer implicitement. |
-| G10 réduit au correctif déjà audité : supprimer un doublon de nom de boss et rendre visible la confirmation définitive d’une relique dans un HUD surchargé. Il reste expérimental sur le Web et ne change ni l’acte ni la police. | G08 pilotes pas intégrés à ce SHA ; G09 reste un outil de copie de profil, pas une migration live ; pas de préparation du coup léger, d’extensions B04/GF non intégrées ni de rééquilibrage global. | Les changements de présentation définitifs ou de règles de jeu qui dépassent ce périmètre : maquettes du Refuge, compromis confort/spectacle qui changent la lisibilité, choix de finisseurs et de progression non validés. |
+| G10 réduit au correctif déjà audité : supprimer un doublon de nom de boss et rendre visible la confirmation définitive d’une relique dans un HUD surchargé. Il reste expérimental sur le Web et ne change ni l’acte ni la police. | G08 pilotes pas intégrés à ce SHA ; G09 migre au chargement de la candidate, sans usage gameplay et avec la recette navigateur encore à faire ; pas de préparation du coup léger, d’extensions B04/GF non intégrées ni de rééquilibrage global. | Les changements de présentation définitifs ou de règles de jeu qui dépassent ce périmètre : maquettes du Refuge, compromis confort/spectacle qui changent la lisibilité, choix de finisseurs et de progression non validés. |
 | Les états natifs sans interrupteur restent comme ils sont ; cela ne signifie pas que leurs lots sont complets. | PC, ENet et l’essai Organica ne sont pas inclus dans le point d’allumage. | Le nom et le périmètre de la sortie si du contenu est différé. Cette tranche ne devrait pas être publiée sous « Production 04 complète ». |
 
 ## Inventaire effectif
@@ -25,7 +25,7 @@ Base privée `7c30f5c01a59e5a499aa1b2491a1665afb5352bc`. Proposition au Conseil,
 | `TestArena.p04_world_memory` | G02/G05 | Mémoire/reçu de poulie et poste des Crêtes. **OFF**, pas de branchement public. |
 | `--p04-g04-puits`, champ épinglé `p04_g04_descente` | G04 | Variante Descente Puits, profil isolé, même géométrie des deux côtés et reprise au seuil. **OFF**, natif volontaire uniquement, donc pas allumé ici. |
 | `TestArena.p04_climate`, `TestArena.p04_landmarks` | G07 | Climat léger, repères et carnet personnel. **OFF**, pilotes de test. L’état météo n’est pas prouvé synchronisé pour l’invité ni à jour après tous les changements de réglage. |
-| `--p04-g09` | G09 | Migration explicite d’une copie de profil, extension versionnée. **OFF**, natif et hors du parcours. |
+| `--p04-g09` | G09 | Migration contrôlée d’un profil au chargement (outil de copie toujours disponible), extension versionnée. **OFF** par défaut ; CLI natif ou bouton Web de la candidate. |
 | `--p04-g10-hud` → `Hud.p04_readability_trial` | G10 | De-duplication du boss et lisibilité de l’offre irréversible. **OFF**, natif seulement sur la base ; exposé ici uniquement dans la candidate Web. |
 | `--gate-visual-dirty` | Hors P04, CB‑07 | Redessin par changement visuel, résultats de seuil identiques ; appariement de captures. **OFF**, natif ; ne pas compter comme allumage P04. |
 | `--coop-rescue-trial`, `--coop-biomes-trial`, `--organica-trial`, `--organica-split-trial`, `--organica-mirror-trial` et bouton Web Organica | Cibles/essais distincts | Drapeaux de transport/essais et bouton Web déjà dans sa propre voie. Aucun n’est pris comme interrupteur P04 à ouvrir. |
@@ -74,7 +74,7 @@ La fumée démarre dans la scène réelle depuis le menu, emploie les intentions
 | G06 | #36/#65/#76 et déconnexion pendant secours/choix, sur le même SHA intégré et profils séparés. |
 | G07 | Deux repères ne font pas un carnet complet. Raccords, Présence, séparation de profils, réglage climat live et commandes réelles. |
 | G08 | Faune/Refuge/PNJ raccordés et bornés, pas de conflits réactivés, preuves de non-duplication et de reprise. |
-| G09 | Première migration de copie disponible ; progression en jeu, anciens profils et 48 candidats à instruire, pas de migration automatique. |
+| G09 | Migration locale des anciens profils au chargement de la candidate, sauvegarde exacte vérifiée, une seule fois ; aucune formule de jeu ajoutée. Validation Windows et navigateur réel à faire. |
 | G10 | Correctif ponctuel et mesures natives, pas une recette Web générale. Pause, focus/commandes, vrais appareils et largeurs, décision esthétique globale du Refuge. |
 | M01 | Identité d’événement et rejeu stables sur ENet, avant toute nouvelle refonte. |
 | M02 | Ordre C/T et alternatives chez les trois héros, cancel/défenses et réseau ; le seul Sabreur Web ne suffit pas. |

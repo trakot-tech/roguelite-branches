@@ -24,3 +24,9 @@ La suite `suite_organica_lot1.gd` couvre la démo, l’accès interne, la porte,
 - À la 36e image, la porte classique atteint le seuil sans action. Le fixture compte le départ et laisse la jauge pleine, ce qui le fait recompter à la 37e image.
 - En jeu, `_take_gate` vide les jauges dès que le départ coop est accepté. Le passage Organica précédent remet déjà sa jauge à zéro.
 - Le fixture consomme désormais la jauge et exige zéro nouveau départ à l’image 35, puis exactement un à l’image 37, avec les deux héros debout dans le seuil.
+
+### Correction du scénario réseau 72
+
+- Après la réunion miroir, le pilote plaçait les deux héros dans la porte commune sans maintenir l’action. L’aller et le retour solo de l’invité envoyaient déjà cet appui.
+- L’hôte exige désormais 0,6 s d’action continue. Sans appui au passage commun, la visite attendue n’était jamais annoncée.
+- Le pilote hôte maintient l’action pour ce dernier passage et vérifie aussi que la jauge reste à zéro pendant le gel. Les contrôles de destination, de seuil et de visite sont conservés.

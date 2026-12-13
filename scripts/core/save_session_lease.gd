@@ -41,6 +41,10 @@ func acquire(dirs: Array[String]) -> bool:
 	return true
 
 
+func owns_directory(dir: String) -> bool:
+	return not dir.is_empty() and _held.has(_directory_key(dir))
+
+
 func release() -> void:
 	for key: String in _held.keys():
 		_release(key)

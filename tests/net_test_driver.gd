@@ -6797,6 +6797,7 @@ func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before:
 	if not returned:
 		net.test_hold_snapshots(0)
 		return
+	host.use_device_input = false
 	if not retry_case.is_empty():
 		attempts = 3  # deux échecs réels et une seule réussite
 		SaveStore.test_write_ticks.clear()
@@ -6820,13 +6821,16 @@ func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before:
 			if candidate.is_open and candidate.visible and candidate.data.get("to") == old_snapshot["e"]:
 				next_gate = candidate
 				break
+		var blocked_hold := false
 		if is_instance_valid(next_gate):
 			var host_before := host.global_position
 			var guest_before := guest.global_position
-			host.global_position = RunGraph.gate_foot(next_gate.data)
-			guest.global_position = host.global_position
+			_coop_travel_place(RunGraph.gate_foot(next_gate.data))
+			host.intent.interact_held = true
 			await get_tree().physics_frame
 			await get_tree().physics_frame
+			host.intent.interact_held = false
+			blocked_hold = is_instance_valid(next_gate) and next_gate.hold == 0.0
 			host.global_position = host_before
 			guest.global_position = guest_before
 			host.velocity = Vector2.ZERO
@@ -6837,7 +6841,7 @@ func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before:
 			"Organica nouvel essai : deux tentatives réelles séparées d’au moins 1 000 ms (%d ms)" % gap)
 		check(failed and _coop_confirmed() and SaveStore.test_count_write_calls == 2
 			and arena.organica_split_checkpoint_protected() and arena._organica_mirror_reunion_pending
-			and is_instance_valid(next_gate) and next_gate.hold == 0.0
+			and blocked_hold and is_instance_valid(next_gate) and next_gate.hold == 0.0
 			and arena._coop_travel_serial == old_travel and arena._coop_travel_pending.is_empty()
 			and _split_disk_fingerprints() == disk_before and denied.get("split_rewards_frozen", false)
 			and denied.get("split_profile") == profiles.get("guest")
@@ -6954,11 +6958,9 @@ func _check_organica_mirror_return(mount: OrganicaSplitDestination, disk_before:
 	if is_instance_valid(onward):
 		var next_sector: StringName = onward.data["to"]
 		var next_entry: String = onward.data["entry"]
-		var next_foot := RunGraph.gate_foot(onward.data)
-		host.global_position = next_foot
-		guest.global_position = next_foot
-		host.velocity = Vector2.ZERO
-		guest.velocity = Vector2.ZERO
+		_coop_travel_place(RunGraph.gate_foot(onward.data))
+		# Le pilote hôte tient l'action jusqu'au nettoyage de _coop_wait_crossing.
+		host.intent.interact_held = true
 		await _coop_wait_crossing(next_sector, next_entry, joined_visit)
 
 

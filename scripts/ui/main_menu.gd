@@ -2,6 +2,7 @@ class_name MainMenu
 extends Control
 
 const P04_PREVIEW := preload("res://scripts/core/production04_preview.gd")
+const G09 = preload("res://scripts/progression/p04_g09_profile_migration.gd")
 ## Menu principal (J7) : entièrement utilisable au clavier, à la manette ou à la souris.
 ## Écrans : présentation de la démo (au premier lancement, puis sur demande), menu, rejoindre,
 ## options, nouveau monde (avec confirmation ; l'ancien monde est ARCHIVÉ, jamais effacé).
@@ -62,6 +63,7 @@ var _veil: ColorRect
 var _pending_room_switch: Dictionary = {}
 var _puits_smoke: Dictionary = {}
 var _pending_session_lease: SaveSessionLease
+var _g09_web_loading := false
 const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 
 
@@ -741,6 +743,11 @@ static func _coop_host_recovery_dir(cfg: Dictionary) -> String:
 
 
 func _launch(cfg: Dictionary) -> void:
+	if _g09_web_loading:
+		return
+	# Réutilise l'opt-in natif de G09 ; le bouton de la candidate Web a déjà son propre drapeau P04.
+	if not OS.has_feature("web") and OS.get_cmdline_user_args().has("--p04-g09"):
+		cfg["p04_g09"] = true
 	if OS.get_cmdline_user_args().has("--coop-biomes-trial") and cfg.get("mode", "solo") != "solo":
 		cfg.merge(_parse_args(), false)
 	if not _puits_smoke.is_empty():
@@ -928,10 +935,43 @@ func _reserve_launch_save(cfg: Dictionary) -> bool:
 	return true
 
 
+func _prepare_web_g09(cfg: Dictionary) -> Dictionary:
+	var path := PlayerProfile.path_for(String(cfg["save_dir"]))
+	var plan := G09.plan_file(path, true)
+	var result: G09.Result = plan["result"]
+	if result != G09.Result.READY:
+		return {"path": path, "result": result}
+	var digest: String = plan["fingerprint"]
+	var original := G09.original_bytes(path, digest)
+	if original.is_empty():
+		return {"path": path, "result": G09.Result.WRITE_FAILED}
+	var web_lock := await P04G09WebBackup.acquire_and_backup(get_tree(), path, original)
+	if web_lock == null:
+		return {"path": path, "result": G09.Result.BACKUP_FAILED}
+	if not is_inside_tree() or not web_lock.is_held():
+		web_lock.release()
+		return {"path": path, "result": G09.Result.LOCK_REQUIRED}
+	# Dupliquer aussi le backup dans user:// avant de remplacer le principal Wasm :
+	# un sync IDBFS ne doit pas voir une copie durable mais absente du montage local.
+	result = G09.migrate_file(path, true, digest, web_lock.is_held)
+	if result == G09.Result.MIGRATED:
+		JavaScriptBridge.force_fs_sync()
+	web_lock.release()
+	return {"path": path, "result": result}
+
+
 func _start_arena(cfg: Dictionary) -> void:
 	if dry_run_after_cards:
 		launch_requested.emit(cfg)
 		return
+	if _g09_web_loading:
+		return
+	if OS.has_feature("web") and cfg.get(P04_PREVIEW.KEY, false) == true:
+		_g09_web_loading = true
+		cfg["p04_g09_web_result"] = await _prepare_web_g09(cfg)
+		_g09_web_loading = false
+		if not is_inside_tree():
+			return
 	if cfg.has("deferred_token_path"):
 		var token_path: String = cfg["deferred_token_path"]
 		cfg.erase("deferred_token_path")
