@@ -7,6 +7,7 @@ signal closed
 
 var _volume: HSlider
 var _volume_label: Label
+var _save_status: Label
 var _mute: CheckButton
 var _fullscreen: CheckButton
 var _large: CheckButton
@@ -67,6 +68,8 @@ func _ready() -> void:
 		Sfx.play(&"ui_ok")
 		closed.emit())
 	add_child(_back)
+	_save_status = _label("")
+	add_child(_save_status)
 	_refresh_label()
 
 
@@ -147,7 +150,8 @@ func _check(text: String, value: bool, setter: Callable) -> CheckButton:
 
 
 func _changed() -> void:
-	GameSettings.save_settings()
+	var error := GameSettings.save_settings()
+	_save_status.text = "" if error == OK else GameSettings.SAVE_ERROR_MESSAGE
 	GameSettings.apply()
 	_refresh_label()
 	Sfx.play(&"ui_move")

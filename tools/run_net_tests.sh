@@ -3,6 +3,7 @@
 # Usage : bash tools/run_net_tests.sh (NET_GROUP=all|a|b, GODOT, OUT).
 # --list et --check-groups n'exécutent aucun scénario.
 # --smoke-progression [11|12|43] : les trois cas ou un seul, diagnostic local seulement.
+# --smoke-prediction [0|50|100] : scénario 8 AVEC prédiction et 2 % de perte, diagnostic local.
 # Chaque instance est un processus séparé lancé depuis le menu principal ; elles communiquent
 # uniquement par ENet. Temps réel (pas de --fixed-fps). Code de sortie 0 si tout passe.
 
@@ -24,12 +25,12 @@ case "$mode" in
 			"$(wc -l <<< "$all")" "$(wc -l <<< "$a")" "$(wc -l <<< "$b")"
 		exit 0
 		;;
-	run|--list|--smoke-progression) ;;
+	run|--list|--smoke-progression|--smoke-prediction) ;;
 	*) echo "Argument inconnu : $mode" >&2; exit 2 ;;
 esac
 
 net_group() {
-	[[ "$mode" != --smoke-progression ]] || return 1
+	case "$mode" in --smoke-progression|--smoke-prediction) return 1 ;; esac
 	local selected=$1
 	shift
 	[[ "$group" == all || "$group" == "$selected" ]] || return 1
@@ -45,6 +46,12 @@ if [[ "$mode" == --smoke-progression ]]; then
 		echo "Usage : NET_GROUP=all bash tools/run_net_tests.sh --smoke-progression [11|12|43]" >&2; exit 2
 	fi
 	case "${2-all}" in all|11|12|43) ;; *) echo "Scénario de progression inconnu : $2" >&2; exit 2 ;; esac
+fi
+if [[ "$mode" == --smoke-prediction ]]; then
+	if [[ "$group" != all || $# -gt 2 ]]; then
+		echo "Usage : NET_GROUP=all bash tools/run_net_tests.sh --smoke-prediction [0|50|100]" >&2; exit 2
+	fi
+	case "${2-100}" in 0|50|100) ;; *) echo "Latence de prédiction inconnue : $2" >&2; exit 2 ;; esac
 fi
 if [[ "$mode" != --list ]]; then
 # Binaire : variable GODOT, sinon « godot » du PATH.
@@ -158,6 +165,18 @@ if [[ "$mode" == --smoke-progression ]]; then
 	exit "$FAIL"
 fi
 
+net_prediction_8() {
+	local lag=$1
+	run_pair 8_latence_${lag}_pred $((24620 + lag / 10)) latency --lag="$lag" --loss=0.02
+}
+
+if [[ "$mode" == --smoke-prediction ]]; then
+	echo "DIAGNOSTIC PARTIEL prédiction (8, ${2-100} ms), pas une recette complète"
+	net_prediction_8 "${2-100}"
+	echo "DIAGNOSTIC PRÉDICTION : code $FAIL"
+	exit "$FAIL"
+fi
+
 if net_group a {5..12} 12b 12c {13..36}; then
 echo "== Scénario 5 (J3) : expédition complète route A à deux instances (refuge → A → carrefour → repaire → refuge)"
 RUN_TIMEOUT=150 run_pair 5_route_a 24580 route_a --route-limit=120
@@ -173,7 +192,7 @@ for LAG in 0 50 100; do
 	echo "-- latence simulée $LAG ms par sens, 2 % de pertes, SANS prédiction (référence J3)"
 	run_pair 8_latence_${LAG}_sans $((24590 + LAG / 10)) latency --lag=$LAG --loss=0.02 --no-predict
 	echo "-- latence simulée $LAG ms par sens, 2 % de pertes, AVEC prédiction (J4)"
-	run_pair 8_latence_${LAG}_pred $((24620 + LAG / 10)) latency --lag=$LAG --loss=0.02
+	net_prediction_8 "$LAG"
 done
 
 

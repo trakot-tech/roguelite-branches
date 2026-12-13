@@ -757,18 +757,26 @@ func test_pause_help_and_menu_return() -> void:
 	await go(arena, &"exit_a")
 	arena.toggle_pause()
 	await frames(2)
-	arena.pause_menu._show_help()
-	await frames(2)
-	var help_ok: bool = arena.pause_menu._text.text.contains("BUT DE LA DÉMO")
-	arena.pause_menu._on_a()  # Retour
-	await frames(2)
-	var back: bool = arena.pause_menu.visible and not arena.pause_menu.helping
-	arena.pause_menu._btn_menu.pressed.emit()
-	await frames(2)
-	var confirm_ok: bool = arena.pause_menu.confirming and arena.pause_menu.to_menu and arena.pause_menu._btn_b.text.contains("Abandonner")
-	arena.pause_menu._on_a()  # Annuler
-	await frames(2)
-	t.check(help_ok and back and confirm_ok and arena.encounter == &"a1", "Pause : « Comment jouer » puis retour ; « Menu principal » demande confirmation (abandon en expedition) et peut etre annule")
+	var menu := arena.pause_menu
+	menu._btn_help.grab_focus()
+	await push(key(KEY_ENTER))
+	t.check(menu.visible and menu.helping and menu._title.text == "Comment jouer"
+		and menu._text.is_visible_in_tree() and menu._text.text.contains("Depuis le Refuge")
+		and menu._text.text.contains("Puits oubliés") and menu._text.text.contains("COMBAT :")
+		and menu._help_scroll.scroll_vertical == 0 and menu._help_back.has_focus(),
+		"Pause : « Comment jouer » ouvre le guide actuel, visible au début, avec Retour accessible")
+	await push(key(KEY_ENTER))  # Retour : vraie activation du bouton concentré.
+	t.check(menu.visible and not menu.helping and menu._btn_menu.is_visible_in_tree(),
+		"Pause : Retour depuis le guide restaure le menu de pause")
+	menu._btn_menu.grab_focus()
+	await push(key(KEY_ENTER))
+	t.check(menu.confirming and menu.to_menu and menu._btn_b.text.contains("Abandonner")
+		and menu._btn_a.text.begins_with("Annuler") and menu._btn_a.has_focus(),
+		"Pause : « Menu principal » en expédition demande une confirmation, Annuler par défaut")
+	await push(key(KEY_ENTER))  # Annuler : la partie ne doit pas quitter le secteur.
+	t.check(menu.visible and not menu.helping and not menu.confirming and not menu.to_menu
+		and arena.get_tree().paused and arena.encounter == &"a1",
+		"Pause : annuler l’abandon conserve l’expédition en pause dans le même secteur")
 	arena.toggle_pause()
 	arena.get_tree().paused = false
 	arena.queue_free()

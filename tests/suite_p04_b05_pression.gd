@@ -358,9 +358,10 @@ func _check_same_side(terrain: String) -> void:
 	var locked := await _b2_bench(terrain, false, true)
 	print("CB23B2MEMECOTE ", terrain, " ", JSON.stringify(locked))
 	t.check(locked["fixture_ok"] and locked["paires_independantes_cote"] >= 2 and locked["passages_cote_droit"] == 0
-		and locked["pairs"].is_empty() and locked["rejets_cote_ou_traversee"] == locked["paires_independantes_cote"],
-		"CB23 B05 · %s : %d paires de contacts réels du même côté, zéro paire admissible en tenaille"
-		% [terrain, locked["paires_independantes_cote"]])
+		and locked["pairs"].is_empty() and locked["rejets_cote_ou_traversee"] == locked["paires_independantes_cote"]
+		and locked["min_hit_tous"] >= MIN_GAP,
+		"CB23 B05 · %s : %d paires de contacts réels du même côté, zéro tenaille, écart minimal %d images"
+		% [terrain, locked["paires_independantes_cote"], locked["min_hit_tous"]])
 
 
 func _b2_bench(terrain: String, opposed: bool = true, lock_side: bool = false) -> Dictionary:

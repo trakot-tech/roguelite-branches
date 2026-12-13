@@ -372,6 +372,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_cb12_release_fixtures.gd")
 	await _suite("res://tests/suite_cb19_f1_murmure.gd")
 	await _suite("res://tests/suite_cb19_f3_organica_bounds.gd")
+	await _suite("res://tests/suite_cb23_remap_robuste.gd")
 
 
 # --- Aides ----------------------------------------------------------------

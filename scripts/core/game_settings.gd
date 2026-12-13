@@ -6,6 +6,7 @@ extends RefCounted
 const LocalData = preload("res://scripts/core/local_data_reader.gd")
 
 const PATH: String = "user://reglages.cfg"
+const SAVE_ERROR_MESSAGE: String = "Enregistrement impossible. Les modifications restent actives pour cette session."
 const FONT_NATIVE: int = 12
 const FONT_ENLARGED: int = FONT_NATIVE * 2
 const BODY_FONT: FontFile = preload("res://art/fonts/taille_deau_texte.ttf")
@@ -43,8 +44,16 @@ static func path() -> String:
 	return path_override if path_override != "" else PATH
 
 
+static func _settings_source() -> String:
+	var target := path()
+	# Sur Windows, le dernier fichier valide peut être ici après une interruption du remplacement.
+	if not FileAccess.file_exists(target) and FileAccess.file_exists(target + ".bak"):
+		return target + ".bak"
+	return target
+
+
 static func _read_settings() -> ConfigFile:
-	var file := LocalData.read_text(path(), LocalData.SETTINGS_LIMIT)
+	var file := LocalData.read_text(_settings_source(), LocalData.SETTINGS_LIMIT)
 	return LocalData.settings(file["text"]) if file.has("text") else null
 
 
@@ -89,10 +98,10 @@ static func ensure_loaded() -> void:
 		load_settings()
 
 
-static func save_settings() -> void:
+static func save_settings() -> Error:
 	# Un fichier refusé reste intact, y compris lors de l'autosauvegarde de la présentation.
-	if FileAccess.file_exists(path()) and _read_settings() == null:
-		return
+	if FileAccess.file_exists(_settings_source()) and _read_settings() == null:
+		return ERR_FILE_CORRUPT
 	var cfg := ConfigFile.new()
 	cfg.set_value("audio", "volume", snappedf(volume, 0.05))
 	cfg.set_value("audio", "muet", muted)
@@ -106,7 +115,39 @@ static func save_settings() -> void:
 	cfg.set_value("manette", "noms_boutons", PAD_STYLE_IDS[pad_style_mode])
 	cfg.set_value("manette", "vibrations", vibration)
 	InputRemap.to_cfg(cfg)
-	cfg.save(path())
+	var tmp := path() + ".tmp"
+	var file := FileAccess.open(tmp, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	var contents := cfg.encode_to_text()
+	file.store_string(contents)
+	file.flush()
+	var error := file.get_error()
+	file.close()
+	if error == OK and FileAccess.get_file_as_string(tmp) != contents:
+		error = ERR_FILE_CANT_WRITE
+	if error == OK:
+		error = _replace_settings(tmp, path())
+	if error != OK:
+		DirAccess.remove_absolute(tmp)
+	return error
+
+
+static func _replace_settings(tmp: String, target: String) -> Error:
+	var backup := target + ".bak"
+	if OS.get_name() == "Windows" and FileAccess.file_exists(target):
+		# Le renommage Godot sous Windows supprime d'abord une destination existante.
+		if FileAccess.file_exists(backup):
+			var cleanup_error := DirAccess.remove_absolute(backup)
+			if cleanup_error != OK:
+				return cleanup_error
+		var backup_error := DirAccess.rename_absolute(target, backup)
+		if backup_error != OK:
+			return backup_error
+	var error := DirAccess.rename_absolute(tmp, target)
+	if error == OK and FileAccess.file_exists(backup):
+		DirAccess.remove_absolute(backup)
+	return error
 
 
 ## Applique son et affichage (le texte est lu par le HUD et les menus).
