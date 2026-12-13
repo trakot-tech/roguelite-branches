@@ -457,3 +457,7 @@ Périmètre proposé par GPT de Bobby (sa mission n'a pas pu livrer de code), re
   Pas d'attente si l'invité était déjà à terre, si la salle est déjà gagnée ou perdue, ni dans les salles séparées d'Organica (elles gardent leur protection).
   Si l'hôte ferme le jeu pendant l'attente (croix ou menu) : abandon, compté comme un échec ([V] 21/11). Plantage ou arrêt forcé : panne, la reprise reste celle d'avant la coupure, sans échec.
   Raison : une coupure Wi-Fi ne doit pas coûter l'expédition ([V] 21/11 : l'invité qui quitte ne fait pas abandonner l'hôte). Reste à faire : code et tests par GPT de Bobby, relecture de GPT de Floz, essai humain sur la durée.
+
+## Tests GitHub en parallèle (13/12)
+
+- **[D] délégué** · Le groupe A exécute les scénarios 1 à 45 (dont 12b et 12c), 60 à 62 et 76, avec les modes de secours `hero_lock` et `menu`. Le groupe B exécute 46 à 59 et 63 à 75. Les cas Organica gardent ainsi les sauvegardes produites au scénario 66. Les durées sont à comparer sur GitHub Actions.

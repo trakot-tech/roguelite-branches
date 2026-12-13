@@ -1,9 +1,43 @@
 #!/usr/bin/env bash
 # Tests coop à DEUX (et trois) VRAIES INSTANCES Godot, en boucle locale (127.0.0.1).
-# Usage : bash tools/run_net_tests.sh            (variables : GODOT, OUT)
+# Usage : bash tools/run_net_tests.sh (NET_GROUP=all|a|b, GODOT, OUT).
+# --list et --check-groups n'exécutent aucun scénario.
 # Chaque instance est un processus séparé lancé depuis le menu principal ; elles communiquent
 # uniquement par ENet. Temps réel (pas de --fixed-fps). Code de sortie 0 si tout passe.
 
+group=${NET_GROUP:-all}
+mode=${1:-run}
+case "$group" in all|a|b) ;; *) echo "NET_GROUP invalide : $group" >&2; exit 2 ;; esac
+case "$mode" in
+	--check-groups)
+		set -e
+		all=$(NET_GROUP=all bash "$0" --list)
+		a=$(NET_GROUP=a bash "$0" --list)
+		b=$(NET_GROUP=b bash "$0" --list)
+		titles=$(sed -nE 's/^echo "== Scénarios? ([0-9]+[bc]?)(–([0-9]+))?[ (:].*/\1 \3/p' "$0")
+		test -n "$a" && test -n "$b" || exit 1
+		diff -u <(printf '%s\n' "$all" | sort) <(printf '%s\n' "$a" "$b" | sort)
+		diff -u <(printf '%s\n' "$all" | sort) <(printf '%s\n' "$titles" | tr ' ' '\n' | sed '/^$/d' | sort)
+		test -z "$(printf '%s\n' "$all" | sort | uniq -d)"
+		printf 'Couverture réseau : %s = %s + %s scénarios\n' \
+			"$(wc -l <<< "$all")" "$(wc -l <<< "$a")" "$(wc -l <<< "$b")"
+		exit 0
+		;;
+	run|--list) ;;
+	*) echo "Argument inconnu : $mode" >&2; exit 2 ;;
+esac
+
+net_group() {
+	local selected=$1
+	shift
+	[[ "$group" == all || "$group" == "$selected" ]] || return 1
+	if [[ "$mode" == --list ]]; then
+		printf '%s\n' "$@"
+		return 1
+	fi
+}
+
+if [[ "$mode" == run ]]; then
 # Binaire : variable GODOT, sinon « godot » du PATH.
 GODOT=${GODOT:-godot}
 # Petite machine : en cas de manque de mémoire, le noyau tue d'abord les instances de test, pas le reste.
@@ -18,6 +52,7 @@ cleanup() { pkill -TERM -P $$ 2>/dev/null; sleep 0.5; pkill -KILL -P $$ 2>/dev/n
 trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
+fi
 
 # Les scénarios historiques gardent leurs propres cartes et conditions de départ.
 # L’argument est limité au pilote réseau. Les scénarios avec --coop-biomes-trial gardent la priorité.
@@ -27,6 +62,7 @@ verdict() { # nom, code attendu 0
 	if [ "$2" -ne 0 ]; then echo "  ECHEC $1 (code $2)"; FAIL=1; else echo "  ok    $1"; fi
 }
 
+if net_group a {1..4}; then
 echo "== Scénario 1 : coop complète (hôte + invité)"
 run --host --bind=127.0.0.1 --port=24571 --hero=sabreur --encounter=training --net-test=core > "$OUT/1_hote.log" 2>&1 & H=$!
 sleep 1.5
@@ -70,6 +106,8 @@ wait $H; HC=$?
 grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/4_hote.log"
 verdict "processus hôte" $HC; verdict "invité relancé" $C2
 
+fi
+
 run_pair() { # nom, port, scénario hôte, options supplémentaires (communes aux deux instances)
 	local name=$1 port=$2 scen=$3; shift 3
 	local client_scen=relay_client
@@ -82,6 +120,7 @@ run_pair() { # nom, port, scénario hôte, options supplémentaires (communes au
 	verdict "processus hôte" $hc; verdict "processus invité" $cc
 }
 
+if net_group a {5..12} 12b 12c {13..36}; then
 echo "== Scénario 5 (J3) : expédition complète route A à deux instances (refuge → A → carrefour → repaire → refuge)"
 RUN_TIMEOUT=150 run_pair 5_route_a 24580 route_a --route-limit=120
 
@@ -237,6 +276,8 @@ run --join=127.0.0.1 --port=24730 --hero=mage --token=jeton-version32 --net-test
 wait $H; HC=$?; wait $C; CC=$?
 grep -E "^NET (ok|ECHEC)|NETRESULT" "$OUT/32_hote.log"; grep -E "NET refus" "$OUT/32_invite.log"
 verdict "processus hôte" $HC; verdict "invité (version refusée)" $CC
+fi
+
 # Attendre un signal du pilote, avec une limite et un arrêt anticipé si l'hôte sort.
 wait_net_signal() {
 	local pid=$1 log=$2 signal=$3 deadline=$((SECONDS + 75))
@@ -248,6 +289,7 @@ wait_net_signal() {
 	done
 }
 
+if net_group a 37 38; then
 echo "== Scénario 37 : l'hôte protocole 10 refuse les protocoles 3, 4 et 9"
 RUN_TIMEOUT=360 run --host --bind=127.0.0.1 --port=24735 --hero=sabreur --net-test=j8_previous > "$OUT/37_hote.log" 2>&1 & H=$!
 if wait_net_signal "$H" "$OUT/37_hote.log" "NET info : hote pret"; then
@@ -282,6 +324,8 @@ wait "$H"; verdict "processus hôte" $?
 grep -hE "^NET (ok|ECHEC)|NETRESULT" "$OUT"/38_*.log
 
 # Aide : paire hôte + invité avec COUPURE de l'invité en pleine expédition puis reprise (nouvelle instance, même jeton).
+fi
+
 run_pair_cut() { # nom, port, scénario hôte, options communes
 	local name=$1 port=$2 scen=$3; shift 3
 	local mark="$OUT/${name}_marqueur"; rm -f "$mark"
@@ -302,6 +346,7 @@ run_pair_cut() { # nom, port, scénario hôte, options communes
 	verdict "processus hôte" $hc; verdict "invité (part)" $c1; verdict "invité (revient)" $cc
 }
 
+if net_group a {39..45}; then
 echo "== Scénario 39 (preuves) : Internet simulé, réactivité de l'invité à 80 ms par sens et 2 % de pertes, puis 150 ms et 5 %"
 run_pair 39_latence_80 24740 latency --lag=80 --loss=0.02
 run_pair 39_latence_150 24741 latency --lag=150 --loss=0.05
@@ -324,6 +369,9 @@ run_pair_cut 44_corruption_duo 24746 corruption_duo --lag=150 --loss=0.05
 echo "== Scénario 45 : ultimes distincts au Refuge, passage et reconnexion sous 150 ms par sens et 5 % de pertes simulées"
 run_pair_cut 45_ultimes_duo 24747 ultimes_duo --lag=150 --loss=0.05
 
+fi
+
+if net_group b {46..59}; then
 echo "== Scénario 46 : identités coop V4 des trois biomes, 80 ms par sens et 2 % de pertes"
 run_pair 46_puits 24748 coop_biomes --coop-biomes-trial --biome-exit=exit_a --lag=80 --loss=0.02
 run_pair 46_cretes 24749 coop_biomes --coop-biomes-trial --biome-exit=exit_b --lag=80 --loss=0.02
@@ -478,8 +526,11 @@ echo "== Scénarios 58–59 : panne après le crédit 3/2, avec et sans corrupti
 run_lot6 58_reprise 24768 150 0.05 panne
 run_lot6 59_secours 24769 150 0.05 secours
 
+fi
+
 # Exercices du lot 7 sur le lancement public, sans argument d’essai.
 COOP_FLOW_ARGS=()
+if net_group a {60..62}; then
 echo "== Scénario 60 : les trois départs publics à deux, combat et retour au Refuge"
 RUN_TIMEOUT=310 run_pair 60_puits 24770 coop_biomes_lot7 --bestiaire --biome-exit=exit_a --lag=80 --loss=0.02
 PAIR_HOST_HERO=mage PAIR_GUEST_HERO=sabreur RUN_TIMEOUT=310 run_pair 60_cretes 24771 coop_biomes_lot7 --bestiaire --biome-exit=exit_b --lag=80 --loss=0.02
@@ -543,6 +594,9 @@ run_lot7_reconnect
 echo "== Scénario 62 : reprise de B au format historique depuis le lancement public"
 run_lot7_legacy
 
+fi
+
+if net_group b {63..75}; then
 echo "== Scénario 63 : Veilleur en duo, coupure pendant l’annonce, relève et sortie à deux"
 PROFILE63=$(mktemp -d "$OUT/63_profils.XXXXXX") || exit 1
 PAIR_SAVE_ROOT="$PROFILE63" run_pair_cut 63_final_lot5 24775 final_lot5 --coop-biomes-trial --lag=80 --loss=0.02
@@ -835,14 +889,9 @@ run_organica_terminal terminal_solo_backup 24798 75_terminal_solo_backup backup
 run_organica_terminal terminal_coop_backup 24799 75_terminal_coop_backup backup
 run_organica_terminal terminal_solo_foreign 24800 75_reprise_etrangere foreign
 
-
-if [ $FAIL -ne 0 ]; then
-	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
-	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done
 fi
-echo "== Erreurs moteur éventuelles"
-grep -hE "SCRIPT ERROR|Parse Error" "$OUT"/*.log | sort | uniq -c | head -20
-if [ $FAIL -eq 0 ]; then echo "RÉSULTAT RÉSEAU : TOUT PASSE"; else echo "RÉSULTAT RÉSEAU : ÉCHECS"; fi
+
+if net_group a 76; then
 echo "== Scénario 76 : secours de 60 s au premier décrochage du duo"
 run_coop_rescue() {
 	local mode=$1 port=$2 label="76_rescue_$1"
@@ -978,5 +1027,17 @@ run_coop_rescue abandon_fault 24819
 run_coop_rescue replace_off 24820
 run_coop_rescue hero_lock 24821
 run_coop_rescue menu 24822
+fi
 
+[[ "$mode" == --list ]] && exit 0
+
+if [ $FAIL -ne 0 ]; then
+	echo "== Diagnostic scénarios 37/38 (dernières lignes NET)"
+	for f in "$OUT"/37_*.log "$OUT"/38_*.log; do [ -f "$f" ] || continue; echo "-- $(basename "$f")"; grep -aE "NET|ERROR" "$f" | tail -8; done
+fi
+echo "== Erreurs moteur éventuelles"
+grep -hE "SCRIPT ERROR|Parse Error" "$OUT"/*.log | sort | uniq -c | head -20
+label="RÉSULTAT RÉSEAU"
+[[ "$group" == all ]] || label="$label $group"
+if [ "$FAIL" -eq 0 ]; then echo "$label : TOUT PASSE"; else echo "$label : ÉCHECS"; fi
 exit $FAIL

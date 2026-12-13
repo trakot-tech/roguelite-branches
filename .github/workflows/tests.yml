@@ -1,6 +1,6 @@
 name: Tests (hors ligne + réseau)
 
-# Dépôt de travail privé uniquement : les suites complètes tournent ici plutôt que sur la petite VM du studio.
+# Les suites complètes utilisent les runners GitHub plutôt que la petite VM du studio.
 on:
   push:
     branches: ["**"]
@@ -14,13 +14,24 @@ env:
   GODOT_VERSION: "4.7.2"
 
 jobs:
-  suites:
+  recettes:
+    name: Recette (${{ matrix.lot }})
     if: github.repository == 'trakot-tech/roguelite-branches'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        lot: [hors-ligne, a, b]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Vérifier le commit testé
+        id: sha
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Installer Godot
+        id: godot
         run: |
           set -e
           V=${GODOT_VERSION}
@@ -29,40 +40,137 @@ jobs:
       - name: Importer les ressources
         run: timeout 900 godot --headless --path . --import || true
       - name: Suite hors ligne
+        if: matrix.lot == 'hors-ligne'
+        env:
+          CHECK_NET_GROUPS: "1"
         timeout-minutes: 45
         run: |
           mkdir -p out
           XDG_DATA_HOME=$PWD/out/data timeout 2400 godot --headless --path . --fixed-fps 60 res://tests/test_runner.tscn > out/hors_ligne.log 2>&1 || { tail -50 out/hors_ligne.log; exit 1; }
           grep -aE "^RESULTAT : [0-9]+ ok, 0 echec" out/hors_ligne.log
-          # Objets restés en mémoire à la fermeture (information seulement) : suite des menus à la manette, seule.
+          # Objets restés en mémoire à la fermeture : diagnostic non bloquant.
           XDG_DATA_HOME=$PWD/out/data_mem timeout 300 godot --verbose --headless --path . --fixed-fps 60 res://tests/test_runner.tscn -- --only=res://tests/suite_manette_menus.gd > out/memoire.log 2>&1 || true
-      # P04 · B01 : bac isolé du contrat combat, copié hors du dépôt (jamais importé dans le jeu).
+      # Le contrat isolé partage le runner de la suite hors ligne.
       - name: Contrat combat P04 (bac isolé)
-        if: always()
+        if: always() && !cancelled() && matrix.lot == 'hors-ligne' && steps.sha.outcome == 'success' && steps.godot.outcome == 'success'
         timeout-minutes: 5
         run: |
           mkdir -p out && rm -rf /tmp/p04_contrat && cp -r tools/p04_contrat_combat /tmp/p04_contrat && rm /tmp/p04_contrat/.gdignore
-          timeout 240 godot --headless --path /tmp/p04_contrat --script res://test_contract.gd > out/p04_contrat.log 2>&1; echo "code $?" >> out/p04_contrat.log
+          rc=0
+          timeout 240 godot --headless --path /tmp/p04_contrat --script res://test_contract.gd > out/p04_contrat.log 2>&1 || rc=$?
+          echo "code $rc" >> out/p04_contrat.log
           tail -5 out/p04_contrat.log
-      # Le lanceur inclut le Veilleur à 80 ms par sens et 2 % de pertes.
+          test "$rc" -eq 0
+          grep -aE '^[1-9][0-9]* checks; errors=0[[:space:]]*$' out/p04_contrat.log
       - name: Suite réseau
-        if: always()
+        if: matrix.lot != 'hors-ligne'
+        env:
+          NET_GROUP: ${{ matrix.lot }}
         timeout-minutes: 60
         run: |
           mkdir -p out
-          OUT=$PWD/out/net XDG_DATA_HOME=$PWD/out/data timeout -k 20 3300 bash tools/run_net_tests.sh > out/reseau.log 2>&1 || { tail -50 out/reseau.log; exit 1; }
-          grep -a "RÉSULTAT RÉSEAU : TOUT PASSE" out/reseau.log
+          OUT=$PWD/out/net XDG_DATA_HOME="$RUNNER_TEMP/rb-data-reseau" timeout -k 20 3300 bash tools/run_net_tests.sh > out/reseau.log 2>&1 || { tail -50 out/reseau.log; exit 1; }
+          grep -axF "RÉSULTAT RÉSEAU $NET_GROUP : TOUT PASSE" out/reseau.log
       - name: Identifier les preuves
-        if: always()
-        run: python3 tools/recette_candidate.py --stamp out --source tests
+        id: stamp
+        if: always() && !cancelled() && steps.sha.outcome == 'success'
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tools/recette_candidate.py --stamp out --source tests
+      - name: Journaux par lot
+        if: always() && !cancelled() && steps.stamp.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: journaux-fragments-${{ github.run_attempt }}-${{ matrix.lot }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Conserve le nom du contrôle et l’archive historiques pour les consommateurs existants.
+  suites:
+    name: suites
+    if: ${{ always() && !cancelled() && github.repository == 'trakot-tech/roguelite-branches' }}
+    needs: recettes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer les journaux de cette tentative uniquement
+        uses: actions/download-artifact@v4
+        with:
+          pattern: journaux-fragments-${{ github.run_attempt }}-*
+          path: fragments
+      - name: Assembler les preuves au SHA du run
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, shutil
+          from pathlib import Path
+
+          expected = {
+              "commit": os.environ["GITHUB_SHA"],
+              "source": "tests",
+              "godot": os.environ["GODOT_VERSION"],
+              "run": os.environ["GITHUB_RUN_ID"],
+              "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+          }
+          logs = {
+              "hors-ligne": ("hors_ligne.log", "p04_contrat.log"),
+              "a": ("reseau.log",),
+              "b": ("reseau.log",),
+          }
+          work = Path("out")
+          work.mkdir()
+          summaries = {}
+          (work / "net").mkdir()
+
+          def move(item, dest):
+              if dest.exists():
+                  raise SystemExit(f"Collision de preuves : {dest}")
+              shutil.move(item, dest)
+
+          for lot, required in logs.items():
+              fragment = Path("fragments") / f"journaux-fragments-{expected['attempt']}-{lot}"
+              proof = json.loads((fragment / "recette-source.json").read_text(encoding="utf-8"))
+              if any(proof.get(key) != value for key, value in expected.items()):
+                  raise SystemExit(f"Provenance incompatible : {lot}")
+              if not all((fragment / name).is_file() and (fragment / name).stat().st_size for name in required):
+                  raise SystemExit(f"Journal manquant ou vide : {lot}")
+              for item in fragment.iterdir():
+                  if item.name == "recette-source.json":
+                      continue
+                  if item.name == "reseau.log":
+                      summaries[lot] = item.read_bytes()
+                  elif item.name == "net":
+                      for log in item.iterdir():
+                          move(log, work / "net" / log.name)
+                  else:
+                      move(item, work / item.name)
+
+          with (work / "reseau.log").open("wb") as merged:
+              for lot in ("a", "b"):
+                  merged.write(f"== Groupe réseau {lot} ==\n".encode())
+                  merged.write(summaries[lot] + b"\n")
+              passed = all(
+                  f"RÉSULTAT RÉSEAU {lot} : TOUT PASSE".encode() in summaries[lot].splitlines()
+                  for lot in ("a", "b")
+              )
+              verdict = "TOUT PASSE" if passed else "ÉCHECS"
+              merged.write(f"RÉSULTAT RÉSEAU : {verdict}\n".encode())
+          (work / "recette-source.json").write_text(json.dumps(expected) + "\n", encoding="utf-8")
+          PYTHON
       - name: Journaux
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: journaux-tests
           path: out/
+          if-no-files-found: error
           retention-days: 7
-
+      - name: Exiger le succès de toutes les recettes
+        if: always() && !cancelled()
+        env:
+          VERDICT_RECETTES: ${{ needs.recettes.result }}
+        run: |
+          test "$VERDICT_RECETTES" = success
+          grep -axF "RÉSULTAT RÉSEAU : TOUT PASSE" out/reseau.log
 
   trames:
     if: github.repository == 'trakot-tech/roguelite-branches'
