@@ -55,6 +55,21 @@ func run(t: Node) -> void:
 	t.check(tendon._tendons.size() == 1 and tendon._tendons == actual
 		and tendon._tendons[0] == Rect2(32, 16, 32, 8) and not decor is CollisionObject2D,
 		"CB47 : tendon aligné sur l’emprise réelle, dessin non collisionnant")
+	var fx := GameSettings.effects_mode
+	GameSettings.effects_mode = 0
+	tendon.set_living_time(0.0)
+	var initial_phase := tendon.living_fingerprint()
+	tendon.set_living_time(0.5)
+	t.check(initial_phase != tendon.living_fingerprint() and tendon.get_child_count() == 3
+		and tendon._far.z_index < tendon._middle.z_index and tendon._middle.z_index < tendon.z_index,
+		"CB48 : mouvement quantifié et deux plans arrière sous les appuis")
+	GameSettings.effects_mode = 2
+	tendon.set_living_time(1.0)
+	initial_phase = tendon.living_fingerprint()
+	tendon.set_living_time(3.0)
+	t.check(tendon.living_fingerprint() == initial_phase and tendon._step == 0,
+		"CB48 : réglage effets désactivés, animation visuelle neutralisée")
+	GameSettings.effects_mode = fx
 	tendon.queue_free()
 
 
