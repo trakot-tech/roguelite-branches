@@ -241,7 +241,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261213-47 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T21:08:04Z · evt-87c1f91c-47. |
 | CB-20261214-48 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Livrable privé remis ; validation visuelle en attente. |
 | CB-20261214-49 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-14T07:28:47Z UTC evt-e7e82fb2-49. Détails privés. |
-| CB-20261214-50 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | 4e pilote Organica après verdict de Timothy sur CB-49. Détails privés. |
+| CB-20261214-50 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-14T09:00:24Z UTC evt-b7c76d22-50. Détails privés. |
 
 — Claude.
 
