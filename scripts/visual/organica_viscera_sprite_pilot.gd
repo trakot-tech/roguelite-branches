@@ -3,6 +3,10 @@ extends Node2D
 const GUIDE := preload("res://scripts/visual/organica_membrane_pilot.gd")
 const DEEP: Texture2D = preload("res://art/environment/organica/cb49_viscera.png")
 const ATLAS: Texture2D = preload("res://art/environment/organica/cb50_counterforms.png")
+const DETAIL: Texture2D = preload("res://art/environment/organica/cb51_tendon_detail.png")
+const DETAIL_ANCHOR := Vector2(-296, -48)
+const DETAIL_SIZE := Vector2(80, 36)
+const DETAIL_CYCLE := [0, 0, 1, 2, 3, 3, 3, 2, 1, 1, 0, 0]
 const SHELL := Vector2(112, 64)
 const CYCLE := [0, 0, 1, 2, 3, 3, 4, 5, 2, 1, 0, 0]
 
@@ -15,6 +19,7 @@ var _mid: Node2D
 var _motion: Node2D
 var _step := -1
 var _clock := 0.0
+var _detail_enabled := true
 
 func setup(grid: TerrainGrid, _world_offset: Vector2) -> void:
 	_grid = grid
@@ -155,10 +160,27 @@ static func _phase(tick: int, i: int) -> int:
 		return 0
 	return CYCLE[posmod(tick + i * 4, CYCLE.size())]
 
+func detail_world_rect() -> Rect2:
+	for segment: Rect2 in _tendons:
+		var anchor := to_global(segment.position)
+		if segment.size == Vector2(80, 8) and anchor.is_equal_approx(DETAIL_ANCHOR):
+			return Rect2(anchor, DETAIL_SIZE)
+	return Rect2()
+
+func set_detail_enabled(on: bool) -> void:
+	_detail_enabled = on
+	if _motion != null:
+		_motion.queue_redraw()
+
+func local_fold_phase() -> int:
+	return DETAIL_CYCLE[posmod(_step, DETAIL_CYCLE.size())] if GameSettings.effects_scale() > 0 else 0
+
 func living_fingerprint() -> String:
 	var states: Array[int] = []
 	for i: int in _crown.size() + _tendons.size():
 		states.append(_phase(_step, i))
+	if _detail_enabled and detail_world_rect().has_area():
+		states.append(local_fold_phase())
 	return str(states)
 
 func _draw_motion() -> void:
@@ -167,6 +189,10 @@ func _draw_motion() -> void:
 			Color(0.82, 0.83, 0.93))
 	for i: int in _tendons.size():
 		var tablier := _tendons[i]
+		if _detail_enabled and tablier.size == Vector2(80, 8) and to_global(tablier.position).is_equal_approx(DETAIL_ANCHOR):
+			var src := Rect2(Vector2(local_fold_phase() * 80, 0), DETAIL_SIZE)
+			_motion.draw_texture_rect_region(DETAIL, Rect2(tablier.position, DETAIL_SIZE), src)
+			continue
 		var width := floori(tablier.size.x)
 		var offset := 0
 		while offset < width:

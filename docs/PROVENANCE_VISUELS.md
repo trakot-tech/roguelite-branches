@@ -172,6 +172,8 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/environment/organica/cb49_viscera.png.import` | Fiche d’import Godot de `environment/organica/cb49_viscera.png` | Métadonnées |
 | `art/environment/organica/cb50_counterforms.png` | Pixel art original : silhouettes, contreformes et animation CB50 → tools/gen_cb50_counterforms.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/organica/cb50_counterforms.png.import` | Fiche d’import Godot de `environment/organica/cb50_counterforms.png` | Métadonnées |
+| `art/environment/organica/cb51_tendon_detail.png` | Pixel art original : détail et animation du tendon CB51 → tools/gen_cb51_tendon_detail.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/cb51_tendon_detail.png.import` | Fiche d’import Godot de `environment/organica/cb51_tendon_detail.png` | Métadonnées |
 | `art/environment/organica/far.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/organica/far.png.import` | Fiche d’import Godot de `environment/organica/far.png` | Métadonnées |
 | `art/environment/organica/heart.png` | Génération ChatGPT / ImageGen → tools/gen_organica_art.py | [CC BY 4.0](../art/LICENSE.md) |

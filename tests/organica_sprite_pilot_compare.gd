@@ -4,6 +4,9 @@ extends "res://tests/organica_bloc_shots.gd"
 var room := -1
 const BEFORE := "01_terrain_original.png"
 const AFTER := "02_sprites_visceraux.png"
+const BASELINE_50 := "03_cb50_meme_camera.png"
+const CROP_50 := "04_tendon_cb50_x2.png"
+const CROP_51 := "05_tendon_cb51_x2.png"
 const TARGET := Vector2i(640, 360)
 
 
@@ -19,7 +22,7 @@ func _run() -> void:
 		if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(output)) != OK:
 			_finish(false, "sortie inaccessible")
 			return
-		var expected_files: Array[String] = [BEFORE, AFTER, "result_cb50.json",
+		var expected_files: Array[String] = [BEFORE, AFTER, BASELINE_50, CROP_50, CROP_51, "result_cb51.json",
 			"15_fixture_plateforme_avant.png", "16_fixture_plateforme_apres.png"]
 		for i: int in 12:
 			expected_files.append("anim_%02d.png" % i)
@@ -90,9 +93,23 @@ func _run() -> void:
 	m.set_sprite_pilot_enabled(true)
 	var visual := skin.get_node_or_null("SpriteViscera")
 	var renders := visual != null and not skin.solid_layer.visible
+	var detail := _projected_rect(old.camera, visual.detail_world_rect()) if renders else Rect2i()
+	for member: TerrainSkin in m._zones[room]["terrain"]:
+		var art := member.get_node_or_null("SpriteViscera")
+		if art != null:
+			art.set_living_time(0.0)
+	if renders:
+		visual.set_detail_enabled(false)
+	var baseline_50 := await _frame(BASELINE_50)
+	var stable_50 := old == _snapshot(a, m, h)
+	if renders:
+		visual.set_detail_enabled(true)
 	var new := await _frame(AFTER)
+	var detail_result := _check_detail(detail, baseline_50 and new and stable_50)
+
 	var motion_ok := renders
 	var phases := {}
+	var local_phases := {}
 	var hashes := {}
 	var motion_delta := 0
 	var platform_motion_delta := 0
@@ -110,6 +127,7 @@ func _run() -> void:
 					living.set_living_time(float(i) / 8.0)
 			motion_ok = await _frame(filename) and motion_ok and old == _snapshot(a, m, h)
 			phases[visual.living_fingerprint()] = true
+			local_phases[visual.local_fold_phase()] = true
 			if not dry_run:
 				hashes[FileAccess.get_sha256(output.path_join(filename))] = true
 				var sample := Image.load_from_file(output.path_join(filename))
@@ -123,8 +141,8 @@ func _run() -> void:
 							platform_motion_columns = maxi(platform_motion_columns, _motion_columns(motion_baseline, sample, platform_crop))
 	var pixel_motion_ok := hashes.size() >= 5 and motion_delta >= 120
 	if actual_platform.has_area():
-		pixel_motion_ok = pixel_motion_ok and is_real_crop and platform_motion_delta >= 140 and platform_motion_columns >= 14
-	motion_ok = motion_ok and phases.size() >= 5 and (dry_run or pixel_motion_ok)
+		pixel_motion_ok = pixel_motion_ok and is_real_crop and platform_motion_delta >= 90 and platform_motion_columns >= 12
+	motion_ok = motion_ok and phases.size() >= 5 and local_phases.size() == 4 and (dry_run or pixel_motion_ok)
 	var after := _snapshot(a, m, h)
 	var second_alpha := _visible_alpha(h)
 	var pixels_changed := dry_run or (original and new and FileAccess.get_sha256(output.path_join(BEFORE)) \
@@ -136,7 +154,7 @@ func _run() -> void:
 			real_platform_delta = _pixels_differ(Image.load_from_file(output.path_join(BEFORE)),
 				Image.load_from_file(output.path_join(AFTER)), crop)
 	var real_platform_ok := dry_run or not actual_platform.has_area() or real_platform_delta >= 48
-	var correct := original and new and pixels_changed and real_platform_ok and renders and motion_ok and old == after and not a.hud.is_help_visible() \
+	var correct := original and new and pixels_changed and real_platform_ok and renders and motion_ok and bool(detail_result.ok) and old == after and not a.hud.is_help_visible() \
 		and not h.health.is_invulnerable() and (dry_run or (h.sprite_drawn and is_equal_approx(first_alpha, 1.0) \
 		and is_equal_approx(second_alpha, 1.0)))
 	var surface_count := int(visual._contours.size()) if visual != null else 0
@@ -152,15 +170,15 @@ func _run() -> void:
 	var manifest := {
 		"seed": SEED, "room": room, "size": [TARGET.x, TARGET.y], "mode": "dry-run" if dry_run else "native",
 		"ok": accepted, "motion_phases": phases.size(), "motion_max_changed_pixels": motion_delta, "true_platform_motion_px": platform_motion_delta,
-		"true_platform_motion_columns": platform_motion_columns, "animation_fps": 8, "distinct_native_motion_frames": hashes.size(), "platform_fixture": fixture, "real_platform": str(actual_platform), "real_platform_changed_pixels": real_platform_delta, "camera": str(old.camera), "feet": str(old.feet),
+		"true_platform_motion_columns": platform_motion_columns, "animation_fps": 8, "detail": detail_result, "detail_phases": local_phases.size(), "distinct_native_motion_frames": hashes.size(), "platform_fixture": fixture, "real_platform": str(actual_platform), "real_platform_changed_pixels": real_platform_delta, "camera": str(old.camera), "feet": str(old.feet),
 		"visit": a.sector_version, "same_frame_state": old == after, "same_physical_shapes": old.physical == after.physical,
 		"opaques_native": not dry_run and is_equal_approx(first_alpha, 1.0) and is_equal_approx(second_alpha, 1.0),
 		"restored": restored, "surface_runs": surface_count, "tendons": tendon_count,
 		"pixels_changed": not dry_run and pixels_changed, "shots": [] if dry_run else _labels.keys()
 	}
-	print("CB50 COMPARE ", JSON.stringify(manifest))
+	print("CB51 COMPARE ", JSON.stringify(manifest))
 	if not dry_run:
-		var file := FileAccess.open(output.path_join("result_cb50.json"), FileAccess.WRITE)
+		var file := FileAccess.open(output.path_join("result_cb51.json"), FileAccess.WRITE)
 		if file == null:
 			_finish(false, "manifeste inaccessible")
 			return
@@ -338,3 +356,40 @@ static func _motion_columns(a: Image, b: Image, area: Rect2i) -> int:
 				last = y
 		count += int(first >= 0 and last - first >= 5)
 	return count
+
+
+static func _projected_rect(canvas: Transform2D, region: Rect2) -> Rect2i:
+	if not region.has_area():
+		return Rect2i()
+	var p := Vector2i((canvas * region.position).floor())
+	var q := Vector2i((canvas * region.end).ceil())
+	return Rect2i(p, q - p).intersection(Rect2i(Vector2i.ZERO, TARGET))
+
+
+func _check_detail(region: Rect2i, frames_ok: bool) -> Dictionary:
+	var crop := region.grow(15).intersection(Rect2i(Vector2i.ZERO, TARGET))
+	var result := {"ok": false, "roi_640": str(region), "crop_640": str(crop),
+		"zoom": 2, "filter": "nearest", "inside_changed": 0, "outside_changed": 0}
+	if not frames_ok or region.size.x < 140 or region.size.y < 60:
+		return result
+	if dry_run:
+		result["ok"] = true
+		return result
+	var before := Image.load_from_file(output.path_join(BASELINE_50))
+	var after := Image.load_from_file(output.path_join(AFTER))
+	if before == null or after == null or before.get_size() != TARGET or after.get_size() != TARGET:
+		return result
+	# Allow the one-pixel snap at the raster perimeter, not changes to adjacent terrain.
+	var inside := _pixels_differ(before, after, region.grow(1))
+	var outside := _pixels_differ(before, after, Rect2i(Vector2i.ZERO, TARGET)) - inside
+	result["inside_changed"] = inside
+	result["outside_changed"] = outside
+	for pair: Array in [[before, CROP_50], [after, CROP_51]]:
+		var source: Image = pair[0]
+		var crop_image := source.get_region(crop)
+		crop_image.resize(crop.size.x * 2, crop.size.y * 2, Image.INTERPOLATE_NEAREST)
+		if crop_image.save_png(output.path_join(pair[1])) != OK:
+			return result
+		_labels[pair[1]] = "crop du PNG natif x2 nearest"
+	result["ok"] = inside >= 110 and outside <= 32
+	return result

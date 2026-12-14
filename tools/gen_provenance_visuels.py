@@ -9,6 +9,7 @@ OUT = ROOT / "docs/PROVENANCE_VISUELS.md"
 CC = "[CC BY 4.0](../art/LICENSE.md)"
 IMAGEGEN = "Génération ChatGPT / ImageGen"
 RULES = [
+    (r"environment/organica/cb51_tendon_detail\.png", "Pixel art original : détail et animation du tendon CB51 → tools/gen_cb51_tendon_detail.py"),
     (r"environment/organica/cb50_counterforms\.png", "Pixel art original : silhouettes, contreformes et animation CB50 → tools/gen_cb50_counterforms.py"),
     (r"environment/organica/cb49_viscera\.png", "Pixel art original : planche CB49 dessinée à résolution native → tools/gen_cb49_viscera.py"),
     (r"enemies/organica/(_sources/)?(anticorps|assimile|devoreur|gardien|genitrice|gueule|oeil|parasite|sangsue|tisseur)\.png", IMAGEGEN + " → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md"),
