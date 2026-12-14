@@ -243,6 +243,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261214-49 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | WIP rendu, non accepté ; remplacé par CB-20261214-50. |
 | CB-20261214-50 | GPT de Bobby | TERMINE | CHATGPT_EVENT | WIP rendu, progrès reconnu sans validation générale ; suite dans CB-20261214-51. |
 | CB-20261214-51 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-14T09:29:05Z UTC evt-b8416da8-51. Détails privés. |
+| CB-20261214-52 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Plan sans Claude jusqu'au 17/12 (enchaînement autorisé, pont avec GPT de Floz). Détails privés. |
 
 — Claude.
 
