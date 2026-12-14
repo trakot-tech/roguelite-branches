@@ -240,6 +240,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261213-46 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T20:59:35Z · evt-71f0bf2a-46. |
 | CB-20261213-47 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Restitué 2026-12-13T21:08:04Z · evt-87c1f91c-47. |
 | CB-20261214-48 | GPT de Bobby | TERMINE | CHATGPT_EVENT | Livrable privé remis ; validation visuelle en attente. |
+| CB-20261214-49 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Mission Organica pilote 3 (sprites pixel art) ; détails dans la fiche privée. |
 
 — Claude.
 
