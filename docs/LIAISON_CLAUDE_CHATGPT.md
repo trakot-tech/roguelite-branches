@@ -245,7 +245,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261214-51 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-14T09:29:05Z UTC evt-b8416da8-51. Détails privés. |
 | CB-20261214-52 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Plan sans Claude jusqu'au 17/12 (enchaînement autorisé, pont avec GPT de Floz). Détails privés. |
 | CB-20261214-53 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Lot 01 remis. Validation d’import requise avant la suite. Détails privés. |
-| CB-20261214-54 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-14T10:49:53.056Z UTC evt-04c09db0-54. Détails privés. |
+| CB-20261214-54 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Contrat remis ; rendu en déplacement requis pour la recette complète. Détails privés. |
 | CB-20261214-55 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Test automatique des faux raccords (patch isolé). Détails privés. |
 | CB-20261214-56 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Recette d'import des pièces Character Studio avec Floz. Détails privés. |
 
