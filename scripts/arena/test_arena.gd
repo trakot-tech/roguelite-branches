@@ -650,7 +650,10 @@ func _mount_organica_block(id: int) -> bool:
 			return false
 		add_child(mount)
 		organica_block_mount = mount
-		if not OS.has_feature("web") and net.mode == NetSync.Mode.SOLO and world.world_seed == OrganicaBlockMount.FLESH_PILOT_WORLD_SEED \
+		if net.mode == NetSync.Mode.SOLO and MainMenu.is_organica_sprite_pilot(net_config) \
+				and world.world_seed == OrganicaBlockMount.FLESH_PILOT_WORLD_SEED:
+			mount.set_sprite_pilot_enabled(true)
+		elif not OS.has_feature("web") and net.mode == NetSync.Mode.SOLO and world.world_seed == OrganicaBlockMount.FLESH_PILOT_WORLD_SEED \
 				and OS.get_cmdline_user_args().has("--organica-flesh-pilot"):
 			mount.set_flesh_pilot_enabled(true)
 		_block_seen_corridors = _block_read_corridors(run.get(BLOCK_MAP_FIELD), mount)
@@ -6495,7 +6498,7 @@ func _load_world_only() -> void:
 	world = WorldState.new()
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
-	world.world_seed = rng.randi()
+	world.world_seed = OrganicaBlockMount.FLESH_PILOT_WORLD_SEED if MainMenu.is_organica_sprite_pilot(net_config) else rng.randi()
 
 
 func _startup_save_notice(text: String) -> void:

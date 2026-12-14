@@ -84,11 +84,14 @@ func _ready() -> void:
 	GameSettings.ensure_loaded()
 	CombatPreview.apply()
 	var cfg := _parse_args()
-	if not OS.has_feature("web") and OS.get_cmdline_user_args().has("--organica-bloc") \
+	if not OS.has_feature("web") and (OS.get_cmdline_user_args().has("--organica-bloc") or cfg.get(ORGANICA_SPRITE_KEY, false)) \
 			and cfg.get("mode", "solo") == "solo" and not suppress_launch:
 		var block := _organica_block_config()
 		if cfg.has("hero"):
 			block["hero"] = cfg["hero"]
+		if cfg.get(ORGANICA_SPRITE_KEY, false):
+			block[ORGANICA_SPRITE_KEY] = true
+			block["save_dir"] = ORGANICA_SPRITE_SAVE_DIR
 		cfg = block
 	if not OS.has_feature("web") and not String(cfg.get("save_dir", "")).is_empty():
 		save_dir = cfg["save_dir"]  # garde le même profil après un retour au menu
@@ -647,7 +650,19 @@ static func organica_block_save_dir() -> String:
 	return ORGANICA_BLOCK_SAVE_DIR
 
 
+const ORGANICA_SPRITE_FLAG := "--organica-sprite-pilot"
+const ORGANICA_SPRITE_KEY := "organica_sprite_pilot"
+const ORGANICA_SPRITE_SAVE_DIR := "user://organica_sprite_cb49"
+
+static func is_organica_sprite_pilot(cfg: Dictionary) -> bool:
+	return not OS.has_feature("web") and cfg.get(ORGANICA_SPRITE_KEY) == true \
+		and cfg.get("organica_block") == true and cfg.get("organica_web_trial") == true \
+		and cfg.get("mode") == "solo" and not cfg.get("dev", false) \
+		and cfg.get("save_dir") == ORGANICA_SPRITE_SAVE_DIR
+
 static func is_organica_web_launch(cfg: Dictionary) -> bool:
+	if is_organica_sprite_pilot(cfg):
+		return true
 	var block: bool = cfg.get("organica_block", false) == true
 	return ((organica_web_available() or block) and cfg.get("organica_web_trial") == true and cfg.get("mode") == "solo"
 		and cfg.get("save_dir") == (organica_block_save_dir() if block else organica_web_save_dir()) and not cfg.get("dev", false))
@@ -723,6 +738,8 @@ func _parse_args() -> Dictionary:
 			cfg[P04Troncon.FLAG] = true
 		elif arg == "--p04-g10-hud":
 			cfg["p04_g10_hud"] = true
+		elif arg == ORGANICA_SPRITE_FLAG:
+			cfg[ORGANICA_SPRITE_KEY] = true
 		elif arg == "--organica-bloc":
 			cfg["organica_block"] = true
 		elif arg == "--organica-trial":

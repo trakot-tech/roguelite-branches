@@ -6,6 +6,7 @@ const FLESH_PILOT = preload("res://scripts/visual/organica_membrane_pilot.gd")
 const FLESH_PILOT_ROOM := 11
 const FLESH_PILOT_WORLD_SEED := 51803
 var _flesh_pilot_enabled := false
+var _sprite_pilot_room := -1
 
 const CONTRACTION_DRAW = preload("res://scripts/visual/organica_contraction_ripple.gd")
 
@@ -407,6 +408,8 @@ func _replace_terrain(id: int, variant: int) -> void:
 	zone["variant"] = variant
 	if id == FLESH_PILOT_ROOM and _flesh_pilot_enabled:
 		_update_flesh_pilot()
+	if id == _sprite_pilot_room:
+		_update_sprite_skin(id, true)
 	# Spawn only on a retained zone whose actual terrain has just changed.
 	# No pre-animation while the old authorities are still checking body safety.
 	if not anchors.is_empty():
@@ -461,3 +464,47 @@ static func _add_collision(parent: Node2D, rect: Rect2, one_way: bool) -> Static
 	body.add_child(collider)
 	parent.add_child(body)
 	return body
+
+func choose_sprite_pilot_room() -> int:
+	var rooms: Array = layout.get("rooms", [])
+	for id: int in range(rooms.size()):
+		if layout["rooms"][id]["corridor"] or model.room_definition(id).is_empty():
+			continue
+		for cell: Vector2i in stream.footprint(id):
+			var grid := OrganicaGridTerrain.cell_grid(_geometry, cell, _room_variant(id))
+			if grid != null and not grid.one_way_rects().is_empty():
+				return id
+	return FLESH_PILOT_ROOM
+
+
+func set_sprite_pilot_enabled(enabled: bool) -> void:
+	if _remote or model == null:
+		return
+	if enabled and _sprite_pilot_room < 0:
+		_sprite_pilot_room = choose_sprite_pilot_room()
+		_update_sprite_skin(_sprite_pilot_room, true)
+	elif not enabled and _sprite_pilot_room >= 0:
+		_update_sprite_skin(_sprite_pilot_room, false)
+		_sprite_pilot_room = -1
+
+
+func _update_sprite_skin(id: int, enabled: bool) -> void:
+	if not _zones.has(id):
+		return
+	for skin: TerrainSkin in _zones[id]["terrain"]:
+		var art := skin.get_node_or_null("SpriteViscera")
+		if enabled and art == null:
+			var script := load("res://scripts/visual/organica_viscera_sprite_pilot.gd") as GDScript
+			if script == null or not script.can_instantiate():
+				return
+			art = script.new()
+			art.name = "SpriteViscera"
+			art.setup(skin.grid, skin.position)
+			skin.set_meta(&"sprite_pilot_tiles", skin.solid_layer.visible)
+			skin.solid_layer.hide()
+			skin.add_child(art)
+		elif not enabled and art != null:
+			skin.remove_child(art)
+			art.queue_free()
+			skin.solid_layer.visible = bool(skin.get_meta(&"sprite_pilot_tiles"))
+			skin.remove_meta(&"sprite_pilot_tiles")

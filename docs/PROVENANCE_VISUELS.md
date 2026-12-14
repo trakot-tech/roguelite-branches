@@ -168,6 +168,10 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/environment/organica/bowel_tiles.png.import` | Fiche d’import Godot de `environment/organica/bowel_tiles.png` | Métadonnées |
 | `art/environment/organica/bowel_valve.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/organica/bowel_valve.png.import` | Fiche d’import Godot de `environment/organica/bowel_valve.png` | Métadonnées |
+| `art/environment/organica/cb49_viscera.png` | Pixel art original : planche CB49 dessinée à résolution native → tools/gen_cb49_viscera.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/cb49_viscera.png.import` | Fiche d’import Godot de `environment/organica/cb49_viscera.png` | Métadonnées |
+| `art/environment/organica/cb50_counterforms.png` | Pixel art original : silhouettes, contreformes et animation CB50 → tools/gen_cb50_counterforms.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/cb50_counterforms.png.import` | Fiche d’import Godot de `environment/organica/cb50_counterforms.png` | Métadonnées |
 | `art/environment/organica/far.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/organica/far.png.import` | Fiche d’import Godot de `environment/organica/far.png` | Métadonnées |
 | `art/environment/organica/heart.png` | Génération ChatGPT / ImageGen → tools/gen_organica_art.py | [CC BY 4.0](../art/LICENSE.md) |
