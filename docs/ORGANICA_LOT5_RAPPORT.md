@@ -1,6 +1,6 @@
 # Organica · Lot 5 — caméra, salle actuelle et reprise
 
-Candidat CB-20261213-37. Base privée v2 `4cbb2d8a3c5b119177a1322faaf9a8fe48384428` (4a–4c et CB36 déjà intégrés). Activation uniquement derrière `--organica-bloc` (Web expérimental : réglage existant de l'essai Bloc). Pas de Ver, de changement de profil, de numéro de protocole ni de publication.
+Candidat CB-20261213-37. Base de travail v2 `4cbb2d8a3c5b119177a1322faaf9a8fe48384428` (4a–4c et CB36 déjà intégrés). Activation uniquement derrière `--organica-bloc` (Web expérimental : réglage existant de l'essai Bloc). Pas de Ver, de changement de profil, de numéro de protocole ni de publication.
 
 ## Contrat et raccords
 

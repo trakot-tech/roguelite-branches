@@ -13,7 +13,6 @@ const EXIT_FEET := Vector2(444, 160)
 
 var state: Dictionary = {}
 var pending_room: int = -1
-var _pending_tail: Array[int] = []
 var _validated: Dictionary = {}
 
 
@@ -32,10 +31,7 @@ static func base_variant(run_seed: int, room_id: int) -> int:
 
 
 ## Reconstruit les collisions depuis un plan et des variantes déjà contrôlés.
-func restore(plan: Dictionary, variants: Array[int], destroyed: Dictionary, waiting_room: int,
-		waiting_tail: Array = []) -> bool:
-	if waiting_room == -1 and not waiting_tail.is_empty():
-		return false
+func restore(plan: Dictionary, variants: Array[int], destroyed: Dictionary, waiting_room: int) -> bool:
 	var rooms: Array[Dictionary] = []
 	for room_id: int in range(variants.size()):
 		var variant_id := variants[room_id]
@@ -45,14 +41,13 @@ func restore(plan: Dictionary, variants: Array[int], destroyed: Dictionary, wait
 		rooms.append(room)
 	state = {"plan": plan, "rooms": rooms, "destroyed": destroyed}
 	pending_room = waiting_room
-	_pending_tail.assign(waiting_tail)
 	return true
 
 
 ## À la destruction, l'identité du cœur reste dans le plan et son état dans destroyed.
 ## Un report conserve la destruction et l'annonce, et permet une nouvelle tentative.
 func announce_contraction(room_id: int) -> String:
-	if state.is_empty():
+	if state.is_empty() or pending_room != -1:
 		return ""
 	var plan: Dictionary = state["plan"]
 	var rooms: Array = plan["rooms"]
@@ -63,10 +58,7 @@ func announce_contraction(room_id: int) -> String:
 	if heart == &"":
 		return ""
 	destroyed[room_id] = heart
-	if pending_room == -1:
-		pending_room = room_id
-	else:
-		_pending_tail.append(room_id)
+	pending_room = room_id
 	return "Organica se contracte. Une valve va s’inverser et la salle du cœur va changer."
 
 
@@ -109,29 +101,9 @@ func apply_contraction(occupants: Array, edit_candidate: Callable = Callable()) 
 			next_state["plan"] = plan
 			next_state["rooms"] = candidate_rooms
 			state = next_state
-			pending_room = -1 if _pending_tail.is_empty() else int(_pending_tail.pop_front())
+			pending_room = -1
 			return true
 	return false
-
-
-## Copie de la file : tête comprise, sans alias mutable.
-func pending_rooms() -> Array[int]:
-	var result: Array[int] = []
-	if pending_room >= 0:
-		result.append(pending_room)
-	result.append_array(_pending_tail)
-	return result
-
-
-## Rétablir la géométrie précédente sans perdre une mort signalée entre-temps.
-## L'appelant a vérifié le numéro de transaction et le reçu appliqué.
-func rollback_contraction(previous: Dictionary, room: int) -> void:
-	var waiting := pending_rooms()
-	var destroyed: Dictionary = state["destroyed"]
-	state = previous.duplicate()
-	state["destroyed"] = destroyed
-	pending_room = room
-	_pending_tail = waiting
 
 
 static func reverse_valve(plan: Dictionary) -> Dictionary:

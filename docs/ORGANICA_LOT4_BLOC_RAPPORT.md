@@ -1,6 +1,6 @@
 # Organica, lot 4a — chargement du bloc par zones (candidat, non publié)
 
-Base privée : v2 `c47520f3dc5b3a1717f91440faa7cfedf75b66a4`. Patch 4a seulement. Par défaut, ni le jeu, ni l’essai Organica ordinaire ne montent le bloc.
+Base de travail : v2 `c47520f3dc5b3a1717f91440faa7cfedf75b66a4`. Patch 4a seulement. Par défaut, ni le jeu, ni l’essai Organica ordinaire ne montent le bloc.
 
 ## Essayer la préparation 4a en solo
 

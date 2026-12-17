@@ -1,5 +1,5 @@
 # Organica — reprise des jointures de la salle témoin
-Demande directe de Bobby (joueur), 14/12 à 14 h 15 Paris. Périmètre unique : salle 1 au seed de capture, candidat CB51 `3eda0ad22bbeef3bcf07a94045077365cba6d7ea`. Le reste du biome, Character Studio, le réseau et les collisions ne font pas partie de cette passe.
+Demande directe de le joueur, 14/12 à 14 h 15 Paris. Périmètre unique : salle 1 au seed de capture, candidat CB51 `3eda0ad22bbeef3bcf07a94045077365cba6d7ea`. Le reste du biome, Character Studio, le réseau et les collisions ne font pas partie de cette passe.
 
 - Sept ruptures de bandes du sol, de la voûte et des parois : pont de matière de 16 px orienté dans le repère du bord. Il interpole le profil de silhouette avant les couleurs, réemploie le grain des deux pièces et conserve strictement ses colonnes de départ/arrivée. Le découpage est borné par la même profondeur solide que CB51, sans étendre les appuis. Quand le pilote n’est pas actif, les anciens placements de bandes restent les mêmes.
 - Deux attaches du tendon : manchons statiques distincts posés sous ses quatre poses existantes, à partir de la ligne d’appui et uniquement vers le bas. Le tablier visible, sa géométrie, ses quatre poses et sa texture originale ne sont pas remplacés.

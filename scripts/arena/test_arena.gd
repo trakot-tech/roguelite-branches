@@ -1,8 +1,6 @@
 class_name TestArena
 extends Node2D
 
-const PuitsTresse := preload("res://scripts/run/puits_labyrinthe.gd")
-
 const P04_PREVIEW := preload("res://scripts/core/production04_preview.gd")
 const G09 = preload("res://scripts/progression/p04_g09_profile_migration.gd")
 ## Monde de jeu du prototype : expédition (refuge → route A ou B → carrefour → repaire) et
@@ -609,7 +607,6 @@ const BLOCK_ROOM_MARGIN := 7.0
 const BLOCK_MAP_FIELD := "organica_block_chart"
 const BLOCK_ACTIVE_HEART_FIELD := "organica_block_active_heart"
 const BLOCK_AUTO_CHECKPOINT_MS := 1500
-const BLOCK_AUTO_CHECKPOINT_BACKOFF_MS := 15000
 var _organica_habillage: OrganicaAmbience
 var _block_checkpoint_due := false
 var _block_checkpoint_attempts := 0
@@ -1021,10 +1018,6 @@ func _queue_block_checkpoint() -> void:
 		_flush_block_checkpoint.call_deferred()
 
 
-func _block_checkpoint_interval_ms() -> int:
-	return BLOCK_AUTO_CHECKPOINT_BACKOFF_MS if _block_checkpoint_attempts >= 3 else BLOCK_AUTO_CHECKPOINT_MS
-
-
 func _flush_block_checkpoint() -> void:
 	if not _block_checkpoint_due:
 		return
@@ -1032,17 +1025,18 @@ func _flush_block_checkpoint() -> void:
 		_block_checkpoint_due = false
 		return # la défaite et le secours gardent leur propre point de reprise
 	var now := Time.get_ticks_msec()
-	if now - _block_checkpoint_last_auto_ms < _block_checkpoint_interval_ms():
+	if now - _block_checkpoint_last_auto_ms < BLOCK_AUTO_CHECKPOINT_MS:
 		return # la dernière demande utile reste en attente jusqu’à l’échéance
 	_block_checkpoint_last_auto_ms = now # même une tentative refusée ne doit pas marteler le disque
 	_block_checkpoint_due = false
 	if write_recovery(_room_entry):
 		_block_checkpoint_attempts = 0
 		return
-	# Ne jamais perdre la demande sur un refus temporaire. Après trois échecs,
-	# ralentir les tentatives pour ne pas marteler le disque.
-	_block_checkpoint_attempts = mini(_block_checkpoint_attempts + 1, 3)
-	_block_checkpoint_due = true
+	_block_checkpoint_attempts += 1
+	# Un appui provisoirement impossible laisse l’ancien seuil ; réessayer
+	# brièvement sans boucler en continu sur un disque refusé.
+	if _block_checkpoint_attempts < 3:
+		_block_checkpoint_due = true
 
 
 func _block_record_room(slot: int, id: int) -> void:
@@ -1130,7 +1124,7 @@ func _step_organica_block(h: Hero, pump_checkpoint: bool = true) -> void:
 		_block_sync_other_portals()
 		_queue_block_checkpoint()
 	if pump_checkpoint and _block_checkpoint_due \
-			and Time.get_ticks_msec() - _block_checkpoint_last_auto_ms >= _block_checkpoint_interval_ms():
+			and Time.get_ticks_msec() - _block_checkpoint_last_auto_ms >= BLOCK_AUTO_CHECKPOINT_MS:
 		_flush_block_checkpoint()
 
 
@@ -1185,7 +1179,6 @@ func _block_display_focus(next: int, record_visit: bool) -> void:
 		var gate := SectorGate.new()
 		gate.position = -offset
 		gate.setup(gate_def)
-		if gate_def.get("physical_trial",false):gate.modulate.a=0.
 		level.add_child(gate)
 		gates.append(gate)
 	for feet: Vector2 in def.get("organica_closed_valves", []):
@@ -1900,16 +1893,13 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if geolier_test and ((not dev_mode and not net.is_client()) \
 			or (_is_expedition_sector() and encounter != SectorDefs.START)):
 		return
-	if id == BiomeLayout.FINAL_ROOM and not _is_remote_view() and not _final_run_valid(run) and not _puits_tresse_enabled():
+	if id == BiomeLayout.FINAL_ROOM and not _is_remote_view() and not _final_run_valid(run):
 		return
 	if id == BiomeLayout.ORGANICA_WAITING and not _is_remote_view() and not _organica_waiting_valid(run):
 		return
 	var room: Dictionary = verified_room
-	var crafted_puits := _puits_tresse_enabled() and id == BiomeLayout.ENTRY
-	if crafted_puits:
-		room = PuitsTresse.def(BiomeLayout.FORET_ENTRY)
 	var trial_guest_room: bool = _is_remote_view() and coop_biomes_active and not ENCOUNTERS.has(id)
-	if not ENCOUNTERS.has(id) and not trial_guest_room and not crafted_puits:
+	if not ENCOUNTERS.has(id) and not trial_guest_room:
 		if not biome_run or not (_solo_biome_rooms() or coop_biomes_active):
 			return
 		if id == BiomeLayout.SECRET and not BiomeRoomState.secret_open(run):
@@ -2146,14 +2136,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			decor_id = &"a1" if id == BiomeLayout.DESCENTE else SectorDefs.LAIR
 		var place: StringName = SectorDecor.place_for(decor_id)
 		_decor_place = &""
-		if _puits_tresse_enabled() and id == BiomeLayout.FORET_ENTRY:
-			var edge_forest := DecorBackdrop.new()
-			edge_forest.setup(camera,
-				preload("res://art/decor/puits_labyrinthe/lisiere_fond.webp"),
-				preload("res://art/decor/puits_labyrinthe/lisiere_troncs.webp"),
-				Color("#c7cddd"),Color.WHITE)
-			terrain_skin.use_painted_backdrop(edge_forest)
-		elif _organica_habillage == null and SectorDecor.has_place(place):
+		if _organica_habillage == null and SectorDecor.has_place(place):
 			var painted := SectorDecor.make_backdrop(place, camera)
 			if painted != null:
 				# Horizon au sol de référence (y 360), comme J7 ; si du ciel descend plus bas (fosses ouvertes), le bas de
@@ -2164,19 +2147,9 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 				_decor_place = place  # obstacles destructibles : même lieu que le fond
 	elif _organica_habillage == null:
 		_add_backdrop(width, height, def["tint"], id)
-	if crafted_puits:
-		var tresse := PuitsTresse.new()
-		level.add_child(tresse)
 	if not in_block:
 		for rect: Rect2 in def["solid"]:
-			if _puits_tresse_enabled() and id == SectorDefs.START and rect.position.y>=315. \
-					and rect.position.x<595. and rect.end.x>646.:
-				_add_block(Rect2(rect.position, Vector2(595.-rect.position.x,rect.size.y)),false,not skinned)
-				_add_block(Rect2(Vector2(646.,rect.position.y),Vector2(rect.end.x-646.,rect.size.y)),false,not skinned)
-				_add_block(Rect2(586,310,9,10),false,true)
-				_add_block(Rect2(646,310,9,10),false,true)
-			else:
-				_add_block(rect, false, not skinned)
+			_add_block(rect, false, not skinned)
 		for rect: Rect2 in def["platforms"]:
 			_add_block(rect, true, not skinned)
 	if terrain == null:
@@ -2187,29 +2160,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		hz.setup(r, not _is_remote_view())
 		level.add_child(hz)
 	var gate_defs: Array = (def["gates"] as Array).duplicate()
-	if _puits_tresse_enabled() and id == SectorDefs.START:
-		var well := Line2D.new()
-		well.default_color=Color("#b28f69")
-		well.width=4.
-		well.points=PackedVector2Array([Vector2(585,310),Vector2(585,282),Vector2(579,282),
-			Vector2(620,256),Vector2(662,282),Vector2(655,282),Vector2(655,310)])
-		level.add_child(well)
-		gate_defs = [{"id": &"exit_a", "rect": Rect2(596,322,49,76), "to": BiomeLayout.ENTRY,
-			"entry":"arrival","label":"Les Puits","biome":BiomeLayout.PUITS,"requires_clear":false,"physical_trial":true}]
-	elif _puits_tresse_enabled() and id in [BiomeLayout.FORET_ENTRY, BiomeLayout.FORET_EXIT] and room.has("terrain"):
-		var forest_grid: TerrainGrid = room["terrain"]
-		var branch_x := 30 if id==BiomeLayout.FORET_ENTRY else int(width)-30
-		var foot := BiomeLayout._foret_foot(forest_grid, branch_x)
-		if id == BiomeLayout.FORET_EXIT:
-			gate_defs = gate_defs.filter(func(g:Dictionary)->bool: return g["id"]!= &"retour_refuge")
-		var target := SectorDefs.START if id == BiomeLayout.FORET_ENTRY else BiomeLayout.FINAL_ROOM
-		gate_defs.append({
-			"id": &"bois_bordure", "rect":Rect2(foot-Vector2(12,65),Vector2(24,70)), "to":target,
-			"entry":"home" if target==SectorDefs.START else "arrival",
-			"label":"Refuge" if target==SectorDefs.START else "La Retenue",
-			"requires_clear":false, "physical_trial":true,
-		})
-	if id == SectorDefs.START and biome_mode and not _puits_tresse_enabled():
+	if id == SectorDefs.START and biome_mode:
 		gate_defs.append(FOREST_GATE)
 	for g: Dictionary in gate_defs:
 		var gate := SectorGate.new()
@@ -2242,7 +2193,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			_block_valve_label(feet, level, true)
 	if id == BiomeLayout.FINAL_ROOM:
 		_add_retenue_art()
-	if not crafted_puits and SectorDecor.SECTOR_PLACE.has(id):
+	if SectorDecor.SECTOR_PLACE.has(id):
 		level.add_child(DecorDresser.build(id, def, map_identity()))
 	if id == BiomeLayout.CRETES_RAMPARTS:
 		_attach_poulie_for_room(def)
@@ -2442,15 +2393,6 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	var keep_expedition: bool = id == BiomeLayout.ORGANICA_WAITING or _organica_room_id(id) >= 0 \
 		or (coop_biomes_active and (_coop_gate_in_progress or _restoring) and id != SectorDefs.START)
 	_place_team(def["entries"][entry] + block_offset, keep_expedition)
-	var tresse_host := local_hero()
-	if is_instance_valid(tresse_host):
-		if crafted_puits:
-			for prop:Node in level.get_children():
-				if prop.get_script()==PuitsTresse:
-					tresse_host.set_meta(&"puits_trial_actor",prop)
-					break
-		elif tresse_host.has_meta(&"puits_trial_actor"):
-			tresse_host.remove_meta(&"puits_trial_actor")
 	if organica_room >= 0 and not _is_remote_view():
 		_observe_organica_room(NetSync.HOST_SLOT)
 	camera.reset_smoothing()
@@ -3667,14 +3609,7 @@ func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false, holder_slot
 	if final_exit and (not coop_biomes_active or _final_delay >= 0.0 \
 			or is_instance_valid(hud.final_carton) or not _final_confirmed(run)):
 		return
-	var physical_trial: bool = _puits_tresse_enabled() and gate.data.get("physical_trial",false)==true
-	if physical_trial and encounter == BiomeLayout.ENTRY:
-		var h := local_hero()
-		var tresse: Variant = h.get_meta(&"puits_trial_actor",null) if is_instance_valid(h) and h.has_meta(&"puits_trial_actor") else null
-		if not is_instance_valid(tresse) or not tresse.get("reached_exit"):
-			return
-	var starts_rooms: bool = (encounter == SectorDefs.START and WorldGraph.room_start(biome) == destination and biome != &"") \
-		or (physical_trial and destination in [BiomeLayout.FORET_ENTRY,BiomeLayout.FINAL_ROOM])
+	var starts_rooms := encounter == SectorDefs.START and WorldGraph.room_start(biome) == destination and biome != &""
 	if starts_rooms or _room_entry != "":
 		if not gate.is_open or not gates.has(gate) or not (_solo_biome_rooms() or coop_biomes_active):
 			return
@@ -4178,14 +4113,7 @@ func world_map_context() -> Dictionary:
 	}
 
 
-func _puits_tresse_enabled() -> bool:
-	return net != null and not net.is_host() and not net.is_client() and save_dir.is_empty() \
-		and net_config.get("mode","solo")=="solo" and net_config.get(PuitsTresse.FLAG,false)==true
-
-
 func can_travel_world_map(destination: StringName) -> bool:
-	if _puits_tresse_enabled():
-		return false
 	if not can_view_world_map() or _room_entry.is_empty():
 		return false
 	if coop_biomes_active and _is_remote_view():
@@ -4468,8 +4396,6 @@ func biome_teleport_destination() -> StringName:
 
 
 func teleport_in_biome(destination: StringName) -> bool:
-	if _puits_tresse_enabled():
-		return false
 	if coop_biomes_active:
 		return _request_coop_travel(false, destination)
 	if destination == &"" or destination != biome_teleport_destination():
@@ -5725,7 +5651,7 @@ func _process_gates(delta: float) -> void:
 					gate.hold = 0.0
 				return
 			continue
-		gate.hold += (1.0 if _puits_tresse_enabled() and gate.data.get("physical_trial",false) else delta / SectorGate.HOLD_TIME)
+		gate.hold += delta / SectorGate.HOLD_TIME
 		gate.request_visual_redraw()
 		if gate.hold >= 1.0:
 			gate_hint = ""

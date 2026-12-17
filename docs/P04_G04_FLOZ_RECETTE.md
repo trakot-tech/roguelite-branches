@@ -1,6 +1,6 @@
 # CB-20261213-07 · Vérifications après les fiches Floz
 
-Base privée : `fec26e4f876301ea44cd24fff899779eb8c72b57`. Aucun changement du circuit de publication.
+Base de travail : `fec26e4f876301ea44cd24fff899779eb8c72b57`. Aucun changement du circuit de publication.
 
 ## G04 : mode de l’hôte, abandon et seuil
 

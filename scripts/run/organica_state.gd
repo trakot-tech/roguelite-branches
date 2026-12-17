@@ -3,8 +3,7 @@ extends RefCounted
 ## Reprise autonome. L'hôte fournit les appuis et les observations de chaque place.
 ## Les indices de salle et de lien restent stables pour toute l'expédition.
 
-const VERSION: int = 2
-const LEGACY_VERSION: int = 1
+const VERSION: int = 1
 const FILE: String = "organica.sav"
 const MAP_HOST_SLOT: int = 0
 const MAP_GUEST_SLOT: int = 1
@@ -17,8 +16,6 @@ var _terrain := OrganicaTerrain.new()
 var _applied: Array[Dictionary] = []
 var _positions: Dictionary = {}
 var _memory: Dictionary = {}
-# Jeton local monotone : invalide un ancien reçu après rollback/rejeu.
-var _contraction_serial: int = 0
 ## Monstres de l'expédition (lot 8). Absent des anciennes sauvegardes : liste vide.
 var bestiary := OrganicaBestiary.new()
 ## Monstres actuellement présents en jeu : numéro -> WeakRef du nœud. Jamais sauvegardé.
@@ -86,7 +83,6 @@ func apply_pending(positions: Dictionary) -> bool:
 		return false
 	_positions = checked
 	_applied.append({"room": waiting, "variant": int(room_definition(waiting)["room_terrain"]["passage"])})
-	_contraction_serial += 1
 	return true
 
 
@@ -117,44 +113,23 @@ func stage_duo_contraction(moves: Dictionary) -> Dictionary:
 		if not moves.has(slot) and int(_positions[slot]["room"]) in affected:
 			return {}
 	projected.merge(moves, true)
-	var receipt := _contraction_receipt()
+	var receipt := {"terrain": _terrain.state, "pending": pending_contraction(),
+		"positions": _positions, "count": _applied.size()}
 	if not apply_pending(projected):
 		return {}
-	receipt["serial"] = _contraction_serial
 	return receipt
 
 
 ## Un passage refusé ne valide ni le reçu ni la mutation. Le cœur reste détruit et en attente.
 func rollback_duo_contraction(receipt: Dictionary) -> void:
-	if receipt.is_empty() or int(receipt.get("serial", -1)) != _contraction_serial:
-		return
-	if _applied.size() != int(receipt["count"]) + 1:
+	if receipt.is_empty() or pending_contraction() != -1 or _applied.size() != int(receipt["count"]) + 1:
 		return
 	if int((_applied.back() as Dictionary)["room"]) != int(receipt["pending"]):
 		return
 	_applied.pop_back()
 	_positions = receipt["positions"]
-	_terrain.rollback_contraction(receipt["terrain"], int(receipt["pending"]))
-	_contraction_serial += 1
-	# Une visite dans la géométrie provisoire ne doit pas dévoiler une salle.
-	# Conserver toutefois les morts réellement constatées dans les salles déjà connues.
-	var observed := _memory
-	_memory = receipt["memory"]
-	for slot: int in _memory:
-		var old_rooms: Dictionary = _memory[slot]["rooms"]
-		var new_rooms: Dictionary = (observed.get(slot, {}) as Dictionary).get("rooms", {})
-		for room: int in old_rooms:
-			var spot: Dictionary = new_rooms.get(room, {})
-			if spot.get("destroyed", false) and _terrain.state["destroyed"].has(room):
-				old_rooms[room]["destroyed"] = true
-				old_rooms[room]["death_revision"] = maxi(int(old_rooms[room]["death_revision"]),
-					int(spot.get("death_revision", 0)))
-
-
-func _contraction_receipt() -> Dictionary:
-	return {"terrain": _terrain.state, "pending": pending_contraction(),
-		"positions": _positions.duplicate(true), "count": _applied.size(),
-		"memory": _memory.duplicate(true)}
+	_terrain.state = receipt["terrain"]
+	_terrain.pending_room = int(receipt["pending"])
 
 
 ## Salle d'entrée de l'expédition.
@@ -245,7 +220,8 @@ func active_consequences() -> Array[StringName]:
 	var rooms: Array[int] = []
 	for receipt: Dictionary in _applied:
 		rooms.append(int(receipt.get("room", -1)))
-	rooms.append_array(_terrain.pending_rooms())
+	if _terrain.pending_room != -1:
+		rooms.append(_terrain.pending_room)
 	var destroyed: Dictionary = _terrain.state["destroyed"]
 	var result: Array[StringName] = []
 	for room_id: int in rooms:
@@ -271,9 +247,8 @@ func hostility() -> StringName:
 func final_room() -> int:
 	if heart_total() == 0 or destroyed_count() < heart_total():
 		return -1
-	var waiting := _terrain.pending_rooms()
-	if not waiting.is_empty():
-		return int(waiting.back())
+	if _terrain.pending_room != -1:
+		return _terrain.pending_room
 	if _applied.is_empty():
 		return -1
 	var last: Dictionary = _applied.back()
@@ -290,7 +265,8 @@ func primordial_powers() -> Dictionary:
 	var order: Array[int] = []
 	for receipt: Dictionary in _applied:
 		order.append(int(receipt.get("room", -1)))
-	order.append_array(_terrain.pending_rooms())
+	if _terrain.pending_room != -1:
+		order.append(_terrain.pending_room)
 	var dominant: Array[StringName] = _heart_powers(room)
 	var inherited: Array[StringName] = []
 	for room_id: int in order:
@@ -322,13 +298,20 @@ func commit_contraction(dir: String, positions: Dictionary) -> bool:
 	for slot: int in _positions:
 		if not checked.has(slot):
 			return false
-	var receipt := _contraction_receipt()
-	if not apply_pending(checked):
+	var before := _terrain.state
+	var waiting := _terrain.pending_room
+	if not _terrain.apply_contraction(checked.values()):
 		return false
-	receipt["serial"] = _contraction_serial
+	var previous_positions := _positions
+	_positions = checked
+	var variant_id: int = room_definition(waiting)["room_terrain"]["passage"]
+	_applied.append({"room": waiting, "variant": variant_id})
 	if save(dir):
 		return true
-	rollback_duo_contraction(receipt)
+	_applied.pop_back()
+	_positions = previous_positions
+	_terrain.state = before
+	_terrain.pending_room = waiting
 	return false
 
 
@@ -348,8 +331,7 @@ func observe(slot: int, room_id: int, visible_links: Array[int] = []) -> bool:
 	var old_room: Dictionary = memory["rooms"].get(room_id, {})
 	var destroyed: Dictionary = _terrain.state["destroyed"]
 	memory["rooms"][room_id] = {
-		"revision": _applied.size(), "death_revision": destroyed.size(),
-		"destroyed": destroyed.has(room_id),
+		"revision": _applied.size(), "destroyed": destroyed.has(room_id),
 		"marked": old_room.get("marked", false),
 	}
 	for link_id: int in visible_links:
@@ -372,7 +354,6 @@ func observe_heart_destruction(slot: int, room_id: int) -> void:
 	if not room.is_empty():
 		room["destroyed"] = true
 		room["revision"] = _applied.size()
-		room["death_revision"] = destroyed.size()
 
 
 func forget_chart(slot: int) -> void:
@@ -428,7 +409,6 @@ func to_dict() -> Dictionary:
 		"version": VERSION, "seed": _seed, "plan": _terrain.state["plan"].duplicate(true),
 		"variants": rooms, "destroyed": _terrain.state["destroyed"].duplicate(),
 		"applied": _applied.duplicate(true), "pending": _terrain.pending_room,
-		"pending_queue": _terrain.pending_rooms(),
 		"positions": _positions.duplicate(true), "memory": _memory.duplicate(true),
 		"monsters": bestiary.to_dict(), "heart_wounds": _standing_wounds(),
 	}
@@ -445,7 +425,7 @@ func _standing_wounds() -> Dictionary:
 static func from_dict(data: Dictionary) -> OrganicaState:
 	var version: Variant = data.get("version", -1)
 	var run_seed: Variant = data.get("seed", null)
-	if not version is int or version not in [LEGACY_VERSION, VERSION] or not run_seed is int:
+	if not version is int or version != VERSION or not run_seed is int:
 		return null
 	var plan := OrganicaLayout.generate(run_seed)
 	var variants: Array[int] = []
@@ -477,48 +457,25 @@ static func from_dict(data: Dictionary) -> OrganicaState:
 	var waiting: Variant = data.get("pending", -1)
 	if not waiting is int:
 		return null
-	var queue: Array[int] = []
-	if version == LEGACY_VERSION:
-		if data.has("pending_queue"):
+	if waiting != -1:
+		if not hearts.has(waiting) or destroyed.has(waiting):
 			return null
-		if waiting != -1:
-			queue.append(waiting)
-	else:
-		var raw_queue: Variant = data.get("pending_queue", null)
-		if not data.has("pending") or not raw_queue is Array or raw_queue.size() > hearts.size() - applied.size():
-			return null
-		for queued: Variant in raw_queue:
-			if not queued is int:
-				return null
-			queue.append(queued)
-		if waiting != (-1 if queue.is_empty() else int(queue.front())):
-			return null
-	for queued: int in queue:
-		if not hearts.has(queued) or destroyed.has(queued):
-			return null
-		destroyed[queued] = hearts[queued]
-		revisions[queued] = destroyed.size()
+		destroyed[waiting] = hearts[waiting]
+		revisions[waiting] = applied.size() + 1
 	if not _matches_plan(data, plan, variants, destroyed):
 		return null
 	var memory: Variant = data.get("memory", {})
-	if not _valid_memory(memory, plan, applied.size(), revisions, int(version)):
+	if not _valid_memory(memory, plan, applied.size(), revisions):
 		return null
 	var result := OrganicaState.new()
 	result._seed = run_seed
-	if not result._terrain.restore(plan, variants, destroyed, waiting, queue.slice(1)):
+	if not result._terrain.restore(plan, variants, destroyed, waiting):
 		return null
 	result._positions = result._checked_positions(data.get("positions", null))
 	if result._positions.is_empty():
 		return null
 	result._applied.assign(applied.duplicate(true))
 	result._memory = memory.duplicate(true)
-	if version == LEGACY_VERSION:
-		for seen: Dictionary in result._memory.values():
-			for room_id: int in seen["rooms"]:
-				var spot: Dictionary = seen["rooms"][room_id]
-				spot["death_revision"] = maxi(int(spot["revision"]), int(revisions.get(room_id, 0))) if spot["destroyed"] else int(spot["revision"])
-		if not _valid_memory(result._memory, plan, applied.size(), revisions, VERSION):
-			return null
 	# Ancienne sauvegarde sans monstres : on refait le même tirage à partir de la graine,
 	# sinon toutes les salles resteraient vides jusqu'à la fin de l'expédition.
 	# Une sauvegarde récente doit garder les monstres du tirage d'origine (BUG-03) : un registre
@@ -634,8 +591,7 @@ static func _matches_plan(data: Dictionary, expected: Dictionary, variants: Arra
 	return true
 
 
-static func _valid_memory(memory: Variant, plan: Dictionary, revision: int, destroyed_at: Dictionary,
-		version: int) -> bool:
+static func _valid_memory(memory: Variant, plan: Dictionary, revision: int, destroyed_at: Dictionary) -> bool:
 	if not memory is Dictionary or memory.size() > SLOTS:
 		return false
 	var room_count: int = plan["rooms"].size()
@@ -650,24 +606,16 @@ static func _valid_memory(memory: Variant, plan: Dictionary, revision: int, dest
 			return false
 		for room_id: Variant in rooms:
 			var spot: Variant = rooms[room_id]
-			if not _valid_index(room_id, room_count) or not spot is Dictionary or spot.size() != (3 if version == LEGACY_VERSION else 4):
+			if not _valid_index(room_id, room_count) or not spot is Dictionary or spot.size() != 3:
 				return false
 			var seen_revision: Variant = spot.get("revision", -1)
 			var destroyed: Variant = spot.get("destroyed", null)
 			if not _valid_index(seen_revision, revision + 1) or not destroyed is bool or not spot.get("marked", null) is bool:
 				return false
-			if version == LEGACY_VERSION:
-				# Le lecteur v1 garde exactement ses contraintes historiques.
-				var changed: int = destroyed_at.get(room_id, revision + 2)
-				if (destroyed and changed > seen_revision + 1) or (not destroyed and changed <= seen_revision):
-					return false
-			else:
-				var death_revision: Variant = spot.get("death_revision", -1)
-				if not death_revision is int or death_revision < seen_revision or death_revision > destroyed_at.size():
-					return false
-				var rank: int = destroyed_at.get(room_id, 0)
-				if destroyed != (rank > 0 and rank <= death_revision):
-					return false
+			var changed: int = destroyed_at.get(room_id, revision + 2)
+			# La destruction peut être observée pendant l'annonce, avant le reçu.
+			if (destroyed and changed > seen_revision + 1) or (not destroyed and changed <= seen_revision):
+				return false
 		for link_id: Variant in observed_links:
 			var seen_revision: Variant = observed_links[link_id]
 			if not _valid_index(link_id, links.size()) or not _valid_index(seen_revision, revision + 1):

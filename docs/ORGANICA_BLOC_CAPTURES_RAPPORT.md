@@ -1,6 +1,6 @@
 # CB42 · Captures du vrai grand bloc d’Organica
 
-Base privée : `82dac247506553f34ac5ce1117edac5f0c8096f2`. La scène `res://tests/organica_bloc_shots.tscn` instancie la vraie arène et son HUD avec la configuration Organica Bloc existante, sur une graine fixe (51803) et un dossier de sauvegarde jetable inédit. Elle ne modifie aucun fichier du jeu lui-même. Pour stabiliser le cadrage du cœur, la deuxième partie redémarre le même monde jetable à la même graine.
+Base de travail : `82dac247506553f34ac5ce1117edac5f0c8096f2`. La scène `res://tests/organica_bloc_shots.tscn` instancie la vraie arène et son HUD avec la configuration Organica Bloc existante, sur une graine fixe (51803) et un dossier de sauvegarde jetable inédit. Elle ne modifie aucun fichier du jeu lui-même. Pour stabiliser le cadrage du cœur, la deuxième partie redémarre le même monde jetable à la même graine.
 
 ## Déclenchement par l’intégrateur
 
