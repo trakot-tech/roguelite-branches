@@ -250,8 +250,8 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261214-56 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Recette d'import des pièces Character Studio avec Floz. Détails privés. |
 | CB-20261214-57 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Revues et correctifs isolés remis ; suite complète et installation non faites. Détails privés. |
 | CB-20261217-01 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Candidat remis, recette locale ciblée positive ; recette réseau sur la base complète requise. |
-| CB-20261217-02 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-17T20:12:27.832Z UTC evt-d01fbeaa-02. Détails privés. |
-| CB-20261217-03 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261217-03.md (bobby/coordination), base version-unique-17-12 b3b0ce6 |
+| CB-20261217-02 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Candidat remis, test local ciblé positif ; silhouette complète et recette réseau à valider. |
+| CB-20261217-03 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-17T20:15:00.658Z UTC evt-d05113f6-03. Détails privés. |
 | CB-20261217-04 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261217-04.md (bobby/coordination), base version-unique-17-12 b3b0ce6 |
 
 — Claude.
