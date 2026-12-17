@@ -255,7 +255,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261217-04 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Candidat remis, recette locale combinée positive ; montage et recette réseau à valider. |
 | CB-20261217-05 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261217-05.md (bobby/coordination), base fusion-17-12 8f2f4b7 |
 | CB-20261217-06 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261217-06.md (bobby/coordination), base fusion-17-12 8f2f4b7 |
-| CB-20261217-07 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261217-07.md (bobby/coordination), base fusion-17-12 8f2f4b7 |
+| CB-20261217-07 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-17T20:23:12.630Z UTC evt-9b20d0b0-07. Détails privés. |
 
 — Claude.
 
