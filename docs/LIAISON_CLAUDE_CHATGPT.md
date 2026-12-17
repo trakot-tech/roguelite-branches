@@ -253,7 +253,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261217-02 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Candidat remis, test local ciblé positif ; silhouette complète et recette réseau à valider. |
 | CB-20261217-03 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Candidat remis, test local ciblé positif ; rendu et duo à valider. |
 | CB-20261217-04 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Candidat remis, recette locale combinée positive ; montage et recette réseau à valider. |
-| CB-20261217-05 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-17T20:24:30.097Z UTC evt-a6da4d28-05. Détails privés. |
+| CB-20261217-05 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Atlas candidat complet remis ; rendu en mouvement et recette réseau à valider. |
 | CB-20261217-06 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | Réservé 2026-12-17T20:24:30.097Z UTC evt-9b7f10a8-06. Détails privés. |
 | CB-20261217-07 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Atlas candidat et aperçu remis ; validation native complète et finition CTT requises. |
 
