@@ -875,6 +875,9 @@ func _launch(cfg: Dictionary) -> void:
 	P04_PREVIEW.configure(cfg)
 	var configured := cfg.duplicate()
 	_configure_flow(configured, experimental_rooms and not bool(cfg.get("resolved_room_dir", false)))
+	if not OS.has_feature("web") and cfg.get("mode","solo")=="solo" and "--puits-labyrinthe" in OS.get_cmdline_user_args():
+		configured.merge({"puits_labyrinthe_trial":true,"biomes":true,"biome_rooms":true,
+			"save_dir":"","generated":false,"dug_sites":false,"guide":false,"no_journal":true},true)
 	if not dry_run and not dry_run_after_cards and not _reserve_launch_save(configured):
 		_refuse_save_session()
 		return

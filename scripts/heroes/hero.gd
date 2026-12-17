@@ -724,6 +724,12 @@ func step(delta: float) -> void:
 				_tick_guard_act(delta)
 			elif act != Act.NONE:
 				_b4_try_timed_act(delta)
+	if has_meta(&"puits_trial_actor"):
+		var motor: Variant=get_meta(&"puits_trial_actor")
+		if is_instance_valid(motor):
+			motor.move_native(self,delta,intent.move,intent.aim.y,intent.jump_pressed)
+			queue_redraw()
+			return
 	var touchdown := not is_on_floor() and velocity.y > 0.0
 	move_and_slide()
 	if not predicting and not replaying:
@@ -1884,3 +1890,4 @@ func _dispatch_b3_attack() -> void:
 		_b3_dodge_c = false
 		if kit is MageKit:
 			_heavy_buffer = 0.0
+

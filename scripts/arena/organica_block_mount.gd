@@ -499,7 +499,7 @@ func _update_sprite_skin(id: int, enabled: bool) -> void:
 				return
 			art = script.new()
 			art.name = "SpriteViscera"
-			art.setup(skin.grid, skin.position)
+			art.setup(skin.grid, skin.position, id == 1 and model != null and model.run_seed() == 2922613655)
 			skin.set_meta(&"sprite_pilot_tiles", skin.solid_layer.visible)
 			skin.solid_layer.hide()
 			skin.add_child(art)

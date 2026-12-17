@@ -1,0 +1,13 @@
+# Organica — reprise des jointures de la salle témoin
+Demande directe de Bobby (joueur), 14/12 à 14 h 15 Paris. Périmètre unique : salle 1 au seed de capture, candidat CB51 `3eda0ad22bbeef3bcf07a94045077365cba6d7ea`. Le reste du biome, Character Studio, le réseau et les collisions ne font pas partie de cette passe.
+
+- Sept ruptures de bandes du sol, de la voûte et des parois : pont de matière de 16 px orienté dans le repère du bord. Il interpole le profil de silhouette avant les couleurs, réemploie le grain des deux pièces et conserve strictement ses colonnes de départ/arrivée. Le découpage est borné par la même profondeur solide que CB51, sans étendre les appuis. Quand le pilote n’est pas actif, les anciens placements de bandes restent les mêmes.
+- Deux attaches du tendon : manchons statiques distincts posés sous ses quatre poses existantes, à partir de la ligne d’appui et uniquement vers le bas. Le tablier visible, sa géométrie, ses quatre poses et sa texture originale ne sont pas remplacés.
+- Seule la salle 1 de l’expédition témoin peut activer cette passe via le pilote déjà coupé par défaut. Aucun pixel noir de contour généralisé, aucune retouche hors du périmètre.
+
+## Recette
+Lancer `godot --headless --path . -s res://tests/organica_raccord_room1_probe.gd`.
+Le témoin ciblé utilise la logique exacte de grille et les textures du candidat, avec un projet Godot de test minimal (le détecteur d’effets y est fixé à plein). Godot 4.7.2 : 7 jonctions trouvées, colonnes extérieures identiques aux pixels du candidat, plus grand saut vertical au milieu de la jonction ramené de 6 à 0 pixels. Les bords opaques des quatre poses du tendon et les rectangles physiques de la salle restent identiques. Ce sont des contrôles sur images et grille, pas une capture de l’arène complète.
+
+## Ce qui bloque encore la validation
+Le moteur d’affichage local n’a pas pu démarrer : aucun nouveau rendu de jeu, aucune vidéo à prétendre. À reproduire dans une vraie session native, 640×360 : parcourir la salle dans les deux sens en jouant, vérifier la caméra qui défile effectivement, contrôler les attaches au sol et au plafond sur tout le cycle (retour compris), au 1× puis au ×2 nearest. Comparer les traces des appuis et de la caméra avant/après, ne masquer HUD et acteurs que pour les mesures. Les raccords entre cellules visibles en franchissement et certains angles plus profonds restent une étape séparée. Ne poser les contours noirs que sur les silhouettes extérieures après cette recette ; le noir ne doit ni souligner la couture ni faire apparaître une fausse marche. Les fissures, veines, reflets plus riches viennent ensuite.

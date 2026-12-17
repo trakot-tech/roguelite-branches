@@ -8,6 +8,10 @@ const DETAIL_ANCHOR := Vector2(-296, -48)
 const DETAIL_SIZE := Vector2(80, 36)
 const DETAIL_CYCLE := [0, 0, 1, 2, 3, 3, 3, 2, 1, 1, 0, 0]
 const SHELL := Vector2(112, 64)
+const JOIN_HALF := 8
+const JOIN_H := 50
+const BAND_WIDTHS := [88, 112, 104]
+static var _join_cache: Dictionary = {}
 const CYCLE := [0, 0, 1, 2, 3, 3, 4, 5, 2, 1, 0, 0]
 
 var _grid: TerrainGrid
@@ -20,11 +24,13 @@ var _motion: Node2D
 var _step := -1
 var _clock := 0.0
 var _detail_enabled := true
+var _raccord_trial := false
 
-func setup(grid: TerrainGrid, _world_offset: Vector2) -> void:
+func setup(grid: TerrainGrid, _world_offset: Vector2, raccord_trial: bool = false) -> void:
 	_grid = grid
 	_contours = GUIDE.contours(grid)
 	_tendons = grid.one_way_rects()
+	_raccord_trial = raccord_trial
 	z_index = -5
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	var aim := grid.origin + grid.size_px() / 2.0
@@ -91,39 +97,113 @@ func _draw_core() -> void:
 			var uv := Vector2(posmod(x, 14) * 8 + left, posmod(y, 8) * 8 + top)
 			_tex_rect(self, at, size, 6, uv)
 
+## Exact CB51 pattern and starts. Prepared once per draw; no extra collisions or geometry.
+static func bank_spans(world_start: Vector2, edge: Vector2, total: int, inward: Vector2) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var shift := 0
+	while shift < total:
+		var point := world_start + edge * shift
+		var pattern := posmod(floori(point.x / 16) * 19 + floori(point.y / 8) * 13 + out.size(), 3)
+		var width := mini(total - shift, BAND_WIDTHS[pattern])
+		out.append({"x":shift, "w":width, "id":pattern if inward == Vector2.DOWN else 3 + pattern})
+		shift += width
+	return out
+
+
+static func _tile_origin(id: int) -> Vector2i:
+	@warning_ignore("integer_division")
+	return Vector2i((id % 4) * 112, (id / 4) * 64)
+
+
+static func _opaque_start(source: Image, x: int, y: int) -> int:
+	for r: int in JOIN_H:
+		if source.get_pixel(x, y + r).a >= 0.5:
+			return r
+	return JOIN_H
+
+
+## Small, clipped texture bridge. End columns exactly match the old pixels.
+## Interpolate the silhouette first, then the colour inside it, not two translucent edges.
+static func bake_join(source: Image, left_id: int, left_width: int, right_id: int) -> Image:
+	var a := _tile_origin(left_id)
+	var b := _tile_origin(right_id)
+	var out := Image.create_empty(JOIN_HALF * 2, JOIN_H, false, Image.FORMAT_RGBA8)
+	for x: int in JOIN_HALF * 2:
+		var t := smoothstep(0.0, float(JOIN_HALF * 2 - 1), float(x))
+		var lx := a.x + mini(left_width - 1, left_width - JOIN_HALF + x)
+		var rx := b.x + maxi(0, x - JOIN_HALF)
+		var la := _opaque_start(source, lx, a.y)
+		var ra := _opaque_start(source, rx, b.y)
+		var first := roundi(lerpf(float(la), float(ra), t))
+		for y: int in JOIN_H:
+			if x == 0:
+				out.set_pixel(x, y, source.get_pixel(lx, a.y + y))
+				continue
+			if x == JOIN_HALF * 2 - 1:
+				out.set_pixel(x, y, source.get_pixel(rx, b.y + y))
+				continue
+			if y < first:
+				continue
+			var shift := y - first
+			var lc := source.get_pixel(lx, a.y + mini(JOIN_H - 1, la + shift))
+			var rc := source.get_pixel(rx, b.y + mini(JOIN_H - 1, ra + shift))
+			if la == JOIN_H:
+				lc = rc
+			elif ra == JOIN_H:
+				rc = lc
+			var amount := lerpf(lc.a, rc.a, t)
+			var col := lc.lerp(rc, t)
+			if amount > 0.0:
+				col = Color(
+					lerpf(lc.r * lc.a, rc.r * rc.a, t) / amount,
+					lerpf(lc.g * lc.a, rc.g * rc.a, t) / amount,
+					lerpf(lc.b * lc.a, rc.b * rc.a, t) / amount,
+					amount)
+			out.set_pixel(x, y, col)
+	return out
+
+
+func _join_texture(left: Dictionary, right: Dictionary) -> Texture2D:
+	var key := Vector3i(left.id, left.w, right.id)
+	if not _join_cache.has(key):
+		_join_cache[key] = ImageTexture.create_from_image(bake_join(ATLAS.get_image(), left.id, left.w, right.id))
+	return _join_cache[key]
+
+
 func _draw_bank(a: Vector2, b: Vector2, inward: Vector2) -> void:
 	var total := floori(a.distance_to(b))
 	if total <= 0:
 		return
 	var edge := (b - a).normalized()
 	draw_set_transform_matrix(Transform2D(edge, inward, a))
-	var shift := 0
-	var span := 0
-	while shift < total:
-		var point := to_global(a + edge * shift)
-		var pattern := posmod(floori(point.x / 16) * 19 + floori(point.y / 8) * 13 + span, 3)
-		var width := mini(total - shift, [88, 112, 104][pattern])
-		var id := pattern if inward == Vector2.DOWN else 3 + pattern
-		var tint := Color.WHITE if inward == Vector2.DOWN else Color(0.82, 0.84, 0.90)
+	var spans := bank_spans(to_global(a), edge, total, inward)
+	var tint := Color.WHITE if inward == Vector2.DOWN else Color(0.82, 0.84, 0.90)
+	for si: int in spans.size():
+		var span := spans[si]
 		var offset := 0
-		while offset < width:
-			var segment := mini(8, width - offset)
-			var sample := a + edge * (float(shift + offset) + 1.0)
+		while offset < int(span.w):
+			var segment := mini(8, int(span.w) - offset)
+			var sample := a + edge * (float(int(span.x) + offset) + 1.0)
 			var depth := 0
 			for i: int in range(34):
 				var tile := _grid.to_cell(sample + inward * (float(i) + 0.5))
 				if not _grid.in_bounds(tile.x, tile.y) or not _grid.is_solid(tile.x, tile.y):
 					break
 				depth += 1
-			# Full outward counterform (up to 16 world px); inside only where
-			# there is solid, so a thin column doesn't paint the corridor beside it.
 			if depth > 0:
-				_tex_rect(self, Vector2(shift + offset, -16), Vector2(segment, 16 + depth), id,
-					Vector2(offset, 0), tint)
+				var at := Vector2(int(span.x) + offset, -16)
+				var extent := Vector2(segment, 16 + depth)
+				if _raccord_trial and offset == 0 and si > 0:
+					draw_texture_rect_region(_join_texture(spans[si - 1], span), Rect2(at, extent),
+						Rect2(Vector2(JOIN_HALF, 0), extent), tint)
+				elif _raccord_trial and offset + JOIN_HALF == int(span.w) and si + 1 < spans.size():
+					draw_texture_rect_region(_join_texture(span, spans[si + 1]), Rect2(at, extent),
+						Rect2(Vector2.ZERO, extent), tint)
+				else:
+					_tex_rect(self, at, extent, int(span.id), Vector2(offset, 0), tint)
 			offset += segment
-		shift += width
-		span += 1
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+
 
 func _draw_plane(node: Node2D, kind: int) -> void:
 	var span := _grid.size_px()
@@ -191,6 +271,8 @@ func _draw_motion() -> void:
 		var tablier := _tendons[i]
 		if _detail_enabled and tablier.size == Vector2(80, 8) and to_global(tablier.position).is_equal_approx(DETAIL_ANCHOR):
 			var src := Rect2(Vector2(local_fold_phase() * 80, 0), DETAIL_SIZE)
+			if _raccord_trial:
+				_draw_tendon_roots(tablier.position)
 			_motion.draw_texture_rect_region(DETAIL, Rect2(tablier.position, DETAIL_SIZE), src)
 			continue
 		var width := floori(tablier.size.x)
@@ -200,3 +282,25 @@ func _draw_motion() -> void:
 			var phase := _phase(_step, i + offset / 80)
 			_tex_rect(_motion, tablier.position + Vector2(offset, 0), Vector2(segment, 40), 8 + phase, Vector2.ZERO)
 			offset += segment
+
+
+## Exact non-mirrored shadow collars. Drawn under the moving lobe; y=0 is unchanged.
+func _draw_tendon_roots(at: Vector2) -> void:
+	_motion.draw_set_transform(at)
+	_motion.draw_colored_polygon(PackedVector2Array([
+		Vector2(-7, 0), Vector2(6, 0), Vector2(4, 5), Vector2(0, 9),
+		Vector2(-2, 13), Vector2(-4, 11), Vector2(-6, 6)]), Color("#412233"))
+	_motion.draw_colored_polygon(PackedVector2Array([
+		Vector2(-6, 1), Vector2(4, 1), Vector2(1, 4), Vector2(-2, 7),
+		Vector2(-4, 10), Vector2(-5, 6)]), Color("#754355"))
+	_motion.draw_polyline(PackedVector2Array([
+		Vector2(-6, 3), Vector2(-3, 3), Vector2(0, 2), Vector2(2, 2)]), Color("#945b65"), 1.0)
+	_motion.draw_colored_polygon(PackedVector2Array([
+		Vector2(74, 0), Vector2(88, 0), Vector2(87, 7), Vector2(84, 12),
+		Vector2(81, 11), Vector2(81, 8), Vector2(77, 5)]), Color("#3d2031"))
+	_motion.draw_colored_polygon(PackedVector2Array([
+		Vector2(76, 1), Vector2(87, 1), Vector2(86, 5), Vector2(83, 8),
+		Vector2(81, 6), Vector2(79, 4)]), Color("#6a394c"))
+	_motion.draw_polyline(PackedVector2Array([
+		Vector2(79, 2), Vector2(83, 3), Vector2(86, 3)]), Color("#935666"), 1.0)
+	_motion.draw_set_transform(Vector2.ZERO)
