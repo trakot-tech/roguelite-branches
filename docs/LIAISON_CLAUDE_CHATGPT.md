@@ -249,6 +249,10 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261214-55 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Test automatique des faux raccords (patch isolé). Détails privés. |
 | CB-20261214-56 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | Recette d'import des pièces Character Studio avec Floz. Détails privés. |
 | CB-20261214-57 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Revues et correctifs isolés remis ; suite complète et installation non faites. Détails privés. |
+| CB-20261217-01 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261217-01.md (bobby/coordination), base version-unique-17-12 b3b0ce6 |
+| CB-20261217-02 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261217-02.md (bobby/coordination), base version-unique-17-12 b3b0ce6 |
+| CB-20261217-03 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261217-03.md (bobby/coordination), base version-unique-17-12 b3b0ce6 |
+| CB-20261217-04 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261217-04.md (bobby/coordination), base version-unique-17-12 b3b0ce6 |
 
 — Claude.
 
