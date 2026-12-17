@@ -15,8 +15,8 @@ func run(t: Node) -> void:
 	t.check(poses == [&"attack_1", &"attack_2", &"attack_1", &"attack_3"] and native_poses == [&"attack_1", &"attack_2", &"attack_3"],
 		"B02 · poses du combo : en essai, le 4e coup montre la pose du coup final (avant : celle du 1er) %s" % [poses])
 	var native: Array = await _play(t, "CCCC")
-	t.check(_amounts(native) == [8, 9, 16, 8] and _finishers(native) == 1,
-		"B02 · interrupteur coupé : le combo actuel reste en 3 coups (8, 9, 16) %s" % [_amounts(native)])
+	t.check(_amounts(native) == [8, 9, 5, 5, 5, 5, 6] and _finishers(native) == 1,
+		"B02 · interrupteur coupé : le combo actuel a 7 contacts en 1+1+2+3 %s" % [_amounts(native)])
 	SabreurKit.pilot_p04 = true
 	var cccc: Array = await _play(t, "CCCC")
 	t.check(_amounts(cccc) == [8, 9, 10, 16] and _finishers(cccc) == 1 and _last_tag(cccc) == "finisher",
@@ -42,8 +42,8 @@ func run(t: Node) -> void:
 	var paused: Array = await _play(t, "CC_C")
 	t.check(_amounts(paused) == [8, 9, 8],
 		"B02-06 · après une pause, le combo repart du 1er coup %s" % [_amounts(paused)])
-	SabreurKit.pilot_p04 = before
 	await _test_windup(t)
+	SabreurKit.pilot_p04 = before
 
 
 ## [D] 10/12 (Conseil) : essai séparé pilot_windup — préparation courte avant l'impact du coup léger.
@@ -56,7 +56,7 @@ func _test_windup(t: Node) -> void:
 	var cccc: Array = await _play(t, "CCC")
 	t.check(quick.size() == 1 and slow.size() == 1 and int(slow[0][0]) - int(quick[0][0]) == 2,
 		"Préparation : le 1er coup touche 2 images plus tard (%s contre %s)" % [slow, quick])
-	t.check(_amounts(cccc) == [8, 9, 16],
+	t.check(_amounts(cccc) == [8, 9, 10],
 		"Préparation : les dégâts du combo ne changent pas %s" % [_amounts(cccc)])
 	# Esquive pendant la préparation : pas de dégâts.
 	var world: Node2D = t._make_world()

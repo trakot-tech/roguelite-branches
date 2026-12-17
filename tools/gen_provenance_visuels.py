@@ -9,6 +9,10 @@ OUT = ROOT / "docs/PROVENANCE_VISUELS.md"
 CC = "[CC BY 4.0](../art/LICENSE.md)"
 IMAGEGEN = "Génération ChatGPT / ImageGen"
 RULES = [
+    (r"refuge/sol_raccord\.png", "Raccord généré à partir de refuge/physical.png (GPT de Bobby) → tools/gen_refuge_raccord_sol.gd"),
+    (r"refuge/puits_roche_recadre\.png", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 · recadrage 108 × 160 (532, 560) de puits_roche.png"),
+    (r"refuge/.*", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17"),
+    (r"decor/puits_cloisons/.*", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17"),
     (r"environment/organica/cb51_tendon_detail\.png", "Pixel art original : détail et animation du tendon CB51 → tools/gen_cb51_tendon_detail.py"),
     (r"environment/organica/cb50_counterforms\.png", "Pixel art original : silhouettes, contreformes et animation CB50 → tools/gen_cb50_counterforms.py"),
     (r"environment/organica/cb49_viscera\.png", "Pixel art original : planche CB49 dessinée à résolution native → tools/gen_cb49_viscera.py"),
@@ -30,6 +34,8 @@ RULES = [
     (r"environment/[^/]+/terrain_j8\.png", IMAGEGEN + " → tools/gen_terrain_atlas.py"),
     (r"environment/[^/]+/cave_far\.png", IMAGEGEN + " → tools/gen_cave_fonds.py"),
     (r"environment/[^/]+/decor\.(png|json)", "Planche et recette dans _sources → tools/gen_decor.py"),
+    (r"npcs/(forgeronne|residente)/[^/]+\.png",
+     "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd"),
     (r"npcs/_sources/[^/]+\.png", IMAGEGEN + " · art/npcs/NPCS.md"),
     (r"npcs/[^/]+/[^/]+\.png", IMAGEGEN + " → tools/gen_npc_sprites.py"),
     (r"heroes/_sources/finition\.png", IMAGEGEN + " · poses atterrissage/relevé → tools/gen_heros_v3_*.py (finition)"),
@@ -85,7 +91,7 @@ def provenance(rel):
         return "Documentation du dépôt", "Documentation"
     for pattern, origin in RULES:
         if re.fullmatch(pattern, rel):
-            return origin, CC if rel.endswith((".png", ".ttf", ".txt")) else "Métadonnées"
+            return origin, CC if rel.endswith((".png", ".webp", ".ttf", ".txt")) else "Métadonnées"
     return "Origine à documenter", CC if rel.endswith((".png", ".ttf")) else "À documenter"
 
 

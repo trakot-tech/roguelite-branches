@@ -15,6 +15,17 @@ const WALK_SPEED: float = 9.0
 const GESTURE_MIN: float = 5.0
 const GESTURE_MAX: float = 9.0
 
+## Halo : contour miel autour du PNJ interactif le plus proche (mêmes valeurs que le prototype du Refuge vivant).
+const HALO_NEAR := Color(0.79, 0.48, 0.09, 0.39)
+const HALO_EDGE := Color(1.0, 0.79, 0.24, 0.92)
+const HALO_SHADER: String = "shader_type canvas_item;\nuniform vec4 tint : source_color = vec4(1.0);\nvoid fragment() {\n\tCOLOR = vec4(tint.rgb, texture(TEXTURE, UV).a * tint.a);\n}\n"
+## Bulles d'ambiance (PNJ non interactifs) : durée d'affichage et recharge depuis le début de la dernière (s).
+const BUBBLE_TIME: float = 2.8
+const BUBBLE_COOLDOWN: float = 6.0
+const BUBBLE_BODY := Color("#fff9eb")
+const BUBBLE_EDGE := Color("#d0c4aa")
+const BUBBLE_INK := Color("#19161d")
+
 var npc_id: StringName = &""
 var facing: int = 1
 ## Répliques de la visite (indices dans NpcLines.all()) : principale puis reprises.
@@ -39,6 +50,15 @@ var _rng := RandomNumberGenerator.new()
 var _gesture_in: float = 0.0
 var _walk_dir: int = 1
 var _walk_left: float = 0.0
+## Halo (local, purement visuel) et bulle d'ambiance (local : jamais transmise ni sauvegardée).
+var _halo_on: bool = false
+var _halo_sprites: Array[Sprite2D] = []
+var _bubble: PanelContainer
+var _bubble_label: Label
+var _bubble_left: float = 0.0
+var _bubble_cool: float = 0.0
+var _ambient_near: bool = false
+var _ambient_i: int = -1
 
 
 func _ready() -> void:
@@ -93,6 +113,10 @@ func _build() -> void:
 	add_child(_prompt)
 	_apply_facing()
 	play(&"idle")
+
+
+func is_interactive() -> bool:
+	return NpcDefs.is_interactive(npc_id)
 
 
 func display_name() -> String:
@@ -185,6 +209,8 @@ func _on_anim_finished() -> void:
 func set_prompt(text: String) -> void:
 	if _prompt == null:
 		return
+	if not is_interactive():
+		text = ""
 	_prompt.visible = text != ""
 	if text == "":
 		return
@@ -199,7 +225,125 @@ func prompt_text() -> String:
 	return _prompt.text if _prompt != null and _prompt.visible else ""
 
 
+# --- Halo -----------------------------------------------------------------------------------------
+
+## Halo allumé / éteint (le PNJ interactif le plus proche seulement ; un PNJ non interactif n'en a jamais).
+func set_halo(on: bool) -> void:
+	on = on and is_interactive() and sprite != null
+	if on == _halo_on:
+		return
+	_halo_on = on
+	if on and _halo_sprites.is_empty():
+		_build_halo()
+	for h: Sprite2D in _halo_sprites:
+		h.visible = on
+	if on:
+		_sync_halo()
+
+
+func halo_visible() -> bool:
+	return _halo_on
+
+
+## Huit copies blanches de la silhouette, derrière le sprite : le visage n'est pas teinté.
+func _build_halo() -> void:
+	var shader := Shader.new()
+	shader.code = HALO_SHADER
+	var specs: Array = []
+	for o: Vector2 in [Vector2(-2, 0), Vector2(2, 0), Vector2(0, -2), Vector2(0, 2)]:
+		specs.append([o, HALO_NEAR])
+	for o: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		specs.append([o, HALO_EDGE])
+	for sp: Array in specs:
+		var d := Sprite2D.new()
+		d.centered = false
+		d.visible = false
+		var m := ShaderMaterial.new()
+		m.shader = shader
+		m.set_shader_parameter("tint", sp[1])
+		d.material = m
+		d.set_meta("halo_offset", sp[0])
+		add_child(d)
+		move_child(d, sprite.get_index())  # avant le sprite : dessiné dessous
+		_halo_sprites.append(d)
+
+
+func _sync_halo() -> void:
+	if sprite == null or sprite.sprite_frames == null or not sprite.sprite_frames.has_animation(sprite.animation):
+		return
+	var tex: Texture2D = sprite.sprite_frames.get_frame_texture(sprite.animation, sprite.frame)
+	for h: Sprite2D in _halo_sprites:
+		h.texture = tex
+		h.flip_h = sprite.flip_h
+		var off: Vector2 = h.get_meta("halo_offset")
+		h.position = sprite.position + off
+		h.offset = sprite.offset
+
+
+# --- Bulles d'ambiance ----------------------------------------------------------------------------
+
+## Texte de la bulle d'ambiance visible ("" si aucune).
+func bubble_text() -> String:
+	return _bubble_label.text if _bubble != null and _bubble.visible else ""
+
+
+## Proximité du héros local (appelée à chaque image physique par NpcTalk). Seul un PNJ non interactif parle ainsi :
+## une bulle à l'approche, BUBBLE_TIME s, puis silence au moins BUBBLE_COOLDOWN s après le début de la précédente.
+## Jamais de blocage : aucun verrou de dialogue, aucune touche.
+func ambient_step(delta: float, near: bool) -> void:
+	_bubble_cool = maxf(_bubble_cool - delta, 0.0)
+	if _bubble_left > 0.0:
+		_bubble_left -= delta
+		if _bubble_left <= 0.0 or not near:
+			_hide_bubble()
+	var lines: Array = NpcLines.ambient(npc_id)
+	if near and not _ambient_near and not is_interactive() and _bubble_cool <= 0.0 and not lines.is_empty():
+		_ambient_i = (_ambient_i + 1) % lines.size() if _ambient_i >= 0 else _rng.randi_range(0, lines.size() - 1)
+		_show_bubble(String(lines[_ambient_i]))
+		_bubble_left = BUBBLE_TIME
+		_bubble_cool = BUBBLE_COOLDOWN
+	_ambient_near = near
+
+
+func _show_bubble(text: String) -> void:
+	if _bubble == null:
+		_bubble = PanelContainer.new()
+		var box := StyleBoxFlat.new()
+		box.bg_color = BUBBLE_BODY
+		box.border_color = BUBBLE_EDGE
+		box.set_border_width_all(1)
+		box.content_margin_left = 6.0
+		box.content_margin_right = 6.0
+		box.content_margin_top = 2.0
+		box.content_margin_bottom = 2.0
+		_bubble.add_theme_stylebox_override("panel", box)
+		_bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bubble.z_index = 21
+		_bubble_label = Label.new()
+		_bubble_label.add_theme_color_override("font_color", BUBBLE_INK)
+		_bubble_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bubble.add_child(_bubble_label)
+		add_child(_bubble)
+	_bubble_label.text = text
+	_bubble_label.add_theme_font_size_override("font_size", GameSettings.font(11))
+	_bubble.reset_size()
+	_bubble.visible = true
+	# Centrée au-dessus de la tête (la taille réelle est connue après le calcul de la mise en page).
+	_bubble.position = Vector2(-_bubble.size.x * 0.5, -float(NpcDefs.DEFS[npc_id]["body"]) - 8.0 - _bubble.size.y)
+
+
+func _hide_bubble() -> void:
+	_bubble_left = 0.0
+	if _bubble != null:
+		_bubble.visible = false
+
+
 # --- Vie au repos (hôte/solo) ----------------------------------------------------------------------
+
+func _process(_delta: float) -> void:
+	if _halo_on:
+		_sync_halo()
+
 
 func _physics_process(delta: float) -> void:
 	if sprite == null or is_talking():

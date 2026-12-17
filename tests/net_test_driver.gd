@@ -2641,6 +2641,30 @@ func _host_combo_sim() -> void:
 	var hh: Dictionary = (v.get("heroes", {}) as Dictionary)
 	check(int(v.get("ehp", -1)) == g.health.hp and hh.get(1, {}).get("hp", -1) == host_hero().health.hp and hh.get(2, {}).get("hp", -1) == guest_hero().health.hp,
 		"Combo simultane : PV finaux EXACTS identiques chez l'invite (cible %d, J1 %d, J2 %d ; apres zone : %d)" % [int(v.get("ehp", -1)), host_hero().health.hp, guest_hero().health.hp, burst_hp])
+	# 4) Branche principale Sabreur : l'autorité enregistre sept contacts, le client observe les mêmes PV.
+	# La cible reste stable (pas de poise), et le Mage n'envoie plus de commandes.
+	place(host_hero(), g.position.x - 26.0, 1)
+	place(guest_hero(), g.position.x - 100.0, 1)
+	await wait_s(0.45 + lag)
+	host_hero().reset_combo()
+	log_hits.clear()
+	var sabreur_hp: int = g.health.hp
+	for _press: int in range(4):
+		var free := await wait_until(func() -> bool:
+			return host_hero().state == Hero.State.NORMAL and host_hero().act == Hero.Act.NONE, 1.0)
+		if not free:
+			break
+		host_hero().intent.attack_pressed = true
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+	await wait_s(0.7 + lag)
+	var amounts: Array = log_hits.filter(func(h: Dictionary) -> bool:
+		return h["slot"] == 1 and h["ab"] == &"sabreur_slash" and not h["derived"]).map(func(h: Dictionary) -> int:
+		return int(h["amt"]))
+	var final_report: Dictionary = await report_until(func(v: Dictionary) -> bool: return int(v.get("ehp", -1)) == g.health.hp, 5.0)
+	check(amounts == [8, 9, 5, 5, 5, 5, 6] and log_hits.size() == 7 and sabreur_hp - g.health.hp == 43,
+		"CB17-01 ENet : 4 commandes hôte, 7 contacts sans doublon (%s)" % [amounts])
+	check(int(final_report.get("ehp", -1)) == g.health.hp, "CB17-01 ENet : PV de la cible identiques sur les deux processus")
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)

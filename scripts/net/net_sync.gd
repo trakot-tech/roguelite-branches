@@ -1503,6 +1503,8 @@ func build_snapshot() -> Dictionary:
 		snap_out["gen"] = generation
 	if arena.coop_biomes_active:
 		snap_out["coop_v4"] = true
+		if arena.refuge_bourg:
+			snap_out["bourg"] = true
 		snap_out["vg"] = arena.coop_gates_state()
 	var block := arena.organica_block_snapshot()
 	if not block.is_empty():

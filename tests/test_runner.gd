@@ -31,6 +31,9 @@ func check(condition: bool, label: String, contexte: Dictionary = {}) -> void:
 
 
 func _run_all() -> void:
+	# Parcours des Puits (17/12) : les suites historiques déroulent l'ancien plan (Entrée, Cachot, Descente, Antre, Sortie).
+	# Seule suite_parcours_cloisons.gd force le parcours réel (carte « Cloisons ») sur ses arènes.
+	TestArena.historical_puits_default = true
 	# Lancement ciblé d'une seule suite : ... test_runner.tscn -- --only=res://tests/suite_j8b_u7.gd
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
@@ -46,6 +49,7 @@ func _run_all() -> void:
 	await test_sabreur_air_attack()
 	await test_sabreur_zone_cooldown()
 	await test_mage_projectile()
+	await _suite("res://tests/suite_cb_20261217_02.gd")
 	await test_mage_zone_telegraph()
 	await test_mage_moves_while_casting()
 	await test_dodge_iframes(SABREUR)
@@ -103,6 +107,10 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_cb24_guide_input.gd")
 	print("--- Decors places automatiquement (J7 et J8) ---")
 	await _suite("res://tests/suite_decor.gd")
+	print("--- Puits Cloisons (donnees, geometrie, arene) ---")
+	await _suite("res://tests/suite_puits_cloisons.gd")
+	print("--- Parcours Refuge, Puits Cloisons, Foret (graphe, seuils, reprise) ---")
+	await _suite("res://tests/suite_parcours_cloisons.gd")
 	print("--- Polices pixel (glyphes, tailles entieres, dialogues) ---")
 	await _suite("res://tests/suite_polices.gd")
 	print("--- Progression permanente de l’invité ---")
@@ -186,8 +194,10 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_combat_commandes.gd")
 	print("--- Refonte V4 : esquive parfaite ---")
 	await _suite("res://tests/suite_combat_esquive.gd")
+	await _suite("res://tests/suite_corde.gd")
 	print("--- Refonte V4 : retour du mannequin ---")
 	await _suite("res://tests/suite_combat_mannequin.gd")
+	await _suite("res://tests/suite_cb_20261217_04.gd")
 	print("--- Génération V4 : plan minimal des Puits ---")
 	await _suite("res://tests/suite_gen_plan.gd")
 	print("--- Génération V4 : définitions chargeables des Puits ---")
@@ -355,6 +365,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_essai_web.gd")
 	await _suite("res://tests/suite_production04_preview.gd")
 	await _suite("res://tests/suite_p04_b03_faucheuse_mage.gd")
+	await _suite("res://tests/suite_cb_20261217_03.gd")
 	await _suite("res://tests/suite_p04_g01_releve.gd")
 	await _suite("res://tests/suite_p04_g03_economie.gd")
 	await _suite("res://tests/suite_coffre_libre.gd")
@@ -410,6 +421,11 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_cb46_organica_habillage.gd")
 	await _suite("res://tests/suite_cb47_organica_membrane.gd")
 	await _suite("res://tests/suite_cb44_organica_beast_atlas.gd")
+	await _suite("res://tests/suite_refuge_backdrop.gd")
+	print("--- E4 (PNJ du Refuge : halo, bulles d'ambiance, forgeronne) ---")
+	await _suite("res://tests/suite_refuge_pnj.gd")
+	await _suite("res://tests/suite_refuge_titre.gd")
+	await _suite("res://tests/suite_refuge_bourg.gd")
 
 
 # --- Aides ----------------------------------------------------------------
@@ -516,19 +532,7 @@ func test_jump(data: HeroData) -> void:
 
 
 func test_sabreur_combo() -> void:
-	var world := _make_world()
-	var hero := _spawn_hero(world, SABREUR, 100.0)
-	var dummy := _spawn_dummy(world, 125.0)
-	await _frames(5)
-	var steps: Array[int] = []
-	for i: int in 3:
-		hero.intent.attack_pressed = true
-		await _frames(2)
-		steps.append(hero.combo_step)
-		await _frames(18)
-	check(steps == [1, 2, 0], "Sabreur : combo 3 coups puis retour au debut %s" % str(steps))
-	check(dummy.total_damage == SabreurKit.combo_total(), "Sabreur : degats du combo = %d (obtenu %d)" % [SabreurKit.combo_total(), dummy.total_damage])
-	await _cleanup(world)
+	await _suite("res://tests/suite_cb_20261217_01.gd")
 
 
 func test_sabreur_air_attack() -> void:

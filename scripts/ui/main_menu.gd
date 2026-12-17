@@ -71,6 +71,18 @@ const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 static var suppress_direct_launch_once: bool = false
 
 
+const Backdrop := preload("res://scripts/visual/refuge_backdrop.gd")
+const WORDMARK := preload("res://art/refuge/branches_wordmark_epique.png")
+const ZOOM_SECONDS := 1.6
+enum Phase { MENU, APPEARING, TITLE, ZOOM, TRANSFER }
+var _phase := Phase.MENU
+var _refuge: Backdrop
+var _logo: TextureRect
+var _arrival_screen: StringName
+var _transition_time := 0.0
+var _departure: Dictionary
+
+
 func _ready() -> void:
 	if OS.get_cmdline_user_args().has("--bench-organica-bloc") or ParcoursWeb.url_param("bench-organica-bloc") == "1":
 		var script := load("res://scripts/bench/organica_block_bench.gd") as GDScript
@@ -109,8 +121,14 @@ func _ready() -> void:
 	add_child(Sfx.new())
 	var show_version_refusal := _has_version_refusal() or last_message == TOKEN_WRITE_REFUSAL or _has_block_recovery_refusal()
 	_build_ui()
-	# Une première connexion incompatible doit afficher le correctif avant l'écran « À propos ».
-	show_screen(&"main" if show_version_refusal or GameSettings.intro_seen or not _puits_smoke.is_empty() else &"about")
+	var first := &"main" if show_version_refusal or GameSettings.intro_seen or not _puits_smoke.is_empty() else &"about"
+	# Une première connexion incompatible doit afficher le correctif avant l'écran « À propos » : pas de titre animé.
+	if dry_run or dry_run_after_cards or DisplayServer.get_name() == "headless" or suppress_launch \
+			or trial_return or not _puits_smoke.is_empty() or cfg.get("dev", false) or cfg.has("net_test") \
+			or not ParcoursWeb.requested_mode().is_empty() or not _status.text.is_empty() or show_version_refusal:
+		show_screen(first)
+	else:
+		_begin_title(first)
 	if not _puits_smoke.is_empty():
 		_start_puits_smoke.call_deferred()
 
@@ -197,11 +215,11 @@ func _build_ui() -> void:
 		art.set_anchors_preset(Control.PRESET_FULL_RECT)
 		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(art)
-		# Voile sous les boutons : lisibilité du texte sur l'illustration.
-		_veil = ColorRect.new()
-		_veil.color = Color(0.05, 0.04, 0.07, 0.62)
-		_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(_veil)
+	# Voile sous les boutons : lisibilité du texte sur l'illustration.
+	_veil = ColorRect.new()
+	_veil.color = Color(0.05, 0.04, 0.07, 0.62)
+	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_veil)
 	_build_main()
 	_build_join()
 	_build_options()
@@ -499,12 +517,14 @@ func _save_last_address(a: String) -> void:
 
 func _rebuild() -> void:
 	for c: Node in get_children():
-		if not (c is Sfx):
+		if not (c is Sfx) and c != _refuge and c != _logo:
 			remove_child(c)
 			c.queue_free()
 	_screens.clear()
 	_first_focus.clear()
 	_build_ui()
+	if is_instance_valid(_refuge):
+		move_child(_refuge, _veil.get_index() - 1)
 	show_screen(&"main")
 
 
@@ -537,10 +557,63 @@ func current_screen() -> StringName:
 	return &""
 
 
+func _begin_title(first: StringName) -> void:
+	_arrival_screen = first
+	for screen: Control in _screens.values():
+		screen.hide()
+	_veil.hide()
+	_refuge = Backdrop.new()
+	_refuge.z_index = 0
+	_refuge.title_left = 287.0
+	_refuge.title_zoom = 0.94
+	_refuge.effects_enabled = GameSettings.effects_scale() > 0.0
+	add_child(_refuge)
+	move_child(_refuge, _veil.get_index())
+	_logo = TextureRect.new()
+	_logo.texture = WORDMARK
+	_logo.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_logo.position = Vector2(165, 6)
+	_logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_logo)
+	_phase = Phase.APPEARING if _refuge.effects_enabled else Phase.TITLE
+	_logo.modulate.a = 0.0 if _phase == Phase.APPEARING else 1.0
+
+
+func _process(delta: float) -> void:
+	if not is_instance_valid(_refuge):
+		return
+	_refuge.effects_enabled = GameSettings.effects_scale() > 0.0
+	if _phase == Phase.APPEARING:
+		_transition_time += delta
+		_logo.modulate.a = smoothstep(0.0, 0.4, _transition_time)
+		if _transition_time >= 0.4:
+			_phase = Phase.TITLE
+	elif _phase == Phase.ZOOM:
+		_transition_time += delta
+		var progress := smoothstep(0.0, ZOOM_SECONDS, _transition_time)
+		_refuge.title_left = lerpf(287.0, _refuge.camera_origin_for(720.0), progress)
+		_refuge.title_zoom = lerpf(0.94, 1.0, progress)
+		_refuge.modulate = Color.WHITE.lerp(Color.BLACK, smoothstep(1.38, ZOOM_SECONDS, _transition_time))
+		if _transition_time >= ZOOM_SECONDS:
+			_phase = Phase.TRANSFER
+			_continue_launch(_departure)
+
+
 func _input(event: InputEvent) -> void:
 	InputHints.note_event(event)
-	if is_instance_valid(_howto_scroll) and _howto_scroll.is_visible_in_tree() and HowToPlay.scroll_input(_howto_scroll, event):
-		get_viewport().set_input_as_handled()
+	if _phase in [Phase.MENU, Phase.TRANSFER]:
+		if is_instance_valid(_howto_scroll) and _howto_scroll.is_visible_in_tree() and HowToPlay.scroll_input(_howto_scroll, event):
+			get_viewport().set_input_as_handled()
+		return
+	get_viewport().set_input_as_handled()
+	if _phase != Phase.TITLE or not event.is_pressed() or event.is_echo():
+		return
+	if event is InputEventKey or event is InputEventJoypadButton or event is InputEventScreenTouch \
+			or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+		_phase = Phase.MENU
+		_logo.hide()
+		_veil.show()
+		show_screen(_arrival_screen)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -802,8 +875,12 @@ static func _coop_host_recovery_dir(cfg: Dictionary) -> String:
 
 
 func _launch(cfg: Dictionary) -> void:
+	if _phase != Phase.MENU:
+		return
 	if not OS.has_feature("web") and OS.get_cmdline_user_args().has("--p04-g09"):
 		cfg["p04_g09"] = true
+	var play_solo: bool = cfg.get("mode") == "solo" and not cfg.has("save_dir") and not cfg.has("recovery") \
+			and not cfg.has(P04_PREVIEW.KEY)
 	if OS.get_cmdline_user_args().has("--coop-biomes-trial") and cfg.get("mode", "solo") != "solo":
 		cfg.merge(_parse_args(), false)
 	if not _puits_smoke.is_empty():
@@ -897,6 +974,19 @@ func _launch(cfg: Dictionary) -> void:
 				show_screen(&"room_switch")
 				return
 	cfg.merge(configured, true)
+	if play_solo and is_instance_valid(_refuge) and GameSettings.effects_scale() > 0.0 \
+			and not cfg.get("dev", false) and not cfg.has("net_test"):
+		_departure = cfg
+		_transition_time = 0.0
+		_phase = Phase.ZOOM
+		_veil.hide()
+		for screen: Control in _screens.values():
+			screen.hide()
+		return
+	_continue_launch(cfg)
+
+
+func _continue_launch(cfg: Dictionary) -> void:
 	if dry_run:
 		launch_requested.emit(cfg)
 		return
@@ -921,6 +1011,22 @@ var guide_cards: GuideCards
 var _cards_release_action: StringName = &""
 
 
+func _reveal(target: Node) -> void:
+	if _phase != Phase.TRANSFER:
+		return
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	target.add_child(layer)
+	var shade := ColorRect.new()
+	shade.color = Color.BLACK
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(shade)
+	var tween := layer.create_tween()
+	tween.tween_property(shade, "modulate:a", 0.0, 0.22)
+	tween.tween_callback(layer.queue_free)
+
+
 func _play_cards(cfg: Dictionary) -> void:
 	guide_cards = GuideCards.new()
 	guide_cards.biomes = bool(cfg.get("biomes", false))
@@ -930,6 +1036,7 @@ func _play_cards(cfg: Dictionary) -> void:
 		if not snap.is_empty():
 			guide_cards.biomes = TestArena.recovery_flow(snap) == "biomes"
 	add_child(guide_cards)
+	_reveal(guide_cards)
 	guide_cards.finished.connect(func() -> void: _after_cards(cfg))
 
 
@@ -1038,6 +1145,8 @@ func _start_arena(cfg: Dictionary) -> void:
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.
 	arena.generated_routes = bool(cfg.get("generated", false))
 	arena.biome_mode = bool(cfg.get("biomes", false))
+	# Refuge « bourg » : jeu normal en mode biomes (solo, hôte) ; l'invité suit l'hôte par l'instantané.
+	arena.refuge_bourg = (arena.biome_mode or cfg.get("coop_biomes_trial", false) == true) and cfg.get("mode", "solo") != "client"
 	arena.biome_rooms_enabled = bool(cfg.get("biome_rooms", false))
 	arena.experimental_biomes = bool(cfg.get("experimental_biomes", false))
 	if cfg.has("net_test"):
@@ -1049,6 +1158,8 @@ func _start_arena(cfg: Dictionary) -> void:
 	var tree := get_tree()
 	tree.root.add_child(arena)
 	tree.current_scene = arena
+	if guide_cards == null:
+		_reveal(arena)
 	if not organica_web:
 		ParcoursWeb.attach_if_requested(arena)  # jamais de robot sur le bouton d'essai Organica
 	if bool(cfg.get("fumee", false)) or cfg.has("fumee_puits"):

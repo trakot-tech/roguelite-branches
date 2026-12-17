@@ -18,6 +18,13 @@ const RANGE_X: float = 28.0
 const RANGE_Y: float = 40.0
 const CLOSE_DIST: float = 64.0
 const HOLD_LIMIT: float = 0.3
+## Halo (PNJ interactif le plus proche, même voie) : entrée / maintien en px, écart vertical de voie, avantage au sortant.
+const HALO_ENTER: float = 34.0
+const HALO_KEEP: float = 42.0
+const LANE_DY: float = 7.0
+const HALO_HYSTERESIS: float = 6.0
+## Proximité qui déclenche la bulle d'ambiance d'un PNJ non interactif (même voie).
+const AMBIENT_RANGE: float = 34.0
 const ADVANCE_ACTIONS: Array[StringName] = [&"interact", &"ui_accept", &"jump", &"attack"]
 ## Touches qui doivent être relâchées avant de rendre les commandes (suite, fermeture et actions de jeu voisines).
 const RELEASE_ACTIONS: Array[StringName] = [&"interact", &"ui_accept", &"jump", &"attack", &"ui_cancel", &"dodge", &"zone"]
@@ -27,6 +34,8 @@ var box: DialogueBox
 ## PNJ en conversation (null si aucune) et PNJ dont l'invite est affichée.
 var talking_to: NpcActor
 var target: NpcActor
+## PNJ qui porte le halo (null si aucun).
+var halo_npc: NpcActor
 var line_id: String = ""
 ## Début guidé (DebutGuide) : remplace la première conversation avec Vernelle pendant le guide ; null sinon.
 var guide: Node
@@ -131,11 +140,15 @@ func can_start(h: Hero) -> bool:
 
 
 func nearest_npc(h: Hero) -> NpcActor:
+	# Le PNJ qui porte le halo est l'interlocuteur : jamais un autre que celui que le joueur voit allumé.
+	if halo_npc != null and is_instance_valid(halo_npc) and halo_npc.is_inside_tree() and is_ancestor_ok(halo_npc) \
+			and absf(halo_npc.global_position.y - h.global_position.y) <= LANE_DY:
+		return halo_npc
 	var best: NpcActor = null
 	var best_d: float = INF
 	for node: Node in get_tree().get_nodes_in_group(NpcActor.GROUP):
 		var n := node as NpcActor
-		if n == null or not n.is_inside_tree() or n.is_queued_for_deletion() or n.npc_id == &"":
+		if n == null or not n.is_inside_tree() or n.is_queued_for_deletion() or n.npc_id == &"" or not n.is_interactive():
 			continue
 		if not is_ancestor_ok(n):
 			continue
@@ -150,8 +163,57 @@ func is_ancestor_ok(n: Node) -> bool:
 	return arena == null or (arena as Node).is_ancestor_of(n)
 
 
-func _physics_process(_delta: float) -> void:
+## PNJ interactif le plus proche de `feet` sur la même voie : entrée à HALO_ENTER, maintien jusqu'à HALO_KEEP pour
+## `current` (légère préférence au sortant, pas de scintillement). null si aucun. Fonction pure (testable).
+static func halo_pick(npcs: Array, feet: Vector2, current: NpcActor) -> NpcActor:
+	var nearest: NpcActor = null
+	var closest: float = INF
+	var kept: float = INF
+	for node: Variant in npcs:
+		var n := node as NpcActor
+		if n == null or not is_instance_valid(n) or not n.is_inside_tree() or n.npc_id == &"" or not n.is_interactive():
+			continue
+		if absf(n.global_position.y - feet.y) > LANE_DY:
+			continue
+		var dist: float = absf(n.global_position.x - feet.x)
+		if n == current and dist <= HALO_KEEP:
+			kept = dist
+		if dist <= HALO_ENTER and dist < closest:
+			nearest = n
+			closest = dist
+	if kept != INF and (nearest == null or kept < closest + HALO_HYSTERESIS):
+		return current
+	return nearest
+
+
+## Halos et bulles d'ambiance du héros local (visuel local : rien n'est envoyé, rien ne bloque la marche).
+func update_proximity(h: Hero, delta: float) -> void:
+	var npcs: Array = []
+	for node: Node in get_tree().get_nodes_in_group(NpcActor.GROUP):
+		if is_ancestor_ok(node):
+			npcs.append(node)
+	var ok: bool = _hero_ok(h)
+	var pick: NpcActor = null
+	if ok and not is_open() and not _blocked():
+		pick = halo_pick(npcs, h.global_position, halo_npc)
+	if pick != halo_npc:
+		if halo_npc != null and is_instance_valid(halo_npc):
+			halo_npc.set_halo(false)
+		halo_npc = pick
+	if halo_npc != null:
+		halo_npc.set_halo(true)
+	for node: Variant in npcs:
+		var n := node as NpcActor
+		if n == null or n.is_interactive():
+			continue
+		var near: bool = ok and absf(n.global_position.y - h.global_position.y) <= LANE_DY \
+			and absf(n.global_position.x - h.global_position.x) <= AMBIENT_RANGE
+		n.ambient_step(delta, near)
+
+
+func _physics_process(delta: float) -> void:
 	var h := local_hero()
+	update_proximity(h, delta)
 	var now: Dictionary = {}
 	for a: StringName in RELEASE_ACTIONS:
 		now[a] = pressed(a)

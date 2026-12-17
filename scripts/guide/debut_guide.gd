@@ -201,6 +201,13 @@ func dug_refuge() -> bool:
 	return (def.get("platforms", []) as Array).is_empty()
 
 
+## Abscisse du pantin : celle de la carte en cours (Refuge « bourg ») sinon la constante historique.
+func pantin_x() -> float:
+	if arena != null:
+		return float((arena.effective_def() as Dictionary).get("pantin_x", PANTIN_X))
+	return PANTIN_X
+
+
 func ground_y() -> float:
 	if arena != null:
 		var def: Dictionary = arena.effective_def()
@@ -380,7 +387,7 @@ func _host_props(in_refuge: bool) -> void:
 		return
 	var p := _pantin()
 	if p == null and not guided.is_empty():
-		pantin = arena._spawn(TestArena.DUMMY_SCENE, Vector2(PANTIN_X, ground_y())) as TrainingDummy
+		pantin = arena._spawn(TestArena.DUMMY_SCENE, Vector2(pantin_x(), ground_y())) as TrainingDummy
 		pantin.make_guide_pantin(BAG_OFFSET)
 	elif p != null and guided.is_empty():
 		# Plus personne n'est guidé : pantin et sac retirés (le sac ne vise plus personne, même armé).

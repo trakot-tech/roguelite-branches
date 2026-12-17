@@ -3,6 +3,25 @@
  "version": 1,
  "repliques": [
   {
+   "id": "forgeronne.accueil",
+   "pnj": "forgeronne",
+   "quand": {},
+   "priorite": 10,
+   "texte": [
+    "Pour le Puits, suis les flèches gravées vers l'est.",
+    "Les départs sont plus loin. La cour haute, elle, est au calme."
+   ]
+  },
+  {
+   "id": "forgeronne.repete",
+   "pnj": "forgeronne",
+   "quand": {},
+   "priorite": 5,
+   "texte": [
+    "Suis les flèches gravées vers l'est, tu ne peux pas te perdre."
+   ]
+  },
+  {
    "id": "vernelle.premiere.accueil",
    "pnj": "vernelle",
    "quand": {

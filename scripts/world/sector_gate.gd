@@ -168,7 +168,9 @@ func _draw() -> void:
 		_sheet = SectorDecor.prop("sector_gate")
 		if _sheet != null:
 			sb = _make_style(_sheet, is_open)
-	if sb != null:
+	if data.get("painted", false) == true:
+		pass  # porte dessinée par le décor (Refuge) : pas de cadre par-dessus, seul le libellé reste
+	elif sb != null:
 		draw_style_box(sb, Rect2(r.position - Vector2(3, 4), r.size + Vector2(6, 4)))
 	else:
 		draw_rect(r, Color(col, 0.12 if is_open else 0.25))

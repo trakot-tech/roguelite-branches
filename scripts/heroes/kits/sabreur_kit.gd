@@ -3,11 +3,24 @@ extends HeroKit
 ## Sabreur au katana [V] : combo libre au sol, attaque aérienne, onde tranchante à recharge.
 ## Kit et valeurs [P]/[T] (prototype J1-a).
 
+# Référence historique des suites/poses : les contacts normaux utilisent REPRISE_CONTACTS.
 const COMBO: Array[Dictionary] = [
 	{"damage": 8, "size": Vector2(30, 18), "lock": 0.20, "knockback": 40.0},
 	{"damage": 9, "size": Vector2(32, 18), "lock": 0.20, "knockback": 40.0},
 	{"damage": 16, "size": Vector2(38, 24), "lock": 0.30, "knockback": 160.0},
 ]
+# Production : 4 entrées, 7 contacts, budget de dégâts du pilote conservé (43).
+# Décalages à 60 Hz mesurés depuis l'entrée de chaque groupe, non depuis le début de la chaîne.
+const REPRISE_CONTACTS := [[5], [5], [3, 9], [5, 10, 15]]
+const REPRISE_DAMAGE := [[8], [9], [5, 5], [5, 5, 6]]
+const REPRISE_LOCKS := [10, 10, 15, 24]
+const REPRISE_WIDTH := [30.0, 32.0, 36.0, 43.0]
+const REPRISE_HEIGHT := [18.0, 18.0, 22.0, 24.0]
+var _reprise_chain: Dictionary = {}
+enum RepriseHeavy { NONE, LAUNCH, SLAM, CRESCENT }
+var _reprise_h_mode: int = RepriseHeavy.NONE
+var _reprise_h_ct: float = 0.0
+var _reprise_h_air: bool = false
 const COMBO_WINDOW: float = 0.45
 const GROUND_MOVE_FACTOR: float = 0.25
 const AIR_HIT: Dictionary = {"damage": 10, "size": Vector2(34, 30), "lock": 0.22, "knockback": 60.0}
@@ -51,7 +64,7 @@ const PRECISION_DAMAGE: int = 78
 const PRECISION_LOCK: float = 0.35
 const GUARD_MOVE_FACTOR: float = 0.3
 const FX_TIME: float = 0.1
-const ATTACK_POSES: Array[StringName] = [&"slash_up", &"slash_down", &"dash_exit", &"precision_cut"]
+const ATTACK_POSES: Array[StringName] = [&"slash_up", &"slash_down", &"dash_exit", &"precision_cut", &"reprise_salto"]
 const BLADE_COLOR := Color(0.86, 0.89, 0.94)
 
 ## Production 04, lot B02 : essai des enchaînements CCCC et CTT du Sabreur de base. Coupé par défaut.
@@ -93,8 +106,9 @@ const PILOT_H3_WINDUP: float = 12.0 / 60.0
 ## Dégâts totaux d'un combo complet au sol (utilisé par les tests et rapports).
 static func combo_total() -> int:
 	var total: int = 0
-	for hit: Dictionary in COMBO:
-		total += int(hit["damage"])
+	for group: Array in REPRISE_DAMAGE:
+		for damage: int in group:
+			total += damage
 	return total
 
 
@@ -126,16 +140,22 @@ func clear_links(hero: Hero = null) -> void:
 	_pilot_h3 = false
 	_pilot_f4 = false
 	_pending_strike = {}
+	_reprise_chain = {}
+	_reprise_h_mode = RepriseHeavy.NONE
+	_reprise_h_ct = 0.0
+	_reprise_h_air = false
 
 
 func open_dash_exit() -> void:
 	_dash_exit_window = COMBO_WINDOW
 
 
-func tick_links(_hero: Hero, delta: float) -> void:
+func tick_links(hero: Hero, delta: float) -> void:
 	_return_window = maxf(0.0, _return_window - delta)
 	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
 	_pilot_ct_window = maxf(0.0, _pilot_ct_window - delta)
+	_reprise_h_ct = maxf(0.0, _reprise_h_ct - delta)
+	_tick_reprise_chain(hero, delta)
 
 
 func link_state() -> Dictionary:
@@ -146,6 +166,10 @@ func link_state() -> Dictionary:
 		state["h3"] = _pilot_h3
 	if _pilot_f4:
 		state["f4"] = true
+	if not _reprise_chain.is_empty():
+		state["reprise_chain"] = _reprise_chain.duplicate()
+	if _reprise_h_mode != RepriseHeavy.NONE or _reprise_h_ct > 0.0:
+		state["rh"] = [_reprise_h_mode, _reprise_h_ct, _reprise_h_air]
 	return _store_pose(state)
 
 
@@ -163,6 +187,15 @@ func restore_links(state: Dictionary) -> void:
 	_pilot_ct_window = ct if ct is float else 0.0
 	_pilot_h3 = h3 if h3 is bool else false
 	_pilot_f4 = state.get("f4", false) == true
+	_restore_reprise_chain(state.get("reprise_chain", {}))
+	var reprise: Variant = state.get("rh", [])
+	_reprise_h_mode = RepriseHeavy.NONE
+	_reprise_h_ct = 0.0
+	_reprise_h_air = false
+	if reprise is Array and reprise.size() == 3:
+		_reprise_h_mode = clampi(int(reprise[0]), RepriseHeavy.NONE, RepriseHeavy.CRESCENT)
+		_reprise_h_ct = clampf(float(reprise[1]), 0.0, 1.0)
+		_reprise_h_air = reprise[2] == true
 	_restore_pose(state, ATTACK_POSES)
 
 
@@ -191,7 +224,9 @@ func primary(hero: Hero) -> bool:
 		return _riposte(hero)
 	var dash_exit: bool = _dash_exit_window > 0.0 and hero.intent.attack_pressed
 	var grounded: bool = hero.is_on_floor()
-	var combo: Array[Dictionary] = PILOT_COMBO if pilot_p04 else COMBO
+	if not pilot_p04 and grounded and not dash_exit:
+		return _start_reprise_chain(hero)
+	var combo: Array[Dictionary] = PILOT_COMBO
 	var step: int = combo.size() - 1 if _return_window > 0.0 else mini(hero.combo_step, combo.size() - 1)
 	var hit: Dictionary = combo[step] if grounded and not dash_exit else AIR_HIT
 	clear_links()
@@ -228,6 +263,87 @@ func primary(hero: Hero) -> bool:
 	if not hero.replaying:
 		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME, "attack_pose": pose != &""})
 	return true
+
+
+func _start_reprise_chain(hero: Hero) -> bool:
+	var step: int = 3 if _return_window > 0.0 else clampi(hero.combo_step, 0, 3)
+	var tier: int = hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
+	var vertical: int = _held_vertical(hero)
+	clear_links()
+	_reprise_chain = {"group": step, "next": 0, "elapsed": 0.0,
+		"facing": hero.facing, "vertical": vertical, "tier": tier, "mastery_paid": false}
+	var duration: float = float(REPRISE_LOCKS[step]) / 60.0
+	# Pas de pas piloté : l'enchaînement reste au sol et ne change pas d'orientation au milieu d'un coup.
+	hero.combo_step = step
+	hero.lock(duration, 0.0, _vertical_pose(vertical), hero.facing)
+	hero.advance_combo(duration + COMBO_WINDOW + 0.035 * tier, 4)
+	return true
+
+
+func _restore_reprise_chain(value: Variant) -> void:
+	_reprise_chain = {}
+	if not value is Dictionary or value.is_empty():
+		return
+	var group: int = int(value.get("group", -1))
+	var next: int = int(value.get("next", -1))
+	if group < 0 or group >= REPRISE_CONTACTS.size() or next < 0 or next >= REPRISE_CONTACTS[group].size():
+		return
+	_reprise_chain = {"group": group, "next": next,
+		"elapsed": clampf(float(value.get("elapsed", 0.0)), 0.0, 1.0),
+		"facing": 1 if int(value.get("facing", 1)) >= 0 else -1,
+		"vertical": clampi(int(value.get("vertical", 0)), -1, 1),
+		"tier": clampi(int(value.get("tier", 0)), 0, 8), "mastery_paid": value.get("mastery_paid", false) == true}
+
+
+func _tick_reprise_chain(hero: Hero, delta: float) -> void:
+	if _reprise_chain.is_empty():
+		return
+	if hero.state != Hero.State.LOCKED or hero.act != Hero.Act.NONE or not hero.is_on_floor():
+		_reprise_chain = {}
+		return
+	var group: int = _reprise_chain["group"]
+	var contacts: Array = REPRISE_CONTACTS[group]
+	var next: int = _reprise_chain["next"]
+	_reprise_chain["elapsed"] = float(_reprise_chain["elapsed"]) + delta
+	while next < contacts.size() and float(_reprise_chain["elapsed"]) + 0.00001 >= float(contacts[next]) / 60.0:
+		_reprise_contact(hero, group, next, _reprise_chain)
+		next += 1
+		# Une réaction synchrone de la cible peut interrompre ou réinitialiser le porteur.
+		if _reprise_chain.is_empty():
+			return
+	if next == contacts.size():
+		_reprise_chain = {}
+	else:
+		_reprise_chain["next"] = next
+
+
+func _reprise_contact(hero: Hero, group: int, index: int, strike: Dictionary) -> void:
+	var direction: int = strike["facing"]
+	var vertical: int = strike["vertical"]
+	var size := Vector2(float(REPRISE_WIDTH[group]) + 2.0 * int(strike["tier"]), float(REPRISE_HEIGHT[group]))
+	if vertical != 0:
+		size = Vector2(size.y, size.x)
+	var center := Vector2(float(direction) * (6.0 + size.x / 2.0), -15.0)
+	if vertical != 0:
+		center = Vector2(0, -15.0 + vertical * (6.0 + size.y / 2.0))
+	var final: bool = group == 3 and index == 2
+	var impulse: float = 160.0 if final else (40.0 if group < 2 else 12.0)
+	var info := DamageInfo.from_player(hero.player_slot, int(REPRISE_DAMAGE[group][index]),
+		&"sabreur_slash", Vector2(direction * impulse, -20.0 if final else 0.0))
+	if final:
+		info.tag = &"finisher"
+	if not hero.predicting and not hero.predicted and not hero.replaying and hero.multiplayer.is_server():
+		# La maîtrise compte une commande ayant réellement touché, pas chaque sous-impact.
+		var mastery_before: Array[int] = hero.mastery.snapshot()
+		var track: int = -1 if strike["mastery_paid"] else Hero.RunMastery.Track.PRIMARY
+		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, track)
+		if track >= 0 and hero.mastery.snapshot() != mastery_before:
+			strike["mastery_paid"] = true
+	if not hero.replaying and GameSettings.effects_scale() > 0.0:
+		_fx.append({"cut": center, "direction": direction, "tilt": index, "group": group,
+			"t": FX_TIME * (1.8 if final else 1.25)})
+	if not hero.predicting and not hero.replaying and index > 0:
+		Sfx.play(&"swing", 0.8 if final else 1.15)
 
 
 func _riposte(hero: Hero) -> bool:
@@ -321,6 +437,20 @@ func parry_fx(perfect: bool) -> void:
 func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
+	if not pilot_p04 and hero.is_on_floor():
+		var branch: int = RepriseHeavy.NONE
+		if _reprise_h_ct > 0.0:
+			branch = RepriseHeavy.SLAM
+		elif hero.combo_window_open():
+			if hero.combo_step == 1:
+				branch = RepriseHeavy.LAUNCH
+			elif hero.combo_step == 3:
+				branch = RepriseHeavy.CRESCENT
+		if branch != RepriseHeavy.NONE:
+			hero.begin_act(Hero.Act.CHARGE, 0.0)
+			clear_links()
+			_reprise_h_mode = branch
+			return true
 	var link: bool = hero.combo_window_open()
 	var h3: bool = pilot_p04 and _pilot_ct_window > 0.0
 	var f4: bool = pilot_p04 and pilot_b04 and link and hero.combo_step == 3 and _return_window <= 0.0 \
@@ -345,6 +475,9 @@ func heavy(hero: Hero) -> bool:
 func tick_act(hero: Hero, delta: float) -> void:
 	var before: float = hero.act_time
 	hero.act_time += delta
+	if _reprise_h_mode != RepriseHeavy.NONE:
+		_reprise_h_tick(hero, before)
+		return
 	if hero.act == Hero.Act.GUARD:
 		if hero.act_time >= Hero.PARRY_TIME:
 			hero.cancel_act()
@@ -373,6 +506,78 @@ func tick_act(hero: Hero, delta: float) -> void:
 		hero.cancel_act()
 	else:
 		hero.velocity.y = PLUNGE_SPEED
+
+
+func _reprise_h_tick(hero: Hero, before: float) -> void:
+	match _reprise_h_mode:
+		RepriseHeavy.LAUNCH:
+			if not hero.is_on_floor():
+				hero.cancel_act()
+				return
+			if hero.act_time + 0.00001 >= 10.0 / 60.0:
+				var center := Vector2(hero.facing * 20.0, -24.0)
+				var size := Vector2(48, 60)
+				var victims: Dictionary = {}
+				var authority: bool = not hero.predicting and not hero.predicted and not hero.replaying and hero.multiplayer.is_server()
+				if authority:
+					for enemy: Enemy in Combat.enemies_in_rect(hero, Rect2(hero.global_position + center - size / 2.0, size)):
+						if not (enemy is TierBoss) and not (enemy is BossDraft):
+							victims[enemy] = enemy.health.hp
+				var knock := Vector2(hero.facing * 28.0, -420.0)
+				var info := DamageInfo.from_player(hero.player_slot, HEAVY_HIT["damage"],
+					&"sabreur_combo_launch", knock)
+				_end_act(hero, {"lock": 6.0 / 60.0}, size, center, info, GUARD_BREAK, &"slash_up")
+				for enemy: Enemy in victims:
+					if is_instance_valid(enemy) and enemy.is_alive() and enemy.health.hp < int(victims[enemy]):
+						enemy.velocity.y = minf(enemy.velocity.y, knock.y)
+				_reprise_h_ct = COMBO_WINDOW
+		RepriseHeavy.SLAM:
+			if before <= 0.0:
+				hero.velocity.y = -755.0
+				set_locked_pose(&"reprise_salto", hero.facing)
+				return
+			if not hero.is_on_floor():
+				_reprise_h_air = true
+				# Même apex avec ou sans saut tenu : Hero a appliqué la gravité avant le kit.
+				if hero.velocity.y < 0.0 and hero.intent.jump_held:
+					hero.velocity.y += hero.data.gravity * (hero.data.low_jump_gravity_mult - 1.0) / 60.0
+				if hero.act_time >= 0.43:
+					set_locked_pose(&"slash_down", hero.facing)
+				if hero.velocity.y > 0.0 and hero.act_time > 0.43:
+					hero.velocity.y = maxf(hero.velocity.y, PLUNGE_SPEED)
+				if hero.act_time > PLUNGE_MAX:
+					hero.cancel_act()
+			elif _reprise_h_air:
+				var info := DamageInfo.from_player(hero.player_slot, PLUNGE_HIT["damage"],
+					&"sabreur_combo_slam", Vector2(hero.facing * 72.0, 42.0))
+				_end_act(hero, PLUNGE_HIT, Vector2(116, 36), Vector2(0, -15), info,
+					GUARD_BREAK, &"slash_down", true)
+				if not hero.replaying and GameSettings.effects_scale() > 0.0:
+					_fx.append({"ground_wave": true, "t": 0.24})
+			elif hero.act_time > 0.10:
+				hero.cancel_act()
+		RepriseHeavy.CRESCENT:
+			if not hero.is_on_floor():
+				hero.cancel_act()
+				return
+			if hero.act_time + 0.00001 >= 0.30:
+				var direction: int = hero.facing
+				hero.cancel_act()
+				hero.lock(0.25, 0.0, &"precision_cut", direction)
+				if hero.predicting or hero.predicted or hero.replaying or not hero.multiplayer.is_server():
+					return
+				var projectile := Projectile.new()
+				projectile.radius = 15.0
+				projectile.crescent_facing = direction
+				projectile.mastery_owner = hero
+				var info := DamageInfo.from_player(hero.player_slot, CHARGED_HIT["damage"], &"sabreur_crescent",
+					Vector2(direction * 120.0, -20.0))
+				info.tag = &"finisher"
+				projectile.setup(Vector2(direction * 360.0, 0.0), info, 0.49, BLADE_COLOR)
+				hero.get_parent().add_child(projectile)
+				projectile.global_position = hero.global_position + Vector2(direction * 17.0, -18.0)
+				hero.gesture.emit(&"heavy")
+				Sfx.play(&"break", 0.85)
 
 
 func _heavy_strike(hero: Hero, charged: bool) -> void:
@@ -410,7 +615,7 @@ func _end_act(hero: Hero, hit: Dictionary, size: Vector2, center: Vector2, info:
 	info.tag = tag
 	hero.cancel_act()
 	hero.lock(hit["lock"], 0.0, pose)
-	if not hero.predicting and not hero.replaying:
+	if not hero.predicting and not hero.predicted and not hero.replaying and hero.multiplayer.is_server():
 		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 	if not hero.replaying:
 		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5, "attack_pose": pose != &""})
@@ -484,9 +689,9 @@ func draw(hero: Hero) -> void:
 	var f: float = hero.facing
 	if not hero.sprite_drawn:  # katana géométrique (repli sans planche)
 		hero.draw_line(Vector2(f * 5, -13), Vector2(f * 17, -22), BLADE_COLOR, 2.0)
-	if hero.act == Hero.Act.CHARGE:
+	if hero.act == Hero.Act.CHARGE and _reprise_h_mode in [RepriseHeavy.NONE, RepriseHeavy.CRESCENT]:
 		# Jauge de charge : arc clair qui se ferme, plein et plus épais quand le coup chargé est prêt.
-		var ratio: float = clampf(hero.act_time / CHARGE_TIME, 0.0, 1.0)
+		var ratio: float = clampf(hero.act_time / (0.30 if _reprise_h_mode == RepriseHeavy.CRESCENT else CHARGE_TIME), 0.0, 1.0)
 		draw_charge(hero, ratio)
 	elif hero.act == Hero.Act.GUARD:
 		# Garde : arc devant le héros, épais et clair tant que la parade parfaite est possible.
@@ -499,7 +704,32 @@ func draw(hero: Hero) -> void:
 		hero.draw_arc(Vector2(0, -38), 3.0, 0.0, TAU, 8, BLADE_COLOR, 2.0)
 	var effects: float = GameSettings.effects_scale()
 	for fx: Dictionary in _fx:
-		if fx.has("spark"):
+		if fx.has("ground_wave"):
+			var time: float = clampf(float(fx["t"]) / 0.24, 0.0, 1.0)
+			var radius: float = lerpf(56.0, 8.0, time)
+			var alpha: float = effects * time
+			for side: int in [-1, 1]:
+				var mid := Vector2(side * radius * 0.65, -12.0 * time)
+				hero.draw_polyline(PackedVector2Array([Vector2.ZERO, mid, Vector2(side * radius, -2.0)]),
+					Color(1.0, 0.79, 0.48, alpha), 2.0)
+		elif fx.has("cut"):
+			if effects <= 0.0:
+				continue
+			var at: Vector2 = fx["cut"]
+			var direction: float = float(fx["direction"])
+			var group: int = fx["group"]
+			var tilt: int = fx["tilt"]
+			var slope: float = -1.0 if tilt % 2 == 0 else 1.0
+			var reach: float = 19.0 if group >= 2 else 13.0
+			var dy: float = 10.0 if tilt < 2 else 3.0
+			var a := at + Vector2(-direction * reach, dy * slope)
+			var b := at + Vector2(direction * reach, -dy * slope)
+			var midpoint := (a + b) / 2.0 + Vector2(0, -4.0)
+			var alpha := minf(1.0, float(fx["t"]) / FX_TIME) * effects
+			hero.draw_colored_polygon(PackedVector2Array([a, midpoint + Vector2(0, -2), b,
+				midpoint + Vector2(0, 2)]), Color(0.98, 0.75, 0.38, alpha))
+			hero.draw_polyline(PackedVector2Array([a, midpoint, b]), Color(1.0, 0.94, 0.78, alpha), 1.0)
+		elif fx.has("spark"):
 			var at := Vector2(f * 16.0, -17.0)
 			var reach: float = 14.0 if fx["spark"] else 7.0
 			for k: int in 6:

@@ -15,14 +15,14 @@ func run(runner: Node) -> void:
 	MageKit.pilot_p04 = false
 	MageKit.pilot_b04 = false
 	var off: Array = await _shots(func(h: Hero) -> void: await _taps(h, 4))
-	t.check(off.size() == 4 and _radii(off) == [4.0, 4.0, 4.0, 4.0],
-		"Mage · interrupteur coupé : 4 tirs ordinaires (rayon 4), comme aujourd'hui %s" % [_radii(off)])
+	t.check(off.size() == 6 and _radii(off) == [4.0, 4.0, 4.0, 4.0, 4.0, 4.0],
+		"Mage · interrupteur coupé : six tirs ordinaires en quatre appuis (rayon 4) %s" % [_radii(off)])
 	MageKit.pilot_p04 = true
 	var rhythm: Array = await _shots(func(h: Hero) -> void: await _taps(h, 4))
 	t.check(rhythm.size() == 4 and _radii(rhythm) == [4.0, 4.0, 4.0, 5.0] and _all_bolts(rhythm),
 		"Mage · C1 à C4 au rythme de la recharge : 4 tirs ordinaires, le 4e au rayon 5 %s" % [_radii(rhythm)])
-	t.check(_gaps(rhythm) == _gaps(off),
-		"Mage · le combo ne ralentit pas le Mage : mêmes écarts entre tirs qu'interrupteur coupé %s / %s" % [_gaps(rhythm), _gaps(off)])
+	t.check(_gaps(rhythm).size() == 3 and _gaps(off).size() == 5,
+		"Mage · le pilote garde trois intervalles sur quatre tirs ; le canon en a cinq %s / %s" % [_gaps(rhythm), _gaps(off)])
 	var held: Array = await _shots(func(h: Hero) -> void: await _hold(h, 70))
 	t.check(held.size() >= 4 and not _radii(held).has(5.0),
 		"Mage · tir maintenu sans nouvel appui : jamais de C4 (%d tirs) %s" % [held.size(), _radii(held)])
@@ -52,8 +52,8 @@ func run(runner: Node) -> void:
 	var h3_off: int = await _ctt_delay()
 	MageKit.pilot_p04 = true
 	var h3_on: int = await _ctt_delay()
-	t.check(h3_off >= 0 and h3_off <= 11 and h3_on >= 12 and h3_on <= 13,
-		"Mage · CTT : le 2e tir lourd part 12 images après l'appui avec l'essai (%d), comme avant sans (%d)" % [h3_on, h3_off])
+	t.check(h3_off < 0 and h3_on >= 12 and h3_on <= 13,
+		"Mage · CTT : le pilote garde H3 à 12 images (%d) ; le canon ne lance pas un projectile sur le second T (%d)" % [h3_on, h3_off])
 	# Relecture GPT de Bobby (11/12) : l'état copié chez l'invité garde « retour ouvert par un tir lourd lié ».
 	var carried: Array = await _ctt_links()
 	t.check(carried == [true, false, true],

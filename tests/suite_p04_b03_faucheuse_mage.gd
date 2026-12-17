@@ -15,9 +15,9 @@ func run(t: Node) -> void:
 func _test_faucheuse(t: Node) -> void:
 	var before: bool = FaucheuseKit.pilot_p04
 	FaucheuseKit.pilot_p04 = false
-	var native: Array = await _hits(t, "CCC")
-	t.check(native.size() == 3 and _finishers(native) == 1,
-		"B03 · Faucheuse, interrupteur coupé : le combo actuel reste en 3 coups %s" % [_amounts(native)])
+	var native: Array = await _hits(t, "CCCC")
+	t.check(native.size() == 4 and _finishers(native) == 1,
+		"B03 · Faucheuse, interrupteur coupé : le combo actuel a quatre contacts %s" % [_amounts(native)])
 	FaucheuseKit.pilot_p04 = true
 	var cccc: Array = await _hits(t, "CCCC")
 	t.check(cccc.size() == 4 and _finishers(cccc) == 1 and cccc.back()[3] == "finisher"

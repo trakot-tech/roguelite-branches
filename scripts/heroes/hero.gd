@@ -81,6 +81,20 @@ var _revive_target: Hero
 
 var intent := HeroIntent.new()
 var state: State = State.NORMAL
+## Corde (Puits Cloisons) : zone où les pieds peuvent grimper (vide = aucune corde dans la salle).
+## Posée par l'arène au chargement de la salle, chez l'hôte comme chez l'invité.
+var rope: Rect2 = Rect2()
+## Sens de la sortie en haut de la corde (+1 : vers la droite).
+var rope_exit_dir: int = 1
+var on_rope: bool = false
+## Corde de la salle courante, posée par l'arène : vaut aussi pour un héros créé après le chargement (invité tardif).
+static var sector_rope: Rect2 = Rect2()
+var _rope_exit_time: float = 0.0
+const ROPE_EXIT_TIME := 0.4
+const ROPE_SPEED := 146.0
+const ROPE_TOP_IMPULSE := 232.0
+const ROPE_TOP_PUSH := 90.0
+const ROPE_RELEASE_PUSH := 110.0
 var facing: int = 1
 var combo_step: int = 0
 var primary_cd := Cooldown.new()
@@ -531,6 +545,10 @@ func movement_state() -> Array:
 			links["b3_input"] = [_b3_inputs.duplicate(), _b3_head_ticks, _b3_in_heavy, _b3_promoted]
 		if _b3_input_on() and _b3_dodge_c:
 			links["b3_dodge_c"] = true
+		if on_rope:
+			links["rope"] = true
+		if _rope_exit_time > 0.0:
+			links["rope_exit"] = _rope_exit_time
 		if not links.is_empty():
 			movement.append(links)
 	return movement
@@ -580,6 +598,9 @@ func set_movement_state(m: Array) -> void:
 		var payload: Variant = m[33] if m.size() > 33 else null
 		var links: Dictionary = payload if payload is Dictionary else {}
 		_attack_first = links.get("m02_af", false) == true
+		on_rope = links.get("rope", false) == true
+		var exit_left: Variant = links.get("rope_exit", 0.0)
+		_rope_exit_time = float(exit_left) if exit_left is float or exit_left is int else 0.0
 		_restore_b3_inputs(links.get("b3_input"))
 		_b3_dodge_c = _b3_input_on() and links.get("b3_dodge_c", false) == true
 		_b4_restore_links(links.get("b4_heavy"))
@@ -687,7 +708,9 @@ func step(delta: float) -> void:
 				_attack_first = false
 			_heavy_buffer = ATTACK_BUFFER if m02 else HEAVY_BUFFER
 
-	if state == State.DEAD or state == State.HURT:
+	if _rope_step(delta):
+		pass  # sur la corde : ni attaque, ni esquive, ni gravité
+	elif state == State.DEAD or state == State.HURT:
 		_process_passive(delta)
 	elif state == State.DODGE:
 		_process_dodge(delta)
@@ -735,6 +758,53 @@ func step(delta: float) -> void:
 	if _b4_preparation > 0 or _b4_recovery > 0 or _b4_refused != Vector4i.ZERO or _b4_predicted_flight > 0:
 		_b4_finish_step()
 	queue_redraw()
+
+
+## Corde : Haut pour l'attraper quand les pieds sont dans la zone, Haut/Bas pour grimper, Saut pour lâcher.
+## Arrivé en haut, le héros est lancé vers la margelle (rope_exit_dir). Renvoie vrai tant qu'il grimpe.
+func _rope_step(delta: float) -> bool:
+	var zone: Rect2 = rope if rope.has_area() else sector_rope
+	if _rope_exit_time > 0.0:
+		# Élan de sortie maintenu jusqu'à la margelle, même avec Haut seul.
+		_rope_exit_time = maxf(0.0, _rope_exit_time - delta)
+		velocity.x = float(rope_exit_dir) * maxf(absf(velocity.x), ROPE_TOP_PUSH)
+		if is_on_floor() and velocity.y >= 0.0:
+			_rope_exit_time = 0.0
+	if not zone.has_area() or state != State.NORMAL or dialogue_lock or intent.talking:
+		on_rope = false
+		return false
+	var inside: bool = zone.grow(1.0).has_point(global_position)
+	if not on_rope:
+		if not inside or intent.aim.y > -0.5 or velocity.y < -1.0:
+			return false
+		on_rope = true
+		_jump_buffer = 0.0
+		_coyote = 0.0
+	if not inside:
+		on_rope = false
+		return false
+	global_position.x = zone.get_center().x
+	if _jump_buffer > 0.0:
+		on_rope = false
+		_jump_buffer = 0.0
+		var side: int = signi(int(signf(intent.move))) if absf(intent.move) > 0.2 else facing
+		facing = side if side != 0 else facing
+		velocity = Vector2(ROPE_RELEASE_PUSH * facing, -data.jump_velocity * 0.5)
+		return true
+	var climb: float = clampf(intent.aim.y, -1.0, 1.0)
+	if absf(climb) < 0.3:
+		climb = 0.0
+	velocity = Vector2(0.0, climb * ROPE_SPEED)
+	_attack_buffer = 0.0
+	_heavy_buffer = 0.0
+	if climb < 0.0 and global_position.y <= zone.position.y + 2.0:
+		on_rope = false
+		facing = rope_exit_dir
+		velocity = Vector2(ROPE_TOP_PUSH * rope_exit_dir, -ROPE_TOP_IMPULSE)
+		_rope_exit_time = ROPE_EXIT_TIME
+	elif climb > 0.0 and is_on_floor():
+		on_rope = false
+	return true
 
 
 ## Conversation avec un PNJ : aucune commande ne passe (sauf le drapeau de conversation lui-même), tampons de saut et

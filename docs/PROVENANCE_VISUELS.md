@@ -8,6 +8,12 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | Fichier | Origine | Licence ou type |
 | --- | --- | --- |
 | `art/LICENSE.md` | Documentation du dépôt | Documentation |
+| `art/decor/puits_cloisons/arc.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/calcite.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/lampe.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/margelle.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/roche_ouvrage.webp` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/seau.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/enemies/_sources/atlas.png` | Génération ChatGPT / ImageGen · 5c14699 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/esprit.png` | Génération ChatGPT / ImageGen · docs/ESPRIT_LOT2_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
@@ -306,6 +312,12 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/npcs/cabre/cabre_portrait.png.import` | Fiche d’import Godot de `npcs/cabre/cabre_portrait.png` | Métadonnées |
 | `art/npcs/cabre/cabre_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/cabre/cabre_sheet.png.import` | Fiche d’import Godot de `npcs/cabre/cabre_sheet.png` | Métadonnées |
+| `art/npcs/forgeronne/forgeronne_portrait.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_pose_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_pose_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_pose_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_pose_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_sheet.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/lisandre/lisandre_portrait.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/lisandre/lisandre_portrait.png.import` | Fiche d’import Godot de `npcs/lisandre/lisandre_portrait.png` | Métadonnées |
 | `art/npcs/lisandre/lisandre_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -314,6 +326,11 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/npcs/neve/neve_portrait.png.import` | Fiche d’import Godot de `npcs/neve/neve_portrait.png` | Métadonnées |
 | `art/npcs/neve/neve_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/neve/neve_sheet.png.import` | Fiche d’import Godot de `npcs/neve/neve_sheet.png` | Métadonnées |
+| `art/npcs/residente/residente_pose_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/residente/residente_pose_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/residente/residente_pose_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/residente/residente_pose_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/residente/residente_sheet.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/tracelin/tracelin_portrait.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/tracelin/tracelin_portrait.png.import` | Fiche d’import Godot de `npcs/tracelin/tracelin_portrait.png` | Métadonnées |
 | `art/npcs/tracelin/tracelin_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -385,3 +402,37 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/props/training_dummy.png.import` | Fiche d’import Godot de `props/training_dummy.png` | Métadonnées |
 | `art/props/water_reserve.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/water_reserve.png.import` | Fiche d’import Godot de `props/water_reserve.png` | Métadonnées |
+| `art/refuge/ambiance_glow.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/branches_wordmark_epique.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forge_pose_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forge_pose_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forge_pose_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forge_pose_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forgeronne.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/hab_pose_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/hab_pose_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/hab_pose_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/hab_pose_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/physical.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_00.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_01.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_02.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_03.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_04.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_05.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_06.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_07.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_08.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_09.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_10.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_11.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/pnj_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/pnj_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/pnj_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/porteur_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/porteur_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/porteur_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/porteur_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/puits_lueur.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/puits_roche_recadre.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 · recadrage 108 × 160 (532, 560) de puits_roche.png | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/sol_raccord.png` | Raccord généré à partir de refuge/physical.png (GPT de Bobby) → tools/gen_refuge_raccord_sol.gd | [CC BY 4.0](../art/LICENSE.md) |

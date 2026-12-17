@@ -29,6 +29,9 @@ const MAGE: HeroData = preload("res://data/heroes/mage.tres")
 const FAUCHEUSE: HeroData = preload("res://data/heroes/faucheuse.tres")
 const HERO_SCENE: PackedScene = preload("res://scenes/heroes/hero.tscn")
 const DUMMY_SCENE: PackedScene = preload("res://scenes/enemies/training_dummy.tscn")
+## Mannequin d'entraînement du Refuge (recul, pause d'impact, éclats, son ; GPT de Bobby, CB-20261217-04).
+const REFUGE_DUMMY_SCENE: PackedScene = preload("res://scenes/enemies/refuge_training_dummy.tscn")
+const REFUGE_BACKDROP: Script = preload("res://scripts/visual/refuge_backdrop.gd")
 const GRUNT_SCENE: PackedScene = preload("res://scenes/enemies/grunt.tscn")
 const BOSS_SCENE: PackedScene = preload("res://scenes/enemies/boss_draft.tscn")
 const LANCEUR_SCENE: PackedScene = preload("res://scenes/enemies/lanceur.tscn")
@@ -124,6 +127,9 @@ var generated_routes: bool = false
 ## Refonte V4 (essai, solo) : les expéditions suivent le NOUVEAU déroulé (Refuge → Puits → boss du biome), sans
 ## communautés. Choisi au menu ; faux par défaut et dans tous les tests historiques.
 var biome_mode: bool = false
+## Refuge « bourg » (RefugeBourg : 2560 px, heure bleue, puits) à la place de l'ancien Refuge de 960 px. Faux par défaut et dans les
+## tests historiques ; le menu l'active avec le mode biomes (solo, hôte) ; l'invité suit l'hôte (clé « bourg » de l'instantané).
+var refuge_bourg: bool = false
 var coop_biomes_active: bool = false
 var _new_coop_biomes: bool = false
 var _coop_sector_profile_rewards: Dictionary = {}
@@ -165,6 +171,16 @@ const ROUTE_ENCOUNTERS: String = "route_encounters"
 ## Refonte : sortie physique du refuge vers chaque biome de départ (WorldGraph.starts(), même ordre).
 ## La troisième (Forêt) n'existe pas dans l'ancien refuge : elle est ajoutée au sol, entre les deux autres.
 const BIOME_EXITS: Array[StringName] = [&"exit_a", &"exit_b", &"exit_c"]
+## Parcours des Puits (17/12) : une seule grande carte « Cloisons », entrée par la chute depuis le Refuge, sortie par la
+## corde vers la Forêt. ROUTE_AUTO = parcours réel, sauf essais réseau, fumée d'export et tests (plan historique).
+const ROUTE_AUTO: int = 0
+const ROUTE_CLOISONS: int = 1
+const ROUTE_HISTORIQUE: int = -1
+## Les suites de tests de l'ancien plan des Puits (test_runner.gd) le posent à vrai ; la suite du nouveau parcours force
+## `cloisons_route = ROUTE_CLOISONS` sur son arène.
+static var historical_puits_default: bool = false
+var cloisons_route: int = ROUTE_AUTO
+var _cloisons_refused_visit: int = -1
 const FOREST_GATE: Dictionary = {"id": &"exit_c", "rect": Rect2(600, 260, 40, 60), "to": &"b1", "entry": "from_refuge",
 	"label": "", "requires_clear": true}
 ## J8-b u6b : quand generated_routes est vrai, la carte d'un secteur généré vient par défaut du RÉSERVOIR de
@@ -1898,8 +1914,14 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if id == BiomeLayout.ORGANICA_WAITING and not _is_remote_view() and not _organica_waiting_valid(run):
 		return
 	var room: Dictionary = verified_room
+	# Puits « Cloisons » : carte unique des Puits (entrée par la chute du Refuge, sortie par la corde vers la Forêt).
+	var cloisons: bool = id == PuitsCloisons.ID  # données fixes : l’invité construit la même carte que l’hôte
+	if cloisons:
+		room = PuitsCloisons.def()
+		if room.is_empty():
+			return
 	var trial_guest_room: bool = _is_remote_view() and coop_biomes_active and not ENCOUNTERS.has(id)
-	if not ENCOUNTERS.has(id) and not trial_guest_room:
+	if not ENCOUNTERS.has(id) and not trial_guest_room and not cloisons:
 		if not biome_run or not (_solo_biome_rooms() or coop_biomes_active):
 			return
 		if id == BiomeLayout.SECRET and not BiomeRoomState.secret_open(run):
@@ -2018,9 +2040,17 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			def = sdef
 			_current_def = sdef
 			current_gen = (sdef["gen"] as Dictionary).duplicate()
+	# Refuge « bourg » : carte de 2560 px (RefugeBourg), mêmes données pour l'hôte, le solo et l'invité.
+	var bourg: bool = id == SectorDefs.START and refuge_bourg and room.is_empty() and not geolier_test and not _client_loading
+	if bourg:
+		def = RefugeBourg.def()
+		_current_def = def
+		current_gen = {}
 	if not _client_loading and (entry == "" or not def["entries"].has(entry)):
 		entry = SectorDefs.default_entry(id) if room.is_empty() else (def["entries"] as Dictionary).keys()[0]
-	if not room.is_empty() and coop_biomes_active:
+	if cloisons and coop_biomes_active:
+		current_gen = _client_gen if trial_guest_room else PuitsCloisons.identity(entry)
+	elif not room.is_empty() and coop_biomes_active:
 		current_gen = _client_gen if trial_guest_room else _coop_room_identity(id, entry, def)
 	if net.is_host() and (coop_biomes_active or not current_gen.is_empty()):
 		net.host_begin_map_visit()
@@ -2029,7 +2059,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		run["final_flow"] = _new_final_flow().to_dict()
 	var returns := _room_returns()
 	var room_state := BiomeRoomState.read(run, id) if returns else {}
-	if not room.is_empty() and not _restoring and not trial_guest_room:
+	if not room.is_empty() and not _restoring and not trial_guest_room and not cloisons:
 		var visited: Dictionary = run.get("rooms_visited", {})
 		visited[String(id)] = true
 		run["rooms_visited"] = visited
@@ -2108,7 +2138,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	# J8-b u7 : site fixe habillé en terrain — grille VISUELLE distincte ; collisions, cadre, bornes caméra,
 	# sorties et placements restent ceux de la définition J7 (aucun rectangle coloré, aucune tuile par bloc).
 	var site_grid: TerrainGrid = null
-	if generated_routes and terrain == null and site_skin_enabled and SiteGrid.has_site(id):
+	if generated_routes and terrain == null and site_skin_enabled and not bourg and SiteGrid.has_site(id):
 		site_grid = _site_grid(id, def)
 	var skinned: bool = terrain != null or site_grid != null
 	_organica_habillage = null
@@ -2145,6 +2175,12 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 				painted.name = "Backdrop"
 				terrain_skin.use_painted_backdrop(painted)
 				_decor_place = place  # obstacles destructibles : même lieu que le fond
+	elif cloisons:
+		_decor_place = &""
+		level.add_child(PuitsCloisonsDecor.new())
+	elif bourg:
+		_decor_place = &""
+		level.add_child(REFUGE_BACKDROP.new())
 	elif _organica_habillage == null:
 		_add_backdrop(width, height, def["tint"], id)
 	if not in_block:
@@ -2152,6 +2188,10 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			_add_block(rect, false, not skinned)
 		for rect: Rect2 in def["platforms"]:
 			_add_block(rect, true, not skinned)
+	if cloisons:
+		_add_cloisons_body(def["segments"])
+	if bourg:
+		RefugeBourg.build(level, self)
 	if terrain == null:
 		_add_block(Rect2(-16, 360 - height - 200, 16, height + 200), false, false)  # murs du cadre : hors champ, invisibles
 		_add_block(Rect2(width, 360 - height - 200, 16, height + 200), false, false)
@@ -2160,7 +2200,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		hz.setup(r, not _is_remote_view())
 		level.add_child(hz)
 	var gate_defs: Array = (def["gates"] as Array).duplicate()
-	if id == SectorDefs.START and biome_mode:
+	if id == SectorDefs.START and biome_mode and not bourg:
 		gate_defs.append(FOREST_GATE)
 	for g: Dictionary in gate_defs:
 		var gate := SectorGate.new()
@@ -2193,7 +2233,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			_block_valve_label(feet, level, true)
 	if id == BiomeLayout.FINAL_ROOM:
 		_add_retenue_art()
-	if SectorDecor.SECTOR_PLACE.has(id):
+	if SectorDecor.SECTOR_PLACE.has(id) and not bourg:
 		level.add_child(DecorDresser.build(id, def, map_identity()))
 	if id == BiomeLayout.CRETES_RAMPARTS:
 		_attach_poulie_for_room(def)
@@ -2214,11 +2254,22 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		camera.limit_top = bounds.position.y * unit.y
 		camera.limit_right = bounds.end.x * unit.x
 		camera.limit_bottom = bounds.end.y * unit.y
+	if bourg:
+		camera.limit_left = int(RefugeBourg.CAMERA_LEFT)  # même origine que le décor peint
 	hud.encounter_name = def["title"]
 	if coop_biomes_active and not room.is_empty():
 		_add_coop_travel_marker(def)
 	if coop_biomes_active and id == BiomeLayout.MERCHANT and def.has("merchant"):
 		_spawn_biome_merchant(def["merchant"])
+	# Corde des Puits Cloisons : posée pour chaque héros (hôte et invité), retirée ailleurs ; la corde de salle
+	# (statique) sert aussi aux héros créés après le chargement (invité qui arrive en cours de salle).
+	Hero.sector_rope = PuitsCloisons.ROPE if cloisons else Rect2()
+	for rope_slot: int in heroes:
+		var climber := hero_for_slot(rope_slot)
+		if climber != null:
+			climber.rope = Rect2()
+			climber.rope_exit_dir = 1
+			climber.on_rope = false
 	if _is_remote_view():
 		_client_coop_gold = Vector2i.ZERO
 		hud.banner = ""  # la bannière du nouveau secteur arrive par les méta-données
@@ -2235,7 +2286,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if not _restoring and room.is_empty():
 		_track_run(id, def)
 	for pos: Vector2 in def["dummies"]:
-		_spawn(DUMMY_SCENE, pos)
+		_spawn(REFUGE_DUMMY_SCENE if def.get("bourg", false) else DUMMY_SCENE, pos)
 	_remaining = 0
 	# Brume des filets : mêmes postes, même nombre ; les lanceurs se terrent, des rôdeurs myopes sortent.
 	var misty: bool = misty_here()
@@ -3025,6 +3076,12 @@ func _save_mist_progress() -> void:
 func _spawn_npcs(id: StringName, def: Dictionary) -> void:
 	if def["kind"] == "test":
 		return
+	if id == SectorDefs.START and def.get("bourg", false) == true:
+		var ctx0: Dictionary = NpcLines.context(world, {"coop": heroes.size() >= 2, "cause": _last_conflict_cause})
+		var bourg_npcs: Dictionary = RefugeBourg.spawn_npcs(actors, int(ctx0["echecs"]))
+		if bourg_npcs.has(&"vernelle") and biome_run and _g08_refuge_welcome_enabled():
+			_g08_welcome = bourg_npcs[&"vernelle"]
+		return
 	var places: Dictionary = NpcPlacer.placements(id, def, _tracelin_route())
 	if places.is_empty():
 		return
@@ -3437,13 +3494,13 @@ func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 		var title: String = WorldGraph.biome(biome)["title"]
 		# Les portes sont posées avant que _track_run initialise la nouvelle expédition.
 		var opens_rooms: bool = _solo_biome_rooms() or coop_biomes_active
-		var room_start := WorldGraph.room_start(biome) if opens_rooms else &""
+		var room_start := _biome_start_room(biome) if opens_rooms else &""
 		if WorldGraph.destination_available(biome, opens_rooms and experimental_biomes, opens_rooms, opens_rooms):
 			out["label"] = "%s%s" % [title, " ↑" if gid == &"exit_a" else ""]
 			out["requires_clear"] = false
 			if room_start != &"":
 				out["to"] = room_start
-				out["entry"] = "arrival"
+				out["entry"] = _biome_arrival_entry(room_start)
 		else:
 			out["label"] = "%s (à venir)" % title
 			out["closed_label"] = out["label"]
@@ -3609,7 +3666,7 @@ func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false, holder_slot
 	if final_exit and (not coop_biomes_active or _final_delay >= 0.0 \
 			or is_instance_valid(hud.final_carton) or not _final_confirmed(run)):
 		return
-	var starts_rooms := encounter == SectorDefs.START and WorldGraph.room_start(biome) == destination and biome != &""
+	var starts_rooms := encounter == SectorDefs.START and _biome_start_room(biome) == destination and biome != &""
 	if starts_rooms or _room_entry != "":
 		if not gate.is_open or not gates.has(gate) or not (_solo_biome_rooms() or coop_biomes_active):
 			return
@@ -3675,6 +3732,8 @@ func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false, holder_slot
 		travelled = _travel_to_sector(destination, gate.data["entry"])
 		if not travelled:
 			run = previous
+	elif starts_rooms and destination == PuitsCloisons.ID:
+		travelled = _enter_puits_by_fall(true)
 	else:
 		travelled = _travel_to_sector(destination, gate.data["entry"], starts_rooms, opens_shortcut)
 	if not travelled and not organica_before.is_empty():
@@ -3684,6 +3743,88 @@ func _take_gate(gate: SectorGate, voluntary_solo_exit: bool = false, holder_slot
 	if coop_biomes_active and not travelled:
 		_arrival_reason = previous_reason
 	_coop_gate_in_progress = false
+
+
+## Première salle du parcours réel d'un biome : les Puits démarrent dans la carte « Cloisons ».
+func cloisons_route_on() -> bool:
+	if cloisons_route != ROUTE_AUTO:
+		return cloisons_route == ROUTE_CLOISONS
+	return not (historical_puits_default or net_config.has("net_test") or net_config.get("fumee", false) == true \
+		or net_config.has("fumee_puits"))
+
+
+func _biome_start_room(biome: StringName) -> StringName:
+	return WorldGraph.route_start(biome, cloisons_route_on())
+
+
+func _biome_arrival_entry(room: StringName) -> String:
+	return PuitsCloisons.ENTRY_CHUTE_NAME if room == PuitsCloisons.ID else "arrival"
+
+
+## Entrée UNIQUE dans les Puits « Cloisons » : la porte (provisoire) du Refuge l'appelle, le futur trou dans le sol du
+## Refuge l'appellera aussi. L'équipe arrive en haut du conduit (vitesse de chute non conservée) et tombe jusqu'à l'eau.
+## `from_gate` : la porte a déjà validé le passage (et posé l'accord coop).
+func _enter_puits_by_fall(from_gate: bool = false) -> bool:
+	if not from_gate:
+		if encounter != SectorDefs.START or _is_remote_view() or not biome_mode \
+				or not (_solo_biome_rooms() or coop_biomes_active) or not cloisons_route_on():
+			return false
+		if coop_biomes_active and (_coop_gate_in_progress or not _coop_team_ready()):
+			return false
+	var own_handshake: bool = not from_gate and coop_biomes_active
+	if own_handshake:
+		_coop_gate_in_progress = true
+		for gate: SectorGate in gates:
+			gate.hold = 0.0
+	var travelled := _travel_to_sector(PuitsCloisons.ID, PuitsCloisons.ENTRY_CHUTE_NAME, true)
+	if own_handshake:
+		_coop_gate_in_progress = false
+	return travelled
+
+
+## Seuil physique de la corde : toute l'équipe présente, debout dans le seuil, part pour la Forêt (aucune touche).
+func _cloisons_threshold_step() -> bool:
+	if encounter != PuitsCloisons.ID or _is_remote_view() or _cloisons_refused_visit == sector_version:
+		return false
+	var team := present_heroes()
+	if team.is_empty():
+		return false
+	for h: Hero in team:
+		if h.is_dead() or not PuitsCloisons.in_foret_threshold(h.global_position):
+			return false
+	if coop_biomes_active and (_coop_gate_in_progress or not _coop_team_ready()):
+		return false
+	gate_hint = ""
+	_enter_foret_by_rope()
+	return true
+
+
+## Sortie des Puits : le biome est « traversé » (aucun boss à vaincre), l'expédition continue dans la Forêt.
+func _enter_foret_by_rope() -> bool:
+	var completed: Array = (run.get("completed_biomes", []) as Array).duplicate()
+	if String(BiomeLayout.FORET) in completed:
+		hud.banner = "La corde ne mène plus qu'à des lieux déjà traversés."
+		_cloisons_refused_visit = sector_version
+		return false
+	var previous := run.duplicate(true)
+	if String(BiomeLayout.PUITS) not in completed:
+		completed.append(String(BiomeLayout.PUITS))
+	run["completed_biomes"] = completed
+	for key: String in ["biome_boss_defeated", BiomeRoomState.FIELD, BiomeRoomState.SHORTCUT_FIELD,
+			"rooms_visited", "room_rewards", "puits_descent", "puits_layout_version", ORGANICA_STOCK_VERSION_FIELD,
+			P04Troncon.RUN_FIELD, PuitsCloisons.RUN_FIELD]:
+		run.erase(key)
+	if coop_biomes_active:
+		_coop_gate_in_progress = true
+		for gate: SectorGate in gates:
+			gate.hold = 0.0
+	var travelled := _travel_to_sector(WorldGraph.room_start(BiomeLayout.FORET), "arrival", true)
+	if coop_biomes_active:
+		_coop_gate_in_progress = false
+	if not travelled:
+		run = previous
+		_cloisons_refused_visit = sector_version
+	return travelled
 
 
 func _travel_to_sector(destination: StringName, entry: String, starts_rooms: bool = false,
@@ -3699,10 +3840,12 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 	var previous_boss: String = String(run.get("boss_id", ""))
 	if starts_rooms:
 		for biome: StringName in WorldGraph.destinations():
-			if WorldGraph.room_start(biome) == destination:
+			if _biome_start_room(biome) == destination:
 				run["biome"] = String(biome)
 				run["boss_id"] = String(WorldGraph.biome(biome)["boss_id"])
 				break
+		if destination == PuitsCloisons.ID:
+			run[PuitsCloisons.RUN_FIELD] = PuitsCloisons.CLOISONS_VERSION
 		if destination == BiomeLayout.ENTRY:
 			run["puits_layout_version"] = BiomeLayout.MERCHANT_VERSION
 			if (_solo_biome_rooms() and _is_p04_g04_trial()) or _is_g04_duo_host():
@@ -3726,6 +3869,7 @@ func _travel_to_sector(destination: StringName, entry: String, starts_rooms: boo
 		_poulie_crossing = false
 		if starts_rooms:
 			run.erase("puits_layout_version")
+			run.erase(PuitsCloisons.RUN_FIELD)
 			if destination == BiomeLayout.ENTRY and (_is_p04_g04_trial() or _is_g04_duo_host()):
 				run.erase(P04Troncon.RUN_FIELD)
 			if coop_biomes_active:
@@ -4088,6 +4232,8 @@ func public_foret_enabled() -> bool:
 
 
 func can_view_world_map() -> bool:
+	if encounter == PuitsCloisons.ID:
+		return false  # une seule carte, sans sortie par la carte du monde : on part par la corde
 	return (_solo_biome_rooms() and biome_run or coop_biomes_active) \
 		and not _client_loading and (encounter == SectorDefs.START or _room_entry != "")
 
@@ -4153,9 +4299,10 @@ func _travel_world_map(destination: StringName) -> bool:
 	run["completed_biomes"] = completed
 	for key: String in ["biome_boss_defeated", BiomeRoomState.FIELD, BiomeRoomState.SHORTCUT_FIELD,
 			"rooms_visited", "room_rewards", "puits_descent", "puits_layout_version", ORGANICA_STOCK_VERSION_FIELD,
-			P04Troncon.RUN_FIELD]:
+			P04Troncon.RUN_FIELD, PuitsCloisons.RUN_FIELD]:
 		run.erase(key)
-	if not _travel_to_sector(WorldGraph.room_start(destination), "arrival", true):
+	var arrival_room := _biome_start_room(destination)
+	if not _travel_to_sector(arrival_room, _biome_arrival_entry(arrival_room), true):
 		run = previous
 		return false
 	return true
@@ -4344,6 +4491,8 @@ func forget_organica_guest_state() -> void:
 
 
 func can_view_biome_map() -> bool:
+	if encounter == PuitsCloisons.ID:
+		return false  # pas de plan de salles : une seule carte
 	if in_organica_rooms():
 		if _is_remote_view() and not _client_loading and _coop_client_maps.has("organica_chart"):
 			return true
@@ -4519,6 +4668,8 @@ func arbitrate_coop_travel(world_travel: bool, destination: StringName, visit: i
 		return reason
 	if not _coop_travel_pending.is_empty():
 		return "Un voyage est déjà en cours de vérification."
+	if world_travel and _biome_start_room(destination) == PuitsCloisons.ID:
+		return "Les Puits ne se rejoignent plus par la carte du monde à deux."
 	var params := _coop_plan_params(destination if world_travel else &"")
 	var plan := BiomeLayout.coop_plan(params)
 	var room_id := WorldGraph.room_start(destination) if world_travel else destination
@@ -5578,6 +5729,8 @@ func _process_gates(delta: float) -> void:
 		_reset_organica_split_hold()
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
+		return
+	if _cloisons_threshold_step():
 		return
 	var organica_gate := in_organica_rooms()
 	var split_gate_seen: bool = false
@@ -6646,7 +6799,13 @@ func write_recovery(entry: String, confirm_mirror_reunion: bool = false) -> bool
 			_note_save_problem("Point de reprise du bloc indisponible : aucune position commune sûre. L’ancien seuil est conservé.")
 			return false
 		var plan := BiomeLayout.regional_plan(StringName(run["biome"]), world.world_seed)
-		if coop_biomes_active:
+		if encounter == PuitsCloisons.ID:
+			# Reprise toujours au sol (dans l'eau de la cuvette), jamais à l'entrée en l'air du conduit.
+			snap["entry"] = PuitsCloisons.ENTRY_EAU_NAME
+			snap["biome_layout"] = PuitsCloisons.checkpoint(world.world_seed, coop_biomes_active)
+			if coop_biomes_active and not _coop_threshold_rewards.is_empty():
+				snap["coop_threshold_rewards"] = _coop_threshold_rewards.duplicate(true)
+		elif coop_biomes_active:
 			snap["biome_layout"] = current_gen.duplicate(true)
 			if organica_rooms_on() and snap["sector"] == BiomeLayout.ORGANICA_WAITING:
 				var waiting_room := _with_organica_door(BiomeLayout.regional_room_def(BiomeLayout.ORGANICA_WAITING, plan))
@@ -7040,6 +7199,8 @@ func _room_recovery_problem(snap: Dictionary) -> String:
 	var id := StringName(snap["sector"])
 	var entry: Variant = snap.get("entry", null)
 	var saved_run: Dictionary = snap["run"]
+	if id == PuitsCloisons.ID:
+		return _cloisons_recovery_problem(pin, entry, saved_run, seed, _is_coop_recovery(snap))
 	if _is_coop_recovery(snap):
 		return _coop_recovery_layout_problem(id, entry, pin, saved_run, seed)
 	# Types vérifiés d'abord : comparer un texte à un nombre est une erreur en GDScript (CI 47497874004).
@@ -7083,6 +7244,25 @@ func _room_recovery_problem(snap: Dictionary) -> String:
 		if typeof(terrain_pin.get(field)) != typeof(expected_terrain[field]):
 			return "identité de salle invalide"
 	if pin != BiomeLayout.checkpoint(seed, id, entry, def, descent, returns, secret, version):
+		return "identité de la salle, de son arrivée ou de son terrain incompatible"
+	return _room_progress_problem(saved_run)
+
+
+## Reprise dans les Puits « Cloisons » : même plan (version, empreinte), arrivée au sol, historique de biomes valide.
+func _cloisons_recovery_problem(pin: Variant, entry: Variant, saved_run: Dictionary, seed: int, coop: bool) -> String:
+	if not pin is Dictionary or not pin.get("seed") is int or pin.get("seed") != seed:
+		return "graine ou plan du biome incompatible"
+	if not pin.get("version") is int or pin.get("version") != PuitsCloisons.CLOISONS_VERSION \
+			or not saved_run.get(PuitsCloisons.RUN_FIELD, -1) is int \
+			or saved_run.get(PuitsCloisons.RUN_FIELD, -1) != PuitsCloisons.CLOISONS_VERSION:
+		return "version du plan des Puits incompatible"
+	if not saved_run.get("biome", "") is String or saved_run.get("biome", "") != String(BiomeLayout.PUITS) \
+			or PuitsCloisons.def().is_empty():
+		return "terrain des Puits indisponible ou incompatible"
+	if not entry is String or entry != PuitsCloisons.ENTRY_EAU_NAME \
+			or not PuitsCloisons.resting_on_floor(PuitsCloisons.ENTRY_EAU):
+		return "arrivée des Puits non posée au sol"
+	if pin != PuitsCloisons.checkpoint(seed, coop):
 		return "identité de la salle, de son arrivée ou de son terrain incompatible"
 	return _room_progress_problem(saved_run)
 
@@ -8061,6 +8241,7 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 		coop_biomes_active = snap.get("coop_v4", false) == true
 		if coop_biomes_active:
 			biome_mode = true
+		refuge_bourg = coop_biomes_active and snap.get("bourg", false) == true
 		_coop_pending_room = {}
 		_coop_client_maps = {}
 		_coop_plan_blocked = false
@@ -8068,7 +8249,7 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 		if coop_biomes_active:
 			client_load_failed = false
 			net.client_begin_coop_visit()
-		if coop_biomes_active and not ENCOUNTERS.has(snap["e"]):
+		if coop_biomes_active and not ENCOUNTERS.has(snap["e"]) and StringName(snap["e"]) != PuitsCloisons.ID:
 			_client_load_coop_room(snap["e"])
 		else:
 			load_sector(snap["e"])
@@ -8641,6 +8822,23 @@ func _add_block(rect: Rect2, one_way: bool, visual_rect: bool = true) -> void:
 	# Repérable par rectangle : le phénomène surnaturel peut effacer une plateforme du présent.
 	body.set_meta(&"rect", rect)
 	body.add_to_group(&"terrain_blocks")
+	level.add_child(body)
+
+
+## Puits « Cloisons » : UN corps statique, un SegmentShape2D par face de la coupe, couche monde.
+func _add_cloisons_body(segments: Array) -> void:
+	var body := StaticBody2D.new()
+	body.name = "CloisonsBody"
+	body.collision_layer = Combat.WORLD_MASK
+	body.collision_mask = 0
+	for item: Variant in segments:
+		var row: Array = item
+		var shape := SegmentShape2D.new()
+		shape.a = row[0]
+		shape.b = row[1]
+		var collision := CollisionShape2D.new()
+		collision.shape = shape
+		body.add_child(collision)
 	level.add_child(body)
 
 

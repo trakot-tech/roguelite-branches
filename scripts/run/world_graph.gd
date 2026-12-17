@@ -13,6 +13,10 @@ const CRETES_SECRET_BOSS: StringName = &"boss_secret_cave_cretes"
 const SECRET_VICTORIES: String = "defeated_secret_bosses"
 
 const _STARTS: Array[StringName] = [&"biome_puits", &"biome_cretes", &"biome_foret"]
+## Biomes sans boss : ils n'exigent aucune victoire ni pour en sortir ni pour la Retenue.
+## Les Puits « Cloisons » (17/12) n'ont pas encore de boss : le Geôlier n'est plus une condition du parcours.
+## Quand un boss des Puits existera, il suffira de retirer le biome de cette liste.
+const BOSSLESS: Array[StringName] = [&"biome_puits"]
 const _BIOMES: Dictionary = {
 	&"biome_puits": {
 		"title": "Les Puits oubliés", "boss_id": &"boss_geolier",
@@ -30,10 +34,10 @@ const _BIOMES: Dictionary = {
 }
 # Connexions provisoires. Une arête secrète exige un secret_boss_id.
 const _EXITS: Dictionary = {
+	# Aucun passage direct Puits → Retenue (décision du 17/12) : on sort des Puits par la corde vers la Forêt.
 	&"biome_puits": [
 		{"to": &"biome_cretes", "type": NORMAL},
 		{"to": &"biome_foret", "type": NORMAL},
-		{"to": FINAL_ID, "type": NORMAL},
 	],
 	&"biome_cretes": [
 		{"to": &"biome_foret", "type": NORMAL},
@@ -66,21 +70,32 @@ static func biome(id: StringName) -> Dictionary:
 static func visible_routes(id: StringName, run_state: Dictionary) -> Array[Dictionary]:
 	var routes: Array[Dictionary] = []
 	var enabled := final_enabled(run_state)
-	var normal_puits: bool = enabled and id in [BiomeLayout.CRETES, BiomeLayout.FORET] \
-		and missing_after_boss(id, run_state) == BiomeLayout.PUITS
-	if normal_puits:
-		routes.append({"to": BiomeLayout.PUITS, "type": NORMAL})
+	var completed: Variant = run_state.get("completed_biomes", [])
 	for edge: Dictionary in _EXITS.get(id, []):
 		if edge["to"] == FINAL_ID:
 			if enabled and not _all_bosses_at_exit(id, run_state):
 				continue
-			if not enabled and id == BiomeLayout.PUITS:
-				continue
-		if normal_puits and edge["to"] == BiomeLayout.PUITS:
-			continue
+		elif not _leads_somewhere(edge["to"], id, completed):
+			continue  # impasse : ne jamais proposer un biome dont on ne pourrait plus repartir
 		if edge["type"] == NORMAL or has_secret_victory(run_state, edge["secret_boss_id"]):
 			routes.append(edge.duplicate(true))
 	return routes
+
+
+## Vrai si le biome `to` offre encore une sortie utile (la Retenue, ou un biome ni courant ni déjà fait).
+static func _leads_somewhere(to: StringName, from_id: StringName, completed: Variant) -> bool:
+	var done: Array = completed if completed is Array else []
+	for edge: Dictionary in _EXITS.get(to, []):
+		var next: StringName = edge["to"]
+		if next == FINAL_ID:
+			return true
+		if next != from_id and String(next) not in done and edge["type"] == NORMAL:
+			return true
+	return false
+
+
+static func has_boss(id: StringName) -> bool:
+	return id in _STARTS and id not in BOSSLESS
 
 
 static func has_secret_victory(run_state: Dictionary, target: StringName) -> bool:
@@ -125,28 +140,36 @@ static func _boss_matches(id: StringName, state: Dictionary) -> bool:
 	var boss: Variant = biome(id).get("boss_id", null)
 	var completed: Variant = state.get("completed_biomes", [])
 	return id in _STARTS and (current is String or current is StringName) and StringName(current) == id \
-		and (defeated is String or defeated is StringName) and StringName(defeated) == boss \
+		and (not has_boss(id) or ((defeated is String or defeated is StringName) and StringName(defeated) == boss)) \
 		and valid_completed_biomes(completed, id) \
 		and (not final_enabled(state) or valid_final_progress(completed, id, state))
 
 
+## Tous les autres biomes À BOSS sont faits (les biomes sans boss ne comptent pas).
 static func _all_bosses_at_exit(id: StringName, state: Dictionary) -> bool:
 	if not _boss_matches(id, state):
 		return false
 	var completed: Array = state.get("completed_biomes", [])
-	return completed.size() == _STARTS.size() - 1
+	return _covers_bosses(completed, id)
 
 
+static func _covers_bosses(completed: Array, current: StringName) -> bool:
+	for candidate: StringName in _STARTS:
+		if candidate != current and has_boss(candidate) and String(candidate) not in completed:
+			return false
+	return true
+
+
+## Le dernier biome à boss qui manque (jamais un biome sans boss), ou &"" s'il en manque zéro ou plusieurs.
 static func missing_after_boss(id: StringName, state: Dictionary) -> StringName:
 	if not final_enabled(state) or not _boss_matches(id, state):
 		return &""
 	var completed: Array = state.get("completed_biomes", [])
-	if completed.size() != _STARTS.size() - 2:
-		return &""
+	var missing: Array[StringName] = []
 	for candidate: StringName in _STARTS:
-		if candidate != id and String(candidate) not in completed:
-			return candidate
-	return &""
+		if candidate != id and has_boss(candidate) and String(candidate) not in completed:
+			missing.append(candidate)
+	return missing[0] if missing.size() == 1 else &""
 
 
 ## Contrôle l'ordre enregistré en plus des doublons et des identifiants.
@@ -156,7 +179,7 @@ static func valid_final_progress(completed: Variant, current: StringName, state:
 	var path: Array[String] = []
 	path.assign(completed)
 	if current == FINAL_ID:
-		if not final_enabled(state) or path.size() != _STARTS.size():
+		if not final_enabled(state) or not _covers_bosses(path, FINAL_ID):
 			return false
 	elif current in _STARTS:
 		path.append(String(current))
@@ -215,6 +238,14 @@ static func room_start(id: StringName) -> StringName:
 	return &""
 
 
+## Salle d'arrivée du parcours RÉEL : les Puits démarrent dans la carte unique « Cloisons » (entrée « chute »).
+## `room_start` reste la première salle du plan historique des Puits (anciennes reprises, tests et robots).
+static func route_start(id: StringName, cloisons: bool = true) -> StringName:
+	if id == BiomeLayout.PUITS and cloisons:
+		return PuitsCloisons.ID
+	return room_start(id)
+
+
 static func exit_biome(room: StringName) -> StringName:
 	match room:
 		BiomeLayout.EXIT: return BiomeLayout.PUITS
@@ -240,12 +271,16 @@ static func _validate_progress(id: StringName, completed: Array, secret: bool, e
 		if not exits.is_empty():
 			errors.append("Le final doit rester terminal")
 		return
-	if exits.is_empty() or (completed.size() == 2 and (exits.size() != 1 or exits[0]["to"] != FINAL_ID)):
-		errors.append("Impasse après %s → %s" % [completed, id])
+	var ready: bool = _covers_bosses(completed, id)
+	var final_open: bool = false
+	for edge: Dictionary in exits:
+		final_open = final_open or edge["to"] == FINAL_ID
+	if exits.is_empty() or final_open != ready:
+		errors.append("Impasse ou Retenue mal ouverte après %s → %s" % [completed, id])
 		return
 	for edge: Dictionary in exits:
 		var to: StringName = edge["to"]
-		if String(to) in completed or to == id or (to == FINAL_ID and completed.size() != 2):
+		if String(to) in completed or to == id or (to == FINAL_ID and not ready):
 			errors.append("Sortie invalide après %s → %s : %s" % [completed, id, to])
 			continue
 		var previous := completed.duplicate()

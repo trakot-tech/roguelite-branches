@@ -51,6 +51,11 @@ jobs:
           if [ "$rc" -ne 0 ]; then
             echo "::warning::Import Godot incomplet (code $rc, non bloquant) ; voir import-*.log."
           fi
+      - name: Vérifier les scripts du refuge
+        run: |
+          for script in scripts/visual/refuge_{backdrop,joinery,life,water}.gd scripts/ui/main_menu.gd tests/suite_refuge_{backdrop,titre}.gd tests/test_runner.gd; do
+            godot --headless --path . --check-only -s "$script" || exit 1
+          done
       - name: Suite hors ligne
         id: offline
         if: matrix.lot == 'hors-ligne'
