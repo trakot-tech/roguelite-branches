@@ -1,0 +1,180 @@
+{
+  "_lisez_moi": "Effets de combat de Branches régénérés depuis PixelFX 0.3.1 (MIT, commit 5294518). Commande : node tools/vfx/bake_pixelfx.mjs <dossier des sources PixelFX décompressées>. Palettes propres à Branches ; images retenues = [début, fin] au pas indiqué (30 i/s source) ; recadrage automatique sur la zone utile.",
+  "source": {
+    "repo": "https://github.com/patch-gg/pixelfx",
+    "version": "0.3.1",
+    "commit": "5294518ce7c72e48b6100a744596e0acf57f2826",
+    "licence": "MIT",
+    "copie_privee": "dev:bobby/bibliotheque-pixelfx/bibliotheque/vfx/pixelfx/pixelfx-0.3.1-sources.tar.gz"
+  },
+  "palettes": {
+    "sabreur": [
+      "#1b2a33",
+      "#2f4f5a",
+      "#4f8a8c",
+      "#8fc9bf",
+      "#cfeee2",
+      "#f2fff8",
+      "#ffffff"
+    ],
+    "sabreur8": [
+      "#121c22",
+      "#1b2a33",
+      "#2f4f5a",
+      "#4f8a8c",
+      "#8fc9bf",
+      "#cfeee2",
+      "#f2fff8",
+      "#ffffff"
+    ],
+    "faucheuse": [
+      "#07040a",
+      "#3d0a16",
+      "#7a1020",
+      "#b81c2a",
+      "#e8484a",
+      "#ffb4a8",
+      "#ffffff"
+    ],
+    "faucheuse8": [
+      "#07040a",
+      "#1a0710",
+      "#3d0a16",
+      "#7a1020",
+      "#b81c2a",
+      "#e8484a",
+      "#ffb4a8",
+      "#fff2ee"
+    ],
+    "faucheuse_fumee": [
+      "#030205",
+      "#0b0508",
+      "#17070c",
+      "#260a12",
+      "#4a0f1a",
+      "#8a2a34"
+    ]
+  },
+  "effets": [
+    {
+      "id": "sab_hit",
+      "src": "impacts/hit-spark",
+      "palette": "sabreur",
+      "frames": [
+        0,
+        13,
+        1
+      ],
+      "fps": 30,
+      "usage": "Sabreur : contact d'une coupe"
+    },
+    {
+      "id": "sab_crit",
+      "src": "impacts/crit-hit",
+      "palette": "sabreur8",
+      "frames": [
+        2,
+        21,
+        1
+      ],
+      "fps": 30,
+      "usage": "Sabreur : finisseur, lanceur, croissant, plantage (contact lourd)",
+      "note": "images 0-1 (halo blanc plein) retirées : cachaient le héros"
+    },
+    {
+      "id": "sab_slam",
+      "src": "impacts/heavy-landing",
+      "frames": [
+        0,
+        26,
+        1
+      ],
+      "fps": 30,
+      "usage": "Sabreur CTT : poussière et éclats du katana planté"
+    },
+    {
+      "id": "mage_hit",
+      "src": "impacts/hit-spark",
+      "palette_src": "arcane/mana-burst",
+      "frames": [
+        0,
+        13,
+        1
+      ],
+      "fps": 30,
+      "usage": "Mage : contact d'un trait"
+    },
+    {
+      "id": "mage_burst",
+      "src": "arcane/mana-burst",
+      "frames": [
+        2,
+        24,
+        1
+      ],
+      "fps": 30,
+      "usage": "Mage : nova, projectile lourd (contact lourd)",
+      "note": "images 0-1 retirées (halo)"
+    },
+    {
+      "id": "mage_charge",
+      "src": "arcane/spell-charge",
+      "frames": [
+        0,
+        30,
+        1
+      ],
+      "fps": 30,
+      "usage": "Mage : concentration pendant le Triangle tenu"
+    },
+    {
+      "id": "fau_hit",
+      "src": "impacts/hit-spark",
+      "palette": "faucheuse",
+      "frames": [
+        0,
+        13,
+        1
+      ],
+      "fps": 30,
+      "usage": "Faucheuse : contact de la faux"
+    },
+    {
+      "id": "fau_crit",
+      "src": "impacts/crit-hit",
+      "palette": "faucheuse8",
+      "frames": [
+        2,
+        21,
+        1
+      ],
+      "fps": 30,
+      "usage": "Faucheuse : Guillotine, finisseur, rappel (contact lourd)",
+      "note": "images 0-1 (halo blanc plein) retirées : cachaient le héros"
+    },
+    {
+      "id": "fau_poof",
+      "src": "spawn/poof",
+      "palette": "faucheuse_fumee",
+      "stars": [
+        "#7a1020",
+        "#b81c2a",
+        "#ffb4a8"
+      ],
+      "frames": [
+        3,
+        13,
+        1
+      ],
+      "fps": 30,
+      "usage": "Faucheuse : fumée rouge et noire où elle disparaît et réapparaît (pas du suaire du CTT, rappel du CCCT)",
+      "note": "sans le disque blanc de départ ni le nuage qui traîne (cachait le décor)"
+    }
+  ],
+  "ecartes": [
+    {
+      "src": "arcane/blink-out, arcane/blink-in",
+      "raison": "dessinent leur propre silhouette de personnage : doublerait la Faucheuse"
+    }
+  ]
+}

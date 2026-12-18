@@ -929,3 +929,14 @@ func _end_salto_pass(hero: Hero) -> void:
 	_salto_y = NAN
 	if not hero.is_dropping():
 		hero.collision_mask |= Combat.PLATFORM_MASK
+
+
+## Planche « poussière et éclats » au moment où le katana se plante (CTT), chez l'hôte comme chez l'invité.
+func vfx_key(_hero: Hero) -> StringName:
+	return &"plant" if String(locked_pose).begins_with("sab_plant") else &""
+
+
+func vfx_on_change(hero: Hero, _old: StringName, new: StringName) -> Array:
+	if new != &"plant":
+		return []
+	return [[&"sab_slam", hero.global_position + Vector2(hero.facing * 8.0, 0.0), hero.facing < 0]]

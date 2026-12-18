@@ -55,6 +55,7 @@ func _measure(id: StringName, sequence: String, hold: bool) -> void:
 		_fail(sujet, "mauvais héros sélectionné")
 		return
 	var sfx_before: Dictionary = Sfx.played.duplicate()
+	var vfx_before: int = VfxBurst.played
 	var juice_before: int = hero.juice_count
 	var hp_before: int = dummy.health.hp
 	_rec = {"id": sujet, "hero": String(hero.data.hero_id), "sequence": sequence, "hold": hold,
@@ -137,6 +138,7 @@ func _measure(id: StringName, sequence: String, hold: bool) -> void:
 	_rec["dummy_hp_drop"] = hp_before - dummy.health.hp
 	_rec["juice_impacts"] = hero.juice_count - juice_before
 	_rec["sounds"] = sounds
+	_rec["vfx_sheets"] = VfxBurst.played - vfx_before
 	_rec["frames_saved"] = _seq_index
 	_rec["x_end"] = hero.global_position.x
 	_results.append(_rec)

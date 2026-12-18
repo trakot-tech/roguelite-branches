@@ -998,3 +998,10 @@ func apply_net_state(state: Dictionary) -> void:
 	_pending.assign(state.get("p", []))
 	_fx.assign(state.get("fx", []))
 	_restore_pose(state, ATTACK_POSES)
+
+
+## Concentration d'énergie autour de la Mage tant qu'elle tient le Triangle (tir lourd en charge).
+func art_vfx(hero: Hero) -> Array:
+	if hero.act != Hero.Act.CHARGE or hero.act_time < 0.1 or _reprise_cast != RepriseCast.NONE:
+		return []
+	return [[&"mage_charge", Vector2(hero.facing * 2.0, 0.0), hero.act_time - 0.1, hero.facing < 0, true]]
