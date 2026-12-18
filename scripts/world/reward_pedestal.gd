@@ -240,11 +240,25 @@ func net_type() -> StringName:
 
 
 func net_state() -> Dictionary:
-	return {"p": global_position, "o": owner_slot, "k": offer_kind, "id": offer_id, "sel": selection, "s": selecting, "h": snappedf(hold, 0.05), "rf": refused}
+	# Forme compacte sous une seule clé (budget d'instantané < 6000 octets, plusieurs piédestaux par salle) :
+	# [position, propriétaire, type d'offre, offre, sélection, en choix, maintien en centièmes, refusé].
+	return {"a": [global_position, owner_slot, offer_kind, offer_id, selection, selecting, roundi(hold * 100.0), refused]}
 
 
 func apply_net_state(s: Dictionary) -> void:
 	active = false
+	if s.get("a") is Array and (s["a"] as Array).size() == 8:
+		var a: Array = s["a"]
+		global_position = a[0]
+		owner_slot = a[1]
+		offer_kind = a[2]
+		offer_id = a[3]
+		selection = a[4]
+		selecting = a[5]
+		hold = float(a[6]) / 100.0
+		refused = a[7] == true
+		queue_redraw()
+		return
 	global_position = s["p"]
 	owner_slot = s["o"]
 	offer_kind = s["k"]
