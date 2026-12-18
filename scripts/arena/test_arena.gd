@@ -415,6 +415,7 @@ func session_note(text: String) -> void:
 
 
 func _ready() -> void:
+	Juice.reset()  # aucune secousse héritée d'une arène précédente
 	_room_context.level = $Level
 	_room_context.actors = $Actors
 	Input.joy_connection_changed.connect(_on_joy_connection)
@@ -5886,6 +5887,8 @@ func _process(_delta: float) -> void:
 	_step_organica_block(h)
 	if h != _rumble_hero:
 		_bind_rumble(h)
+	Juice.local_hero = h
+	camera.offset = Juice.camera_offset(_delta)
 	if h != null:
 		var desired := h.global_position + h.visual_offset + CAMERA_OFFSET
 		if organica_block_mount == null or not _block_camera.update(camera, desired, organica_block_mount, _delta):

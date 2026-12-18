@@ -71,6 +71,8 @@ static func hit_shape(source: Node2D, shape: Shape2D, xform: Transform2D, info: 
 			hit_enemy = hit_enemy or (mastery_track >= 0 and target is Enemy)
 	if hit_enemy and not info.derived and source is Hero:
 		(source as Hero).record_mastery(mastery_track)
+	if hits > 0 and source is Hero:
+		Juice.landed(source as Hero, info)
 	return hits
 
 

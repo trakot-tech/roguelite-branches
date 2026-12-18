@@ -25,6 +25,23 @@ var _layer: Node2D
 var _material: ShaderMaterial
 var _voie_material: ShaderMaterial
 var _member_key: Array = []
+## Gel d'impact (Juice.landed) : jusqu'à cette image physique, l'animation `_freeze_anim` reste à `_frozen_t`.
+var _freeze_until: int = -1
+var _freeze_anim: StringName = &""
+var _frozen_t: float = 0.0
+
+
+## Fige la pose courante `frames` images physiques (visuel seulement : le corps et les zones de coup continuent).
+func freeze(frames: int) -> void:
+	if frames <= 0 or animator.anim == &"":
+		return
+	var now := Engine.get_physics_frames()
+	if now < _freeze_until and _freeze_anim == animator.anim:
+		_freeze_until = maxi(_freeze_until, now + frames)
+		return
+	_freeze_anim = animator.anim
+	_frozen_t = SpriteArt.now() - animator.started
+	_freeze_until = now + frames
 var _frame: Array = []
 var animator := SpriteAnimator.new()
 var _locked_anim: StringName = &""
@@ -97,6 +114,10 @@ func draw(hero: Hero) -> bool:
 		a = &"air_attack"
 	var restart: bool = hero.state == Hero.State.LOCKED and _lock_key != key_before
 	var t: float = animator.time_in(a, SpriteArt.now(), restart)
+	if Engine.get_physics_frames() < _freeze_until and a == _freeze_anim:
+		# Gel d'impact (Juice) : la pose reste sur l'image du contact, puis l'animation reprend là où elle s'était arrêtée.
+		t = _frozen_t
+		animator.started = SpriteArt.now() - t
 	if a == &"rope_down":
 		t = float(3 - posmod(floori(t * 9.0), 4)) / 9.0
 	if hero.act == Hero.Act.CHARGE or hero.act == Hero.Act.GUARD:
