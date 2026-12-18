@@ -88,7 +88,10 @@ func _measure(id: StringName, sequence: String, hold: bool) -> void:
 		hero.intent.heavy_held = held_left > 0
 		if held_left > 0:
 			held_left -= 1
-		var free: bool = hero.state == Hero.State.NORMAL and hero.act == Hero.Act.NONE
+		# Cadence d'un joueur : appui dès que le héros est libre et, pour le Mage, sa recharge de tir finie
+		# (deux appuis dans la même recharge de 0,2 s ne font qu'un tir, voir la recette).
+		var free: bool = hero.state == Hero.State.NORMAL and hero.act == Hero.Act.NONE \
+			and (id != &"mage" or hero.primary_cd.is_ready())
 		if index < sequence.length() and frame >= wait_until and held_left == 0 and (free or frame == 0):
 			var letter: String = sequence[index]
 			index += 1

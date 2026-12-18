@@ -982,9 +982,9 @@ func _recall_destination(hero: Hero) -> Vector2:
 	var origin := hero.global_position
 	var side: float = hero.facing
 	var seek := Rect2(Vector2(origin.x if side > 0.0 else origin.x - 96.0, origin.y - 46.0), Vector2(96, 54))
-	var target: Enemy = null
+	var target: Node2D = null
 	var distance := 96.1
-	for foe: Enemy in enemies_in(hero, seek):
+	for foe: Node2D in _recall_targets(hero, seek):
 		var dx: float = (foe.global_position.x - origin.x) * side
 		if dx > 0.0 and dx < distance and absf(foe.global_position.y - origin.y) <= 24.0:
 			target = foe
@@ -1000,7 +1000,7 @@ func _recall_destination(hero: Hero) -> Vector2:
 
 func _recall_contact(hero: Hero, from: Vector2, to: Vector2) -> void:
 	var rect := Rect2(Vector2(minf(from.x, to.x) - 13.0, from.y - 13.0), Vector2(absf(to.x - from.x) + 26.0, 26.0))
-	for enemy: Enemy in Combat.enemies_in_rect(hero, rect):
+	for enemy: Node2D in _recall_targets(hero, rect):
 		var id: int = enemy.get_instance_id()
 		if _recall_seen.has(id):
 			continue
@@ -1008,7 +1008,7 @@ func _recall_contact(hero: Hero, from: Vector2, to: Vector2) -> void:
 		var info := DamageInfo.from_player(hero.player_slot, _d(hero, 2.3), &"faucheuse_rappel",
 			Vector2(signf(to.x - from.x) * 70.0, -20.0))
 		info.tag = &"finisher"
-		if enemy.receive_hit(info, hero):
+		if enemy.call(&"receive_hit", info, hero) == true:
 			hero.record_mastery(Hero.RunMastery.Track.PRIMARY)
 			ImpactSparks.spawn(enemy, info.amount, int(signf(to.x - from.x)))
 			if not _recall_juiced:
@@ -1021,6 +1021,20 @@ func _recall_contact(hero: Hero, from: Vector2, to: Vector2) -> void:
 
 ## Ennemis vivants dont le corps recoupe `rect`, d'après leur position et leur taille (et non par requête physique :
 ## chez l'invité, les corps répliqués sont hors de la simulation ; l'invité trouve ainsi les mêmes cibles que l'hôte).
+## Cibles du rappel (CCCT) : ennemis vivants et mannequins d'entraînement (Refuge, arène d'essai), pour que le
+## combo se joue aussi sur le mannequin (mandat des neuf combos, 18/12). Même lecture chez l'hôte et l'invité.
+static func _recall_targets(hero: Hero, rect: Rect2) -> Array[Node2D]:
+	var out: Array[Node2D] = []
+	for e: Enemy in enemies_in(hero, rect):
+		out.append(e)
+	for node: Node in hero.get_tree().get_nodes_in_group(Combat.NET_ENTITY_GROUP):
+		var dummy := node as TrainingDummy
+		if dummy != null and Combat.same_world(hero, dummy) \
+				and Rect2(dummy.global_position + Vector2(-8.0, -36.0), Vector2(16.0, 36.0)).intersects(rect):
+			out.append(dummy)
+	return out
+
+
 static func enemies_in(hero: Hero, rect: Rect2) -> Array[Enemy]:
 	var out: Array[Enemy] = []
 	for node: Node in hero.get_tree().get_nodes_in_group(&"enemies"):

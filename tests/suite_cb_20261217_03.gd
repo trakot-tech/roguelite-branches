@@ -28,6 +28,9 @@ func run(t: Node) -> void:
 	t.check(open[0] > 170.0 and open[1] == 1, "CB17-03 · Rappel : passe derrière, touche une fois %s" % [open])
 	var blocked := await _recall(t, true)
 	t.check(blocked[0] < 130.0 and blocked[1] == 0, "CB17-03 · Rappel : mur, ni déplacement ni touche %s" % [blocked])
+	var on_dummy := await _recall_dummy(t)
+	t.check(on_dummy[0] > 170.0 and on_dummy[1] == 1 and on_dummy[2] == 3,
+		"CB17-03 · Rappel sur le mannequin du Refuge : passe derrière, 3 ouvreurs puis une touche %s" % [on_dummy])
 	var edge := await _recall(t, false, true)
 	t.check(edge[0] < 130.0 and edge[1] == 0, "CB17-03 · Rappel : vide, aucun atterrissage ni touche %s" % [edge])
 	GameSettings.effects_mode = effects
@@ -124,3 +127,25 @@ func _shroud(t: Node) -> Dictionary:
 			index += 1
 	await t._cleanup(world)
 	return out
+
+
+## CCCT sur un mannequin d'entraînement (cible du Refuge) : même rappel que sur un ennemi.
+func _recall_dummy(t: Node) -> Array:
+	var world: Node2D = t._make_world()
+	var hero: Hero = t._spawn_hero(world, FAUCHEUSE)
+	var dummy: TrainingDummy = t._spawn_dummy(world, 135.0)
+	var counts := [0, 0]
+	dummy.health.damaged.connect(func(info: DamageInfo, _hp: int) -> void:
+		if info.ability_id == &"faucheuse_rappel":
+			counts[0] += 1
+		elif info.ability_id == &"faucheuse_moisson":
+			counts[1] += 1)
+	await t._frames(5)
+	for _c: int in range(3):
+		hero.intent.attack_pressed = true
+		await t._frames(19)
+	hero.intent.heavy_pressed = true
+	await t._frames(50)
+	var result := [hero.position.x, counts[0], counts[1]]
+	await t._cleanup(world)
+	return result

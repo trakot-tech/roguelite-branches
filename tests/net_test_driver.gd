@@ -8329,7 +8329,8 @@ func _host_nine_combos() -> void:
 			var presses: Array = []
 			for i: int in seq.length():
 				var free := await wait_until(func() -> bool:
-					return actor.state == Hero.State.NORMAL and actor.act == Hero.Act.NONE, 2.0)
+					return actor.state == Hero.State.NORMAL and actor.act == Hero.Act.NONE \
+						and (actor.data.hero_id != &"mage" or actor.primary_cd.is_ready()), 2.0)
 				if not free and i > 0:
 					break
 				presses.append(Engine.get_physics_frames())

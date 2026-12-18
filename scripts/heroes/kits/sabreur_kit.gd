@@ -21,6 +21,9 @@ enum RepriseHeavy { NONE, LAUNCH, SLAM, CRESCENT }
 var _reprise_h_mode: int = RepriseHeavy.NONE
 var _reprise_h_ct: float = 0.0
 var _reprise_h_air: bool = false
+## Salto du CTT : hauteur des pieds au départ. Tant qu'il est au-dessus, le Sabreur traverse les plateformes
+## (sinon, dans le vrai Refuge, il se pose sur le balcon et plante son sabre dans le vide). NAN = hors salto.
+var _salto_y: float = NAN
 const COMBO_WINDOW: float = 0.45
 const GROUND_MOVE_FACTOR: float = 0.25
 const AIR_HIT: Dictionary = {"damage": 10, "size": Vector2(34, 30), "lock": 0.22, "knockback": 60.0}
@@ -157,6 +160,8 @@ func tick_links(hero: Hero, delta: float) -> void:
 	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
 	_pilot_ct_window = maxf(0.0, _pilot_ct_window - delta)
 	_reprise_h_ct = maxf(0.0, _reprise_h_ct - delta)
+	if not is_nan(_salto_y) and not (hero.act != Hero.Act.NONE and _reprise_h_mode == RepriseHeavy.SLAM):
+		_end_salto_pass(hero)  # salto interrompu (coup reçu, annulation) : plateformes rétablies
 	_tick_reprise_chain(hero, delta)
 	if hero.state == Hero.State.LOCKED and hero.act == Hero.Act.NONE:
 		if locked_pose == &"sab_c7" and hero._lock_time <= 4.0 / 60.0:
@@ -184,6 +189,8 @@ func link_state() -> Dictionary:
 			rc["tier"], rc["mastery_paid"]]
 	if _reprise_h_mode != RepriseHeavy.NONE or _reprise_h_ct > 0.0:
 		state["rh"] = [_reprise_h_mode, roundi(_reprise_h_ct * 1000.0), _reprise_h_air]  # minuteur en ms entières (budget)
+	if not is_nan(_salto_y):
+		state["sy"] = roundi(_salto_y)
 	return _store_pose(state)
 
 
@@ -210,6 +217,8 @@ func restore_links(state: Dictionary) -> void:
 		_reprise_h_mode = clampi(int(reprise[0]), RepriseHeavy.NONE, RepriseHeavy.CRESCENT)
 		_reprise_h_ct = clampf(float(reprise[1]) / (1000.0 if reprise[1] is int else 1.0), 0.0, 1.0)
 		_reprise_h_air = reprise[2] == true
+	var salto_y: Variant = state.get("sy", null)
+	_salto_y = float(salto_y) if salto_y is int or salto_y is float else NAN
 	_restore_pose(state, ATTACK_POSES)
 
 
@@ -588,9 +597,13 @@ func _reprise_h_tick(hero: Hero, before: float) -> void:
 			if before <= 0.0:
 				hero.velocity.y = -755.0
 				set_locked_pose(&"sab_flip0", hero.facing)
+				_salto_y = hero.global_position.y
+				hero.collision_mask &= ~Combat.PLATFORM_MASK
 				return
 			if not hero.is_on_floor():
 				_reprise_h_air = true
+				if not is_nan(_salto_y) and hero.velocity.y > 0.0 and hero.global_position.y >= _salto_y - 2.0:
+					_end_salto_pass(hero)  # redescendu à sa hauteur de départ : retombe sur son appui
 				# Même apex avec ou sans saut tenu : Hero a appliqué la gravité avant le kit.
 				if hero.velocity.y < 0.0 and hero.intent.jump_held:
 					hero.velocity.y += hero.data.gravity * (hero.data.low_jump_gravity_mult - 1.0) / 60.0
@@ -601,6 +614,7 @@ func _reprise_h_tick(hero: Hero, before: float) -> void:
 				if hero.act_time > PLUNGE_MAX:
 					hero.cancel_act()
 			elif _reprise_h_air:
+				_end_salto_pass(hero)
 				var info := DamageInfo.from_player(hero.player_slot, PLUNGE_HIT["damage"],
 					&"sabreur_combo_slam", Vector2(hero.facing * 72.0, 42.0))
 				_end_act(hero, PLUNGE_HIT, Vector2(116, 36), Vector2(0, -15), info,
@@ -909,3 +923,9 @@ static func step_forward(hero: Hero, px: float) -> float:
 		return 0.0  # bord d'un vide : pas de pas
 	hero.global_position += motion
 	return absf(motion.x)
+
+
+func _end_salto_pass(hero: Hero) -> void:
+	_salto_y = NAN
+	if not hero.is_dropping():
+		hero.collision_mask |= Combat.PLATFORM_MASK
