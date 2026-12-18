@@ -1340,6 +1340,9 @@ func test_u9_sprite_sheets() -> void:
 				var count: int = int(anim.get("frames", 0))
 				valid = valid and row >= 0 and col >= 0 and count > 0 \
 					and (row + 1) * fs.y <= tex.get_height() and (col + count) * fs.x <= tex.get_width()
+				# Une pose d'une case nommée par sa colonne peut reprendre une case déjà animée (CB-20261218-06).
+				if anim.has("col") and count == 1 and occupied.has(Vector2i(col, row)):
+					continue
 				for x: int in range(col, col + count):
 					var cell := Vector2i(x, row)
 					valid = valid and not occupied.has(cell)
