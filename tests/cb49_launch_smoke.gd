@@ -4,6 +4,7 @@ const MENU := preload("res://scenes/ui/main_menu.tscn")
 const SEED := 51803
 
 func _ready() -> void:
+	OrganicaBlockMount.living_flesh_all = false  # contrôle de l'ancien interrupteur du pilote seul
 	_run.call_deferred()
 
 func _run() -> void:
