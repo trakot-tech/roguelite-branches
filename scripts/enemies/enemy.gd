@@ -372,7 +372,7 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 		last_hit_by[info.source_slot] = _clock
 		last_hero_hit_slot = info.source_slot
 	damaged.emit(info)
-	Sfx.play(&"hit", 0.9 if info.derived else 1.0)
+	Sfx.play(hit_sound(hp_before - health.hp), 0.9 if info.derived else 1.0)
 	# Mort AVANT les effets secondaires : un effet imbriqué (détonation, réaction) ne peut plus faire
 	# mourir deux fois la cible (une seule émission de « defeated »).
 	var killed: bool = health.is_dead()
@@ -478,7 +478,7 @@ func apply_net_state(s: Dictionary) -> void:
 	_status_bits_view = int(s.get("st", 0))
 	# Invité : mêmes retours sonores que chez l'hôte, déduits de l'état reçu.
 	if _net_applied and health.hp < old_hp:
-		Sfx.play(&"hit")
+		Sfx.play(hit_sound(old_hp - health.hp))
 		_hit_fx(old_hp - health.hp)
 	if _net_applied and phase == Phase.DEAD and old_phase != Phase.DEAD:
 		_death_fx()
@@ -667,6 +667,11 @@ func _draw_health_bar() -> void:
 
 # --- Retours visuels (hôte et invité, aucun état de jeu) ---------------------
 
+## Son d'impact : plus grave et plus long pour les finisseurs (seuil des grandes planches de contact).
+static func hit_sound(amount: int) -> StringName:
+	return &"hit_heavy" if amount >= ImpactSparks.HEAVY_CONTACT else &"hit"
+
+
 ## Gros coup reçu : la silhouette tremble brièvement (« Secousses et flashs » désactivé : rien).
 func _hit_fx(amount: int) -> void:
 	if amount >= SHUDDER_MIN_DAMAGE and GameSettings.effects_scale() > 0.0:
@@ -684,6 +689,7 @@ func shudder_offset() -> float:
 func _death_fx() -> void:
 	var boss: bool = is_in_group(&"boss")
 	_flash = maxf(_flash, 0.12)
+	Sfx.play(&"kill", 0.75 if boss else 1.0)
 	var parent := get_parent()
 	if parent != null:
 		VfxBurst.play(parent, &"boss_mort" if boss else &"en_mort", global_position + Vector2(0.0, -body_size.y * 0.5))

@@ -149,10 +149,14 @@ func _finitions(t: Node) -> void:
 	grunt.receive_hit(DamageInfo.from_player(1, 14, &"sabreur_heavy", Vector2(40, 0)), hero)
 	var shook: bool = false
 	for _f: int in 4:
-		await get_tree().process_frame
+		await t.get_tree().process_frame
 		shook = shook or grunt.shudder_offset() != 0.0
 	var played: int = VfxBurst.played
+	var sounds: Dictionary = Sfx.played.duplicate()
 	grunt.receive_hit(DamageInfo.from_player(1, 999, &"sabreur_heavy", Vector2(40, 0)), hero)
+	t.check(int(Sfx.played.get(&"kill", 0)) == int(sounds.get(&"kill", 0)) + 1
+		and int(Sfx.played.get(&"hit_heavy", 0)) == int(sounds.get(&"hit_heavy", 0)) + 1,
+		"Finitions : coup fatal lourd = son d'impact lourd + son de mort")
 	var death_fx: Array = world.get_children().filter(func(n: Node) -> bool: return n is VfxBurst and n._id == &"en_mort")
 	t.check(shook and VfxBurst.played > played and death_fx.size() == 1,
 		"Finitions : un gros coup fait trembler l'ennemi, sa mort pose une bouffée de cendre (%s, %d)" % [shook, death_fx.size()])

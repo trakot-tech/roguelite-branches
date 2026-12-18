@@ -388,6 +388,7 @@ func apply_net_state(s: Dictionary) -> void:
 ## Changement de phase (hôte : signal ; invité : phase reçue) : onde, éclair, secousse marquée.
 func _phase_fx(_new_phase: int) -> void:
 	_flash = maxf(_flash, 0.15)
+	Sfx.play(&"phase")
 	var parent := get_parent()
 	if parent != null:
 		VfxBurst.play(parent, &"boss_phase", global_position + Vector2(0.0, -body_size.y * 0.5))

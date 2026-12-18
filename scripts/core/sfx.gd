@@ -42,6 +42,10 @@ const SPECS: Dictionary = {
 	&"wail": ["shimmer", 500.0, 300.0, 0.5, 0.2, 0.1],
 	&"howl": ["sine", 300.0, 600.0, 0.8, 0.3, 0.1],
 	&"beast_die": ["noise_sweep", 500.0, 80.0, 0.3, 0.3, 0.6],
+	# Finitions du 18/12 : impact lourd des finisseurs (≥ 24), mort d'un ennemi, changement de phase d'un chef.
+	&"hit_heavy": ["square", 170.0, 50.0, 0.15, 0.55, 0.55],
+	&"kill": ["noise_sweep", 900.0, 90.0, 0.24, 0.4, 0.75],
+	&"phase": ["shimmer", 220.0, 660.0, 0.55, 0.35, 0.2],
 }
 
 const PUITS_CHAINS: Array = ["chains", 1460.0, 900.0, 0.56, 0.24, 0.22]

@@ -30,6 +30,8 @@ static func spawn(target: Node2D, amount: int, side: int = 0, source: Node = nul
 	if target == null or not target.is_inside_tree() or amount <= 0:
 		return
 	var author: Hero = source as Hero if source is Hero else nearest_hero(target)
+	if not target is Enemy:
+		Sfx.play(Enemy.hit_sound(amount))  # mannequin et cibles hors Enemy : même son d'impact que les ennemis
 	if author != null:
 		author.note_combo_hit()  # compteur de coups : indépendant du réglage des effets
 	var scale_fx: float = GameSettings.effects_scale()
