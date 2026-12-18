@@ -83,6 +83,9 @@ func test_spawn_and_stairs() -> void:
 		await t._frames(1)
 	t.check(h.is_on_floor() and absf(h.global_position.y - 184.0) < 1.0 and h.global_position.x < 260.0,
 		"Refuge bourg · la voie haute se parcourt jusqu'au seuil des Crêtes", {"pos": h.global_position})
+	var edge := arena.gate_by_id(RefugeBourg.GATE_CRETES_ID)
+	t.check(edge != null and edge.contains(h) and h.global_position.x < RefugeBourg.CAMERA_LEFT + 20.0,
+		"Refuge bourg · au bout de la voie haute, le héros touche le bord gauche : seuil des Crêtes", {"pos": h.global_position})
 	# Redescend.
 	var down: bool = false
 	for i: int in 800:
@@ -207,9 +210,11 @@ func test_decor_art() -> void:
 		"Refuge bourg · mur de droite au pied du rocher qui clôt la rue", {"mur": RefugeBourg.WALL_RIGHT})
 	for g: Dictionary in RefugeBourg.def()["gates"]:
 		t.check(g.get("painted", false) == true, "Refuge bourg · porte %s dessinée par le décor, sans cadre par-dessus" % g["id"])
-	var c: float = PORTAIL.CRETES_X
-	t.check(c > RefugeBourg.GATE_CRETES.position.x and c < RefugeBourg.GATE_CRETES.end.x and PORTAIL.CRETES_Y == RefugeBourg.STAIR_TOP.y,
-		"Refuge bourg · grille des Crêtes dans le seuil, posée sur la voie haute")
+	# Plus de grille : la sortie des Crêtes est le bord gauche de l'écran, au niveau de la voie haute (décision du joueur, 18/12).
+	var g: Rect2 = RefugeBourg.GATE_CRETES
+	t.check(g.position.x == RefugeBourg.CAMERA_LEFT and RefugeBourg.WALL_LEFT == RefugeBourg.CAMERA_LEFT
+		and g.end.y == RefugeBourg.STAIR_TOP.y and g.end.x < RefugeBourg.STAIR_TOP.x,
+		"Refuge bourg · sortie des Crêtes au bord gauche de l'écran, sur la voie haute", {"seuil": g})
 
 
 func test_old_refuge_kept() -> void:

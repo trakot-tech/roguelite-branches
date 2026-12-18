@@ -330,7 +330,7 @@ func _shot_well_edge() -> void:
 
 func _shot_gate_cretes() -> void:
 	var rect: Rect2 = RefugeBourg.GATE_CRETES
-	await _look(Vector2(rect.end.x + 28.0, rect.end.y - 1.0), -1)
+	await _look(Vector2(rect.end.x + 4.0, rect.end.y - 1.0), -1)
 	await _shot("refuge_grille_cretes")
 
 
