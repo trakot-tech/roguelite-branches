@@ -2029,6 +2029,7 @@ func _draw_combo_counter(y: float) -> void:
 		return
 	var text := "%d coups" % int(shown.x)
 	var width := GameSettings.BODY_FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-	var at := Vector2(-width * 0.5, y)
+	# Derrière le héros (côté opposé à son regard) : jamais sur la cible qu'il frappe ni sur ses chiffres.
+	var at := Vector2(-width - 4.0 if facing > 0 else 4.0, y)
 	draw_string_outline(GameSettings.BODY_FONT, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0.06, 0.08, 0.13, shown.y))
 	draw_string(GameSettings.BODY_FONT, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.84, 0.45, shown.y))
