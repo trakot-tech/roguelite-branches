@@ -415,6 +415,7 @@ func session_note(text: String) -> void:
 
 
 func _ready() -> void:
+	Juice.reset()  # aucune secousse héritée d'une arène précédente
 	_room_context.level = $Level
 	_room_context.actors = $Actors
 	Input.joy_connection_changed.connect(_on_joy_connection)
@@ -5886,6 +5887,10 @@ func _process(_delta: float) -> void:
 	_step_organica_block(h)
 	if h != _rumble_hero:
 		_bind_rumble(h)
+	Juice.local_hero = h
+	# Pas de secousse dans un bloc Organica : son cadrage borné ne doit jamais dévoiler le vide (relecture Floz, 18/12).
+	var shake_offset: Vector2 = Juice.camera_offset(_delta)
+	camera.offset = shake_offset if organica_block_mount == null else Vector2.ZERO
 	if h != null:
 		var desired := h.global_position + h.visual_offset + CAMERA_OFFSET
 		if organica_block_mount == null or not _block_camera.update(camera, desired, organica_block_mount, _delta):

@@ -11,6 +11,10 @@ const PALETTE = preload("res://scripts/visual/clan_palette.gdshader")
 const VOIES = preload("res://scripts/visual/faucheuse_voies.gdshader")
 const VOIE_NORMAL := 0.74
 const VOIE_AWAKE := 1.0
+## Liseré de contre-jour (1 px, bleu de lune) autour de la Faucheuse : sa robe noire se perdait devant les portes
+## et les murs sombres de la nuit (retour du joueur, 18/12). Les autres héros n'en ont pas.
+const FAUCHEUSE_RIM := Color(0.68, 0.78, 0.94, 0.7)
+const NO_RIM := Color(0, 0, 0, 0)
 const SKIN := [Color("#ffffff"), Color("#e3c2a8"), Color("#bb937c"), Color("#a07668")]
 const HAIR := [Color("#ffffff"), Color("#c8c0a9"), Color("#bbd9ff"), Color("#edc2c1")]
 const TEAL := [Color("#ffffff"), Color("#c4ffea"), Color("#eaffcf"), Color("#b5e0ff")]
@@ -21,6 +25,45 @@ var _layer: Node2D
 var _material: ShaderMaterial
 var _voie_material: ShaderMaterial
 var _member_key: Array = []
+## Gel d'impact (Juice) : demande en attente (images), puis, une fois la pose choisie au dessin suivant, l'animation
+## `_freeze_anim` reste à `_frozen_t` jusqu'à l'image physique `_freeze_until`.
+var _freeze_pending: int = 0
+var _freeze_until: int = -1
+var _freeze_anim: StringName = &""
+var _frozen_t: float = 0.0
+
+
+## Demande un gel de `frames` images physiques (visuel seulement : le corps et les zones de coup continuent).
+## La pose figée est celle choisie au prochain dessin : le contact arrive souvent avant que l'attaque ne verrouille
+## sa pose (relecture de GPT de Floz, 18/12).
+func freeze(frames: int) -> void:
+	if frames > 0:
+		_freeze_pending = maxi(_freeze_pending, frames)
+
+
+## Applique le gel à la pose `a` au temps `t` ; renvoie le temps à dessiner. Le temps figé est rendu à l'animation
+## même si aucun dessin n'a lieu pendant le gel (durée indépendante de la fréquence de rendu).
+func _frozen_time(a: StringName, t: float) -> float:
+	var now := Engine.get_physics_frames()
+	if _freeze_pending > 0:
+		if now < _freeze_until and a == _freeze_anim:
+			_freeze_until = maxi(_freeze_until, now + _freeze_pending)
+		else:
+			_freeze_anim = a
+			_frozen_t = t
+			_freeze_until = now + _freeze_pending
+		_freeze_pending = 0
+	if _freeze_until < 0 or a != _freeze_anim:
+		_freeze_until = -1
+		return t
+	var end_time: float = float(_freeze_until) / float(Engine.physics_ticks_per_second)
+	if now < _freeze_until:
+		animator.started = SpriteArt.now() - _frozen_t
+		return _frozen_t
+	# Gel terminé : l'animation repart de la pose figée à l'instant de fin du gel.
+	animator.started = end_time - _frozen_t
+	_freeze_until = -1
+	return SpriteArt.now() - animator.started
 var _frame: Array = []
 var animator := SpriteAnimator.new()
 var _locked_anim: StringName = &""
@@ -93,6 +136,7 @@ func draw(hero: Hero) -> bool:
 		a = &"air_attack"
 	var restart: bool = hero.state == Hero.State.LOCKED and _lock_key != key_before
 	var t: float = animator.time_in(a, SpriteArt.now(), restart)
+	t = _frozen_time(a, t)
 	if a == &"rope_down":
 		t = float(3 - posmod(floori(t * 9.0), 4)) / 9.0
 	if hero.act == Hero.Act.CHARGE or hero.act == Hero.Act.GUARD:
@@ -118,19 +162,28 @@ func draw(hero: Hero) -> bool:
 		return _draw_direct(hero, id, a, t, flip, tint, overlay, rotation_offset, angle)
 	var voie := _prepare_voie(hero) if id == &"faucheuse" else false
 	var mask := SpriteArt.region_mask(id) if not voie and not hero.member.is_empty() else null
-	if not voie and mask == null:
+	var rim_only: bool = not voie and mask == null and base_id == &"faucheuse"
+	if not voie and mask == null and not rim_only:
 		_layer.hide()
 		return _draw_direct(hero, id, a, t, flip, tint, overlay, rotation_offset, angle)
 	_layer.material = _voie_material if voie else _material
-	if mask != null:
+	if rim_only:
+		var rim_key := [id, &"rim"]
+		if rim_key != _member_key:
+			_member_key = rim_key
+			_material.set_shader_parameter("has_regions", false)
+			_material.set_shader_parameter("rim", FAUCHEUSE_RIM)
+	elif mask != null:
 		var key := [id, hero.member["seed"]]
 		if key != _member_key:
 			_member_key = key
+			_material.set_shader_parameter("has_regions", true)
 			_material.set_shader_parameter("regions", mask)
 			_material.set_shader_parameter("skin", SKIN[hero.member["skin"]])
 			_material.set_shader_parameter("hair", HAIR[hero.member["hair"]])
 			_material.set_shader_parameter("cloth", (TEAL if base_id == &"sabreur" else BLUE)[hero.member["cloth"]])
 			_material.set_shader_parameter("accent", ACCENT[hero.member["accent"]])
+			_material.set_shader_parameter("rim", FAUCHEUSE_RIM if base_id == &"faucheuse" else NO_RIM)
 	_frame = [id, a, t, flip, tint]
 	_layer.position = hero.visual_offset + rotation_offset
 	_layer.rotation = angle
@@ -165,6 +218,7 @@ func _prepare_voie(hero: Hero) -> bool:
 		_voie_material = ShaderMaterial.new()
 		_voie_material.shader = VOIES
 		_voie_material.set_shader_parameter("voie_mask", mask)
+		_voie_material.set_shader_parameter("rim", FAUCHEUSE_RIM)
 	var awake := kit.gauge.awakened
 	var color := kit.path_color(hero).lightened(0.18) if awake else kit.path_color(hero)
 	_voie_material.set_shader_parameter("stage", stage)

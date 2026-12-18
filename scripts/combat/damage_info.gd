@@ -22,6 +22,8 @@ var origin: StringName = &""
 var edge: bool = false
 ## Autorisation pour une source hostile admissible. Les anciens coups gardent leur règle.
 var parryable: bool = true
+## Contact précis pour le retour d'impact (Juice) : finitions et accents des combos (vide : valeur de ability_id).
+var juice: StringName = &""
 
 
 static func make(p_amount: int, p_ability_id: StringName, p_knockback: Vector2 = Vector2.ZERO, p_element: StringName = &"") -> DamageInfo:
@@ -65,4 +67,5 @@ func copy() -> DamageInfo:
 	c.origin = origin
 	c.edge = edge
 	c.parryable = parryable
+	c.juice = juice
 	return c

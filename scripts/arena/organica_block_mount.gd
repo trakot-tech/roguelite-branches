@@ -7,6 +7,10 @@ const FLESH_PILOT_ROOM := 11
 const FLESH_PILOT_WORLD_SEED := 51803
 var _flesh_pilot_enabled := false
 var _sprite_pilot_room := -1
+## Terrain « chair vivante » de GPT de Bobby (CB-49 à 51) sur TOUTES les salles du bloc, solo, hôte, invité et
+## navigateur : décision du joueur du 18/12 (« applique le truc de Bobby à tout Organica »). Visuel seulement :
+## collisions, grille et caméra restent ceux de TerrainSkin. Les scènes de comparaison avant/après le coupent.
+static var living_flesh_all := true
 
 const CONTRACTION_DRAW = preload("res://scripts/visual/organica_contraction_ripple.gd")
 
@@ -408,7 +412,7 @@ func _replace_terrain(id: int, variant: int) -> void:
 	zone["variant"] = variant
 	if id == FLESH_PILOT_ROOM and _flesh_pilot_enabled:
 		_update_flesh_pilot()
-	if id == _sprite_pilot_room:
+	if living_flesh_all or id == _sprite_pilot_room:
 		_update_sprite_skin(id, true)
 	# Spawn only on a retained zone whose actual terrain has just changed.
 	# No pre-animation while the old authorities are still checking body safety.

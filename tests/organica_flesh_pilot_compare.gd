@@ -1,4 +1,9 @@
 extends "res://tests/organica_bloc_shots.gd"
+
+
+## Comparaison avec l'habillage d'origine : le terrain « chair vivante » généralisé (18/12) est coupé ici.
+static func _static_init() -> void:
+	OrganicaBlockMount.living_flesh_all = false
 ## Vrai avant/après natif. Aucun déplacement de caméra ni frame de physique
 ## de l’arène entre les deux images ; omettre le switch de jeu pour l’avant.
 const ROOM := OrganicaBlockMount.FLESH_PILOT_ROOM

@@ -184,10 +184,11 @@ func tick_links(hero: Hero, delta: float) -> void:
 			_reprise_echo = {}
 		elif float(_reprise_echo["t"]) <= 0.00001:
 			var dir: Vector2 = _reprise_echo["direction"]
+			var echo_juice: StringName = _reprise_echo.get("juice", &"")
 			_reprise_echo = {}
 			if absf(dir.y) <= AIM_POSE_THRESHOLD:
 				set_locked_pose(&"mage_cast_recoil", hero.facing)
-			_fire_reprise_bolt(hero, dir, true)
+			_fire_reprise_bolt(hero, dir, true, echo_juice)
 	if hero.intent.attack_pressed and _pilot_shot_frame != Engine.get_physics_frames():
 		_pilot_new_press = true  # l'appui qui vient de faire partir un tir n'est pas compté deux fois
 	if _dash_exit_window <= 0.0:
@@ -392,13 +393,14 @@ func primary(hero: Hero) -> bool:
 		var cast_pose: StringName = _shot_pose(dir)
 		if cast_pose == &"":
 			cast_pose = &"mage_cast_recoil" if double or _reprise_step == 2 else &"mage_cast_out"
+		var c4_pair: bool = _reprise_step >= 4
 		if _reprise_step >= 4:
 			_reprise_step = 0
-		_fire_reprise_bolt(hero, dir, false)
+		_fire_reprise_bolt(hero, dir, false, &"mage_c4a" if c4_pair else &"")
 		hero.primary_cd.start(PROJ_COOLDOWN)
 		hero.lock(maxf(PROJ_LOCK, 9.0 / 60.0) if double else PROJ_LOCK, PROJ_MOVE_FACTOR, cast_pose)
 		if double:
-			_reprise_echo = {"t": REPRISE_ECHO_DELAY, "direction": dir}
+			_reprise_echo = {"t": REPRISE_ECHO_DELAY, "direction": dir, "juice": &"mage_c4b" if c4_pair else &"mage_c3b"}
 		return true
 	if not pilot_p04:
 		_reprise_step = 0
@@ -428,14 +430,16 @@ func _reprise_authority(hero: Hero) -> bool:
 	return not hero.predicting and not hero.predicted and not hero.replaying and hero.multiplayer.is_server()
 
 
-func _fire_reprise_bolt(hero: Hero, direction: Vector2, echo: bool) -> void:
+func _fire_reprise_bolt(hero: Hero, direction: Vector2, echo: bool, juice: StringName = &"") -> void:
 	if not _reprise_authority(hero):
 		return
 	var bolt := Projectile.new()
 	var speed: float = PROJ_SPEED + 12.0 * hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
 	bolt.mastery_owner = hero
 	bolt.pierce = int(hero.stats[&"pierce"])
-	bolt.setup(direction * speed, DamageInfo.from_player(hero.player_slot, PROJ_DAMAGE, &"mage_bolt"),
+	var bolt_info := DamageInfo.from_player(hero.player_slot, PROJ_DAMAGE, &"mage_bolt")
+	bolt_info.juice = juice
+	bolt.setup(direction * speed, bolt_info,
 		PROJ_LIFETIME * PROJ_SPEED / speed, MAGIC_COLOR)
 	hero.get_parent().add_child(bolt)
 	bolt.global_position = _muzzle(hero)

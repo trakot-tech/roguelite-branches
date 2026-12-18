@@ -8,6 +8,7 @@ var problems := 0
 
 
 func _initialize() -> void:
+	OrganicaBlockMount.living_flesh_all = false  # sonde du pilote seul
 	call_deferred("_run")
 
 
