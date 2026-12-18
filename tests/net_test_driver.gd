@@ -24,6 +24,9 @@ var _frame_chief: StringName = &""
 var _passed: int = 0
 var _failed: int = 0
 var _reports: Dictionary = {}
+# Historique d'observation côté invité, jamais des effets simulés par le test (GPT de Bobby, 17/12).
+# Les flashes sont courts et peuvent disparaître entre deux rapports RPC.
+var _observed_detonations: Dictionary = {}
 var _next_report: int = 1
 var _start_ms: int = 0
 var _shots_dir: String = ""
@@ -377,6 +380,15 @@ var _split_foreign_actor_seen: bool = false
 
 
 func _physics_process(_delta: float) -> void:
+	if net.is_client() and scenario == "relay_client":
+		for node: Node in arena.actors.get_children():
+			var fx := node as FxFlash
+			if fx != null and fx.kind == &"detonation" and fx.life > 0.0:
+				var fx_id: int = int(fx.get_meta(&"net_id", 0))
+				if fx_id > 0 and not _observed_detonations.has(fx_id):
+					_observed_detonations[fx_id] = {"visit": arena._client_sector_version, "points": fx.points.duplicate()}
+					if _observed_detonations.size() > 64:
+						_observed_detonations.erase(_observed_detonations.keys()[0])
 	_send_relay()
 	if not _g04_local_walk.is_empty():
 		_g04_step_client_walk()
@@ -593,6 +605,7 @@ func client_view() -> Dictionary:
 		view["cb16_ledger"] = {"xp": mage["xp"], "gold": disk.progress["gold"], "essence": disk.progress["essence"],
 			"kills": mage["stats"][&"kills"], "elites": mage["stats"][&"elites"], "receipts": disk.coop_receipts.keys()}
 		view["cb16_ledger_acks"] = net.test_profile_reward_acks.duplicate()
+	view["observed_detonations"] = _observed_detonations.duplicate(true)
 	view["rescue_frozen"] = net.client_rescue_frozen
 	if arena.net_config.get("organica_split_trial", false):
 		view["split_profile"] = _split_profile()
@@ -1990,12 +2003,24 @@ func _host_progression() -> void:
 	place(host_hero(), 398.0, 1)
 	await wait_s(0.1)
 	var hp0: int = g.health.hp
+	var seen_before: Dictionary = v.get("observed_detonations", {})
+	var detonation_visit: int = arena.sector_version
+	var detonation_at: Vector2 = g.global_position
 	host_hero().intent.attack_pressed = true
-	await wait_s(0.15)
-	var fv := await report()
-	check(not g.has_status(&"marque") and hp0 - g.health.hp >= Synergies.DETONATION_DAMAGE,
-		"Synergie : le Sabreur (hote) fait detoner la marque de l'invite (%d degats)" % (hp0 - g.health.hp))
-	check(int((fv.get("types", {}) as Dictionary).get(&"fx_flash", 0)) >= 1, "Synergie : le signe visuel de la detonation est affiche chez l'invite")
+	# Contacts du Sabreur différés depuis les combos du 17/12 : on attend la détonation au lieu d'un délai fixe.
+	var detonated := await wait_until(func() -> bool:
+		return not g.has_status(&"marque") and hp0 - g.health.hp >= Synergies.DETONATION_DAMAGE, 2.0)
+	check(detonated, "Synergie : le Sabreur (hote) fait detoner la marque de l'invite (%d degats)" % (hp0 - g.health.hp))
+	var fv := await report_until(func(view: Dictionary) -> bool:
+		var observed: Dictionary = view.get("observed_detonations", {})
+		for fx_id: Variant in observed:
+			if not seen_before.has(fx_id) and observed[fx_id].get("visit", -1) == detonation_visit \
+					and not observed[fx_id].get("points", []).is_empty():
+				var point: Vector2 = observed[fx_id]["points"][0]
+				if point.distance_to(detonation_at) <= 48.0:
+					return true
+		return false, 3.0)
+	check(not fv.is_empty(), "Synergie : le signe visuel de la detonation est affiche chez l'invite")
 	# Changement de héros demandé par l'invité via le réseau : refusé en expédition, accepté au refuge.
 	arena.load_sector(&"a1")
 	await wait_s(0.5 + net.sim_latency_ms / 500.0)

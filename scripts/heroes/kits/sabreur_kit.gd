@@ -178,7 +178,10 @@ func link_state() -> Dictionary:
 	if _pilot_f4:
 		state["f4"] = true
 	if not _reprise_chain.is_empty():
-		state["reprise_chain"] = _reprise_chain.duplicate()
+		# Forme compacte (budget d'instantané < 6000 octets) : [groupe, suivant, écoulé, sens, vertical, rang, maîtrise].
+		var rc: Dictionary = _reprise_chain
+		state["rc"] = [rc["group"], rc["next"], snappedf(float(rc["elapsed"]), 0.001), rc["facing"], rc["vertical"],
+			rc["tier"], rc["mastery_paid"]]
 	if _reprise_h_mode != RepriseHeavy.NONE or _reprise_h_ct > 0.0:
 		state["rh"] = [_reprise_h_mode, _reprise_h_ct, _reprise_h_air]
 	return _store_pose(state)
@@ -198,7 +201,7 @@ func restore_links(state: Dictionary) -> void:
 	_pilot_ct_window = ct if ct is float else 0.0
 	_pilot_h3 = h3 if h3 is bool else false
 	_pilot_f4 = state.get("f4", false) == true
-	_restore_reprise_chain(state.get("reprise_chain", {}))
+	_restore_reprise_chain(state.get("rc", state.get("reprise_chain", {})))
 	var reprise: Variant = state.get("rh", [])
 	_reprise_h_mode = RepriseHeavy.NONE
 	_reprise_h_ct = 0.0
@@ -302,6 +305,10 @@ func reprise_buffer(hero: Hero, delta: float, base: float) -> float:
 
 func _restore_reprise_chain(value: Variant) -> void:
 	_reprise_chain = {}
+	if value is Array and (value as Array).size() == 7:
+		var a: Array = value
+		value = {"group": a[0], "next": a[1], "elapsed": a[2], "facing": a[3], "vertical": a[4], "tier": a[5],
+			"mastery_paid": a[6]}
 	if not value is Dictionary or value.is_empty():
 		return
 	var group: int = int(value.get("group", -1))

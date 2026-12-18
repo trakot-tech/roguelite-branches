@@ -132,11 +132,12 @@ func _plunge() -> void:
 	await t._frames(10)
 	hero.intent.heavy_pressed = true
 	await t._frames(2)
-	t.check(hero.act == Hero.Act.PLUNGE and dummy.total_damage == 0,
-		"Mage : le lourd en l’air commence une plongée")
+	# Règle des combos du 17/12 (CB-20261217-02) : Triangle bref seul ne fait rien, même en l'air.
+	t.check(hero.act != Hero.Act.PLUNGE and dummy.total_damage == 0,
+		"Mage : Triangle bref en l’air ne lance plus l’ancien plongeon")
 	await t._frames(35)
-	t.check(hero.is_on_floor() and dummy.total_damage == MageKit.PLUNGE_DAMAGE and _shots(world).is_empty(),
-		"Mage : la plongée explose une fois au sol")
+	t.check(hero.is_on_floor() and dummy.total_damage == 0 and _shots(world).is_empty(),
+		"Mage : au sol après un Triangle bref en l’air, aucun dégât ni tir")
 	await t._cleanup(world)
 
 
@@ -149,7 +150,7 @@ func _cancel_charge() -> void:
 	hero.intent.heavy_pressed = true
 	hero.intent.heavy_held = true
 	_advance(hero, 12)
-	t.check(hero.act == Hero.Act.CHARGE and hero.kit.link_state().has("reprise_mage"),
+	t.check(hero.act == Hero.Act.CHARGE and hero.kit.link_state().has("rm"),
 		"Mage : le lourd lié est prêt à partir au relâchement")
 	hero.intent.heavy_held = false
 	hero.intent.dodge_pressed = true

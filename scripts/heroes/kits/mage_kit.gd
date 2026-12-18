@@ -197,7 +197,7 @@ func link_state() -> Dictionary:
 	if _return_from_heavy and _return_window > 0.0:  # hors du retour, il ne sert à rien : ne pas l'envoyer
 		links["rfh"] = true  # relecture GPT de Bobby (11/12) : sans lui, l'invité recalculait mal le H3
 	if _reprise_cast != RepriseCast.NONE or _reprise_step > 0 or _reprise_gather > 0.0 or not _reprise_echo.is_empty():
-		links["reprise_mage"] = [_reprise_cast, _reprise_step, _reprise_window, _reprise_gather, _reprise_echo.duplicate()]
+		links["rm"] = [_reprise_cast, _reprise_step, _reprise_window, _reprise_gather, _reprise_echo.duplicate()]
 	return _store_pose(links)
 
 
@@ -225,7 +225,7 @@ func restore_links(state: Dictionary) -> void:
 	_pilot_h3 = state.get("ch3", legacy_finisher and not _linked_heavy) == true
 	_pilot_f4 = legacy_finisher and _linked_heavy and not _pilot_h3
 	_return_from_heavy = state.get("rfh", false) == true
-	var reprise: Variant = state.get("reprise_mage", [])
+	var reprise: Variant = state.get("rm", [])
 	_reprise_cast = RepriseCast.NONE
 	_reprise_step = 0
 	_reprise_window = 0.0
@@ -517,8 +517,9 @@ func parry_fx(perfect: bool) -> void:
 func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
-	# Au sol seulement : en l'air, T garde la plongée historique (les fiches CB-20261217-02 ne la retirent pas).
-	if not pilot_p04 and hero.is_on_floor():
+	# Combos du 17/12 (CB-20261217-02, GPT de Bobby) : au sol comme en l'air, Triangle bref seul ne fait rien,
+	# Triangle tenu = tir chargé, Triangle après les tirs = nova ou projectile lourd. Plus d'ancien plongeon.
+	if not pilot_p04:
 		var kind: int = RepriseCast.HOLD_BOLT
 		if _reprise_gather > 0.0:
 			kind = RepriseCast.NOVA
