@@ -1146,7 +1146,10 @@ func _start_arena(cfg: Dictionary) -> void:
 	arena.generated_routes = bool(cfg.get("generated", false))
 	arena.biome_mode = bool(cfg.get("biomes", false))
 	# Refuge « bourg » : jeu normal en mode biomes (solo, hôte) ; l'invité suit l'hôte par l'instantané.
-	arena.refuge_bourg = (arena.biome_mode or cfg.get("coop_biomes_trial", false) == true) and cfg.get("mode", "solo") != "client"
+	# Même décision que le parcours des Puits : robots réseau et fumées gardent l'ancien Refuge et l'ancien plan,
+	# le jeu normal a la carte bourg ET la chute vers Cloisons (jamais un puits sans destination).
+	arena.refuge_bourg = (arena.biome_mode or cfg.get("coop_biomes_trial", false) == true) and cfg.get("mode", "solo") != "client" \
+		and arena.cloisons_route_on()
 	arena.biome_rooms_enabled = bool(cfg.get("biome_rooms", false))
 	arena.experimental_biomes = bool(cfg.get("experimental_biomes", false))
 	if cfg.has("net_test"):

@@ -19,8 +19,9 @@ const CAMERA_LEFT: float = 80.0
 const STAIR_FOOT: Vector2 = Vector2(620.0, 300.0)
 const STAIR_TOP: Vector2 = Vector2(496.0, 184.0)
 const UPPER_LEFT: float = 196.0
-## Murs d'extrémité (hors champ du décor) : bornent la rue à x 104 et x 1830.
-const WALL_LEFT: float = 104.0
+## Le mur gauche ferme le bord de la terrasse derrière le seuil des Crêtes.
+## Ne pas laisser un cul-de-sac sous la terrasse, trop haut pour en ressortir.
+const WALL_LEFT: float = UPPER_LEFT
 const WALL_RIGHT: float = 1830.0
 
 ## Puits : centre, demi-ouverture et demi-largeur extérieure (margelle portante entre OPEN et OUTER).

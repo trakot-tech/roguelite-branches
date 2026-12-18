@@ -703,6 +703,11 @@ func step(delta: float) -> void:
 			if m02 and intent.attack_pressed and _heavy_buffer <= 0.0:
 				_attack_first = true
 			_attack_buffer = ATTACK_BUFFER
+			# Les contacts de la chaîne normale du Sabreur sont différés.
+			# Un front pendant une ouverture légère doit survivre jusqu'à
+			# la fin de son verrou, sans allonger les fenêtres des autres kits.
+			if kit is SabreurKit and not SabreurKit.pilot_p04 and intent.attack_pressed:
+				_attack_buffer = (kit as SabreurKit).reprise_buffer(self, delta, _attack_buffer)
 		if intent.heavy_pressed:
 			if m02 and _attack_buffer <= 0.0:
 				_attack_first = false

@@ -351,12 +351,14 @@ func test_simultaneous_hits() -> void:
 	guest.facing = -1
 	await frames(5)
 	var before: int = dummy.total_damage
+	var ticks: Array[int] = []
+	dummy.health.damaged.connect(func(_info: DamageInfo, _hp: int) -> void: ticks.append(Engine.get_physics_frames()))
 	host.intent.attack_pressed = true
 	guest.intent.attack_pressed = true
-	await frames(1)
+	await frames(7)  # fenêtre de préparation du Sabreur, contact au tick 5
 	var same_frame: int = dummy.total_damage - before
 	var hit: int = int(SabreurKit.COMBO[0]["damage"])
-	t.check(same_frame == 2 * hit, "Coups simultanes : deux coups dans la meme frame physique, tous deux comptes (%d / %d)" % [same_frame, 2 * hit])
+	t.check(same_frame == 2 * hit and ticks.size() == 2 and ticks[0] == ticks[1], "Coups simultanes : deux coups dans la meme frame physique, tous deux comptes (%d / %d)" % [same_frame, 2 * hit])
 	# Mise à mort simultanée : une seule victoire.
 	arena.load_encounter(&"grunts")
 	await frames(2)

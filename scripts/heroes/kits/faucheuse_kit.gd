@@ -342,7 +342,9 @@ const SWEEP_ID: StringName = &"balayage_de_faux"
 const SWEEP_RADIUS: float = 72.0
 const SWEEP_PCT: float = 7.0
 const SWEEP_LOCK: float = 0.4
-const ATTACK_POSES: Array[StringName] = [&"reap_up", &"reap_down", &"reap_dash_exit", &"scythe_sweep"]
+const ATTACK_POSES: Array[StringName] = [&"reap_up", &"reap_down", &"reap_dash_exit", &"scythe_sweep",
+	&"fau_recall_empty", &"fau_recall_catch", &"fau_tornado0", &"fau_tornado1", &"fau_tornado2", &"fau_tornado3", &"fau_tornado4", &"fau_tornado5"
+]
 var ult_time: float = 0.0
 var _bites_left: int = 0
 var _bite_cd: float = 0.0
@@ -899,6 +901,7 @@ func _reprise_authority(hero: Hero) -> bool:
 func _tick_reprise_scythe(hero: Hero, before: float) -> void:
 	var elapsed: float = hero.act_time + 0.00001
 	if _reprise_mode == RepriseScythe.TORNADO:
+		set_locked_pose(StringName("fau_tornado%d" % clampi(floori(elapsed * 15.0), 0, 5)), hero.facing)
 		for frame: int in [6, 18]:
 			var contact: float = float(frame) / 60.0
 			if before + 0.00001 >= contact or elapsed < contact:
@@ -933,14 +936,14 @@ func _tick_reprise_scythe(hero: Hero, before: float) -> void:
 		_recall_seen.clear()
 		_fx.append({"reprise_recall": true, "from": _recall_from, "to": _recall_to,
 			"t": REPRISE_RETURN_TIME + FLIGHT_AT - TELEPORT_AT})
-		set_locked_pose(&"scythe_sweep", hero.facing)
+		set_locked_pose(&"fau_recall_empty", hero.facing)
 	if _recall_live and _reprise_authority(hero) and elapsed >= FLIGHT_AT:
 		var travel := clampf((elapsed - FLIGHT_AT) / REPRISE_RETURN_TIME, 0.0, 1.0)
 		var prev := clampf((before - FLIGHT_AT) / REPRISE_RETURN_TIME, 0.0, 1.0)
 		_recall_contact(hero, _recall_from.lerp(_recall_to, prev), _recall_from.lerp(_recall_to, travel))
 	if elapsed >= FLIGHT_AT + REPRISE_RETURN_TIME:
 		hero.cancel_act()
-		hero.lock(0.16, 0.0, &"scythe_sweep")
+		hero.lock(0.16, 0.0, &"fau_recall_catch")
 
 
 func _recall_destination(hero: Hero) -> Vector2:
@@ -1337,14 +1340,15 @@ func draw(hero: Hero) -> void:
 		for k: int in 3:
 			hero.draw_line(Vector2(-7 + k * 6, 0), Vector2(-9 + k * 6, 3), CLOTH_COLOR, 2.0)
 		hero.draw_colored_polygon(PackedVector2Array([Vector2(-7, -21), Vector2(-6, -33), Vector2(1, -37), Vector2(7, -26), Vector2(5, -20)]), Color(0.06, 0.06, 0.09))
-		var top := Vector2(f * 9, -42)
-		hero.draw_line(Vector2(f * 5, 2), top, Color(0.42, 0.3, 0.2), 2.0)
-		hero.draw_circle(top, 2.5, BONE_COLOR)
-		var pts := PackedVector2Array()
-		for i: int in 9:
-			var a: float = lerpf(0.0, 1.9, i / 8.0)
-			pts.append(top + Vector2(f * sin(a) * 20.0, -cos(a) * 9.0 + 6.0))
-		hero.draw_polyline(pts, BLADE_COLOR, 2.0)
+		if locked_pose != &"fau_recall_empty":
+			var top := Vector2(f * 9, -42)
+			hero.draw_line(Vector2(f * 5, 2), top, Color(0.42, 0.3, 0.2), 2.0)
+			hero.draw_circle(top, 2.5, BONE_COLOR)
+			var pts := PackedVector2Array()
+			for i: int in 9:
+				var a: float = lerpf(0.0, 1.9, i / 8.0)
+				pts.append(top + Vector2(f * sin(a) * 20.0, -cos(a) * 9.0 + 6.0))
+			hero.draw_polyline(pts, BLADE_COLOR, 2.0)
 	if hero.act == Hero.Act.CHARGE and _reprise_mode == RepriseScythe.NONE and not _has_reprise_fx():
 		var ratio: float = clampf(hero.act_time / CHARGE_TIME, 0.0, 1.0)
 		var full: bool = ratio >= 1.0

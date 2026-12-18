@@ -46,6 +46,10 @@ func run(t: Node) -> void:
 	var cancelled: Dictionary = await DRIVER.play_timed(t, SABREUR, {0: "C", 2: "D"}, 35)
 	t.check(cancelled["hits"].is_empty() and not cancelled["gestures"].is_empty(),
 		"CB17-01 · une esquive en préparation annule le contact")
+	var buffered: Dictionary = await DRIVER.play_timed(t, SABREUR, {0: "C", 8: "C", 16: "C", 24: "C"}, 95)
+	var buffered_damage: Array = buffered["hits"].map(func(hit: Dictionary) -> int: return int(hit["amount"]))
+	t.check(buffered_damage == EXPECTED and buffered["gestures"].size() == 4,
+		"CB17-01 · quatre appuis rapides mémorisés, sept vrais contacts sans doublon")
 	await _heavy_chains(t)
 	await _real_targets(t)
 	SabreurKit.pilot_p04 = pilot_before

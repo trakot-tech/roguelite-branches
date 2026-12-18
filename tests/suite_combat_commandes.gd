@@ -54,9 +54,9 @@ func _check_heavy() -> void:
 		if release_after > 0:
 			mage.intent.heavy_held = false
 		await runner._frames(120)
-		var expected: int = MageKit.HEAVY_DAMAGE if release_after == 2 else MageKit.CHARGED_DAMAGE
+		var expected: int = 0 if release_after == 2 else MageKit.CHARGED_DAMAGE
 		runner.check(dummy.total_damage == expected and mage.act == Hero.Act.NONE,
-			"Commandes : un seul tir à %d dégâts (%s)" % [expected, label])
+			"Commandes : relâchement bref annulé ou unique tir chargé, %d dégâts (%s)" % [expected, label])
 		await runner._cleanup(world)
 
 	var cancel_world: Node2D = runner._make_world()

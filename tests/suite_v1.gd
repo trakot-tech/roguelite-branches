@@ -1330,9 +1330,22 @@ func test_u9_sprite_sheets() -> void:
 		var tex: Texture2D = load(sheet.get("tex", "")) if not sheet.is_empty() else null
 		var fs: Vector2i = sheet.get("frame", Vector2i.ZERO)
 		var pv: Vector2i = sheet.get("pivot", Vector2i.ZERO)
-		var rows: int = (sheet.get("anims", {}) as Dictionary).size()
-		t.check(SpriteArt.has_sheet(id) and tex != null and tex.get_width() % fs.x == 0 and tex.get_height() == fs.y * rows
-			and pv.x * 2 == fs.x and pv.y <= fs.y, "U9 planche %s chargée, cadre %s, pivot centré aux pieds" % [id, str(fs)])
+		var valid: bool = SpriteArt.has_sheet(id) and tex != null and fs.x > 0 and fs.y > 0
+		if valid:
+			valid = tex.get_width() % fs.x == 0 and tex.get_height() % fs.y == 0
+			var occupied: Dictionary = {}
+			for anim: Dictionary in (sheet.get("anims", {}) as Dictionary).values():
+				var row: int = int(anim.get("row", -1))
+				var col: int = int(anim.get("col", 0))
+				var count: int = int(anim.get("frames", 0))
+				valid = valid and row >= 0 and col >= 0 and count > 0 \
+					and (row + 1) * fs.y <= tex.get_height() and (col + count) * fs.x <= tex.get_width()
+				for x: int in range(col, col + count):
+					var cell := Vector2i(x, row)
+					valid = valid and not occupied.has(cell)
+					occupied[cell] = true
+		t.check(valid and pv.x * 2 == fs.x and pv.y >= 0 and pv.y <= fs.y,
+			"U9 planche %s chargée, cadre %s, pivot centré aux pieds" % [id, str(fs)])
 	var limits: Dictionary = {
 		&"sabreur": {&"attack_1": 0.20, &"attack_2": 0.20, &"attack_3": 0.30, &"air_attack": 0.22, &"zone_wave": 0.28,
 			&"zone_upcut": 0.28, &"dodge": 0.18, &"hurt": 0.25},

@@ -130,6 +130,8 @@ var biome_mode: bool = false
 ## Refuge « bourg » (RefugeBourg : 2560 px, heure bleue, puits) à la place de l'ancien Refuge de 960 px. Faux par défaut et dans les
 ## tests historiques ; le menu l'active avec le mode biomes (solo, hôte) ; l'invité suit l'hôte (clé « bourg » de l'instantané).
 var refuge_bourg: bool = false
+## Vrai quand la carte affichée est le Refuge bourg (lu par le HUD pour l'invite de départ).
+static var refuge_bourg_active: bool = false
 var coop_biomes_active: bool = false
 var _new_coop_biomes: bool = false
 var _coop_sector_profile_rewards: Dictionary = {}
@@ -2042,6 +2044,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			current_gen = (sdef["gen"] as Dictionary).duplicate()
 	# Refuge « bourg » : carte de 2560 px (RefugeBourg), mêmes données pour l'hôte, le solo et l'invité.
 	var bourg: bool = id == SectorDefs.START and refuge_bourg and room.is_empty() and not geolier_test and not _client_loading
+	refuge_bourg_active = bourg
 	if bourg:
 		def = RefugeBourg.def()
 		_current_def = def

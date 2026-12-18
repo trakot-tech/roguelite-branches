@@ -64,7 +64,9 @@ const PRECISION_DAMAGE: int = 78
 const PRECISION_LOCK: float = 0.35
 const GUARD_MOVE_FACTOR: float = 0.3
 const FX_TIME: float = 0.1
-const ATTACK_POSES: Array[StringName] = [&"slash_up", &"slash_down", &"dash_exit", &"precision_cut", &"reprise_salto"]
+const ATTACK_POSES: Array[StringName] = [&"slash_up", &"slash_down", &"dash_exit", &"precision_cut", &"reprise_salto",
+	&"sab_c0", &"sab_c1", &"sab_c2", &"sab_c3", &"sab_c4", &"sab_c5", &"sab_c6", &"sab_c7", &"sab_c8", &"sab_flip0", &"sab_flip1", &"sab_flip2", &"sab_flip3", &"sab_flip4", &"sab_flip5", &"sab_plant0", &"sab_plant1", &"sab_plant2", &"sab_charge0", &"sab_charge1", &"sab_charge2", &"sab_charge3", &"sab_charge4"
+]
 const BLADE_COLOR := Color(0.86, 0.89, 0.94)
 
 ## Production 04, lot B02 : essai des enchaînements CCCC et CTT du Sabreur de base. Coupé par défaut.
@@ -156,6 +158,15 @@ func tick_links(hero: Hero, delta: float) -> void:
 	_pilot_ct_window = maxf(0.0, _pilot_ct_window - delta)
 	_reprise_h_ct = maxf(0.0, _reprise_h_ct - delta)
 	_tick_reprise_chain(hero, delta)
+	if hero.state == Hero.State.LOCKED and hero.act == Hero.Act.NONE:
+		if locked_pose == &"sab_c7" and hero._lock_time <= 4.0 / 60.0:
+			set_locked_pose(&"sab_c8", hero.facing)
+		elif locked_pose == &"sab_plant0" and hero._lock_time <= 11.0 / 60.0:
+			set_locked_pose(&"sab_plant1", hero.facing)
+		elif locked_pose == &"sab_plant1" and hero._lock_time <= 5.0 / 60.0:
+			set_locked_pose(&"sab_plant2", hero.facing)
+		elif locked_pose == &"sab_charge3" and hero._lock_time <= 9.0 / 60.0:
+			set_locked_pose(&"sab_charge4", hero.facing)
 
 
 func link_state() -> Dictionary:
@@ -275,9 +286,18 @@ func _start_reprise_chain(hero: Hero) -> bool:
 	var duration: float = float(REPRISE_LOCKS[step]) / 60.0
 	# Pas de pas piloté : l'enchaînement reste au sol et ne change pas d'orientation au milieu d'un coup.
 	hero.combo_step = step
-	hero.lock(duration, 0.0, _vertical_pose(vertical), hero.facing)
+	hero.lock(duration, 0.0, &"sab_c0" if vertical == 0 else _vertical_pose(vertical), hero.facing)
 	hero.advance_combo(duration + COMBO_WINDOW + 0.035 * tier, 4)
 	return true
+
+
+## Un seul appui mémorisé, uniquement pendant les trois ouvertures.
+## Deux pas de marge couvrent le décompte avant dispatch et les arrondis.
+func reprise_buffer(hero: Hero, delta: float, base: float) -> float:
+	if not _reprise_chain.is_empty() and int(_reprise_chain["group"]) < 3 \
+			and hero.state == Hero.State.LOCKED and hero.act == Hero.Act.NONE:
+		return maxf(base, hero._lock_time + 2.0 * delta)
+	return base
 
 
 func _restore_reprise_chain(value: Variant) -> void:
@@ -320,6 +340,9 @@ func _tick_reprise_chain(hero: Hero, delta: float) -> void:
 func _reprise_contact(hero: Hero, group: int, index: int, strike: Dictionary) -> void:
 	var direction: int = strike["facing"]
 	var vertical: int = strike["vertical"]
+	if vertical == 0:
+		var cel: int = [1, 2, 3, 5][group] + index
+		set_locked_pose(StringName("sab_c%d" % cel), direction)
 	var size := Vector2(float(REPRISE_WIDTH[group]) + 2.0 * int(strike["tier"]), float(REPRISE_HEIGHT[group]))
 	if vertical != 0:
 		size = Vector2(size.y, size.x)
@@ -450,6 +473,7 @@ func heavy(hero: Hero) -> bool:
 			hero.begin_act(Hero.Act.CHARGE, 0.0)
 			clear_links()
 			_reprise_h_mode = branch
+			set_locked_pose(&"sab_charge0" if branch == RepriseHeavy.CRESCENT else &"sab_c0", hero.facing)
 			return true
 	var link: bool = hero.combo_window_open()
 	var h3: bool = pilot_p04 and _pilot_ct_window > 0.0
@@ -526,7 +550,7 @@ func _reprise_h_tick(hero: Hero, before: float) -> void:
 				var knock := Vector2(hero.facing * 28.0, -420.0)
 				var info := DamageInfo.from_player(hero.player_slot, HEAVY_HIT["damage"],
 					&"sabreur_combo_launch", knock)
-				_end_act(hero, {"lock": 6.0 / 60.0}, size, center, info, GUARD_BREAK, &"slash_up")
+				_end_act(hero, {"lock": 6.0 / 60.0}, size, center, info, GUARD_BREAK, &"sab_c2")
 				for enemy: Enemy in victims:
 					if is_instance_valid(enemy) and enemy.is_alive() and enemy.health.hp < int(victims[enemy]):
 						enemy.velocity.y = minf(enemy.velocity.y, knock.y)
@@ -534,15 +558,15 @@ func _reprise_h_tick(hero: Hero, before: float) -> void:
 		RepriseHeavy.SLAM:
 			if before <= 0.0:
 				hero.velocity.y = -755.0
-				set_locked_pose(&"reprise_salto", hero.facing)
+				set_locked_pose(&"sab_flip0", hero.facing)
 				return
 			if not hero.is_on_floor():
 				_reprise_h_air = true
 				# Même apex avec ou sans saut tenu : Hero a appliqué la gravité avant le kit.
 				if hero.velocity.y < 0.0 and hero.intent.jump_held:
 					hero.velocity.y += hero.data.gravity * (hero.data.low_jump_gravity_mult - 1.0) / 60.0
-				if hero.act_time >= 0.43:
-					set_locked_pose(&"slash_down", hero.facing)
+				var flip_cel: int = clampi(floori(hero.act_time / 0.43 * 6.0), 0, 5)
+				set_locked_pose(StringName("sab_flip%d" % flip_cel), hero.facing)
 				if hero.velocity.y > 0.0 and hero.act_time > 0.43:
 					hero.velocity.y = maxf(hero.velocity.y, PLUNGE_SPEED)
 				if hero.act_time > PLUNGE_MAX:
@@ -551,7 +575,7 @@ func _reprise_h_tick(hero: Hero, before: float) -> void:
 				var info := DamageInfo.from_player(hero.player_slot, PLUNGE_HIT["damage"],
 					&"sabreur_combo_slam", Vector2(hero.facing * 72.0, 42.0))
 				_end_act(hero, PLUNGE_HIT, Vector2(116, 36), Vector2(0, -15), info,
-					GUARD_BREAK, &"slash_down", true)
+					GUARD_BREAK, &"sab_plant0", true)
 				if not hero.replaying and GameSettings.effects_scale() > 0.0:
 					_fx.append({"ground_wave": true, "t": 0.24})
 			elif hero.act_time > 0.10:
@@ -560,10 +584,12 @@ func _reprise_h_tick(hero: Hero, before: float) -> void:
 			if not hero.is_on_floor():
 				hero.cancel_act()
 				return
+			var windup: int = clampi(floori(hero.act_time / 0.30 * 3.0), 0, 2)
+			set_locked_pose(StringName("sab_charge%d" % windup), hero.facing)
 			if hero.act_time + 0.00001 >= 0.30:
 				var direction: int = hero.facing
 				hero.cancel_act()
-				hero.lock(0.25, 0.0, &"precision_cut", direction)
+				hero.lock(0.25, 0.0, &"sab_charge3", direction)
 				if hero.predicting or hero.predicted or hero.replaying or not hero.multiplayer.is_server():
 					return
 				var projectile := Projectile.new()

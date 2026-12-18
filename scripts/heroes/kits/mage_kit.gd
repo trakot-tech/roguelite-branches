@@ -83,7 +83,7 @@ const STAR_LOCK: float = 0.3
 const STAR_IFRAMES: float = 0.4
 const BEAM_ID: StringName = &"rayon_bref_oriente"
 const ATTACK_POSES: Array[StringName] = [
-	&"shot_up", &"shot_down", &"shot_dash_exit", &"beam_cast", &"beam_up", &"beam_down",
+	&"shot_up", &"shot_down", &"shot_dash_exit", &"beam_cast", &"beam_up", &"beam_down", &"zone_cast",
 ]
 const AIM_POSE_THRESHOLD: float = 0.35
 const BEAM_DAMAGE: int = 84
@@ -528,6 +528,7 @@ func heavy(hero: Hero) -> bool:
 		clear_links()
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
 		_reprise_cast = kind
+		set_locked_pose(&"zone_cast" if kind in [RepriseCast.GATHER, RepriseCast.NOVA] else _beam_pose(_cast_direction(hero, true)), hero.facing)
 		return true
 	var linked: bool = _trait_window > 0.0
 	var f4: bool = pilot_p04 and pilot_b04 and linked and _pilot_combo == 3 and active_path(hero) != &""
@@ -589,7 +590,7 @@ func _tick_reprise_cast(hero: Hero, before: float) -> void:
 		RepriseCast.GATHER:
 			if hero.act_time + 0.00001 >= 10.0 / 60.0:
 				hero.cancel_act()
-				hero.lock(6.0 / 60.0, PROJ_MOVE_FACTOR, &"beam_cast")
+				hero.lock(6.0 / 60.0, PROJ_MOVE_FACTOR, &"zone_cast")
 				_reprise_gather = 0.70
 				if not hero.replaying and GameSettings.effects_scale() > 0.0:
 					_fx.append({"pos": hero.global_position, "nova": -1, "t": 0.24})
@@ -615,7 +616,7 @@ func _tick_reprise_cast(hero: Hero, before: float) -> void:
 func _reprise_nova(hero: Hero) -> void:
 	var center := hero.global_position + Vector2(0, -14)
 	hero.cancel_act()
-	hero.lock(0.26, 0.0, &"beam_cast")
+	hero.lock(0.26, 0.0, &"zone_cast")
 	if _reprise_authority(hero):
 		var info := DamageInfo.from_player(hero.player_slot, REPRISE_NOVA_DAMAGE, &"mage_nova", Vector2(0, -50))
 		Combat.hit_circle(hero, center, REPRISE_NOVA_RADIUS, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
@@ -650,7 +651,7 @@ func _heavy_shot(hero: Hero, charged: bool) -> void:
 		_return_window = recovery + LINK_WINDOW
 	var visual_only: bool = not _reprise_authority(hero)
 	var dir: Vector2 = _cast_direction(hero, visual_only)
-	hero.lock(recovery, PROJ_MOVE_FACTOR, _beam_pose(dir) if finish else _shot_pose(dir))
+	hero.lock(recovery, PROJ_MOVE_FACTOR, _beam_pose(dir) if finish or (charged and not pilot_p04) else _shot_pose(dir))
 	hero.primary_cd.start(PROJ_COOLDOWN)
 	if not hero.replaying:
 		hero.gesture.emit(&"heavy")

@@ -35,9 +35,14 @@ func run(runner: Node) -> void:
 
 func _check_graph() -> void:
 	var context := {"biome_id": BiomeLayout.PUITS}
+	# Les Puits Cloisons sont désormais sans boss. Le graphe peut proposer
+	# les suites, mais l'arène exige toujours le passage au vrai seuil.
 	t.check(WorldGraph.visible_routes(BiomeLayout.PUITS, context).size() == 2
-		and not WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, context, true),
-		"Destinations : la carte précède le choix et la victoire")
+		and not WorldGraph.has_boss(BiomeLayout.PUITS)
+		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, context, true)
+		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET, context, true)
+		and not WorldGraph.can_travel(BiomeLayout.PUITS, FINAL, context, true),
+		"Destinations : Puits sans boss, suites normales, aucune liaison directe au final")
 	context["defeated_boss_id"] = &"boss_geolier"
 	t.check(WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.CRETES, context, true)
 		and WorldGraph.can_travel(BiomeLayout.PUITS, BiomeLayout.FORET, context, true)
@@ -162,8 +167,12 @@ func _check_resumed_forest(arena: TestArena) -> void:
 	if not _cross(arena, BiomeLayout.FORET_EXIT, BiomeLayout.FORET_EXIT):
 		return
 	var exits := WorldGraph.exits_after(BiomeLayout.FORET, arena.world_map_context())
-	t.check(exits.size() == 1 and exits[0]["to"] == BiomeLayout.PUITS and not arena.travel_world_map(BiomeLayout.CRETES),
-		"Destinations : la victoire suivante ouvre les Puits et ferme la boucle")
+	t.check(exits.size() == 1 and exits[0]["to"] == FINAL and not arena.travel_world_map(BiomeLayout.CRETES),
+		"Destinations : après les deux boss, seule la Retenue reste au graphe, pas de retour aux Crêtes")
+	var final_context := arena.world_map_context()
+	final_context[WorldGraph.FINAL_ACCESS] = true
+	t.check(WorldGraph.can_travel(BiomeLayout.FORET, FINAL, final_context, true),
+		"Destinations : Retenue autorisée après les deux boss lorsque le final est actif")
 	if _cross(arena, &"retour_refuge", SectorDefs.START):
 		var log_entries := arena.world.expedition_log
 		t.check(log_entries.size() == 1 and log_entries[0]["outcome"] == "fin_contenu"

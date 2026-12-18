@@ -267,19 +267,19 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/heroes/_v2/sabreur/sabreur_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_regions.png` | Masque de régions V2 · tools/gen_clan_regions_v2.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/faucheuse/faucheuse_sheet.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex + poses V4 ImageGen → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/faucheuse/faucheuse_sheet_mask.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex + poses V4 ImageGen → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/faucheuse/faucheuse_voie_mask.png` | Génération ChatGPT / ImageGen · masque aligné par pose → tools/gen_faucheuse_voies.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/mage/mage_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_sheet.png` | Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_sheet_mask.png` | Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_voie_mask.png` | Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/mage/mage_sheet.png` | Planches issues de la génération ChatGPT pour Branches : elfe noire et poses affinées, réassemblées et masquées · docs/ATLAS_MAGE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet.png.import` | Fiche d’import Godot de `heroes/mage/mage_sheet.png` | Métadonnées |
-| `art/heroes/mage/mage_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/mage/mage_sheet_mask.png` | Planches issues de la génération ChatGPT pour Branches : elfe noire et poses affinées, réassemblées et masquées · docs/ATLAS_MAGE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet_mask.png.import` | Fiche d’import Godot de `heroes/mage/mage_sheet_mask.png` | Métadonnées |
-| `art/heroes/mage/mage_sheet_regions.png` | Masque de régions V3 · tools/gen_clan_regions_v3.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/sabreur/sabreur_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/mage/mage_sheet_regions.png` | Planches issues de la génération ChatGPT pour Branches : elfe noire et poses affinées, réassemblées et masquées · docs/ATLAS_MAGE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/sabreur/sabreur_sheet.png` | Planches V3 conservées et 23 poses d’animatiques issues de la génération ChatGPT pour Branches, recalées et masquées · docs/ATLAS_SABREUR_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/sabreur/sabreur_sheet.png.import` | Fiche d’import Godot de `heroes/sabreur/sabreur_sheet.png` | Métadonnées |
-| `art/heroes/sabreur/sabreur_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/sabreur/sabreur_sheet_mask.png` | Planches V3 conservées et 23 poses d’animatiques issues de la génération ChatGPT pour Branches, recalées et masquées · docs/ATLAS_SABREUR_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/sabreur/sabreur_sheet_mask.png.import` | Fiche d’import Godot de `heroes/sabreur/sabreur_sheet_mask.png` | Métadonnées |
-| `art/heroes/sabreur/sabreur_sheet_regions.png` | Masque de régions V3 · tools/gen_clan_regions_v3.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/sabreur/sabreur_sheet_regions.png` | Planches V3 conservées et 23 poses d’animatiques issues de la génération ChatGPT pour Branches, recalées et masquées · docs/ATLAS_SABREUR_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/icons/loadout/braise_captive.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/icons/loadout/echo_frappe.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/icons/loadout/fer_leste.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |

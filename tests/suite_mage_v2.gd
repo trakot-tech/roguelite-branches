@@ -170,7 +170,7 @@ func _check_heavy() -> void:
 		h.intent.move = 0.0
 		h.intent.heavy_held = false
 		await t._frames(60)
-		var expected: int = MageKit.CHARGED_DAMAGE if charged else MageKit.HEAVY_DAMAGE
+		var expected: int = MageKit.CHARGED_DAMAGE if charged else 0
 		t.check(dummy.total_damage == expected and h.act == Hero.Act.NONE, "Mage V2 : tir %s = %d dégâts (attendu %d)" % ["chargé" if charged else "lourd", dummy.total_damage, expected])
 		await t._cleanup(world)
 	await _setup()
@@ -194,10 +194,28 @@ func _check_plunge() -> void:
 	await t._frames(14)
 	h.intent.heavy_pressed = true
 	await t._frames(2)
-	t.check(h.act == Hero.Act.PLUNGE, "Mage V2 : explosion plongeante lancée en l'air")
+	# L'ancien plongeon reste couvert en mode expérimental P04. En
+	# production, T bref sans préfixe annule la charge, même en l'air.
+	t.check(h.act != Hero.Act.PLUNGE, "Mage V2 : T bref en l'air ne déclenche pas l'ancien plongeon")
 	await t._frames(60)
-	t.check(dummy.total_damage == MageKit.PLUNGE_DAMAGE and h.state == Hero.State.NORMAL and h.act == Hero.Act.NONE, "Mage V2 : explosion = un seul choc (%d), contrôle rendu" % dummy.total_damage)
+	t.check(dummy.total_damage == 0 and h.state == Hero.State.NORMAL and h.act == Hero.Act.NONE,
+		"Mage V2 : T bref en l'air, aucun dégât et contrôle rendu (%d)" % dummy.total_damage)
 	await t._cleanup(world)
+	var pilot_was: bool = MageKit.pilot_p04
+	MageKit.pilot_p04 = true
+	await _setup()
+	dummy = t._spawn_dummy(world, 120.0)
+	h.intent.jump_pressed = true
+	h.intent.jump_held = true
+	await t._frames(14)
+	h.intent.heavy_pressed = true
+	await t._frames(2)
+	t.check(h.act == Hero.Act.PLUNGE, "Mage P04 : ancien plongeon toujours disponible")
+	await t._frames(60)
+	t.check(dummy.total_damage == MageKit.PLUNGE_DAMAGE and h.state == Hero.State.NORMAL and h.act == Hero.Act.NONE,
+		"Mage P04 : un seul choc du plongeon et contrôle rendu")
+	await t._cleanup(world)
+	MageKit.pilot_p04 = pilot_was
 
 
 func _check_shield() -> void:

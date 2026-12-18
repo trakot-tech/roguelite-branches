@@ -866,7 +866,8 @@ func _reward_text(compact: bool = false) -> String:
 		return "Source : soin de %d %% des PV, une seule fois\n%s" % [int(HealSource.HEAL_RATIO * 100.0), InputHints.hold(&"interact", "boire")]
 	# J7 : au refuge, rappeler le choix du héros et les deux départs (sans guider vers les secrets).
 	if encounter_name == "Refuge" and gate_hint == "" and not guide_active:  # le début guidé a ses propres invites
-		return "%s : changer de héros (ici seulement) · %s : choisir l’ultime\nDeux départs : en hauteur à gauche, ou au sol à droite" % [InputHints.key(&"swap_hero"), InputHints.key(&"pause")]
+		var depart: String = "Le départ : sautez dans le puits" if TestArena.refuge_bourg_active else "Deux départs : en hauteur à gauche, ou au sol à droite"
+		return "%s : changer de héros (ici seulement) · %s : choisir l’ultime\n%s" % [InputHints.key(&"swap_hero"), InputHints.key(&"pause"), depart]
 	return ""
 
 

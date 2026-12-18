@@ -46,15 +46,18 @@ func _run_all() -> void:
 	await test_jump(SABREUR)
 	await test_jump(MAGE)
 	await test_sabreur_combo()
+	await _suite("res://tests/suite_cb_20261217_07.gd")
 	await test_sabreur_air_attack()
 	await test_sabreur_zone_cooldown()
 	await test_mage_projectile()
 	await _suite("res://tests/suite_cb_20261217_02.gd")
 	await test_mage_zone_telegraph()
 	await test_mage_moves_while_casting()
+	await _suite("res://tests/suite_cb_20261217_05.gd")
 	await test_dodge_iframes(SABREUR)
 	await test_dodge_iframes(MAGE)
 	await test_mage_air_blink_up()
+	await _suite("res://tests/suite_cb_20261217_06.gd")
 	print("--- J1-b ---")
 	await (preload("res://tests/suite_j1b.gd").new()).run(self)
 	print("--- J2 (hors reseau) ---")
@@ -466,7 +469,14 @@ func _frames(count: int) -> void:
 
 
 func _cleanup(world: Node2D) -> void:
-	world.queue_free()
+	# physics_frame seul ne garantit pas que queue_free a été traité.
+	# Attendre la sortie de l'arbre empêche les héros de l'ancienne arène
+	# de capter les récompenses et autres recherches par groupe du test suivant.
+	if world.is_inside_tree():
+		world.queue_free()
+		await world.tree_exited
+	else:
+		world.queue_free()
 	await _frames(1)
 
 
@@ -669,4 +679,17 @@ func _suite(path: String) -> void:
 	if script == null or not script.can_instantiate():
 		check(false, "Suite %s chargee (erreur de compilation)" % path)
 		return
+	var existing: Array[Node] = get_children()
+	print("QA_SUITE_BEGIN ", path)
 	await script.new().run(self)
+	# Une suite ayant laissé un monde en vie doit échouer explicitement ;
+	# on l'enlève ensuite pour ne pas rendre les autres résultats trompeurs.
+	for child: Node in get_children():
+		if existing.has(child) or not is_instance_valid(child):
+			continue
+		if not child.is_queued_for_deletion():
+			check(false, "Suite %s : nœud de test non libéré (%s)" % [path, child.name])
+			child.queue_free()
+		if child.is_inside_tree():
+			await child.tree_exited
+	print("QA_SUITE_END ", path)
