@@ -31,5 +31,9 @@ func _trace(t: Node, data: HeroData, sequence: String) -> void:
 	trace["seq"] = sequence
 	trace["damage"] = damage
 	print("B00TRACE ", JSON.stringify(trace))
-	t.check(not hits.is_empty(), "B00-01 · trace %s %s : au moins une touche enregistrée (%d touches, %d dégâts)"
-		% [data.hero_id, sequence, hits.size(), damage])
+	# Depuis CB17-02, T bref seul est une charge annulée en production.
+	# La trace doit enregistrer zéro contact pour ce cas, et des contacts sinon.
+	var cancelled: bool = data.hero_id == &"mage" and sequence == "T" and not MageKit.pilot_p04
+	t.check(hits.is_empty() if cancelled else not hits.is_empty(),
+		"B00-01 · trace %s %s : %s (%d touches, %d dégâts)"
+		% [data.hero_id, sequence, "annulation attendue" if cancelled else "contact attendu", hits.size(), damage])

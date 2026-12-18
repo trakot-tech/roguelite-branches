@@ -22,6 +22,7 @@ const ATTACK_REST: float = 0.6
 ## Cadavres : relevables pendant ce temps, une seule fois chacun [choix V3.3].
 const CORPSE_TIME: float = 10.0
 const SPECTRAL := Color(0.55, 0.85, 1.0, 0.85)
+const FateArt := preload("res://scripts/visual/organica_fate_art.gd")
 
 ## Cadavres disponibles (hôte) : {"pos", "art", "species", "cat", "hp", "size", "until" (image physique)}.
 static var corpses: Array[Dictionary] = []
@@ -293,6 +294,21 @@ func _active_process(_delta: float) -> void:
 		info.tag = &"servant"
 		if e.receive_hit(info, self):
 			_hit_targets[e] = true
+
+
+func draw_body_art() -> bool:
+	# La réplique ne connaît pas ces deux champs : garder son repli existant
+	# plutôt que d'inférer l'espèce ou le stade depuis les dégâts ou les PV.
+	var atlas := FateArt.texture(species, organica_stage)
+	if atlas == null:
+		return super()
+	var moving := phase == Phase.IDLE and absf(velocity.x) >= 5.0
+	var column := (4 if moving else 0) + posmod(floori(SpriteArt.now() * (8.0 if moving else 4.0)), 4)
+	if phase == Phase.DEAD:
+		column = 0
+	# La teinte spectrale de _ready couvre déjà le dessin et la disparition.
+	FateArt.draw_pose(self, atlas, organica_stage, column, Vector2.ONE, facing < 0)
+	return true
 
 
 func net_type() -> StringName:

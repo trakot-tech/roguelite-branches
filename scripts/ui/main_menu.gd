@@ -1,5 +1,8 @@
 class_name MainMenu
 extends Control
+
+const P04_PREVIEW := preload("res://scripts/core/production04_preview.gd")
+const G09 = preload("res://scripts/progression/p04_g09_profile_migration.gd")
 ## Menu principal (J7) : entièrement utilisable au clavier, à la manette ou à la souris.
 ## Écrans : présentation de la démo (au premier lancement, puis sur demande), menu, rejoindre,
 ## options, nouveau monde (avec confirmation ; l'ancien monde est ARCHIVÉ, jamais effacé).
@@ -17,15 +20,16 @@ signal launch_requested(cfg: Dictionary)
 
 const ARENA_SCENE: PackedScene = preload("res://scenes/arena/test_arena.tscn")
 const TOKEN_PATH: String = "user://net_token.txt"
+const TOKEN_WRITE_REFUSAL := "Connexion annulée : le jeton de reconnexion ne peut pas être enregistré. Vérifiez que le dossier du jeu est accessible en écriture, puis réessayez."
 const NET_TEST_DRIVER: String = "res://tests/net_test_driver.gd"
 const SAVE_DIR: String = "user://save"
-const ABOUT_TEXT: String = """Cette version est une DÉMONSTRATION de test, pas le jeu complet.
+const ABOUT_TEXT: String = """Cette démo ne contient pas le jeu complet. Les graphismes et les sons sont provisoires.
 
-• En solo ou à deux, explorez les Puits oubliés depuis le Refuge et affrontez le Geôlier. Dans les Crêtes brisées, franchissez la corniche et affrontez le Souverain. Dans la Forêt engloutie, traversez la galerie des racines et affrontez l’Esprit. Battez les trois boss dans la même expédition pour ouvrir la Retenue et affronter le Veilleur. En coop, restez tous les deux debout à la même porte ou au même repère pour partir.
-• Graphismes, sons et textes sont PROVISOIRES (premier pixel art, sons synthétiques).
-• Coop à deux : testée en réseau local simulé ; le jeu par Internet n'a pas encore été vérifié.
-• Une pause (Échap, Start ou Options) ne pénalise jamais ; quitter pendant une expédition compte comme un abandon (avec confirmation).
-• Un journal de session est écrit sur cet ordinateur seulement (aucun envoi), pour vos retours de test."""
+%s
+
+%s
+
+%s"""
 
 ## Message laissé par l'arène lors d'un retour au menu (déconnexion, refus…).
 static var last_message: String = ""
@@ -52,11 +56,13 @@ var _pad_keys: Dictionary = {}
 var _status: Label
 var _first_focus: Dictionary = {}
 var _howto_text: Label
+var _howto_scroll: ScrollContainer
 var _join_error: Label
 var _silent_focus: bool = false
 var _veil: ColorRect
 var _pending_room_switch: Dictionary = {}
 var _puits_smoke: Dictionary = {}
+var _pending_session_lease: SaveSessionLease
 const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 
 
@@ -65,13 +71,42 @@ const LAST_ADDRESS_PATH: String = "user://derniere_adresse.txt"
 static var suppress_direct_launch_once: bool = false
 
 
+const Backdrop := preload("res://scripts/visual/refuge_backdrop.gd")
+const WORDMARK := preload("res://art/refuge/branches_wordmark_epique.png")
+const ZOOM_SECONDS := 1.6
+enum Phase { MENU, APPEARING, TITLE, ZOOM, TRANSFER }
+var _phase := Phase.MENU
+var _refuge: Backdrop
+var _logo: TextureRect
+var _arrival_screen: StringName
+var _transition_time := 0.0
+var _departure: Dictionary
+
+
 func _ready() -> void:
+	if OS.get_cmdline_user_args().has("--bench-organica-bloc") or ParcoursWeb.url_param("bench-organica-bloc") == "1":
+		var script := load("res://scripts/bench/organica_block_bench.gd") as GDScript
+		var bench: Node = script.new()
+		add_child(bench)
+		bench.call_deferred("launch")
+		return
 	get_tree().auto_accept_quit = true
 	var suppress_launch := suppress_direct_launch_once
 	suppress_direct_launch_once = false
 	GameSettings.ensure_loaded()
 	CombatPreview.apply()
 	var cfg := _parse_args()
+	if not OS.has_feature("web") and (OS.get_cmdline_user_args().has("--organica-bloc") or cfg.get(ORGANICA_SPRITE_KEY, false)) \
+			and cfg.get("mode", "solo") == "solo" and not suppress_launch:
+		var block := _organica_block_config()
+		if cfg.has("hero"):
+			block["hero"] = cfg["hero"]
+		if cfg.get(ORGANICA_SPRITE_KEY, false):
+			block[ORGANICA_SPRITE_KEY] = true
+			block["save_dir"] = ORGANICA_SPRITE_SAVE_DIR
+		cfg = block
+	if not OS.has_feature("web") and not String(cfg.get("save_dir", "")).is_empty():
+		save_dir = cfg["save_dir"]  # garde le même profil après un retour au menu
 	var trial_return: bool = cfg.get("coop_biomes_trial", false) and cfg.get("mode", "") == "client" and last_message != ""
 	if not suppress_launch and cfg.has("mode") and not trial_return and not (cfg.get("coop_biomes_trial", false) and cfg["mode"] == "host"
 			and not cfg.has("recovery") and not cfg.has("net_test")
@@ -84,8 +119,16 @@ func _ready() -> void:
 	if not _puits_smoke.is_empty() and not _prepare_puits_smoke():
 		return
 	add_child(Sfx.new())
+	var show_version_refusal := _has_version_refusal() or last_message == TOKEN_WRITE_REFUSAL or _has_block_recovery_refusal()
 	_build_ui()
-	show_screen(&"main" if GameSettings.intro_seen or not _puits_smoke.is_empty() else &"about")
+	var first := &"main" if show_version_refusal or GameSettings.intro_seen or not _puits_smoke.is_empty() else &"about"
+	# Une première connexion incompatible doit afficher le correctif avant l'écran « À propos » : pas de titre animé.
+	if dry_run or dry_run_after_cards or DisplayServer.get_name() == "headless" or suppress_launch \
+			or trial_return or not _puits_smoke.is_empty() or cfg.get("dev", false) or cfg.has("net_test") \
+			or not ParcoursWeb.requested_mode().is_empty() or not _status.text.is_empty() or show_version_refusal:
+		show_screen(first)
+	else:
+		_begin_title(first)
 	if not _puits_smoke.is_empty():
 		_start_puits_smoke.call_deferred()
 
@@ -125,6 +168,11 @@ func _prepare_puits_smoke() -> bool:
 		save_dir = "user://fumee_puits_reprise_%d_%s" % [seed_value, smoke_hero]
 	else:
 		save_dir = "user://fumee_puits_%d" % Time.get_ticks_usec()
+	if not OS.has_feature("web") and phase != "resume":
+		_pending_session_lease = SaveSessionLease.new()
+		if not _pending_session_lease.acquire([save_dir]):
+			_refuse_save_session()
+			return false
 	if phase == "resume":
 		if SaveStore.read(SaveStore.recovery_path(save_dir), "reprise").has("biome_layout"):
 			return true
@@ -144,6 +192,8 @@ func _start_puits_smoke() -> void:
 		_hero_button.pressed.emit()
 	if _puits_smoke.get("phase", "") == "resume":
 		(_first_focus[&"main"] as Button).pressed.emit()
+	elif P04_PREVIEW.available() and not _puits_smoke.get("final", false):
+		_launch_production04_web()
 	else:
 		_solo_button.pressed.emit()
 
@@ -165,11 +215,11 @@ func _build_ui() -> void:
 		art.set_anchors_preset(Control.PRESET_FULL_RECT)
 		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(art)
-		# Voile sous les boutons : lisibilité du texte sur l'illustration.
-		_veil = ColorRect.new()
-		_veil.color = Color(0.05, 0.04, 0.07, 0.62)
-		_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(_veil)
+	# Voile sous les boutons : lisibilité du texte sur l'illustration.
+	_veil = ColorRect.new()
+	_veil.color = Color(0.05, 0.04, 0.07, 0.62)
+	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_veil)
 	_build_main()
 	_build_join()
 	_build_options()
@@ -198,8 +248,8 @@ func _screen(id: StringName) -> VBoxContainer:
 
 func _build_main() -> void:
 	var box := _screen(&"main")
-	box.add_child(_title("Roguelite à embranchements"))
-	box.add_child(_label("Prototype V1", 12))
+	box.add_child(_title("Branches"))  # même nom que le logo de l'écran titre
+	box.add_child(_label("Démo jouable", 12))
 	_hero_button = _button("Héros : Sabreur   (changer)", _toggle_hero)
 	box.add_child(_hero_button)
 	_first_focus[&"main"] = _hero_button
@@ -228,22 +278,26 @@ func _build_main() -> void:
 	_solo_button = _button("Jouer en solo", func() -> void:
 		_launch({"mode": "solo"}))
 	box.add_child(_solo_button)
-	# V3 (en développement) : la Faucheuse se joue seulement en mode essai, sur les mannequins, sans toucher à la sauvegarde.
 	if coop_available():
 		box.add_child(_button("Héberger une partie (coop)", func() -> void: _launch({"mode": "host"})))
 		box.add_child(_button("Rejoindre une partie (coop)…", func() -> void: show_screen(&"join")))
-	else:
-		box.add_child(_label("Version navigateur : solo uniquement (la coop en ligne est dans la version PC).", 11))
-	# V3 (en développement) : la Faucheuse se joue seulement en mode essai, sur les mannequins, sans toucher à la sauvegarde.
+	elif OS.has_feature("web"):
+		box.add_child(_label("Navigateur : jeu en solo uniquement. La coop à deux se joue sur PC.", 11))
 	# Placé après la coop pour ne pas décaler la navigation au clavier des boutons existants.
-	box.add_child(_button("Essayer la Faucheuse (mode essai, V3 en cours)", func() -> void: _launch(TRIAL_CONFIG.duplicate())))
+	box.add_child(_button("Essayer la Faucheuse (entraînement)", func() -> void: _launch(TRIAL_CONFIG.duplicate())))
 	# Refonte V4 (essai, solo) : Refuge → les Puits → boss du biome, sans communautés. Sauvegarde À PART : la partie
 	# normale n'est jamais touchée. Placé en dernier des modes de jeu pour ne pas décaler la navigation existante.
-	box.add_child(_button("Essayer la refonte : les Puits (solo, essai)", func() -> void: _launch(refonte_config())))
+	var try_puits := _button("Essayer les Puits (solo)", func() -> void: _launch(refonte_config()))
+	try_puits.name = &"TryPuits"
+	box.add_child(try_puits)
 	if organica_web_available():
 		var try_organica := _button("Essayer Organica (solo, essai)", _launch_organica_web)
 		try_organica.name = &"TryOrganicaWeb"
 		box.add_child(try_organica)
+	if P04_PREVIEW.available():
+		var try_p04 := _button("Essayer les nouveautés (solo)", _launch_production04_web)
+		try_p04.name = &"TryProduction04Web"
+		box.add_child(try_p04)
 	if not storage_persistent():
 		var warn := _label(STORAGE_WARNING, 11)
 		warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -260,7 +314,18 @@ func _build_main() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(340, 0)
 	box.add_child(_status)
+	if _has_version_refusal() or _has_block_recovery_refusal() or last_message in [SaveSessionLease.REFUSAL, TOKEN_WRITE_REFUSAL]:
+		box.move_child(_status, 1)  # sous le titre, visible sans défiler
 	last_message = ""
+
+
+static func _has_block_recovery_refusal() -> bool:
+	return last_message in [OrganicaBlockRecovery.INCOMPATIBLE, OrganicaBlockRecovery.NEEDS_OPTION,
+		TestArena.BLOCK_RECOVERY_UNSAFE]
+
+
+func _has_version_refusal() -> bool:
+	return last_message.begins_with("Refusé : " + NetSync.VERSION_REFUSAL_PREFIX)
 
 
 func _build_join() -> void:
@@ -292,8 +357,7 @@ func _build_join() -> void:
 		if a.count(".") != 3:
 			_join_error.text = "Saisissez une adresse IPv4 (quatre nombres séparés par des points)."
 			return
-		_save_last_address(a)
-		_join(a)))
+		_join(a, true)))
 	var net_note := _label("Par Internet : adresse PUBLIQUE de la box de l'hôte et port UDP %d ouvert chez lui — non testé à ce jour." % NetSync.DEFAULT_PORT, 11)
 	net_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	net_note.custom_minimum_size = Vector2(350, 0)
@@ -351,20 +415,33 @@ func _build_new_world() -> void:
 	var cancel := _button("Annuler", func() -> void: show_screen(&"main"))
 	box.add_child(cancel)
 	_first_focus[&"new_world"] = cancel  # la validation par défaut ANNULE
-	box.add_child(_button("Archiver ce monde et en commencer un nouveau", func() -> void:
-		var dir := _menu_save_dir()
-		if not PlayerProfile.secure_before_archive(dir):
-			last_message = "Profil impossible à sécuriser (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
-			_rebuild()
-			return
-		var archived: String = SaveStore.archive(dir)
-		if archived == "" and SaveStore.last_error != "":
-			last_message = "Archivage impossible (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
-		elif archived != "":
-			last_message = "Nouveau monde prêt. Ancien monde archivé dans : %s%s" % [ProjectSettings.globalize_path(archived), (" — attention : " + SaveStore.last_error) if SaveStore.last_error != "" else ""]
-		else:
-			last_message = "Nouveau monde prêt (aucun monde précédent à archiver)."
-		_rebuild()))
+	box.add_child(_button("Archiver ce monde et en commencer un nouveau",
+		_archive_current_world.bind(OS.get_cmdline_user_args().has("--p04-g09"))))
+
+
+func _archive_current_world(g09_enabled: bool) -> void:
+	var dir := _menu_save_dir()
+	var lease := SaveSessionLease.new()
+	if not lease.acquire([dir]):
+		_refuse_save_session()
+		return
+	var status := G09.prepare_native(PlayerProfile.path_for(dir), g09_enabled, lease)
+	if status not in [G09.Result.OFF, G09.Result.ABSENT, G09.Result.ALREADY, G09.Result.MIGRATED]:
+		last_message = "Migration G09 reportée (%s). Archivage du monde refusé." % G09.Result.keys()[status]
+		_rebuild()
+		return
+	if not PlayerProfile.secure_before_archive(dir):
+		last_message = "Profil impossible à sécuriser (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
+		_rebuild()
+		return
+	var archived: String = SaveStore.archive(dir)
+	if archived == "" and SaveStore.last_error != "":
+		last_message = "Archivage impossible (%s) : l'ancien monde est CONSERVÉ, rien n'a changé." % SaveStore.last_error
+	elif archived != "":
+		last_message = "Nouveau monde prêt. Ancien monde archivé dans : %s%s" % [ProjectSettings.globalize_path(archived), (" — attention : " + SaveStore.last_error) if SaveStore.last_error != "" else ""]
+	else:
+		last_message = "Nouveau monde prêt (aucun monde précédent à archiver)."
+	_rebuild()
 
 
 func _build_room_switch() -> void:
@@ -392,8 +469,10 @@ func _build_room_switch() -> void:
 func _build_about() -> void:
 	var box := _screen(&"about")
 	box.add_child(_title("À propos de cette démo"))
-	var log_line := "" if OS.has_feature("web") else "\n\nJournal de session : " + ProjectSettings.globalize_path(SessionLog.DIR)
-	var t := _label(ABOUT_TEXT + log_line, 11)
+	var log_line := "" if OS.has_feature("web") else "\n\nJournal de session (sur cet ordinateur uniquement) : " + ProjectSettings.globalize_path(SessionLog.DIR)
+	var t := _label((ABOUT_TEXT % [HowToPlay.ROUTE, HowToPlay.HEROES, HowToPlay.platform_text(OS.has_feature("web"))])
+		+ "\n\nCommandes modifiables dans Options → Commandes. « Comment jouer » détaille le clavier et la manette."
+		+ log_line, 11)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t.custom_minimum_size = Vector2(350, 0)
 	box.add_child(t)
@@ -403,10 +482,14 @@ func _build_about() -> void:
 	# Comment jouer : contenu adapté au dernier appareil utilisé (reconstruit à chaque ouverture).
 	var how := _screen(&"howto")
 	how.add_child(_title("Comment jouer"))
+	var outer := _screens[&"howto"] as ScrollContainer
+	outer.follow_focus = false
+	_howto_scroll = HowToPlay.reading_pane(262.0)
+	how.add_child(_howto_scroll)
 	_howto_text = _label("", 11)
-	_howto_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_howto_text.custom_minimum_size = Vector2(350, 0)
-	how.add_child(_howto_text)
+	_howto_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_howto_text.custom_minimum_size = Vector2(310, 0)
+	_howto_scroll.add_child(_howto_text)
 	var back := _button("Retour", func() -> void: show_screen(&"main"))
 	how.add_child(back)
 	_first_focus[&"howto"] = back
@@ -434,12 +517,14 @@ func _save_last_address(a: String) -> void:
 
 func _rebuild() -> void:
 	for c: Node in get_children():
-		if not (c is Sfx):
+		if not (c is Sfx) and c != _refuge and c != _logo:
 			remove_child(c)
 			c.queue_free()
 	_screens.clear()
 	_first_focus.clear()
 	_build_ui()
+	if is_instance_valid(_refuge):
+		move_child(_refuge, _veil.get_index() - 1)
 	show_screen(&"main")
 
 
@@ -448,6 +533,7 @@ func _rebuild() -> void:
 func show_screen(id: StringName) -> void:
 	if id == &"howto" and _howto_text != null:
 		_howto_text.text = HowToPlay.text()
+		_howto_scroll.scroll_vertical = 0
 	for k: StringName in _screens:
 		(_screens[k] as Control).visible = k == id
 	if _veil != null and _screens.has(id):
@@ -471,8 +557,63 @@ func current_screen() -> StringName:
 	return &""
 
 
+func _begin_title(first: StringName) -> void:
+	_arrival_screen = first
+	for screen: Control in _screens.values():
+		screen.hide()
+	_veil.hide()
+	_refuge = Backdrop.new()
+	_refuge.z_index = 0
+	_refuge.title_left = 287.0
+	_refuge.title_zoom = 0.94
+	_refuge.effects_enabled = GameSettings.effects_scale() > 0.0
+	add_child(_refuge)
+	move_child(_refuge, _veil.get_index())
+	_logo = TextureRect.new()
+	_logo.texture = WORDMARK
+	_logo.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_logo.position = Vector2(165, 6)
+	_logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_logo)
+	_phase = Phase.APPEARING if _refuge.effects_enabled else Phase.TITLE
+	_logo.modulate.a = 0.0 if _phase == Phase.APPEARING else 1.0
+
+
+func _process(delta: float) -> void:
+	if not is_instance_valid(_refuge):
+		return
+	_refuge.effects_enabled = GameSettings.effects_scale() > 0.0
+	if _phase == Phase.APPEARING:
+		_transition_time += delta
+		_logo.modulate.a = smoothstep(0.0, 0.4, _transition_time)
+		if _transition_time >= 0.4:
+			_phase = Phase.TITLE
+	elif _phase == Phase.ZOOM:
+		_transition_time += delta
+		var progress := smoothstep(0.0, ZOOM_SECONDS, _transition_time)
+		_refuge.title_left = lerpf(287.0, _refuge.camera_origin_for(720.0), progress)
+		_refuge.title_zoom = lerpf(0.94, 1.0, progress)
+		_refuge.modulate = Color.WHITE.lerp(Color.BLACK, smoothstep(1.38, ZOOM_SECONDS, _transition_time))
+		if _transition_time >= ZOOM_SECONDS:
+			_phase = Phase.TRANSFER
+			_continue_launch(_departure)
+
+
 func _input(event: InputEvent) -> void:
 	InputHints.note_event(event)
+	if _phase in [Phase.MENU, Phase.TRANSFER]:
+		if is_instance_valid(_howto_scroll) and _howto_scroll.is_visible_in_tree() and HowToPlay.scroll_input(_howto_scroll, event):
+			get_viewport().set_input_as_handled()
+		return
+	get_viewport().set_input_as_handled()
+	if _phase != Phase.TITLE or not event.is_pressed() or event.is_echo():
+		return
+	if event is InputEventKey or event is InputEventJoypadButton or event is InputEventScreenTouch \
+			or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+		_phase = Phase.MENU
+		_logo.hide()
+		_veil.show()
+		show_screen(_arrival_screen)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -498,8 +639,12 @@ func _toggle_hero() -> void:
 	_hero_button.text = "Héros : %s   (changer)" % ("Mage" if hero_id == &"mage" else "Sabreur")
 
 
-func _join(address: String) -> void:
-	_launch({"mode": "client", "address": address, "port": int(_port.text) if _port.text.is_valid_int() else NetSync.DEFAULT_PORT})
+func _join(address: String, remember: bool = false) -> void:
+	var cfg := {"mode": "client", "address": address,
+		"port": int(_port.text) if _port.text.is_valid_int() else NetSync.DEFAULT_PORT}
+	if remember:
+		cfg["remember_address"] = true
+	_launch(cfg)
 
 
 func _title(text: String) -> Label:
@@ -568,18 +713,56 @@ static func organica_web_save_dir() -> String:
 	return TestArena.ORGANICA_WEB_SAVE_DIR
 
 
+const ORGANICA_BLOCK_SAVE_DIR := "user://organica_bloc"
+static var test_organica_block_dir: String = ""
+
+
+static func organica_block_save_dir() -> String:
+	if not OS.has_feature("web") and test_organica_block_dir.begins_with("user://test_organica_block_"):
+		return test_organica_block_dir
+	return ORGANICA_BLOCK_SAVE_DIR
+
+
+const ORGANICA_SPRITE_FLAG := "--organica-sprite-pilot"
+const ORGANICA_SPRITE_KEY := "organica_sprite_pilot"
+const ORGANICA_SPRITE_SAVE_DIR := "user://organica_sprite_cb49"
+
+static func is_organica_sprite_pilot(cfg: Dictionary) -> bool:
+	return not OS.has_feature("web") and cfg.get(ORGANICA_SPRITE_KEY) == true \
+		and cfg.get("organica_block") == true and cfg.get("organica_web_trial") == true \
+		and cfg.get("mode") == "solo" and not cfg.get("dev", false) \
+		and cfg.get("save_dir") == ORGANICA_SPRITE_SAVE_DIR
+
 static func is_organica_web_launch(cfg: Dictionary) -> bool:
-	return (organica_web_available() and cfg.get("organica_web_trial") == true and cfg.get("mode") == "solo"
-		and cfg.get("save_dir") == organica_web_save_dir() and not cfg.get("dev", false))
+	if is_organica_sprite_pilot(cfg):
+		return true
+	var block: bool = cfg.get("organica_block", false) == true
+	return ((organica_web_available() or block) and cfg.get("organica_web_trial") == true and cfg.get("mode") == "solo"
+		and cfg.get("save_dir") == (organica_block_save_dir() if block else organica_web_save_dir()) and not cfg.get("dev", false))
+
+
+static func _organica_block_config() -> Dictionary:
+	return {"mode": "solo", "organica_block": true, "organica_web_trial": true, "dev": false,
+		"biomes": true, "biome_rooms": true, "resolved_room_dir": true,
+		"save_dir": organica_block_save_dir(), "recovery": "resume",
+		"guide": false, "no_journal": true}
 
 
 func _launch_organica_web() -> void:
 	if not organica_web_available():
 		return
+	if ParcoursWeb.url_param("organica-bloc") == "1":
+		_launch(_organica_block_config())
+		return
 	_launch({"mode": "solo", "organica_web_trial": true, "dev": false,
 		"biomes": true, "biome_rooms": true, "resolved_room_dir": true,
 		"save_dir": organica_web_save_dir(), "recovery": "resume",
 		"guide": false, "no_journal": true})
+
+
+func _launch_production04_web() -> void:
+	if P04_PREVIEW.available():
+		_launch({"mode": "solo", P04_PREVIEW.KEY: true})
 
 
 static var force_no_coop: bool = false  # tests : simule la version navigateur
@@ -624,6 +807,14 @@ func _parse_args() -> Dictionary:
 			cfg["loss"] = float(arg.get_slice("=", 1))
 		elif arg == "--net-test-legacy-coop":
 			cfg["net_test_legacy_coop"] = true
+		elif arg == "--p04-g04-puits":
+			cfg[P04Troncon.FLAG] = true
+		elif arg == "--p04-g10-hud":
+			cfg["p04_g10_hud"] = true
+		elif arg == ORGANICA_SPRITE_FLAG:
+			cfg[ORGANICA_SPRITE_KEY] = true
+		elif arg == "--organica-bloc":
+			cfg["organica_block"] = true
 		elif arg == "--organica-trial":
 			cfg["organica_trial"] = true
 		elif arg == "--organica-split-trial":
@@ -684,6 +875,12 @@ static func _coop_host_recovery_dir(cfg: Dictionary) -> String:
 
 
 func _launch(cfg: Dictionary) -> void:
+	if _phase != Phase.MENU:
+		return
+	if not OS.has_feature("web") and OS.get_cmdline_user_args().has("--p04-g09"):
+		cfg["p04_g09"] = true
+	var play_solo: bool = cfg.get("mode") == "solo" and not cfg.has("save_dir") and not cfg.has("recovery") \
+			and not cfg.has(P04_PREVIEW.KEY)
 	if OS.get_cmdline_user_args().has("--coop-biomes-trial") and cfg.get("mode", "solo") != "solo":
 		cfg.merge(_parse_args(), false)
 	if not _puits_smoke.is_empty():
@@ -692,6 +889,14 @@ func _launch(cfg: Dictionary) -> void:
 		terrain_dug = true  # parcours automatique de la CI : terrain creusé demandé par l'URL
 	if cfg.get("mode", "solo") != "solo" and not coop_available():
 		cfg["mode"] = "solo"
+	if cfg.get("organica_block", false) == true and cfg.get("mode", "solo") in ["host", "client"]:
+		cfg["coop_biomes_trial"] = true
+		cfg["dev"] = true
+		cfg["organica_trial"] = cfg["mode"] == "host"
+		cfg.erase("organica_split_trial")
+		cfg.erase("organica_mirror_trial")
+		var trial_root: String = cfg.get("save_dir", "")
+		cfg["save_dir"] = "user://organica_bloc_duo" if trial_root.is_empty() else trial_root + "_bloc_duo"
 	if cfg.get("mode", "solo") == "solo":
 		cfg.erase("coop_biomes_trial")
 	elif cfg.get("coop_biomes_trial", false):
@@ -701,8 +906,10 @@ func _launch(cfg: Dictionary) -> void:
 			cfg["coop_profile_path"] = trial_dir.path_join("profil_coop_v4.sav")
 		cfg.merge({"save_dir": trial_dir if mode == "host" else "", "guide": false, "no_journal": true}, true)
 		if mode == "client" and not cfg.has("token"):
-			cfg["token"] = _load_or_create_token(trial_dir.path_join("jeton.txt")) if not trial_dir.is_empty() \
-				else "essai-v4-%08x%08x" % [randi(), randi()]
+			if P04Troncon.duo_requested(cfg):
+				cfg["g04_native_token_path"] = trial_dir.path_join("jeton.txt") if not trial_dir.is_empty() else ""
+			else:
+				cfg["deferred_token_path"] = trial_dir.path_join("jeton.txt") if not trial_dir.is_empty() else ""
 	if not is_organica_web_launch(cfg) and not cfg.has("hero") and ParcoursWeb.hero_override() != &"":
 		cfg["hero"] = ParcoursWeb.hero_override()  # parcours automatique de la CI : héros demandé par l'URL (?heros=mage)
 	if not cfg.has("hero"):
@@ -711,8 +918,8 @@ func _launch(cfg: Dictionary) -> void:
 	# un argument --generated/--legacy-routes garde la priorité. L'invité suit toujours l'hôte.
 	if terrain_dug and not cfg.has("generated") and not cfg.has("net_test") and cfg["mode"] != "client":
 		cfg["generated"] = true
-	if cfg["mode"] == "client" and not cfg.has("token"):
-		cfg["token"] = _load_or_create_token()
+	if cfg["mode"] == "client" and not cfg.has("token") and not P04Troncon.duo_requested(cfg):
+		cfg.get_or_add("deferred_token_path", TOKEN_PATH)
 	# Sauvegardes : dossier normal pour le jeu ; les scénarios de test n'écrivent que si on leur
 	# donne explicitement un dossier (--save-dir), pour ne jamais toucher la vraie sauvegarde.
 	if not cfg.has("save_dir") and not cfg.has("net_test"):
@@ -729,8 +936,25 @@ func _launch(cfg: Dictionary) -> void:
 			cfg.get_or_add("recovery", "resume")
 		else:
 			cfg.erase("organica_trial")
+	if P04Troncon.duo_requested(cfg):
+		if cfg["mode"] == "host":
+			var g04_dir := P04Troncon.duo_dir("host")
+			cfg.merge({"save_dir": g04_dir, "coop_profile_path": g04_dir.path_join("profil_coop_v4.sav"),
+				"guide": false, "no_journal": true}, true)
+			cfg.get_or_add("recovery", "resume")
+		# L'invité garde la configuration normale sans l'ouvrir ; ENet tranche avant le join.
+	elif P04Troncon.requested(cfg):
+		cfg.merge({"save_dir": P04Troncon.save_dir(), "biomes": true, "biome_rooms": true,
+			"resolved_room_dir": true, "guide": false}, true)
+		cfg.get_or_add("recovery", "resume")
+	else:
+		cfg.erase(P04Troncon.FLAG)
+	P04_PREVIEW.configure(cfg)
 	var configured := cfg.duplicate()
 	_configure_flow(configured, experimental_rooms and not bool(cfg.get("resolved_room_dir", false)))
+	if not dry_run and not dry_run_after_cards and not _reserve_launch_save(configured):
+		_refuse_save_session()
+		return
 	var dir: String = configured.get("save_dir", "")
 	if (dir != "" and configured.get("mode", "solo") != "client" and not configured.get("coop_biomes_trial", false)
 			and not is_organica_web_launch(configured)):
@@ -740,12 +964,29 @@ func _launch(cfg: Dictionary) -> void:
 			if cfg.get("recovery", "") == "abandon":
 				configured["close_room_recovery"] = true
 			else:
+				# Aucun jeu ne s’ouvre tant que le choix n’est pas fait. Le choix reprendra le verrou.
+				if _pending_session_lease != null:
+					_pending_session_lease.release()
+					_pending_session_lease = null
 				if not _screens.has(&"room_switch"):
 					_build_ui()
 				_pending_room_switch = cfg.duplicate()
 				show_screen(&"room_switch")
 				return
 	cfg.merge(configured, true)
+	if play_solo and is_instance_valid(_refuge) and GameSettings.effects_scale() > 0.0 \
+			and not cfg.get("dev", false) and not cfg.has("net_test"):
+		_departure = cfg
+		_transition_time = 0.0
+		_phase = Phase.ZOOM
+		_veil.hide()
+		for screen: Control in _screens.values():
+			screen.hide()
+		return
+	_continue_launch(cfg)
+
+
+func _continue_launch(cfg: Dictionary) -> void:
 	if dry_run:
 		launch_requested.emit(cfg)
 		return
@@ -770,6 +1011,22 @@ var guide_cards: GuideCards
 var _cards_release_action: StringName = &""
 
 
+func _reveal(target: Node) -> void:
+	if _phase != Phase.TRANSFER:
+		return
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	target.add_child(layer)
+	var shade := ColorRect.new()
+	shade.color = Color.BLACK
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(shade)
+	var tween := layer.create_tween()
+	tween.tween_property(shade, "modulate:a", 0.0, 0.22)
+	tween.tween_callback(layer.queue_free)
+
+
 func _play_cards(cfg: Dictionary) -> void:
 	guide_cards = GuideCards.new()
 	guide_cards.biomes = bool(cfg.get("biomes", false))
@@ -779,6 +1036,7 @@ func _play_cards(cfg: Dictionary) -> void:
 		if not snap.is_empty():
 			guide_cards.biomes = TestArena.recovery_flow(snap) == "biomes"
 	add_child(guide_cards)
+	_reveal(guide_cards)
 	guide_cards.finished.connect(func() -> void: _after_cards(cfg))
 
 
@@ -823,11 +1081,54 @@ static func _configure_flow(cfg: Dictionary, experimental: bool) -> void:
 		cfg["save_dir"] = _flow_save_dir(String(cfg.get("save_dir", "")), true)
 
 
+func _refuse_save_session() -> void:
+	last_message = SaveSessionLease.REFUSAL
+	if DisplayServer.get_name() == "headless":
+		print(last_message)
+	_rebuild()
+
+
+func _reserve_launch_save(cfg: Dictionary) -> bool:
+	if OS.has_feature("web"):
+		return true
+	var lease := _pending_session_lease if _pending_session_lease != null else SaveSessionLease.new()
+	var dirs: Array[String] = [String(cfg.get("save_dir", ""))]
+	var profile_file := String(cfg.get("coop_profile_path", ""))
+	if not profile_file.is_empty():
+		dirs.append(profile_file.get_base_dir())
+	if cfg["mode"] == "client" and P04Troncon.duo_requested(cfg):
+		# L'identité offerte par l’hôte peut choisir le profil pilote ou le profil courant.
+		dirs.append(P04Troncon.duo_dir("client"))
+	if not lease.acquire(dirs):
+		_pending_session_lease = null
+		return false
+	_pending_session_lease = lease
+	return true
+
+
 func _start_arena(cfg: Dictionary) -> void:
 	if dry_run_after_cards:
 		launch_requested.emit(cfg)
 		return
+	if cfg.has("deferred_token_path"):
+		var token_path: String = cfg["deferred_token_path"]
+		cfg.erase("deferred_token_path")
+		var token := resolve_guest_token(token_path, cfg.has("net_test"))
+		if token.is_empty():
+			if _pending_session_lease != null:
+				_pending_session_lease.release()
+				_pending_session_lease = null
+			last_message = TOKEN_WRITE_REFUSAL
+			if DisplayServer.get_name() == "headless":
+				print(last_message)
+			_rebuild()
+			return
+		cfg["token"] = token
+	if cfg.erase("remember_address"):
+		_save_last_address(cfg["address"])
 	var arena: TestArena = ARENA_SCENE.instantiate()
+	arena.save_session_lease = _pending_session_lease
+	_pending_session_lease = null
 	arena.net_config = cfg
 	# Relecture GPT de Floz (11/12) : l'essai solo (--dev) passe aussi la salle d'attente.
 	var organica_host: bool = cfg.get("mode", "") == "host" and cfg.get("coop_biomes_trial", false) == true
@@ -844,6 +1145,14 @@ func _start_arena(cfg: Dictionary) -> void:
 	# la géométrie J7 tant que J8-b n est pas validé. L invité suit toujours la géométrie de l hôte.
 	arena.generated_routes = bool(cfg.get("generated", false))
 	arena.biome_mode = bool(cfg.get("biomes", false))
+	# Refuge « bourg » : jeu normal en mode biomes (solo, hôte) ; l'invité suit l'hôte par l'instantané.
+	# Même décision que le parcours des Puits : robots réseau et fumées gardent l'ancien Refuge et l'ancien plan,
+	# le jeu normal a la carte bourg ET la chute vers Cloisons (jamais un puits sans destination).
+	# Seulement quand le puits mène vraiment aux Cloisons : solo avec salles de biome, ou hôte coop. L'essai « Puits (solo) »
+	# sans salles garde l'ancien Refuge et sa porte (sinon puits refusé et portes fermées : joueur coincé).
+	var bourg_mode: String = String(cfg.get("mode", "solo"))
+	arena.refuge_bourg = arena.cloisons_route_on() and ((bourg_mode == "solo" and arena.biome_mode and bool(cfg.get("biome_rooms", false))) \
+		or (bourg_mode == "host" and (cfg.get("coop_biomes_trial", false) == true or cfg.get("coop_biomes", false) == true)))
 	arena.biome_rooms_enabled = bool(cfg.get("biome_rooms", false))
 	arena.experimental_biomes = bool(cfg.get("experimental_biomes", false))
 	if cfg.has("net_test"):
@@ -855,6 +1164,8 @@ func _start_arena(cfg: Dictionary) -> void:
 	var tree := get_tree()
 	tree.root.add_child(arena)
 	tree.current_scene = arena
+	if guide_cards == null:
+		_reveal(arena)
 	if not organica_web:
 		ParcoursWeb.attach_if_requested(arena)  # jamais de robot sur le bouton d'essai Organica
 	if bool(cfg.get("fumee", false)) or cfg.has("fumee_puits"):
@@ -866,15 +1177,51 @@ func _start_arena(cfg: Dictionary) -> void:
 	queue_free()
 
 
-## Jeton de reconnexion persistant : un invité qui relance le jeu retrouve sa place.
-func _load_or_create_token(path: String = TOKEN_PATH) -> String:
-	var t := FileAccess.get_file_as_string(path).strip_edges() if FileAccess.file_exists(path) else ""
-	if (t.length() >= 8 if path == TOKEN_PATH else NetSync.is_valid_token(t)):
-		return t
-	if not DirAccess.dir_exists_absolute(path.get_base_dir()):
-		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-	var token := "%08x%08x" % [randi(), randi()]
-	var w := FileAccess.open(path, FileAccess.WRITE)
-	if w != null:
-		w.store_string(token)
+## Sans chemin, seule une recette volontaire peut utiliser un jeton éphémère.
+static func resolve_guest_token(path: String, net_test: bool) -> String:
+	if path.is_empty():
+		return "essai-v4-%08x%08x" % [randi(), randi()] if net_test else ""
+	return _load_or_create_token(path)
+
+
+static func _read_token(path: String) -> String:
+	var token := FileAccess.get_file_as_string(path).strip_edges() if FileAccess.file_exists(path) else ""
+	return token if (token.length() >= 8 if path == TOKEN_PATH else NetSync.is_valid_token(token)) else ""
+
+
+## Jeton de reconnexion persistant. Un jeton généré n'est jamais utilisé avant
+## écriture, fermeture, installation du fichier et relecture exacte.
+static func _load_or_create_token(path: String = TOKEN_PATH) -> String:
+	var token := _read_token(path)
+	if not token.is_empty():
+		return token
+	# Deux save-dir CLI différents peuvent malgré tout partager le jeton natif.
+	# La clef réservée à sa création n'entre pas en conflit avec le bail du profil.
+	var creation := SaveSessionLease.new()
+	if not creation.acquire([path + ".creation"]):
+		return _read_token(path)  # une autre copie a éventuellement fini entre les deux lectures
+	token = _read_token(path)
+	if token.is_empty():
+		token = _create_persistent_token(path)
+	creation.release()
 	return token
+
+
+static func _create_persistent_token(path: String) -> String:
+	var directory := path.get_base_dir()
+	if not directory.is_empty() and not DirAccess.dir_exists_absolute(directory) \
+			and DirAccess.make_dir_recursive_absolute(directory) != OK:
+		return ""
+	var token := "%08x%08x" % [randi(), randi()]
+	var tmp := "%s.creation-%d-%d.tmp" % [path, OS.get_process_id(), Time.get_ticks_usec()]
+	var writer := FileAccess.open(tmp, FileAccess.WRITE)
+	if writer == null:
+		return ""
+	writer.store_string(token)
+	writer.flush()
+	var ok := writer.get_error() == OK
+	writer.close()
+	if not ok or FileAccess.get_file_as_string(tmp) != token or DirAccess.rename_absolute(tmp, path) != OK:
+		DirAccess.remove_absolute(tmp)
+		return ""
+	return token if FileAccess.get_file_as_string(path) == token else ""

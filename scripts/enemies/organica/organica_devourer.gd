@@ -85,3 +85,8 @@ func _draw_species(col: Color) -> void:
 	var half: float = body_size.x / 2.0 + minf(meals, MEAL_BOOST_MAX)
 	draw_rect(Rect2(-half, -body_size.y, half * 2.0, body_size.y), col)
 	draw_rect(Rect2(facing * (half - 6.0) - 3.0, -body_size.y * 0.6, 8, 4), Color("#0d0b12"))
+
+
+func _visual_size() -> Vector2:
+	var x := 1.0 + 2.0 * minf(meals, MEAL_BOOST_MAX) / body_size.x
+	return Vector2(x, 1.0)

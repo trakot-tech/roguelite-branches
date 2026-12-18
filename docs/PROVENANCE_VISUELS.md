@@ -8,6 +8,13 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | Fichier | Origine | Licence ou type |
 | --- | --- | --- |
 | `art/LICENSE.md` | Documentation du dépôt | Documentation |
+| `art/decor/puits_cloisons/arc.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/calcite.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/lampe.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/margelle.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/roche_ouvrage.webp` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/decor/puits_cloisons/seau.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/enemies/_sources/atlas.png` | Génération ChatGPT / ImageGen · 5c14699 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/esprit.png` | Génération ChatGPT / ImageGen · docs/ESPRIT_LOT2_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/_sources/geolier.png` | Génération ChatGPT / ImageGen · docs/GEOLIER_POSES_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
@@ -52,6 +59,37 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/enemies/lanceur/lanceur_sheet.png.import` | Fiche d’import Godot de `enemies/lanceur/lanceur_sheet.png` | Métadonnées |
 | `art/enemies/lanceur/lanceur_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_ennemis_v2.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/enemies/lanceur/lanceur_sheet_mask.png.import` | Fiche d’import Godot de `enemies/lanceur/lanceur_sheet_mask.png` | Métadonnées |
+| `art/enemies/organica/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
+| `art/enemies/organica/_sources/anticorps.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/_sources/assimile.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/_sources/devoreur.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/_sources/gardien.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/_sources/genitrice.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/_sources/gueule.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/_sources/oeil.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/_sources/parasite.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/_sources/sangsue.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/_sources/tisseur.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/anticorps.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/anticorps.png.import` | Fiche d’import Godot de `enemies/organica/anticorps.png` | Métadonnées |
+| `art/enemies/organica/assimile.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/assimile.png.import` | Fiche d’import Godot de `enemies/organica/assimile.png` | Métadonnées |
+| `art/enemies/organica/devoreur.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/devoreur.png.import` | Fiche d’import Godot de `enemies/organica/devoreur.png` | Métadonnées |
+| `art/enemies/organica/gardien.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/gardien.png.import` | Fiche d’import Godot de `enemies/organica/gardien.png` | Métadonnées |
+| `art/enemies/organica/genitrice.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/genitrice.png.import` | Fiche d’import Godot de `enemies/organica/genitrice.png` | Métadonnées |
+| `art/enemies/organica/gueule.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/gueule.png.import` | Fiche d’import Godot de `enemies/organica/gueule.png` | Métadonnées |
+| `art/enemies/organica/oeil.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/oeil.png.import` | Fiche d’import Godot de `enemies/organica/oeil.png` | Métadonnées |
+| `art/enemies/organica/parasite.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/parasite.png.import` | Fiche d’import Godot de `enemies/organica/parasite.png` | Métadonnées |
+| `art/enemies/organica/sangsue.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/sangsue.png.import` | Fiche d’import Godot de `enemies/organica/sangsue.png` | Métadonnées |
+| `art/enemies/organica/tisseur.png` | Génération ChatGPT / ImageGen → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/enemies/organica/tisseur.png.import` | Fiche d’import Godot de `enemies/organica/tisseur.png` | Métadonnées |
 | `art/environment/STYLE.md` | Documentation du dépôt | Documentation |
 | `art/environment/TERRAIN_J8.md` | Documentation du dépôt | Documentation |
 | `art/environment/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
@@ -77,6 +115,9 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/environment/_sources/j8_repaire_cave.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/_sources/j8_repaire_matieres.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/_sources/mid_v2.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/organica_far.png` | Génération ChatGPT / ImageGen · docs/ORGANICA_HABILLAGE_LOT1.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/organica_heart.png` | Génération ChatGPT / ImageGen · docs/ORGANICA_HABILLAGE_LOT1.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/_sources/organica_mid.png` | Génération ChatGPT / ImageGen · docs/ORGANICA_HABILLAGE_LOT1.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/_sources/refuge.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/_sources/repaire.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/_sources/title.png` | Génération ChatGPT / ImageGen · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -119,6 +160,50 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/environment/escarpement/terrain_j8.png.import` | Fiche d’import Godot de `environment/escarpement/terrain_j8.png` | Métadonnées |
 | `art/environment/escarpement/tiles.png` | Dessin procédural · tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/escarpement/tiles.png.import` | Fiche d’import Godot de `environment/escarpement/tiles.png` | Métadonnées |
+| `art/environment/organica/bowel_exit.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/bowel_exit.png.import` | Fiche d’import Godot de `environment/organica/bowel_exit.png` | Métadonnées |
+| `art/environment/organica/bowel_far.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/bowel_far.png.import` | Fiche d’import Godot de `environment/organica/bowel_far.png` | Métadonnées |
+| `art/environment/organica/bowel_mid.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/bowel_mid.png.import` | Fiche d’import Godot de `environment/organica/bowel_mid.png` | Métadonnées |
+| `art/environment/organica/bowel_shortcut.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/bowel_shortcut.png.import` | Fiche d’import Godot de `environment/organica/bowel_shortcut.png` | Métadonnées |
+| `art/environment/organica/bowel_shut.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/bowel_shut.png.import` | Fiche d’import Godot de `environment/organica/bowel_shut.png` | Métadonnées |
+| `art/environment/organica/bowel_tiles.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/bowel_tiles.png.import` | Fiche d’import Godot de `environment/organica/bowel_tiles.png` | Métadonnées |
+| `art/environment/organica/bowel_valve.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/bowel_valve.png.import` | Fiche d’import Godot de `environment/organica/bowel_valve.png` | Métadonnées |
+| `art/environment/organica/cb49_viscera.png` | Pixel art original : planche CB49 dessinée à résolution native → tools/gen_cb49_viscera.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/cb49_viscera.png.import` | Fiche d’import Godot de `environment/organica/cb49_viscera.png` | Métadonnées |
+| `art/environment/organica/cb50_counterforms.png` | Pixel art original : silhouettes, contreformes et animation CB50 → tools/gen_cb50_counterforms.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/cb50_counterforms.png.import` | Fiche d’import Godot de `environment/organica/cb50_counterforms.png` | Métadonnées |
+| `art/environment/organica/cb51_tendon_detail.png` | Pixel art original : détail et animation du tendon CB51 → tools/gen_cb51_tendon_detail.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/cb51_tendon_detail.png.import` | Fiche d’import Godot de `environment/organica/cb51_tendon_detail.png` | Métadonnées |
+| `art/environment/organica/far.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/far.png.import` | Fiche d’import Godot de `environment/organica/far.png` | Métadonnées |
+| `art/environment/organica/heart.png` | Génération ChatGPT / ImageGen → tools/gen_organica_art.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/heart.png.import` | Fiche d’import Godot de `environment/organica/heart.png` | Métadonnées |
+| `art/environment/organica/hearts/blinde.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/hearts/blinde.png.import` | Fiche d’import Godot de `environment/organica/hearts/blinde.png` | Métadonnées |
+| `art/environment/organica/hearts/corrosif.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/hearts/corrosif.png.import` | Fiche d’import Godot de `environment/organica/hearts/corrosif.png` | Métadonnées |
+| `art/environment/organica/hearts/fx_acid.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/hearts/fx_acid.png.import` | Fiche d’import Godot de `environment/organica/hearts/fx_acid.png` | Métadonnées |
+| `art/environment/organica/hearts/fx_nerve.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/hearts/fx_nerve.png.import` | Fiche d’import Godot de `environment/organica/hearts/fx_nerve.png` | Métadonnées |
+| `art/environment/organica/hearts/immunitaire.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/hearts/immunitaire.png.import` | Fiche d’import Godot de `environment/organica/hearts/immunitaire.png` | Métadonnées |
+| `art/environment/organica/hearts/mutant.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/hearts/mutant.png.import` | Fiche d’import Godot de `environment/organica/hearts/mutant.png` | Métadonnées |
+| `art/environment/organica/hearts/nerveux.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/hearts/nerveux.png.import` | Fiche d’import Godot de `environment/organica/hearts/nerveux.png` | Métadonnées |
+| `art/environment/organica/hearts/symbiotique.png` | Génération ChatGPT / ImageGen · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/hearts/symbiotique.png.import` | Fiche d’import Godot de `environment/organica/hearts/symbiotique.png` | Métadonnées |
+| `art/environment/organica/mid.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/mid.png.import` | Fiche d’import Godot de `environment/organica/mid.png` | Métadonnées |
+| `art/environment/organica/tiles.png` | Dessin procédural · tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/environment/organica/tiles.png.import` | Fiche d’import Godot de `environment/organica/tiles.png` | Métadonnées |
 | `art/environment/refuge/decor.json` | Planche et recette dans _sources → tools/gen_decor.py | Métadonnées |
 | `art/environment/refuge/decor.png` | Planche et recette dans _sources → tools/gen_decor.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/refuge/decor.png.import` | Fiche d’import Godot de `environment/refuge/decor.png` | Métadonnées |
@@ -146,12 +231,14 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/environment/title.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/title.png.import` | Fiche d’import Godot de `environment/title.png` | Métadonnées |
 | `art/fonts/POLICES.md` | Documentation du dépôt | Documentation |
+| `art/fonts/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/fonts/_sources/texte.txt` | Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/_sources/titres.txt` | Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/taille_deau_texte.ttf` | Police Taille d’Eau · tools/gen_polices.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/taille_deau_texte.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_texte.ttf` | Métadonnées |
 | `art/fonts/taille_deau_titres.ttf` | Police Taille d’Eau · tools/gen_polices.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/fonts/taille_deau_titres.ttf.import` | Fiche d’import Godot de `fonts/taille_deau_titres.ttf` | Métadonnées |
+| `art/heroes/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/heroes/_sources/faucheuse/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/heroes/_sources/faucheuse/poses_v4.png` | Génération ChatGPT / ImageGen · docs/POSES_FAUCHEUSE_RAPPORT.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_sources/faucheuse/voies.png` | Génération ChatGPT / ImageGen · motifs détourés → tools/gen_faucheuse_voies.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -180,19 +267,19 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/heroes/_v2/sabreur/sabreur_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_regions.png` | Masque de régions V2 · tools/gen_clan_regions_v2.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/faucheuse/faucheuse_sheet.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex + poses V4 ImageGen → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/faucheuse/faucheuse_sheet_mask.png` | Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex + poses V4 ImageGen → tools/gen_heros_v3_faucheuse.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/faucheuse/faucheuse_voie_mask.png` | Génération ChatGPT / ImageGen · masque aligné par pose → tools/gen_faucheuse_voies.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/mage/mage_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_sheet.png` | Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_sheet_mask.png` | Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/faucheuse/faucheuse_voie_mask.png` | Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/mage/mage_sheet.png` | Planches issues de la génération ChatGPT pour Branches : elfe noire et poses affinées, réassemblées et masquées · docs/ATLAS_MAGE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet.png.import` | Fiche d’import Godot de `heroes/mage/mage_sheet.png` | Métadonnées |
-| `art/heroes/mage/mage_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_mage.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/mage/mage_sheet_mask.png` | Planches issues de la génération ChatGPT pour Branches : elfe noire et poses affinées, réassemblées et masquées · docs/ATLAS_MAGE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/mage/mage_sheet_mask.png.import` | Fiche d’import Godot de `heroes/mage/mage_sheet_mask.png` | Métadonnées |
-| `art/heroes/mage/mage_sheet_regions.png` | Masque de régions V3 · tools/gen_clan_regions_v3.py | [CC BY 4.0](../art/LICENSE.md) |
-| `art/heroes/sabreur/sabreur_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/mage/mage_sheet_regions.png` | Planches issues de la génération ChatGPT pour Branches : elfe noire et poses affinées, réassemblées et masquées · docs/ATLAS_MAGE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/sabreur/sabreur_sheet.png` | Planches V3 conservées et 23 poses d’animatiques issues de la génération ChatGPT pour Branches, recalées et masquées · docs/ATLAS_SABREUR_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/sabreur/sabreur_sheet.png.import` | Fiche d’import Godot de `heroes/sabreur/sabreur_sheet.png` | Métadonnées |
-| `art/heroes/sabreur/sabreur_sheet_mask.png` | Génération ChatGPT / ImageGen → tools/gen_heros_v3_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/sabreur/sabreur_sheet_mask.png` | Planches V3 conservées et 23 poses d’animatiques issues de la génération ChatGPT pour Branches, recalées et masquées · docs/ATLAS_SABREUR_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/sabreur/sabreur_sheet_mask.png.import` | Fiche d’import Godot de `heroes/sabreur/sabreur_sheet_mask.png` | Métadonnées |
-| `art/heroes/sabreur/sabreur_sheet_regions.png` | Masque de régions V3 · tools/gen_clan_regions_v3.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/sabreur/sabreur_sheet_regions.png` | Planches V3 conservées et 23 poses d’animatiques issues de la génération ChatGPT pour Branches, recalées et masquées · docs/ATLAS_SABREUR_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/icons/loadout/braise_captive.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/icons/loadout/echo_frappe.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/icons/loadout/fer_leste.png` | Pixels posés un à un (12×12 dans 16×16) → tools/gen_finition.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -225,6 +312,12 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/npcs/cabre/cabre_portrait.png.import` | Fiche d’import Godot de `npcs/cabre/cabre_portrait.png` | Métadonnées |
 | `art/npcs/cabre/cabre_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/cabre/cabre_sheet.png.import` | Fiche d’import Godot de `npcs/cabre/cabre_sheet.png` | Métadonnées |
+| `art/npcs/forgeronne/forgeronne_portrait.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_pose_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_pose_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_pose_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_pose_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/forgeronne/forgeronne_sheet.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/lisandre/lisandre_portrait.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/lisandre/lisandre_portrait.png.import` | Fiche d’import Godot de `npcs/lisandre/lisandre_portrait.png` | Métadonnées |
 | `art/npcs/lisandre/lisandre_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -233,6 +326,11 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/npcs/neve/neve_portrait.png.import` | Fiche d’import Godot de `npcs/neve/neve_portrait.png` | Métadonnées |
 | `art/npcs/neve/neve_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/neve/neve_sheet.png.import` | Fiche d’import Godot de `npcs/neve/neve_sheet.png` | Métadonnées |
+| `art/npcs/residente/residente_pose_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/residente/residente_pose_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/residente/residente_pose_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/residente/residente_pose_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/npcs/residente/residente_sheet.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/tracelin/tracelin_portrait.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/npcs/tracelin/tracelin_portrait.png.import` | Fiche d’import Godot de `npcs/tracelin/tracelin_portrait.png` | Métadonnées |
 | `art/npcs/tracelin/tracelin_sheet.png` | Génération ChatGPT / ImageGen → tools/gen_npc_sprites.py | [CC BY 4.0](../art/LICENSE.md) |
@@ -304,3 +402,37 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/props/training_dummy.png.import` | Fiche d’import Godot de `props/training_dummy.png` | Métadonnées |
 | `art/props/water_reserve.png` | Génération ChatGPT / ImageGen → tools/gen_props.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/props/water_reserve.png.import` | Fiche d’import Godot de `props/water_reserve.png` | Métadonnées |
+| `art/refuge/ambiance_glow.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/branches_wordmark_epique.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forge_pose_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forge_pose_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forge_pose_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forge_pose_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/forgeronne.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/hab_pose_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/hab_pose_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/hab_pose_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/hab_pose_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/physical.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_00.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_01.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_02.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_03.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_04.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_05.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_06.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_07.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_08.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_09.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_10.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/plane_11.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/pnj_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/pnj_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/pnj_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/porteur_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/porteur_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/porteur_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/porteur_3.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/puits_lueur.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/puits_roche_recadre.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 · recadrage 108 × 160 (532, 560) de puits_roche.png | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/sol_raccord.png` | Raccord généré à partir de refuge/physical.png (GPT de Bobby) → tools/gen_refuge_raccord_sol.gd | [CC BY 4.0](../art/LICENSE.md) |

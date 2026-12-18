@@ -30,10 +30,10 @@ const PILOT_COMBO: Array[Dictionary] = [
 ## H3 (2e Guillotine de CTT) : 12 images de préparation, coefficient 2,0 (dossier P04).
 const PILOT_H3_WINDUP: float = 12.0 / 60.0
 ## P04 · B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC devient le finisseur F4,
-## seulement si une voie de la Faucheuse est active. F4 = la Guillotine du jeu, préparée en 12 images.
+## seulement si une voie de la Faucheuse est active. F4 = la Guillotine du jeu, préparée en 10 images.
 ## Sans voie, T reste une Guillotine libre. Aucun nouvel effet, aucun nouveau dégât.
 static var pilot_b04: bool = false
-const PILOT_F4_WINDUP: float = 12.0 / 60.0
+const P04_HEAVY_TIMING := preload("res://scripts/heroes/p04_heavy_timing.gd")
 const PILOT_H3_PCT: float = 2.0
 ## Game Feel V2 · M05 (essai, coupé par défaut, seulement avec pilot_p04) : petit pas de 3 px en avant au départ
 ## de la Guillotine non chargée, au sol. Même règle que le Sabreur (SabreurKit.step_forward) : arrêté par un mur, jamais au-dessus du vide.
@@ -85,7 +85,7 @@ static func dmg(pct: float) -> int:
 ## Dégâts totaux d'un combo complet au sol, hors tranchant (tests et rapports).
 static func combo_total() -> int:
 	var total: int = 0
-	for hit: Dictionary in COMBO:
+	for hit: Dictionary in PILOT_COMBO:
 		total += dmg(hit["pct"])
 	return total
 
@@ -342,7 +342,9 @@ const SWEEP_ID: StringName = &"balayage_de_faux"
 const SWEEP_RADIUS: float = 72.0
 const SWEEP_PCT: float = 7.0
 const SWEEP_LOCK: float = 0.4
-const ATTACK_POSES: Array[StringName] = [&"reap_up", &"reap_down", &"reap_dash_exit", &"scythe_sweep"]
+const ATTACK_POSES: Array[StringName] = [&"reap_up", &"reap_down", &"reap_dash_exit", &"scythe_sweep",
+	&"fau_recall_empty", &"fau_recall_catch", &"fau_tornado0", &"fau_tornado1", &"fau_tornado2", &"fau_tornado3", &"fau_tornado4", &"fau_tornado5"
+]
 var ult_time: float = 0.0
 var _bites_left: int = 0
 var _bite_cd: float = 0.0
@@ -488,6 +490,15 @@ var _dash_exit_window: float = 0.0
 var _pilot_ct_window: float = 0.0
 var _pilot_h3: bool = false
 var _pilot_f4: bool = false
+enum RepriseScythe { NONE, TORNADO, RECALL }
+const REPRISE_TORNADO_RADIUS: float = 62.0
+const REPRISE_RETURN_TIME: float = 17.0 / 60.0
+var _reprise_mode: int = RepriseScythe.NONE
+var _reprise_ct: float = 0.0
+var _recall_from := Vector2.ZERO
+var _recall_to := Vector2.ZERO
+var _recall_live: bool = false
+var _recall_seen: Dictionary = {}
 
 
 func clear_links(hero: Hero = null) -> void:
@@ -499,6 +510,10 @@ func clear_links(hero: Hero = null) -> void:
 	_pilot_ct_window = 0.0
 	_pilot_h3 = false
 	_pilot_f4 = false
+	_reprise_mode = RepriseScythe.NONE
+	_reprise_ct = 0.0
+	_recall_live = false
+	_recall_seen.clear()
 
 
 func open_dash_exit() -> void:
@@ -509,11 +524,12 @@ func tick_links(_hero: Hero, delta: float) -> void:
 	_return_window = maxf(0.0, _return_window - delta)
 	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
 	_pilot_ct_window = maxf(0.0, _pilot_ct_window - delta)
+	_reprise_ct = maxf(0.0, _reprise_ct - delta)
 
 
 func link_state() -> Dictionary:
 	if not _linked_heavy and _return_window <= 0.0 and _dash_exit_window <= 0.0 and _pilot_ct_window <= 0.0 and not _pilot_h3 \
-			and not _pilot_f4:
+			and not _pilot_f4 and _reprise_mode == RepriseScythe.NONE and _reprise_ct <= 0.0:
 		return _store_pose({})
 	var state := {"linked": _linked_heavy, "return": _return_window, "exit": _dash_exit_window}
 	if _pilot_ct_window > 0.0 or _pilot_h3:
@@ -521,6 +537,8 @@ func link_state() -> Dictionary:
 		state["h3"] = _pilot_h3
 	if _pilot_f4:
 		state["f4"] = true
+	if _reprise_mode != RepriseScythe.NONE or _reprise_ct > 0.0:
+		state["rsc"] = [_reprise_mode, roundi(_reprise_ct * 1000.0), _recall_live, _recall_from, _recall_to]
 	return _store_pose(state)
 
 
@@ -537,6 +555,17 @@ func restore_links(state: Dictionary) -> void:
 	_pilot_ct_window = ct if ct is float else 0.0
 	_pilot_h3 = h3 if h3 is bool else false
 	_pilot_f4 = state.get("f4", false) == true
+	_reprise_mode = RepriseScythe.NONE
+	_reprise_ct = 0.0
+	_recall_live = false
+	var reprise: Variant = state.get("rsc", [])
+	if reprise is Array and reprise.size() == 5:
+		_reprise_mode = clampi(int(reprise[0]), RepriseScythe.NONE, RepriseScythe.RECALL)
+		_reprise_ct = clampf(float(reprise[1]) / (1000.0 if reprise[1] is int else 1.0), 0.0, 1.0)
+		_recall_live = reprise[2] == true and reprise[3] is Vector2 and reprise[4] is Vector2
+		if _recall_live:
+			_recall_from = reprise[3]
+			_recall_to = reprise[4]
 
 
 func primary(hero: Hero) -> bool:
@@ -544,7 +573,7 @@ func primary(hero: Hero) -> bool:
 		return _riposte(hero)
 	var dash_exit: bool = _dash_exit_window > 0.0 and hero.intent.attack_pressed
 	var grounded: bool = hero.is_on_floor()
-	var combo: Array[Dictionary] = PILOT_COMBO if pilot_p04 else COMBO
+	var combo: Array[Dictionary] = PILOT_COMBO
 	var step: int = combo.size() - 1 if _return_window > 0.0 else mini(hero.combo_step, combo.size() - 1)
 	var hit: Dictionary = combo[step] if grounded and not dash_exit else AIR_HIT
 	clear_links()
@@ -631,6 +660,15 @@ func _riposte(hero: Hero) -> bool:
 func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
+	if not pilot_p04 and hero.is_on_floor():
+		var recall: bool = hero.combo_window_open() and hero.combo_step == 3 and _reprise_ct <= 0.0
+		var standalone: bool = not hero.combo_window_open() and _reprise_ct <= 0.0
+		if recall or standalone:
+			clear_links(hero)
+			hero.begin_act(Hero.Act.CHARGE, 0.0)
+			_reprise_mode = RepriseScythe.RECALL if recall else RepriseScythe.TORNADO
+			set_locked_pose(&"scythe_sweep", hero.facing)
+			return true
 	var linked: bool = hero.combo_window_open()
 	var h3: bool = pilot_p04 and _pilot_ct_window > 0.0
 	var f4: bool = pilot_p04 and pilot_b04 and linked and hero.combo_step == 3 and _return_window <= 0.0 \
@@ -653,6 +691,7 @@ func heavy(hero: Hero) -> bool:
 
 func _guillotine(hero: Hero, charged: bool) -> void:
 	var hit: Dictionary = CHARGED_HIT if charged else HEAVY_HIT
+	var finish: bool = pilot_p04 and pilot_b04 and _pilot_f4 and not charged
 	if pilot_m05 and pilot_p04 and not charged:
 		SabreurKit.step_forward(hero, M05_HEAVY)
 	if _pilot_h3 and not charged:
@@ -663,10 +702,15 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
 	var linked: bool = _linked_heavy
-	var recovery: float = float(hit["lock"]) / _speed()
-	_end_act(hero, hit, center, info)
+	var recovery: float = P04_HEAVY_TIMING.recovery_seconds() if pilot_p04 and pilot_b04 and not _pilot_h3 and not charged \
+		else float(hit["lock"]) / _speed()
+	_end_act(hero, hit, center, info, GUARD_BREAK, recovery, finish)
+	if finish and not hero.replaying and GameSettings.effects_scale() > 0.0:
+		_fx.append({"spark": false, "t": FX_TIME})
 	if linked:
 		_return_window = recovery + COMBO_WINDOW
+		if not pilot_p04 and not charged:
+			_reprise_ct = _return_window
 		if pilot_p04 and not charged:
 			_pilot_ct_window = _return_window
 	_blood_wave(hero, size.x)
@@ -691,19 +735,21 @@ func _plunge_impact(hero: Hero) -> void:
 	_blood_wave(hero, size.x / 2.0)
 
 
-func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK) -> void:
+func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK,
+		recovery: float = -1.0, finish: bool = false) -> void:
 	var size: Vector2 = _reach(hero, hit["size"])
 	center.x *= size.x / maxf(1.0, (hit["size"] as Vector2).x)
 	info.tag = tag
 	hero.cancel_act()
-	hero.lock(float(hit["lock"]) / _speed(), 0.0)
+	hero.lock(recovery if recovery >= 0.0 else float(hit["lock"]) / _speed(), 0.0,
+		&"scythe_sweep" if finish else &"")
 	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY, Vector2(hero.facing, 0), Vector2.ZERO)
 	if not hero.replaying:
 		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5})
 		if tag == GUARD_BREAK:
 			hero.gesture.emit(&"heavy")
 	if not hero.predicting:
-		Sfx.play(&"swing", 0.7)
+		Sfx.play(&"break" if finish else &"swing", 0.7)
 
 
 # --- Voile des morts, Crochet funèbre --------------------------------------------------
@@ -737,65 +783,105 @@ func tech(hero: Hero) -> bool:
 	var rect := Rect2(hero.global_position + Vector2(0.0 if f > 0 else -hook_range, -15.0 - HOOK_HEIGHT / 2.0), Vector2(hook_range, HOOK_HEIGHT))
 	var target: Enemy = null
 	var best: float = INF
+	var origin := hero.global_position + Vector2(0, -15.0)
 	for e: Enemy in enemies_in(hero, rect):
 		var d: float = absf(e.global_position.x - hero.global_position.x)
-		if d < best:
+		if d < best and _hook_wall(hero, origin, e.global_position + Vector2(0, -10.0)).is_empty():
 			best = d
 			target = e
 	var tip := Vector2(f * hook_range, -15.0)
 	hero.act_target = Vector2.INF
 	if target != null:
 		tip = target.global_position - hero.global_position + Vector2(0, -10)
+		# Le client prédit uniquement le geste : l'acceptation et les déplacements
+		# sont autoritaires, pour les petites cibles comme pour les massives.
 		if not hero.predicting:
 			var info := DamageInfo.from_player(hero.player_slot, _d(hero, HOOK_PCT), &"faucheuse_crochet", Vector2.ZERO)
-			target.receive_hit(info, hero)
-		if is_massive(target):
-			# Propulsée vers lui : s'arrête juste devant.
-			hero.act_target = target.global_position - Vector2(f * HOOK_PULL_GAP, 0)
-			hero.begin_act(Hero.Act.QUICK, 0.0)
-		elif not hero.predicting and target.is_alive():
-			target.global_position.x = hero.global_position.x + f * HOOK_PULL_GAP
-			target.velocity = Vector2.ZERO
-			hero.lock(0.2, 0.0)
-		else:
-			hero.lock(0.2, 0.0)
+			if target.receive_hit(info, hero) and target.is_alive():
+				if is_massive(target):
+					var dest_x := target.global_position.x - f * HOOK_PULL_GAP
+					if _hook_path_clear(hero, dest_x - hero.global_position.x):
+						hero.act_target = Vector2(dest_x, hero.global_position.y)
+						hero.begin_act(Hero.Act.QUICK, 0.0)
+				else:
+					var dx := hero.global_position.x + f * HOOK_PULL_GAP - target.global_position.x
+					if _hook_path_clear(target, dx):
+						target.move_and_collide(Vector2(dx, 0), false, 0.03)
+						target.velocity = Vector2.ZERO
 	else:
+		var wall := _hook_wall(hero, origin, hero.global_position + tip)
+		if not wall.is_empty():
+			tip = (wall["position"] as Vector2) - hero.global_position
+	if hero.act != Hero.Act.QUICK or hero.act_target == Vector2.INF:
 		hero.lock(0.2, 0.0)
 	if not hero.replaying:
 		_fx.append({"chain": tip, "t": FX_TIME * 2.5})
 	return true
 
 
-func _tick_hook_dash(hero: Hero) -> void:
+## Les ennemis et plates-formes traversables ne sont pas un mur pour la chaîne.
+func _hook_wall(hero: Hero, from: Vector2, to: Vector2) -> Dictionary:
+	var query := PhysicsRayQueryParameters2D.create(from, to, Combat.WORLD_MASK)
+	query.hit_from_inside = true
+	return hero.get_world_2d().direct_space_state.intersect_ray(query)
+
+
+## Le corps teste le volume réel (y compris les petits obstacles sous la chaîne).
+## Le trajet horizontal doit rester au niveau d'un appui, pas seulement ses extrémités.
+func _hook_path_clear(body: CharacterBody2D, dx: float) -> bool:
+	if body.test_move(body.global_transform, Vector2(dx, 0), null, 0.03):
+		return false
+	var space := body.get_world_2d().direct_space_state
+	var start := body.global_position
+	var samples := maxi(1, ceili(absf(dx) / 2.0))
+	var query := PhysicsRayQueryParameters2D.create(Vector2.ZERO, Vector2.DOWN, Combat.WORLD_MASK | Combat.PLATFORM_MASK)
+	for i: int in range(samples + 1):
+		var foot := start + Vector2(dx * float(i) / float(samples), 0)
+		query.from = foot + Vector2(0, -2.0)
+		query.to = foot + Vector2(0, 4.0)
+		var floor_hit := space.intersect_ray(query)
+		if floor_hit.is_empty() or (floor_hit["normal"] as Vector2).dot(Vector2.UP) < 0.7:
+			return false
+	return true
+
+
+func _tick_hook_dash(hero: Hero, delta: float) -> void:
 	if hero.act_target == Vector2.INF or hero.act_time >= HOOK_DASH_MAX:
 		hero.velocity = Vector2.ZERO
 		hero.cancel_act()
 		return
 	var dx: float = hero.act_target.x - hero.global_position.x
-	if absf(dx) < 8.0:
+	var step := clampf(dx, -HOOK_DASH_SPEED * delta, HOOK_DASH_SPEED * delta)
+	if absf(dx) < 8.0 or delta <= 0.0 or not _hook_path_clear(hero, step):
 		hero.velocity = Vector2.ZERO
 		hero.cancel_act()
 		return
-	hero.velocity = Vector2(signf(dx) * HOOK_DASH_SPEED, 0.0)
+	hero.velocity = Vector2(step / delta, 0.0)
 
 
 func tick_act(hero: Hero, delta: float) -> void:
 	var before: float = hero.act_time
 	hero.act_time += delta
+	if _reprise_mode != RepriseScythe.NONE and hero.act == Hero.Act.CHARGE:
+		_tick_reprise_scythe(hero, before)
+		return
 	match hero.act:
 		Hero.Act.GUARD:
 			if hero.act_time >= Hero.PARRY_TIME:
 				hero.cancel_act()
 		Hero.Act.QUICK:
-			_tick_hook_dash(hero)
+			_tick_hook_dash(hero, delta)
 		Hero.Act.CHARGE:
 			if not hero.is_on_floor():
 				hero.cancel_act()
 				return
 			if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 				Sfx.play(&"charged")
-			var windup: float = PILOT_H3_WINDUP if _pilot_h3 else (PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP)
-			if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
+			var ready: bool = hero.act_time >= (PILOT_H3_WINDUP if _pilot_h3 else HEAVY_WINDUP)
+			if pilot_p04 and pilot_b04:
+				ready = P04_HEAVY_TIMING.elapsed_frames(hero.act_time) >= (
+					P04_HEAVY_TIMING.FOLLOWUP_FRAMES if _pilot_h3 else P04_HEAVY_TIMING.WINDUP_FRAMES)
+			if hero.act_time >= CHARGE_MAX or (ready and not hero.intent.heavy_held):
 				_guillotine(hero, hero.act_time >= CHARGE_TIME)
 		Hero.Act.PLUNGE:
 			if hero.is_on_floor():
@@ -806,6 +892,95 @@ func tick_act(hero: Hero, delta: float) -> void:
 				hero.velocity.y = PLUNGE_SPEED
 		_:
 			hero.cancel_act()
+
+
+func _reprise_authority(hero: Hero) -> bool:
+	return not hero.predicted and not hero.predicting and not hero.replaying and hero.multiplayer.is_server()
+
+
+func _tick_reprise_scythe(hero: Hero, before: float) -> void:
+	var elapsed: float = hero.act_time + 0.00001
+	if _reprise_mode == RepriseScythe.TORNADO:
+		set_locked_pose(StringName("fau_tornado%d" % clampi(floori(elapsed * 15.0), 0, 5)), hero.facing)
+		for frame: int in [6, 18]:
+			var contact: float = float(frame) / 60.0
+			if before + 0.00001 >= contact or elapsed < contact:
+				continue
+			if _reprise_authority(hero):
+				var info := DamageInfo.from_player(hero.player_slot, _d(hero, 0.9), &"faucheuse_tornade")
+				Combat.hit_circle(hero, hero.global_position + Vector2(0, -13), REPRISE_TORNADO_RADIUS, info,
+					Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY if frame == 6 else -1)
+				Sfx.play(&"swing", 0.85 if frame == 6 else 0.65)
+			if not hero.replaying and GameSettings.effects_scale() > 0.0:
+				_fx.append({"reprise_tornado": true, "t": 0.25})
+		if elapsed >= 24.0 / 60.0:
+			hero.cancel_act()
+			hero.lock(0.15, 0.0, &"scythe_sweep")
+		return
+	const TELEPORT_AT: float = 2.0 / 60.0
+	const FLIGHT_AT: float = 6.0 / 60.0
+	if _reprise_authority(hero) and before + 0.00001 < TELEPORT_AT and elapsed >= TELEPORT_AT:
+		var destination := _recall_destination(hero)
+		if not destination.is_finite():
+			hero.cancel_act()
+			hero.lock(0.12, 0.0)
+			return
+		var origin := hero.global_position
+		var sign_x: int = hero.facing
+		hero.global_position = destination
+		hero.velocity = Vector2.ZERO
+		hero.facing = -sign_x
+		_recall_from = origin + Vector2(sign_x * 14.0, -17)
+		_recall_to = destination + Vector2(-sign_x * 10.0, -17)
+		_recall_live = true
+		_recall_seen.clear()
+		_fx.append({"reprise_recall": true, "from": _recall_from, "to": _recall_to,
+			"t": REPRISE_RETURN_TIME + FLIGHT_AT - TELEPORT_AT})
+		set_locked_pose(&"fau_recall_empty", hero.facing)
+	if _recall_live and _reprise_authority(hero) and elapsed >= FLIGHT_AT:
+		var travel := clampf((elapsed - FLIGHT_AT) / REPRISE_RETURN_TIME, 0.0, 1.0)
+		var prev := clampf((before - FLIGHT_AT) / REPRISE_RETURN_TIME, 0.0, 1.0)
+		_recall_contact(hero, _recall_from.lerp(_recall_to, prev), _recall_from.lerp(_recall_to, travel))
+	if elapsed >= FLIGHT_AT + REPRISE_RETURN_TIME:
+		hero.cancel_act()
+		hero.lock(0.16, 0.0, &"fau_recall_catch")
+
+
+func _recall_destination(hero: Hero) -> Vector2:
+	if not hero.is_on_floor():
+		return Vector2.INF
+	var origin := hero.global_position
+	var side: float = hero.facing
+	var seek := Rect2(Vector2(origin.x if side > 0.0 else origin.x - 96.0, origin.y - 46.0), Vector2(96, 54))
+	var target: Enemy = null
+	var distance := 96.1
+	for foe: Enemy in enemies_in(hero, seek):
+		var dx: float = (foe.global_position.x - origin.x) * side
+		if dx > 0.0 and dx < distance and absf(foe.global_position.y - origin.y) <= 24.0:
+			target = foe
+			distance = dx
+	if target == null:
+		return Vector2.INF
+	for gap: float in [104.0, 80.0, 56.0, 36.0]:
+		var move := Vector2(side * (distance + gap), 0.0)
+		if not hero.test_move(hero.global_transform, move) and floor_under(hero, hero.global_transform.translated(move)):
+			return origin + move
+	return Vector2.INF
+
+
+func _recall_contact(hero: Hero, from: Vector2, to: Vector2) -> void:
+	var rect := Rect2(Vector2(minf(from.x, to.x) - 13.0, from.y - 13.0), Vector2(absf(to.x - from.x) + 26.0, 26.0))
+	for enemy: Enemy in Combat.enemies_in_rect(hero, rect):
+		var id: int = enemy.get_instance_id()
+		if _recall_seen.has(id):
+			continue
+		_recall_seen[id] = true
+		var info := DamageInfo.from_player(hero.player_slot, _d(hero, 2.3), &"faucheuse_rappel",
+			Vector2(signf(to.x - from.x) * 70.0, -20.0))
+		info.tag = &"finisher"
+		if enemy.receive_hit(info, hero):
+			hero.record_mastery(Hero.RunMastery.Track.PRIMARY)
+			Sfx.play(&"break", 0.82)
 
 
 # --- Exécution (bouton d'interaction) ----------------------------------------------------
@@ -1164,17 +1339,17 @@ func draw(hero: Hero) -> void:
 		hero.draw_colored_polygon(PackedVector2Array([Vector2(-8, 0), Vector2(8, 0), Vector2(6, -22), Vector2(0, -32), Vector2(-6, -22)]), CLOTH_COLOR)
 		for k: int in 3:
 			hero.draw_line(Vector2(-7 + k * 6, 0), Vector2(-9 + k * 6, 3), CLOTH_COLOR, 2.0)
-		hero.draw_line(Vector2(f * 2, -27), Vector2(f * -4, -20), Color(0.7, 0.9, 1.0), 2.0)
-		hero.draw_rect(Rect2(f * 2 - 1.0, -26, 2, 2), BLADE_COLOR)
-		var top := Vector2(f * 9, -42)
-		hero.draw_line(Vector2(f * 5, 2), top, Color(0.42, 0.3, 0.2), 2.0)
-		hero.draw_circle(top, 2.5, BONE_COLOR)
-		var pts := PackedVector2Array()
-		for i: int in 9:
-			var a: float = lerpf(0.0, 1.9, i / 8.0)
-			pts.append(top + Vector2(f * sin(a) * 20.0, -cos(a) * 9.0 + 6.0))
-		hero.draw_polyline(pts, BLADE_COLOR, 2.0)
-	if hero.act == Hero.Act.CHARGE:
+		hero.draw_colored_polygon(PackedVector2Array([Vector2(-7, -21), Vector2(-6, -33), Vector2(1, -37), Vector2(7, -26), Vector2(5, -20)]), Color(0.06, 0.06, 0.09))
+		if locked_pose != &"fau_recall_empty":
+			var top := Vector2(f * 9, -42)
+			hero.draw_line(Vector2(f * 5, 2), top, Color(0.42, 0.3, 0.2), 2.0)
+			hero.draw_circle(top, 2.5, BONE_COLOR)
+			var pts := PackedVector2Array()
+			for i: int in 9:
+				var a: float = lerpf(0.0, 1.9, i / 8.0)
+				pts.append(top + Vector2(f * sin(a) * 20.0, -cos(a) * 9.0 + 6.0))
+			hero.draw_polyline(pts, BLADE_COLOR, 2.0)
+	if hero.act == Hero.Act.CHARGE and _reprise_mode == RepriseScythe.NONE and not _has_reprise_fx():
 		var ratio: float = clampf(hero.act_time / CHARGE_TIME, 0.0, 1.0)
 		var full: bool = ratio >= 1.0
 		hero.draw_arc(Vector2(0, -15), 20.0, -PI / 2.0, -PI / 2.0 + TAU * ratio, 24, Color(BLADE_COLOR, 1.0 if full else 0.6), 3.0 if full else 1.0)
@@ -1192,7 +1367,11 @@ func draw(hero: Hero) -> void:
 			hero.draw_string(GameSettings.BODY_FONT, at, InputHints.key(&"interact"), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, BLADE_COLOR)
 	var effects: float = GameSettings.effects_scale()
 	for fx: Dictionary in _fx:
-		if fx.has("spark"):
+		if fx.has("reprise_recall"):
+			_draw_reprise_recall(hero, fx, effects)
+		elif fx.has("reprise_tornado"):
+			_draw_reprise_tornado(hero, float(fx["t"]), effects)
+		elif fx.has("spark"):
 			var at := Vector2(f * 16.0, -17.0)
 			var reach: float = 14.0 if fx["spark"] else 7.0
 			for k: int in 6:
@@ -1245,6 +1424,44 @@ func draw(hero: Hero) -> void:
 			else:
 				hero.draw_rect(r, Color(BLADE_COLOR, 0.25 * opacity))
 				hero.draw_rect(r, Color(BLADE_COLOR, 0.9 * opacity), false, 1.0)
+
+
+func _has_reprise_fx() -> bool:
+	return _fx.any(func(fx: Dictionary) -> bool: return fx.has("reprise_recall") or fx.has("reprise_tornado"))
+
+
+func _draw_reprise_recall(hero: Hero, fx: Dictionary, effects: float) -> void:
+	var from: Vector2 = fx["from"]
+	var to: Vector2 = fx["to"]
+	var t: float = clampf(1.0 - float(fx["t"]) / REPRISE_RETURN_TIME, 0.0, 1.0)
+	var pos: Vector2 = hero.to_local(from.lerp(to, t))
+	var angle: float = TAU * 4.45 * t
+	var tang := Vector2.from_angle(angle)
+	# Silhouette indispensable de la faux qui revient, indépendamment du réglage d'effets.
+	hero.draw_line(pos - tang * 14.0, pos + tang * 14.0, Color(0.93, 0.37, 0.45), 2.0)
+	hero.draw_arc(pos + tang * 13.0, 9.0, angle - 0.45, angle + 1.75, 12, Color(1.0, 0.72, 0.73), 2.0)
+	if effects > 0.0:
+		for i: int in range(1, 7):
+			var old: float = maxf(0.0, t - float(i) * 0.026)
+			var p := hero.to_local(from.lerp(to, old))
+			var prev_angle := TAU * 4.45 * old
+			hero.draw_arc(p, 12.0, prev_angle - 0.8, prev_angle + 1.0, 9,
+				Color(0.72, 0.08, 0.20, effects * (1.0 - float(i) / 7.0)), 2.0)
+
+
+func _draw_reprise_tornado(hero: Hero, remaining: float, effects: float) -> void:
+	var u := clampf(1.0 - remaining / 0.25, 0.0, 1.0)
+	var alpha := effects * (1.0 - u)
+	if alpha <= 0.0:
+		return
+	for i: int in range(4):
+		var swirl := PackedVector2Array()
+		for j: int in range(22):
+			var t: float = float(j) / 21.0
+			var phi: float = TAU * (t + u + float(i) * 0.23)
+			swirl.append(Vector2(cos(phi) * (REPRISE_TORNADO_RADIUS - 9.0 * i),
+				sin(phi) * 8.0 - 4.0 - float(i) * 10.0))
+		hero.draw_polyline(swirl, Color(0.74, 0.09 + 0.045 * i, 0.22, alpha * 0.85), 2.0)
 
 
 func net_state() -> Dictionary:

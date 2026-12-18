@@ -10,7 +10,8 @@ const COLUMNS: int = 6
 const PORTRAIT_SIZE := Vector2i(48, 48)
 
 ## Ordre fixe (indices transmis à l'invité) : ne pas réordonner.
-const ORDER: Array[StringName] = [&"vernelle", &"cabre", &"lisandre", &"neve", &"tracelin"]
+const ORDER: Array[StringName] = [&"vernelle", &"cabre", &"lisandre", &"neve", &"tracelin",
+	&"forgeronne", &"residente"]
 
 ## Animations : [nom, rangée, images, images/s, boucle, dernière image tenue] (NPCS.md, « Rangées et cadences »).
 const DEFS: Dictionary = {
@@ -47,7 +48,24 @@ const DEFS: Dictionary = {
 		## Il marche lentement (aller-retour de quelques pas) et se fige parfois (PNJ.md §7).
 		"wander": 18.0,
 	},
+	## Refuge vivant (handoff 2026-12-17) : poses 52 × 48 assemblées en planche par tools/gen_npc_refuge.gd.
+	## Forgeronne : interactive (indique les flèches du Puits). Pas de second Cabre : il reste le marchand des biomes.
+	&"forgeronne": {
+		"name": "Forgeronne", "rows": 3, "body": 39,
+		"anims": [["idle", 0, 6, 5.0, true], ["talk", 1, 4, 8.0, true], ["strike", 2, 6, 8.0, false]],
+		"idle_gesture": "strike",
+	},
+	## Habitante : décor vivant NON interactif (jamais d'invite ni de halo), seulement des bulles d'ambiance.
+	&"residente": {
+		"name": "Habitante", "rows": 3, "body": 34, "interactive": false,
+		"anims": [["idle", 0, 6, 5.0, true], ["talk", 1, 4, 8.0, true], ["crouch", 2, 6, 6.0, false]],
+		"idle_gesture": "crouch",
+	},
 }
+
+## Positions candidates (pieds) dans le Refuge du prototype (2560 px de large, sol y ≈ 300) : à poser par l'arène
+## quand la géométrie sera stable. Aucune n'est utilisée par NpcPlacer.
+const REFUGE_CANDIDATES: Dictionary = {&"forgeronne": Vector2(868, 297), &"residente": Vector2(830, 300)}
 
 ## Lieux (PNJ.md §2, décision de placement de l'intégration) : secteur -> PNJ et abscisse souhaitée.
 ## Refuge : au sol (jamais sur une plateforme flottante, décision [V] du 29/11). Routes : zone sûre après l'entrée.
@@ -57,6 +75,11 @@ const ROUTE_NPC: Dictionary = {&"a1": &"neve", &"b1": &"lisandre"}
 
 static func has(id: StringName) -> bool:
 	return DEFS.has(id)
+
+
+## PNJ avec qui l'on peut parler (défaut : oui). Un PNJ non interactif n'a ni halo ni invite, seulement des bulles.
+static func is_interactive(id: StringName) -> bool:
+	return bool((DEFS.get(id, {}) as Dictionary).get("interactive", true))
 
 
 static func display_name(id: StringName) -> String:

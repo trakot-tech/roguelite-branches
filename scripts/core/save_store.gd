@@ -1,5 +1,7 @@
 class_name SaveStore
 extends RefCounted
+
+const LocalData = preload("res://scripts/core/local_data_reader.gd")
 ## Fichiers de sauvegarde (J6). Deux fichiers, deux rôles distincts [V] :
 ## - « monde » : sauvegarde NORMALE, écrite au refuge entre deux expéditions (monde, déblocages,
 ##   conséquences du conflit, jalons). Jamais écrite en pleine expédition.
@@ -12,6 +14,14 @@ extends RefCounted
 ## avec somme de contrôle. Écriture atomique : fichier temporaire, puis remplacement ; la version
 ## précédente est gardée en « .bak » et relue si le fichier principal est illisible ou altéré.
 
+## Réutilise uniquement une enveloppe déjà décodée et strictement identique.
+## Un write relit le temporaire, le principal et le secours : mêmes octets,
+## pas besoin de reparcourir tout le corps. Ni checksum seul ni rejet en cache.
+const DECODE_CACHE_LIMIT: int = 3
+const DECODE_CACHE_TEXT_LIMIT: int = 128 * 1024
+static var _decoded_cache: Dictionary = {}
+
+const PROFILE_BUDGET_ERROR := "profil hors budget de lecture"
 const FORMAT: int = 1
 const WORLD_FILE: String = "monde.sav"
 const RECOVERY_FILE: String = "reprise.sav"
@@ -45,18 +55,21 @@ const WEB_DEFEAT_REMOVE: String = """
 # Vérifier le principal dans une transaction de lecture après le remplacement atomique.
 const WEB_RECOVERY_CHECK: String = """
 ((path, spec) => {
-	const {expected, absent = [], also = {}, background = false, write_receipt = false} =
+	const {expected, absent = [], also = {}, background = false, write_receipt = false, profile_ack = false} =
 		typeof spec === "string" ? {expected: spec} : spec;
 	// Existing checks outside the Organica Web preview stay unchanged.
 	const preview = path.slice(0, path.lastIndexOf("/")).endsWith("/organica_web");
 	// IDBFS can return a signed Wasm view. Compare the raw octets (e.g. UTF-8 accents).
 	const matchesBytes = (contents, expected) => {
-		const actual = preview && ArrayBuffer.isView(contents)
+		const actual = (preview || profile_ack) && ArrayBuffer.isView(contents)
 			? new Uint8Array(contents.buffer, contents.byteOffset, contents.byteLength) : contents;
 		return actual?.length === expected.length && expected.every((byte, i) => byte === actual[i]);
 	};
 	const states = (window.__rbFileSync ??= new Map());
-	states.get(path)?.cancel();
+	const previous = states.get(path);
+	if (profile_ack && previous?.profile_ack && previous.expected === expected
+		&& (previous.status === "confirmed" || previous.status === "pending")) return;
+	previous?.cancel();
 	const warnBeforeLeaving = event => {
 		event.preventDefault();
 		event.returnValue = "";
@@ -67,7 +80,7 @@ const WEB_RECOVERY_CHECK: String = """
 		clearTimeout(timeout);
 		window.removeEventListener("beforeunload", warnBeforeLeaving);
 	};
-	const write = {path, status: "pending", cancel: () => finish("superseded")};
+	const write = {path, profile_ack, expected: profile_ack ? expected : null, status: "pending", cancel: () => finish("superseded")};
 	states.set(path, write);
 	if (path.endsWith("/reprise.sav")) window.__rbRecoverySync = write;
 	if (!background) window.addEventListener("beforeunload", warnBeforeLeaving);
@@ -158,7 +171,9 @@ static func recovery_exists(dir: String) -> bool:
 ## Une issue terminale peut remplacer aussi le secours une fois le principal vérifié.
 ## Une réparation depuis le secours protège cette copie pendant le remplacement.
 ## Le filtre facultatif contrôle aussi l’état du principal avant sa copie en secours.
-static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false, keep_previous: bool = true, validate: Callable = Callable()) -> bool:
+## Un fichier de préparation privé peut différer le sync Web jusqu'à son installation finale.
+static func write(path: String, kind: String, payload: Dictionary, terminal: bool = false, keep_previous: bool = true,
+		validate: Callable = Callable(), sync_web: bool = true) -> bool:
 	if test_count_all_writes:
 		test_all_write_calls += 1
 	if not test_count_write_path.is_empty() and path == test_count_write_path:
@@ -212,7 +227,7 @@ static func write(path: String, kind: String, payload: Dictionary, terminal: boo
 		return false
 	if terminal:
 		last_warning = "" if _refresh_backup(path, kind) else "issue non recopiée dans le secours"
-	if OS.has_feature("web") and path.begins_with("user://"):
+	if sync_web and OS.has_feature("web") and path.begins_with("user://"):
 		# Demander la persistance du fichier final après le remplacement et le secours.
 		JavaScriptBridge.force_fs_sync()
 		if kind == "reprise" or kind == DEFEAT_KIND:
@@ -323,6 +338,67 @@ static func _recovery_defeat_matches(marker: Dictionary, world_seed: int, expedi
 		and same_defeat_run(marker.get(DEFEAT_RUN_ID, ""), run_id) and marker.get("fallen") is Array
 
 
+# Les deux fichiers sont synchronisés par IDBFS depuis le FS de Godot. Une seule
+# transaction vérifie leurs instantanés binaires; aucun effacement ne précède son succès.
+const WEB_ORGANICA_ARCHIVE_CHECK: String = """
+((key, expected) => {
+	const states = (window.__rbFileSync ??= new Map());
+	states.get(key)?.cancel();
+	const warning = event => {
+		event.preventDefault();
+		event.returnValue = "";
+	};
+	const finish = status => {
+		if (state.status !== "pending") return;
+		state.status = status;
+		clearTimeout(timer);
+		window.removeEventListener("beforeunload", warning);
+	};
+	const state = {status: "pending", cancel: () => finish("superseded")};
+	const timer = setTimeout(() => finish("failed"), 10000);
+	states.set(key, state);
+	window.addEventListener("beforeunload", warning);
+	const files = Object.entries(expected);
+	(async () => {
+		let db;
+		try {
+			db = await new Promise((resolve, reject) => {
+				const request = indexedDB.open("/userfs");
+				request.onupgradeneeded = () => request.transaction.abort();
+				request.onerror = () => reject(request.error);
+				request.onsuccess = () => resolve(request.result);
+			});
+			while (state.status === "pending") {
+				const contents = await new Promise((resolve, reject) => {
+					const tx = db.transaction("FILE_DATA", "readonly");
+					const store = tx.objectStore("FILE_DATA");
+					const reads = files.map(([path]) => store.get(path));
+					tx.oncomplete = () => resolve(reads.map(read => read.result?.contents));
+					tx.onabort = () => reject(tx.error);
+				});
+				const matches = await Promise.all(contents.map(async (value, index) => {
+					if (!ArrayBuffer.isView(value)) return false;
+					const raw = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+					const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
+					const hex = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+					return hex === files[index][1];
+				}));
+				if (matches.every(Boolean)) {
+					finish("confirmed");
+					break;
+				}
+				await new Promise(resolve => setTimeout(resolve, 50));
+			}
+		} catch {
+			finish("failed");
+		} finally {
+			db?.close();
+		}
+	})();
+})(%s, %s)
+"""
+
+
 static func _web_path(path: String) -> bool:
 	return OS.has_feature("web") and path.begins_with("user://")
 
@@ -330,6 +406,29 @@ static func _web_path(path: String) -> bool:
 static func _web_check_file(path: String, spec: Variant) -> void:
 	JavaScriptBridge.eval(WEB_RECOVERY_CHECK % [
 		JSON.stringify(ProjectSettings.globalize_path(path)), JSON.stringify(spec)], true)
+
+
+## L'ACK réseau exige le profil principal exact dans IndexedDB, y compris au renvoi
+## d'un ID déjà en mémoire. Un changement de fichier invalide le contrôle précédent.
+static func coop_profile_synced(path: String, ids: Array[String]) -> bool:
+	if not OS.has_feature("web"):
+		return true
+	if not _web_path(path) or ids.is_empty():
+		return false
+	var file := LocalData.read_text(path, LocalData.PROFILE_SAVE_LIMIT)
+	if not file.has("text") or file["text"].is_empty():
+		return false
+	var current: String = file["text"]
+	var previous_error := last_error
+	var payload := _decode_envelope(current, "profil")
+	last_error = previous_error
+	var receipts: Variant = payload.get("coop_receipts")
+	if not receipts is Dictionary or not ids.all(func(id: String) -> bool: return receipts.get(id) == true):
+		return false
+	if web_recovery_status(path) == "failed":
+		JavaScriptBridge.force_fs_sync()
+	_web_check_file(path, {"expected": current, "profile_ack": true, "background": true})
+	return web_recovery_status(path) == "confirmed"
 
 
 ## État de la dernière écriture de ce fichier dans IndexedDB, distinct des autres.
@@ -485,6 +584,10 @@ static func _restore_from_backup(path: String, kind: String) -> bool:
 ## Essaie la copie de secours si le fichier principal est inutilisable ou refusé par le filtre.
 static func read(path: String, kind: String, validate: Callable = Callable()) -> Dictionary:
 	var d := _read_one(path, kind, "", validate)
+	# Un principal historique trop grand peut contenir des reçus absents du secours.
+	# Ni revenir silencieusement en arrière ni rendre un profil neuf réinscriptible.
+	if kind == "profil" and last_error.begins_with(PROFILE_BUDGET_ERROR):
+		return {}
 	if d.is_empty() and FileAccess.file_exists(path + ".bak"):
 		var reason: String = last_error
 		d = _read_one(path + ".bak", kind, "", validate)
@@ -498,39 +601,160 @@ static func _read_one(path: String, kind: String, expected_body: String = "", va
 	if not FileAccess.file_exists(path):
 		last_error = "absent"
 		return {}
-	return _decode_envelope(FileAccess.get_file_as_string(path), kind, expected_body, validate)
+	var file := LocalData.read_text(path, LocalData.PROFILE_SAVE_LIMIT if kind == "profil" else LocalData.SAVE_LIMIT)
+	if not file.has("text"):
+		var problem: String = file.get("error", "")
+		if kind == "profil" and problem == "taille hors limites":
+			last_error = "%s (%s)" % [PROFILE_BUDGET_ERROR, problem]
+		else:
+			last_error = "contenu non autorisé (%s)" % problem
+		return {}
+	return _decode_envelope(file["text"], kind, expected_body, validate)
 
 
 static func _decode_envelope(text: String, kind: String, expected_body: String = "", validate: Callable = Callable()) -> Dictionary:
-	# Une sauvegarde ne contient que des données : tout objet sérialisé est refusé d'emblée.
-	var forbidden := RegEx.create_from_string("(Object|Resource|SubResource|ExtResource)\\s*\\(")
-	if forbidden.search(text) != null:
-		last_error = "contenu non autorisé"
+	var cached: Variant = _decoded_cache.get(text)
+	if cached is Dictionary and cached["kind"] == kind:
+		if expected_body != "" and cached["body"] != expected_body:
+			last_error = "le fichier relu ne contient pas la nouvelle écriture"
+			return {}
+		var copy: Dictionary = cached["payload"].duplicate(true)
+		return _validate_payload(copy, validate)
+	var profile := kind == "profil"
+	var limit: int = LocalData.PROFILE_SAVE_LIMIT if profile else LocalData.SAVE_LIMIT
+	var decoded := LocalData.decode(text, limit)
+	if not decoded.has("value"):
+		last_error = "contenu non autorisé (%s)" % decoded.get("error")
 		return {}
-	var env: Variant = str_to_var(text)
-	if not (env is Dictionary) or not (env as Dictionary).has("body"):
+	if not decoded["value"] is Dictionary:
 		last_error = "illisible"
 		return {}
-	var e: Dictionary = env
-	if int(e.get("format", -1)) != FORMAT or String(e.get("kind", "")) != kind:
+	var e: Dictionary = decoded["value"]
+	if e.size() != 4 or not e.get("format") is int or e["format"] != FORMAT 			or not e.get("kind") is String or e["kind"] != kind:
 		last_error = "format ou nature inattendus"
 		return {}
-	var body: String = String(e["body"])
-	if body.hash() != int(e.get("check", 0)):
+	if not e.get("body") is String or not e.get("check") is int:
+		last_error = "contenu invalide"
+		return {}
+	var body: String = e["body"]
+	if body.hash() != e["check"]:
 		last_error = "somme de contrôle invalide (fichier altéré)"
 		return {}
 	if expected_body != "" and body != expected_body:
 		last_error = "le fichier relu ne contient pas la nouvelle écriture"
 		return {}
-	var payload: Variant = str_to_var(body)
-	if not (payload is Dictionary):
+	decoded = LocalData.decode(body, limit, profile)
+	if not decoded.has("value"):
+		var problem: String = decoded.get("error", "")
+		if profile and problem in [LocalData.RECEIPT_LIMIT_ERROR, LocalData.STRUCTURE_LIMIT_ERROR, "taille hors limites"]:
+			last_error = "%s (%s)" % [PROFILE_BUDGET_ERROR, problem]
+		else:
+			last_error = "contenu non autorisé (%s)" % problem
+		return {}
+	if not decoded["value"] is Dictionary:
 		last_error = "contenu invalide"
 		return {}
+	var payload: Dictionary = decoded["value"]
+	if text.length() <= DECODE_CACHE_TEXT_LIMIT and text.to_utf8_buffer().size() <= DECODE_CACHE_TEXT_LIMIT:
+		if _decoded_cache.size() >= DECODE_CACHE_LIMIT:
+			_decoded_cache.erase(_decoded_cache.keys()[0])
+		_decoded_cache[text] = {"kind": kind, "body": body, "payload": payload.duplicate(true)}
+	return _validate_payload(payload, validate)
+
+
+static func _validate_payload(payload: Dictionary, validate: Callable) -> Dictionary:
 	if validate.is_valid() and not validate.call(payload):
 		last_error = "contenu de reprise invalide"
 		return {}
 	return payload
 
+
+## L'essai Organica conserve les octets même s'ils ne sont plus décodables.
+## Seuls le principal et son secours sont archivés, côte à côte dans le dossier isolé.
+static func prepare_organica_archive(path: String) -> Dictionary:
+	last_error = ""
+	var dir := path.get_base_dir()
+	var test_dir := not OS.has_feature("web") and dir.begins_with("user://test_organica_web_") \
+		and dir.get_file() == dir.trim_prefix("user://")
+	if path.get_file() != RECOVERY_FILE or (dir != "user://organica_web" and not test_dir):
+		last_error = "chemin de reprise isolé requis"
+		return {}
+	var sources: Dictionary = {}
+	for src: String in [path, path + ".bak"]:
+		if FileAccess.file_exists(src):
+			var digest := FileAccess.get_sha256(src)
+			if digest.is_empty():
+				last_error = "reprise illisible pour la copie brute"
+				return {}
+			sources[src] = digest
+	if sources.is_empty():
+		last_error = "aucune reprise à archiver"
+		return {}
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	var suffix: String
+	var collision := true
+	while collision:
+		suffix = ".%s_%s.illisible" % [stamp, Crypto.new().generate_random_bytes(8).hex_encode()]
+		collision = false
+		for src: String in sources:
+			if FileAccess.file_exists(src + suffix) or FileAccess.file_exists(src + suffix + ".tmp") \
+					or DirAccess.dir_exists_absolute(src + suffix) or DirAccess.dir_exists_absolute(src + suffix + ".tmp"):
+				collision = true
+	var archived: Dictionary = {}
+	for src: String in sources:
+		var dest := src + suffix
+		var tmp := dest + ".tmp"
+		if DirAccess.copy_absolute(src, tmp) != OK or FileAccess.get_sha256(tmp) != sources[src] \
+				or DirAccess.rename_absolute(tmp, dest) != OK or FileAccess.get_sha256(dest) != sources[src]:
+			for made: String in archived:
+				DirAccess.remove_absolute(made)
+			DirAccess.remove_absolute(tmp)
+			DirAccess.remove_absolute(dest)
+			last_error = "copie et relecture de l’archive impossibles"
+			return {}
+		archived[dest] = sources[src]
+	var key: String = archived.keys()[0]
+	if _web_path(path):
+		var web_hashes := {}
+		for dest: String in archived:
+			web_hashes[ProjectSettings.globalize_path(dest)] = archived[dest]
+		JavaScriptBridge.eval(WEB_ORGANICA_ARCHIVE_CHECK % [
+			JSON.stringify(ProjectSettings.globalize_path(key)), JSON.stringify(web_hashes)], true)
+		JavaScriptBridge.force_fs_sync()
+	return {"key": key, "sources": sources, "archives": archived}
+
+
+static func organica_archive_status(prepared: Dictionary) -> String:
+	if prepared.is_empty():
+		return "failed"
+	var key: String = prepared["key"]
+	if not _web_path(key):
+		return "confirmed"
+	var status := web_recovery_status(key)
+	return status if not status.is_empty() else "failed"
+
+
+static func retire_archived_organica_recovery(path: String, prepared: Dictionary) -> bool:
+	last_error = ""
+	if organica_archive_status(prepared) != "confirmed":
+		last_error = "archive non confirmée"
+		return false
+	var sources: Dictionary = prepared["sources"]
+	for src: String in [path, path + ".bak"]:
+		if FileAccess.file_exists(src) != sources.has(src) \
+				or (sources.has(src) and FileAccess.get_sha256(src) != sources[src]):
+			last_error = "la reprise a changé pendant l’archivage"
+			return false
+	for archived: String in prepared["archives"]:
+		if FileAccess.get_sha256(archived) != prepared["archives"][archived]:
+			last_error = "l’archive relue a changé"
+			return false
+	cancel_web_recovery_check(prepared["key"])
+	clear(path)
+	if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak"):
+		last_error = "ancien fichier conservé : retrait incomplet"
+		return false
+	return true
 
 ## Efface un point de reprise (retour au refuge, abandon) : fichier, temporaire et secours.
 static func clear(path: String) -> void:

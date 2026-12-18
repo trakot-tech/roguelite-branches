@@ -31,7 +31,11 @@ const HOST_SLOT: int = 1
 const GUEST_SLOT: int = 2
 ## Place conservée pour l'invité déconnecté (même jeton) avant d'être libérée [T].
 const RESERVE_TIME: float = 120.0
-const PROTOCOL: int = 11  # Jauge et choix de l'ultime répliqués (11) ; Geôlier en coop (10).
+# Version de jeu, distincte de l'enveloppe RPC servant à annoncer un refus.
+const PROTOCOL: int = 12
+const VERSION_REFUSAL_PREFIX := "Version incompatible ("
+const VERSION_UPDATE_HINT := "Mettez le jeu à jour : les deux joueurs doivent avoir la même version."
+const VERSION_NOTICE_SECONDS := 8.0
 const REFUSE_DELAY: float = 0.3
 ## Deux places ENet : la seconde permet de refuser poliment (RPC) et de reprendre sa place
 ## pendant que l'ancienne connexion n'a pas encore expiré.
@@ -40,6 +44,13 @@ const MAX_ENET_PEERS: int = 2
 const HANDSHAKE_TIMEOUT_MS: int = 3000
 ## Sans intention reçue depuis ce délai, le héros de l'invité est mis au neutre (coupure brutale).
 const INPUT_STALE_MS: int = 250
+## Les paquets ENet/instantanés peuvent survivre à la perte de toutes les commandes.
+## Au-delà de ce silence d'ACK (hors portes/chargement/secours), on libère le transport,
+## pas la place : le même jeton peut reprendre avec des séquences remises à zéro.
+const INPUT_ACK_TIMEOUT_MS: int = 3000
+## Après plusieurs instantanés au même ACK (ou sans premier ACK), limiter
+## l'avance spéculative du client sans interrompre l'envoi de ses commandes.
+const PREDICTION_ACK_SILENCE_MS: int = 160
 ## Sans instantané depuis ce délai, l'invité considère l'hôte perdu.
 const SNAPSHOT_STALE_MS: int = 3000
 ## Détection de coupure ENet (ms) : plus courte que le défaut (~30 s).
@@ -129,15 +140,20 @@ var guest_faucheuse_unlocked: bool = false
 var guest_techniques: Array[StringName] = []
 ## V2.5 : talents, voie et arme de l'invité (un résumé par héros, revalidé ici) ; récompenses en attente pour lui.
 var guest_progress: Dictionary = {}
-var _guest_rewards: Dictionary = {}
+## La place active annonce la capacité nécessaire aux gains hors salles.
+var _guest_durable_legacy_gains: bool = false
 ## Capacité facultative annoncée avec le registre de clans en protocole 5.
 var guest_regional_loot: bool = false
 var _guest_earned: Array[StringName] = []
 var _reserve_left: float = -1.0
+# Horloge monotone indépendante du compteur historique, suspendu hors Refuge.
+var _cb16_guest_absent_since_ms: int = -1
 var _pending_peers: Dictionary = {}
 var _pending_join_options: Dictionary = {}
 var _remote_intent := HeroIntent.new()
 var _last_input_ms: int = 0
+var _input_ack_clock_ms: int = 0
+var _input_silenced: bool = false
 var _last_seq: int = -1
 var _last_amber_tap: int = -1
 var _amber_tap_seq: int = -1
@@ -184,11 +200,14 @@ var test_protocol: int = 0
 var test_leak_input: bool = false
 # Invité
 var _client_entities: Dictionary = {}
+var _client_parked_block_beasts: Dictionary = {}
 var _join_token: String = ""
 var _join_hero: StringName = &"mage"
 var _seq: int = 0
 var _edge_counts: Array[int] = NetSync.zero_counts()
 var _last_snapshot_ms: int = 0
+var _prediction_ack: int = -1
+var _prediction_ack_clock_ms: int = 0
 var client_rescue_frozen: bool = false
 var _rescue_roster_peer: int = 0
 var _rescue_roster: Dictionary = {}
@@ -264,7 +283,10 @@ func join(address: String, port: int, token: String, hero_id: StringName) -> Err
 	last_snapshot_tick = -1
 	_client_split_fence_seq = 0
 	_client_split_rewards_frozen = false
-	_client_entities.clear()
+	if _client_parked_block_beasts.is_empty():
+		_client_entities.clear()
+	else:
+		client_clear_entities()
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
@@ -320,6 +342,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_split_fence_peer = 0
 	_split_fence_ack = false
 	_reserve_left = RESERVE_TIME
+	_cb16_guest_absent_since_ms = Time.get_ticks_msec()
 	if arena.coop_biomes_active:
 		_guest_ready_visit = -1
 		_reset_input_tracking()
@@ -336,7 +359,41 @@ func expire_coop_rescue_join() -> void:
 	_disconnect_later(peer)
 
 
+# Extension facultative de l'enveloppe fiable existante. Ne change ni la
+# table RPC ni le protocole des clients ordinaires ou des hôtes plus anciens.
+const G04_MODE_QUERY := "p04_g04_mode_query"
+const G04_MODE_REPLY := "p04_g04_mode_reply"
+const G04_LEGACY_WAIT_S := 1.0
+var _g04_wait_mode := false
+var test_omit_g04_mode_offer := false
+
+
 func _on_connected_to_server() -> void:
+	if not P04Troncon.duo_requested(arena.net_config):
+		_send_join_request()
+		return
+	_g04_wait_mode = true
+	_rpc_zz_clan_roster.rpc_id(1, {G04_MODE_QUERY: 1})
+	get_tree().create_timer(G04_LEGACY_WAIT_S).timeout.connect(func() -> void:
+		_choose_g04_mode("native"))
+
+
+func _choose_g04_mode(mode_name: String) -> void:
+	if not _g04_wait_mode or not is_client() or _peer == null or local_slot != 0:
+		return
+	_g04_wait_mode = false
+	_join_token = arena.select_g04_client_identity(mode_name == "pilot")
+	if _join_token.is_empty():
+		# La négociation était anonyme ; n'envoyer ni demande de place ni catalogue.
+		MainMenu.suppress_direct_launch_once = true
+		join_refused.emit(MainMenu.TOKEN_WRITE_REFUSAL)
+		if is_client():
+			close()
+		return
+	_send_join_request()
+
+
+func _send_join_request() -> void:
 	var techniques := _join_techniques()
 	var options := _join_options()
 	var protocol: int = PROTOCOL if test_protocol == 0 else test_protocol
@@ -357,11 +414,21 @@ func _join_techniques() -> Array[StringName]:
 	return []
 
 
+var _guest_organica_block := false
+
+func guest_supports_organica_block() -> bool:
+	return guest_connected() and _guest_organica_block
+
+
 func _join_options() -> Dictionary:
 	if test_omit_coop_capability:
 		return {}
-	var options := {"coop_v4": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
+	var options := {"coop_v4": true, "durable_legacy_gains": true, "boss_esprit": true, "boss_final": true, "boss_veilleur": true, "organica": true,
 		"faucheuse_unlocked": arena.profile != null and arena.profile.faucheuse_unlocked()}
+	if arena.net_config.get(OrganicaBlockWire.KEY, false) == true:
+		options[OrganicaBlockWire.KEY] = OrganicaBlockWire.VERSION
+	if P04Troncon.duo_requested(arena.net_config):
+		options[P04Troncon.DUO_WIRE] = P04Troncon.duo_signature()
 	if arena.net_config.get("organica_split_trial", false) == true:
 		options["organica_split"] = true
 		options["organica_split_reward_fence"] = true
@@ -387,14 +454,24 @@ func _emit_server_lost() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_zz_clan_roster(roster: Dictionary) -> void:
-	if not is_host():
-		return
 	var peer: int = multiplayer.get_remote_sender_id()
+	if not is_host():
+		var selection: Variant = roster.get(G04_MODE_REPLY)
+		if peer == 1 and selection is String and selection in ["native", "pilot"]:
+			_choose_g04_mode(selection)
+		return
+	if roster.has(G04_MODE_QUERY):
+		var version: Variant = roster[G04_MODE_QUERY]
+		if not test_omit_g04_mode_offer and _pending_peers.has(peer) and version is int and version == 1:
+			var selected := "pilot" if P04Troncon.duo_requested(arena.net_config) else "native"
+			_rpc_zz_clan_roster.rpc_id(peer, {G04_MODE_REPLY: selected})
+		return
 	if roster.has("join_options"):
 		var options: Variant = roster.get("join_options", {})
 		if _pending_peers.has(peer) and options is Dictionary:
 			_pending_join_options[peer] = {
 				"coop_v4": options.get("coop_v4", false) == true,
+				"durable_legacy_gains": options.get("durable_legacy_gains", false) == true,
 				"boss_esprit": options.get("boss_esprit", false) == true,
 				"boss_veilleur": options.get("boss_veilleur", false) == true,
 				"organica": options.get("organica", false) == true,
@@ -403,6 +480,11 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 				"organica_mirror": options.get("organica_mirror", false) == true,
 				"faucheuse_unlocked": options.get("faucheuse_unlocked", null),
 			}
+			if OrganicaBlockWire.compatible(options.get(OrganicaBlockWire.KEY)):
+				_pending_join_options[peer][OrganicaBlockWire.KEY] = OrganicaBlockWire.VERSION
+			var g04: Variant = options.get(P04Troncon.DUO_WIRE)
+			if P04Troncon.duo_requested(arena.net_config) and g04 is String and g04.length() <= 80:
+				_pending_join_options[peer][P04Troncon.DUO_WIRE] = g04
 		return
 	if _guest_peer != 0 and peer == _guest_peer:
 		if roster.has("organica_split_reward_ready"):
@@ -410,7 +492,7 @@ func _rpc_zz_clan_roster(roster: Dictionary) -> void:
 			if peer == _split_fence_peer and seq is int and seq == _split_fence_seq:
 				_split_fence_ack = true
 			return
-		if arena.coop_biomes_active and roster.has("coop_reward_ack"):
+		if roster.has("coop_reward_ack"):
 			var ids: Variant = roster.get("coop_reward_ack", [])
 			if ids is Array and ids.size() <= COOP_REWARD_BATCH:
 				_ack_coop_profile_rewards(coop_reward_recipient(GUEST_SLOT), ids)
@@ -469,7 +551,12 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 	var mirror_capable: bool = split_capable and options.get("organica_mirror", false) == true
 	var refusal: String = ""
 	if protocol != PROTOCOL:
-		refusal = "Version incompatible (jeu hôte : protocole %d, invité : %d). Mettez les deux jeux à la même version." % [PROTOCOL, protocol]
+		refusal = "%sjeu hôte : protocole %d, invité : %d). %s" % [
+			VERSION_REFUSAL_PREFIX, PROTOCOL, protocol, VERSION_UPDATE_HINT]
+		_show_host_version_refusal(protocol)
+	elif P04Troncon.duo_requested(arena.net_config) and (options.get(P04Troncon.DUO_WIRE, "") == ""
+			or options[P04Troncon.DUO_WIRE] != P04Troncon.duo_signature()):
+		refusal = P04Troncon.DUO_REFUSAL
 	elif arena.coop_biomes_active and not capable:
 		refusal = "Cette expédition nécessite la capacité coop V4. Mettez le jeu de l’invité à jour."
 	elif arena.coop_biomes_active and not esprit_capable:
@@ -478,6 +565,8 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		refusal = "La Retenue nécessite une mise à jour du jeu de l’invité."
 	elif arena.coop_biomes_active and arena.in_organica_rooms() and not organica_capable:
 		refusal = "Organica nécessite une mise à jour du jeu de l’invité."
+	elif arena.organica_block_mount != null and not OrganicaBlockWire.compatible(options.get(OrganicaBlockWire.KEY)):
+		refusal = "Organica bloc : l’invité doit activer le même essai."
 	elif not is_valid_token(token):
 		refusal = "Jeton invalide"
 	elif arena.organica_split_checkpoint_protected() and token != _guest_token:
@@ -500,10 +589,13 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 			_rpc_join_refused.rpc_id(peer, refusal)
 			_disconnect_later(peer)
 		return
+	_guest_durable_legacy_gains = options.get("durable_legacy_gains", false) == true
 	_guest_coop_capable = capable
 	_guest_esprit_capable = esprit_capable
 	_guest_final_capable = final_capable
 	_guest_organica_capable = organica_capable
+	_guest_organica_block = OrganicaBlockWire.compatible(options.get(OrganicaBlockWire.KEY))
+	arena.block_guest_rejoining()
 	_guest_organica_split_capable = split_capable
 	_guest_organica_mirror_capable = mirror_capable
 	guest_regional_loot = false
@@ -527,14 +619,22 @@ func _rpc_request_join(protocol: int, token: String, hero_id: StringName, techni
 		arena.set_guest_absent(false)
 		returning = true
 	_guest_peer = peer
+	_cb16_guest_absent_since_ms = -1
 	_guest_ready_visit = -1  # nouveau pair : sa carte doit être confirmée
 	_reset_input_tracking()
 	if returning:
-		arena._enforce_hero_locks()
+		if not arena.coop_rescue_waiting():
+			arena._enforce_hero_locks()
 		guest_returned.emit(GUEST_SLOT)
 	else:
 		arena.forget_organica_guest_state()
 		_guest_token = token
+		if arena.coop_biomes_active and arena.encounter == SectorDefs.START:
+			for restored_id: StringName in arena._cb16_exit_preserved_techniques(token):
+				if not _guest_earned.has(restored_id):
+					_guest_earned.append(restored_id)
+				if not guest_techniques.has(restored_id):
+					guest_techniques.append(restored_id)
 		guest_progress.clear()
 		arena.spawn_guest(_guest_starting_hero(hero_id))
 		guest_joined.emit(GUEST_SLOT)
@@ -673,6 +773,34 @@ func reserve_for(token: String, earned: Variant = null) -> void:
 	_guest_token = token
 	_guest_earned = PlayerProfile.network_techniques(earned)
 	_reserve_left = RESERVE_TIME
+	# Après redémarrage, repartir d'une durée complète (pas d'horloge réseau persistée).
+	_cb16_guest_absent_since_ms = Time.get_ticks_msec() if is_valid_token(token) else -1
+
+
+func cb16_guest_absent_ms() -> int:
+	if not is_host() or _guest_peer != 0 or _reserve_left < 0.0 or _cb16_guest_absent_since_ms < 0:
+		return -1
+	return Time.get_ticks_msec() - _cb16_guest_absent_since_ms
+
+
+func _clear_reserved_guest() -> void:
+	_guest_token = ""
+	_reserve_left = -1.0
+	_cb16_guest_absent_since_ms = -1
+	_guest_earned.clear()
+	guest_techniques.clear()
+	guest_progress.clear()
+	guest_regional_loot = false
+	guest_faucheuse_unlocked = false
+	arena.remove_guest()
+
+
+func cb16_release_refuge_reservation(expected: String) -> bool:
+	if not is_host() or arena.encounter != SectorDefs.START or arena.coop_rescue_waiting() \
+			or _guest_peer != 0 or not is_valid_token(expected) or _guest_token != expected:
+		return false
+	_clear_reserved_guest()
+	return true
 
 
 func _disconnect_later(peer: int) -> void:
@@ -690,6 +818,19 @@ func _reset_input_tracking() -> void:
 	_input_queue.clear()
 	_last_counts = zero_counts()
 	_last_input_ms = Time.get_ticks_msec()
+	_input_ack_clock_ms = _last_input_ms
+	_input_silenced = false
+
+
+## Uniquement le pair qui occupe encore la place ; le même chemin que la vraie
+## déconnexion garde le corps, le jeton et les gains pour une reprise normale.
+func _disconnect_stalled_input() -> void:
+	var peer := _guest_peer
+	if peer == 0:
+		return
+	_on_peer_disconnected(peer)
+	if _peer != null and multiplayer.get_peers().has(peer):
+		_peer.disconnect_peer(peer)
 
 
 ## Intention de l'invité : non fiable et ordonnée (seule la plus récente compte).
@@ -722,6 +863,8 @@ func _rpc_input(data: PackedFloat32Array) -> void:
 ## Les intentions déjà reçues appartiennent à l'ancienne carte. Garder la séquence
 ## et les compteurs de fronts, mais ne pas combler le saut de séquence à la reprise.
 func host_begin_map_visit() -> void:
+	_input_ack_clock_ms = Time.get_ticks_msec()
+	_input_silenced = false
 	if not _input_queue.is_empty():
 		_discard_input_edges(_input_queue.back())
 	_input_queue.clear()
@@ -756,6 +899,10 @@ func _rpc_map_ready(visit: int) -> void:
 			and (not arena.coop_biomes_active or visit == arena.guest_view_visit()):
 		var first_confirmation: bool = _guest_ready_visit != visit
 		_guest_ready_visit = visit
+		if first_confirmation and visit == arena.guest_view_visit():
+			# La carte vient seulement de devenir jouable. Donner une fenêtre entière au
+			# premier ACK, même après un chargement long ou une pause du moteur.
+			_input_ack_clock_ms = Time.get_ticks_msec()
 		if first_confirmation and arena.coop_biomes_active and _guest_organica_capable and not arena.coop_rescue_waiting():
 			arena.observe_organica_guest()
 
@@ -836,8 +983,25 @@ func _rpc_guest_earned(ids: Variant) -> void:
 		arena.save_guest_techniques(ids)
 
 
+func _show_host_version_refusal(peer_protocol: int) -> void:
+	# Avis local : aucun autre invité en partie ne reçoit le message.
+	var message := "Invité incompatible (%d / %d). %s" % [peer_protocol, PROTOCOL, VERSION_UPDATE_HINT]
+	var hud: Hud = arena.hud
+	hud.local_notice = message
+	get_tree().create_timer(VERSION_NOTICE_SECONDS).timeout.connect(func() -> void:
+		if is_instance_valid(hud) and hud.local_notice == message:
+			hud.local_notice = "")
+
+
 @rpc("authority", "call_remote", "reliable")
 func _rpc_join_refused(reason: String) -> void:
+	if reason.begins_with(VERSION_REFUSAL_PREFIX):
+		# L'hôte protocole 11 renvoie déjà ce préfixe par le même RPC.
+		# Ne pas relancer automatiquement la connexion depuis un raccourci --join.
+		MainMenu.suppress_direct_launch_once = true
+		var separator := reason.find(").")
+		if separator >= 0:
+			reason = reason.substr(0, separator + 2) + " " + VERSION_UPDATE_HINT
 	join_refused.emit(reason)
 
 
@@ -1057,16 +1221,15 @@ func _physics_process(delta: float) -> void:
 		if _reserve_left >= 0.0 and not (arena.coop_biomes_active and arena.encounter != SectorDefs.START):
 			_reserve_left -= delta
 			if _reserve_left < 0.0:
-				_guest_token = ""
-				_guest_earned.clear()
-				guest_techniques.clear()
-				guest_regional_loot = false
-				guest_faucheuse_unlocked = false
-				arena.remove_guest()
+				_clear_reserved_guest()
 		# Le transport et la validation de place tournent ; ni pas de héros,
 		# ni simulation d'entrée pendant le gel de la salle.
 		if arena.coop_rescue_waiting():
+			_input_ack_clock_ms = now
 			return
+		var input_gated := _guest_peer != 0 and _guest_gated()
+		if input_gated:
+			_input_ack_clock_ms = now  # le client n'envoie pas de commande en attendant sa carte
 		var guest := arena.hero_for_slot(GUEST_SLOT)
 		if guest != null and guest.absent:
 			guest.input_driven = false
@@ -1077,15 +1240,24 @@ func _physics_process(delta: float) -> void:
 			# qui porte les fronts cumulés. Rafale : au plus MAX_INPUT_QUEUE pas par image ; au-delà d'un retard
 			# de MAX_INPUT_BACKLOG, les plus anciennes sont fusionnées (aucun appui perdu, retard borné).
 			var live: bool = not _input_queue.is_empty() or (_last_input_ms > 0 and now - _last_input_ms <= INPUT_STALE_MS)
-			guest.input_driven = live
+			# Dès que la place est occupée, même avant le premier ACK de la visite,
+			# ne pas laisser Hero avancer ou chuter sans commande. Seul le watchdog
+			# est suspendu lorsque la confirmation de carte est encore attendue.
+			var waiting_on_input: bool = not live and _guest_peer != 0
+			guest.input_driven = live or waiting_on_input
 			# Seau de jetons : +1 pas par image de l'hôte, réserve de MAX_INPUT_QUEUE ; impossible
 			# d'accélérer le héros en envoyant plus d'intentions (ou des séquences « trouées »).
 			_step_tokens = mini(_step_tokens + 1, MAX_INPUT_QUEUE)
 			if live:
+				_input_silenced = false
+				var previous_ack := _last_applied_seq
 				if _input_queue.is_empty():
 					starved_frames += 1
-				# Invulnérabilité et timers de PV au temps de l'hôte (pas au rythme des intentions).
-				guest.health.tick(delta)
+				# Horloges d'autorité au temps hôte, même dans la grâce avant le neutre.
+				if _input_queue.is_empty() and _guest_peer != 0:
+					guest.tick_remote_input_silence(delta)
+				else:
+					guest.health.tick(delta)
 				while _input_queue.size() > MAX_INPUT_BACKLOG:
 					var discarded: PackedFloat32Array = _input_queue.pop_front()
 					_apply_input_packet(discarded)
@@ -1110,11 +1282,22 @@ func _physics_process(delta: float) -> void:
 					_apply_amber_tap(data, guest)
 					_step_tokens -= gap
 					steps_gap_filled += gap - 1
+				if _last_applied_seq > previous_ack:
+					_input_ack_clock_ms = now
 			else:
 				if _guest_peer != 0:
-					_remote_intent = HeroIntent.new()  # coupure brutale : plus rien n'est « maintenu »
+					_remote_intent = HeroIntent.new()
 				guest.intent.copy_from(_remote_intent)
 				_remote_intent.clear_edges()
+				if waiting_on_input:
+					# Interrompre la commande ET sa vitesse résiduelle sans appeler step().
+					# Ne pas effacer l'impulsion d'un coup subi ou la vitesse verticale.
+					if not _input_silenced and guest.state not in [Hero.State.HURT, Hero.State.DEAD]:
+						guest.velocity.x = 0.0
+					_input_silenced = true
+					guest.tick_remote_input_silence(delta)
+					if not input_gated and not arena.coop_rescue_waiting() and now - _input_ack_clock_ms >= INPUT_ACK_TIMEOUT_MS:
+						_disconnect_stalled_input()
 	elif is_client() and local_slot != 0 and _peer != null:
 		if now - _last_snapshot_ms > SNAPSHOT_STALE_MS:
 			_emit_server_lost()
@@ -1176,6 +1359,14 @@ func _predict(sim: HeroIntent, delta: float) -> void:
 	var h := predicted_hero()
 	if h == null or arena._client_loading:
 		return  # carte de l'hôte pas encore validée : héros figé, rien à prédire
+	var now := Time.get_ticks_msec()
+	if _prediction_ack_clock_ms == 0:
+		_prediction_ack_clock_ms = now
+	if now - _prediction_ack_clock_ms >= PREDICTION_ACK_SILENCE_MS:
+		# L'hôte ne rattrapera pas toutes les images perdues. Conserver l'historique déjà
+		# prédit, mais cesser de l'allonger jusqu'à ce qu'un ACK neuf arrive. _send_input
+		# continue de tourner : l'invité peut reprendre dès que sa liaison remarchera.
+		return
 	var entry: Array = [_seq, sim, []]
 	_history.append(entry)
 	if _history.size() > MAX_PREDICTION_HISTORY:
@@ -1312,7 +1503,12 @@ func build_snapshot() -> Dictionary:
 		snap_out["gen"] = generation
 	if arena.coop_biomes_active:
 		snap_out["coop_v4"] = true
+		if arena.refuge_bourg:
+			snap_out["bourg"] = true
 		snap_out["vg"] = arena.coop_gates_state()
+	var block := arena.organica_block_snapshot()
+	if not block.is_empty():
+		snap_out[OrganicaBlockWire.KEY] = block
 	if arena.coop_rescue_waiting():
 		snap_out["rescue_frozen"] = true
 	if test_prediction_probe:
@@ -1341,11 +1537,16 @@ func client_apply_entities(ents: Array, parent: Node) -> void:
 				node.apply_net_state(state)
 			parent.add_child(node)
 			_client_entities[id] = node
+		if _client_parked_block_beasts.erase(id):
+			if node.get_parent() != parent:
+				node.reparent(parent, true)
+			node.show()
 		node.apply_net_state(state)
 	for id: int in _client_entities.keys():
 		if not seen.has(id):
 			var gone: Node = _client_entities[id]
 			_client_entities.erase(id)
+			_client_parked_block_beasts.erase(id)
 			if is_instance_valid(gone):
 				gone.get_parent().remove_child(gone)
 				gone.queue_free()
@@ -1359,12 +1560,36 @@ func client_entity_count(type: StringName = &"") -> int:
 	return n
 
 
-func client_clear_entities() -> void:
-	for node: Node in _client_entities.values():
+## Appel après preuve du même bloc. Seules les bêtes à la fois déjà affichées
+## et présentes avec le même ID/type dans l'instantané autoritaire sont conservées.
+## Pendant le chargement, elles sont cachées hors du conteneur nettoyé du secteur.
+func client_park_block_beasts(ents: Array, parking: Node2D) -> void:
+	var types := {}
+	for entry: Variant in ents:
+		if entry is Array and entry.size() == 3 and entry[0] is int and entry[1] is StringName:
+			types[entry[0]] = entry[1]
+	_client_parked_block_beasts.clear()
+	for id: int in _client_entities:
+		var beast := _client_entities[id] as OrganicaBeast
+		if not is_instance_valid(beast) or beast.is_queued_for_deletion() or beast.get_parent() == null \
+				or types.get(id) != beast.net_type():
+			continue
+		beast.hide()
+		if beast.get_parent() != parking:
+			beast.reparent(parking, true)
+		_client_parked_block_beasts[id] = true
+
+
+func client_clear_entities(keep_parked_block_beasts: bool = false) -> void:
+	for id: int in _client_entities.keys():
+		if keep_parked_block_beasts and _client_parked_block_beasts.has(id):
+			continue
+		var node: Node = _client_entities[id]
 		if is_instance_valid(node) and node.get_parent() != null:
 			node.get_parent().remove_child(node)
 			node.queue_free()
-	_client_entities.clear()
+		_client_entities.erase(id)
+		_client_parked_block_beasts.erase(id)
 
 
 ## Registre des entités répliquées : type réseau → scène (chemin) ou script.
@@ -1461,6 +1686,8 @@ var _pending_reconcile: Array = []
 func client_reset_prediction() -> void:
 	_pending_reconcile.clear()
 	_history.clear()
+	_prediction_ack = -1
+	_prediction_ack_clock_ms = 0
 
 
 func queue_reconcile(h: Hero, auth: Array, ack: int, hard_reset: bool, disruptions: int = -1) -> void:
@@ -1474,7 +1701,11 @@ func _apply_pending_reconcile() -> void:
 	var p: Array = _pending_reconcile
 	_pending_reconcile = []
 	if is_instance_valid(p[0]) and (p[0] as Hero).predicted:
-		reconcile(p[0], p[1], p[2], p[3], p[4])
+		var ack: int = p[2]
+		if ack > _prediction_ack:
+			_prediction_ack = ack
+			_prediction_ack_clock_ms = Time.get_ticks_msec()
+		reconcile(p[0], p[1], ack, p[3], p[4])
 
 
 ## Adresses IPv4 LOCALES (réseau domestique) de cette machine, pour l'hôte (J7). Ce ne sont PAS des
@@ -1533,6 +1764,12 @@ func request_coop_travel(world_travel: bool, destination: StringName, visit: int
 	_emit(func() -> void: _rpc_guest_progress.rpc_id(1, request), false)
 
 
+func reply_block_zone(visit: int, revision: int, digest: String) -> void:
+	if is_client() and local_slot == GUEST_SLOT:
+		var ready := {"visit": visit, "revision": revision, "hash": digest}
+		_emit(func() -> void: _rpc_guest_progress.rpc_id(1, {"block_ready": ready}), false)
+
+
 func reply_coop_travel(serial: int, visit: int, ready: bool) -> void:
 	if not is_client() or local_slot != GUEST_SLOT or not arena.coop_biomes_active:
 		return
@@ -1561,6 +1798,9 @@ func _rpc_guest_progress(raw: Variant) -> void:
 	if not is_host() or multiplayer.get_remote_sender_id() != _guest_peer:
 		return
 	if arena.coop_rescue_waiting() and raw is Dictionary and (raw.has("travel") or raw.has("travel_check")):
+		return
+	if raw is Dictionary and raw.has("block_ready"):
+		arena.confirm_block_zone(raw["block_ready"])
 		return
 	if raw is Dictionary and raw.has("travel"):
 		_receive_coop_travel(raw.get("travel", {}))
@@ -1633,9 +1873,12 @@ static func sanitize_summaries(raw: Variant) -> Dictionary:
 
 
 const COOP_REWARD_BATCH: int = 32
+const COOP_REWARD_KIND: String = "gains_coop_v4"
 var _coop_reward_outbox: Dictionary = {}
 var _coop_reward_path: String = ""
 var _coop_reward_dirty: bool = false
+var _coop_reward_shadow: String = ""
+var _coop_reward_unreadable: bool = false
 var _coop_reward_retry_ms: int = 0
 var test_hold_coop_reward_ack: bool = false
 var test_coop_reward_deliveries: int = 0
@@ -1644,7 +1887,17 @@ var test_coop_reward_deliveries: int = 0
 func load_coop_reward_outbox(profile_path: String) -> void:
 	if not profile_path.is_empty():
 		_coop_reward_path = profile_path + ".gains"
-		var saved := SaveStore.read(_coop_reward_path, "gains_coop_v4")
+		# Natif uniquement : le secours de panne est un instantané complet, jamais
+		# une union avec l'ancien fichier (qui pourrait ressusciter des lots acquittés).
+		var shadow := _coop_reward_path + ".shadow"
+		if not OS.has_feature("web") and (FileAccess.file_exists(shadow) or FileAccess.file_exists(shadow + ".bak")):
+			_coop_reward_shadow = shadow
+		var source := _coop_reward_path if _coop_reward_shadow.is_empty() else _coop_reward_shadow
+		var saved := SaveStore.read(source, COOP_REWARD_KIND)
+		if not _coop_reward_shadow.is_empty() and not saved.get("pending") is Dictionary:
+			_coop_reward_unreadable = true
+			push_warning("File des gains de secours illisible : conservée sans écrasement.")
+			return
 		var pending: Variant = saved.get("pending", {})
 		if pending is Dictionary:
 			_coop_reward_outbox = pending
@@ -1678,16 +1931,43 @@ func _save_coop_reward_outbox() -> bool:
 		return not _coop_reward_dirty
 	if _coop_reward_dirty:
 		# Une session sans dossier utilise la file en mémoire.
-		_coop_reward_dirty = not _coop_reward_path.is_empty() \
-			and not SaveStore.write(_coop_reward_path, "gains_coop_v4", {"pending": _coop_reward_outbox})
+		_coop_reward_dirty = not _coop_reward_path.is_empty() and not _write_coop_reward_snapshot()
 	return not _coop_reward_dirty
 
 
-func _coop_pending_batch(recipient: String) -> Dictionary:
+func _write_coop_reward_snapshot() -> bool:
+	if _coop_reward_unreadable:
+		return false
+	var snapshot := {"pending": _coop_reward_outbox}
+	if OS.has_feature("web"):
+		return SaveStore.write(_coop_reward_path, COOP_REWARD_KIND, snapshot)
+	if _coop_reward_shadow.is_empty():
+		if SaveStore.write(_coop_reward_path, COOP_REWARD_KIND, snapshot):
+			return true
+		var shadow := _coop_reward_path + ".shadow"
+		if not SaveStore.write(shadow, COOP_REWARD_KIND, snapshot):
+			return false  # rien de nouveau n'est durable ; l'appelant garde le lot en mémoire
+		_coop_reward_shadow = shadow
+		return true
+	# Une fois le secours en service, il reste prioritaire jusqu'à la confirmation
+	# du fichier historique puis au retrait intégral des copies de secours.
+	if not SaveStore.write(_coop_reward_shadow, COOP_REWARD_KIND, snapshot):
+		return false
+	if SaveStore.write(_coop_reward_path, COOP_REWARD_KIND, snapshot):
+		var backup := _coop_reward_shadow + ".bak"
+		if (not FileAccess.file_exists(backup) or DirAccess.remove_absolute(backup) == OK) \
+				and DirAccess.remove_absolute(_coop_reward_shadow) == OK:
+			_coop_reward_shadow = ""
+	return true
+
+
+func _coop_pending_batch(recipient: String, include_legacy: bool = true) -> Dictionary:
 	var pending: Variant = _coop_reward_outbox.get(recipient, {})
 	var batch: Dictionary = {}
 	if pending is Dictionary:
 		for id: Variant in pending:
+			if id is String and id.begins_with("legacy:") and not include_legacy:
+				continue  # un ancien client V4 ignorerait l'or mais pourrait acquitter le gain
 			batch[id] = pending[id]
 			if batch.size() >= COOP_REWARD_BATCH:
 				break
@@ -1697,7 +1977,7 @@ func _coop_pending_batch(recipient: String) -> Dictionary:
 func _pump_coop_profile_rewards(now: int) -> void:
 	if arena.coop_rescue_waiting():
 		return
-	if not arena.coop_biomes_active or arena.organica_split_checkpoint_protected() or now < _coop_reward_retry_ms \
+	if arena.organica_split_checkpoint_protected() or now < _coop_reward_retry_ms \
 			or (_coop_reward_outbox.is_empty() and not _coop_reward_dirty):
 		return
 	_coop_reward_retry_ms = now + 1000
@@ -1706,9 +1986,11 @@ func _pump_coop_profile_rewards(now: int) -> void:
 	arena.finish_coop_reward_closure()
 	var local_batch := _coop_pending_batch("host")
 	if not local_batch.is_empty():
-		_ack_coop_profile_rewards("host", arena.commit_coop_profile_rewards(local_batch))
-	if _guest_peer != 0 and _split_fence_peer == 0:
-		var batch := _coop_pending_batch(coop_reward_recipient(GUEST_SLOT))
+		var local_ids := arena.commit_coop_profile_rewards(local_batch)
+		if not local_ids.is_empty() and SaveStore.coop_profile_synced(arena.profile_path, local_ids):
+			_ack_coop_profile_rewards("host", local_ids)
+	if _guest_peer != 0 and _split_fence_peer == 0 and (arena.coop_biomes_active or _guest_durable_legacy_gains):
+		var batch := _coop_pending_batch(coop_reward_recipient(GUEST_SLOT), _guest_durable_legacy_gains)
 		if not batch.is_empty():
 			var peer: int = _guest_peer
 			_emit(func() -> void:
@@ -1734,7 +2016,7 @@ func _ack_coop_profile_rewards(recipient: String, ids: Array) -> void:
 
 
 func _receive_coop_profile_rewards(batch: Variant) -> void:
-	if not arena.coop_biomes_active or not batch is Dictionary or batch.size() > COOP_REWARD_BATCH:
+	if not batch is Dictionary or batch.size() > COOP_REWARD_BATCH:
 		return
 	if _client_split_rewards_frozen:
 		if arena.net_config.has("net_test"):
@@ -1743,7 +2025,9 @@ func _receive_coop_profile_rewards(batch: Variant) -> void:
 	if arena.net_config.has("net_test"):
 		test_coop_reward_deliveries += 1
 	var ids := arena.commit_coop_profile_rewards(batch)
-	if not ids.is_empty() and not test_hold_coop_reward_ack:
+	# Sur Web, une écriture dans la FS et un reçu en mémoire ne sont pas
+	# durables. Tant que le profil exact n'est pas confirmé, l'hôte renvoie le lot.
+	if not ids.is_empty() and not test_hold_coop_reward_ack and SaveStore.coop_profile_synced(arena.profile_path, ids):
 		_emit(func() -> void:
 			if arena.net_config.has("net_test"):
 				for id: String in ids:
@@ -1751,31 +2035,24 @@ func _receive_coop_profile_rewards(batch: Variant) -> void:
 			_rpc_zz_clan_roster.rpc_id(1, {"coop_reward_ack": ids}), false)
 
 
-## Hôte : récompenses de l'invité regroupées par héros ; envoyées tout de suite s'il est là, sinon à son retour.
-func queue_guest_rewards(hero_id: StringName, xp: int, gold: int, essence: int, stats: Dictionary) -> void:
-	if not is_host() or _guest_token.is_empty():
-		return
-	var r: Dictionary = _guest_rewards.get(hero_id, {"xp": 0, "gold": 0, "essence": 0, "stats": {}})
-	r["xp"] = int(r["xp"]) + xp
-	r["gold"] = int(r["gold"]) + gold
-	r["essence"] = int(r["essence"]) + essence
-	for k: Variant in stats:
-		r["stats"][String(k)] = int(r["stats"].get(String(k), 0)) + int(stats[k])
-	_guest_rewards[hero_id] = r
-	_flush_guest_rewards()
+## Hôte : gains hors salles durables et réservés au jeton qui jouait à l'octroi.
+## L'or des salles ne passe pas ici : il reste dans le portefeuille par place.
+func queue_guest_rewards(hero_id: StringName, xp: int, gold: int, essence: int, stats: Dictionary, event_identity: String = "") -> bool:
+	if not is_host() or not ProgressDefs.TREES.has(hero_id) or (xp <= 0 and gold <= 0 and essence <= 0 and stats.is_empty()):
+		return true
+	var recipient := coop_reward_recipient(GUEST_SLOT)
+	if recipient.is_empty():
+		return true
+	# Le même événement restauré est confirmé à nouveau sans crédit ; les événements
+	# sans ancre de reprise gardent un identifiant neuf comme en CB-14.
+	var id := "legacy:" + (event_identity if not event_identity.is_empty() else Crypto.new().generate_random_bytes(16).hex_encode())
+	return queue_coop_profile_rewards({recipient: {id: {"hero": hero_id, "xp": clampi(xp, 0, 5000),
+		"legacy_gold": clampi(gold, 0, 5000), "essence": clampi(essence, 0, 500), "stats": stats.duplicate(true)}}})
 
 
 func _flush_guest_rewards() -> void:
-	if arena.coop_rescue_waiting():
-		return
-	if _guest_peer == 0 or _split_fence_peer != 0 or arena.organica_split_checkpoint_protected() or _guest_rewards.is_empty():
-		return
-	var payload: Dictionary = {}
-	for h: StringName in _guest_rewards:
-		payload[String(h)] = _guest_rewards[h]
-	_rpc_guest_rewards.rpc_id(_guest_peer, payload)
-	_guest_rewards.clear()
-
+	# La pompe normale envoie seulement après la sauvegarde, jusqu'au reçu.
+	_coop_reward_retry_ms = 0
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_guest_rewards(raw: Variant) -> void:

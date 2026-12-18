@@ -77,7 +77,7 @@ func test_mage_marks_sabreur_detonates() -> void:
 	await frames(3)
 	var hp0: int = g.health.hp
 	sab.intent.attack_pressed = true
-	await frames(4)
+	await frames(6)
 	t.check(not g.has_status(&"marque") and hp0 - g.health.hp == SabreurKit.COMBO[0]["damage"] + Synergies.DETONATION_DAMAGE and g.phase == Enemy.Phase.STAGGER,
 		"Synergie Mage -> Sabreur : un coup du Sabreur fait detoner la marque (+%d degats, etourdissement) (%d)" % [Synergies.DETONATION_DAMAGE, hp0 - g.health.hp])
 	var flashes: int = arena.actors.get_children().filter(func(n: Node) -> bool: return n is FxFlash).size()
@@ -157,7 +157,7 @@ func test_seal_amplifies_and_enables_solo_version() -> void:
 	await frames(3)
 	var hp0: int = g.health.hp
 	sab.intent.attack_pressed = true
-	await frames(4)
+	await frames(6)
 	var with_seal: int = hp0 - g.health.hp - int(SabreurKit.COMBO[0]["damage"])
 	t.check(with_seal == int(round(Synergies.DETONATION_DAMAGE * Synergies.SEAL_MULT)), "Sceau de cooperation : synergie renforcee x1,5 (detonation %d)" % with_seal)
 	arena.queue_free()
@@ -211,7 +211,7 @@ func test_chief_takes_detonation_without_stagger() -> void:
 	await frames(3)
 	var hp0: int = b.health.hp
 	sab.intent.attack_pressed = true
-	await frames(4)
+	await frames(6)
 	t.check(hp0 - b.health.hp >= Synergies.DETONATION_DAMAGE and b.phase != Enemy.Phase.STAGGER,
 		"Synergie contre un chef : la detonation blesse mais n'etourdit pas (pas de verrouillage du boss)")
 	arena.queue_free()

@@ -81,5 +81,10 @@ func telegraph_rects() -> Array[Rect2]:
 func _draw_species(col: Color) -> void:
 	var half: float = body_size.x / 2.0
 	draw_rect(Rect2(-half, -body_size.y, body_size.x, body_size.y), col)
+	_draw_pilot_live_cue()
+
+
+func _draw_pilot_live_cue() -> void:
+	var half: float = body_size.x / 2.0
 	for index: int in range(learned.size()):
 		draw_rect(Rect2(-half + 2.0 + index * 5.0, -body_size.y + 2.0, 3, 3), Color("#c3b5f5"))

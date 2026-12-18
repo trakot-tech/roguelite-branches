@@ -1,11 +1,10 @@
 class_name Hud
 extends CanvasLayer
 ## HUD de prototype. Polices internes >= 12 px (= 36 px à l'écran en plein écran 1080p, x3).
-## Les états de combat restent en haut. L’aide est masquable (F1) et se replie seule.
+## Les commandes de départ attendent un premier déplacement réel. F1 rouvre l'aide.
 
 const STATUS_FONT_SIZE: int = 14
 const HELP_FONT_SIZE: int = 12
-const HELP_AUTO_HIDE: float = 12.0
 ## Début guidé, E8 : taille de l'invite « prendre » / « boire » renforcée (au lieu de HELP_FONT_SIZE).
 const GUIDE_EMPHASIS_FONT_SIZE: int = 14
 const HELP_TEXT := "Flèches/ZQSD : bouger · Espace : saut · Bas + Espace : descendre\nJ ou X : attaque · K ou C : zone · L, V ou Maj : esquive · E : prendre / relever\nSabreur / Mage : I lourde · U défense / bouclier · O percée / éclats · P ultime\nÉchap : pause (aide, options) · Tab : héros (refuge) · F1 : aide\nManette : A saut · X attaque · Y zone · B esquive · LB interagir · Start pause\nSabreur / Mage : RT lourde · LT défense · clic stick G rapide · clic stick D ultime · stick D : visée du Mage"
@@ -18,11 +17,13 @@ const MASTERY_NOTICE_TIME: float = 2.2
 const RunMastery = Hero.RunMastery
 
 signal rescue_abandon_confirmed
+signal rescue_menu_requested
 
 var _rescue_panel: PanelContainer
 var _rescue_message: Label
 var _rescue_prompt: Label
 var _rescue_start: Button
+var _rescue_menu: Button
 var _rescue_cancel: Button
 var _rescue_confirm: Button
 var _rescue_confirmation: HBoxContainer
@@ -38,9 +39,13 @@ var corruption_text: String = ""
 var ping_ms: float = -1.0
 
 var encounter_name: String = ""
+## G10 : test natif volontaire. Le HUD historique ne change pas sans le flag.
+var p04_readability_trial: bool = false
 var banner: String = ""
 ## Message de CE joueur seulement (jamais envoyé à l'autre joueur), affiché sous la bannière.
 var local_notice: String = ""
+## État du profil de CE joueur, indépendant des messages de visite ou de connexion.
+var profile_notice: String = ""
 ## Conversation avec un PNJ ouverte (NpcTalk) : les consignes centrales s'effacent sous la boîte de dialogue.
 var dialogue_open: bool = false
 ## Début guidé (DebutGuide) : guide du Refuge en cours ; E8 = invites « prendre » / « boire » renforcées (plus grandes)
@@ -60,7 +65,11 @@ var _run: Label
 var _encounter: Label
 var _help_panel: PanelContainer
 var _help_requested: bool = true
-var _help_timer: float = HELP_AUTO_HIDE
+var _intro_help: bool = true
+var _help_hero: Hero
+var _help_encounter: String = ""
+var _help_motion_x: float = 0.0
+var _help_walked: float = 0.0
 var _boss_bar: Control
 var _boss_label: Label
 var _banner: Label
@@ -73,12 +82,16 @@ var _mastery_timer: float = 0.0
 ## J5-b : équipement de l'expédition et panneau de récompense.
 var _loadout: RichTextLabel
 var _reward: RichTextLabel
+## Minimap passive, créée uniquement lors du premier passage dans l'essai Organica.
+var organica_minimap: OrganicaMinimap
 ## Bilan d'expédition (panneau modal au refuge), null si fermé.
 var report_panel: ExpeditionReport
 var final_carton: ExpeditionReport
 
 
 func _ready() -> void:
+	# La marche d’entrée est observée après le pas du héros, pas après un rendu.
+	process_physics_priority = Combat.PRIORITY_HERO + 1
 	_status = _make_label(STATUS_FONT_SIZE)
 	_status.position = Vector2(8, 4)
 	_configure_team_label(_status, TEAM_WIDTH)
@@ -194,10 +207,14 @@ func _build_rescue_panel() -> void:
 	header.add_child(_rescue_message)
 	var actions := HBoxContainer.new()
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	actions.add_theme_constant_override("separation", 8)
 	rows.add_child(actions)
 	_rescue_start = _rescue_button("Abandonner")
 	actions.add_child(_rescue_start)
 	_rescue_start.pressed.connect(func() -> void: _set_rescue_confirmation(true))
+	_rescue_menu = _rescue_button("Retour au menu…")
+	actions.add_child(_rescue_menu)
+	_rescue_menu.pressed.connect(func() -> void: rescue_menu_requested.emit())
 	_rescue_prompt = _rescue_label("L’expédition comptera comme un échec.", 14)
 	rows.add_child(_rescue_prompt)
 	_rescue_confirmation = HBoxContainer.new()
@@ -216,6 +233,7 @@ func _build_rescue_panel() -> void:
 
 func _set_rescue_confirmation(active: bool) -> void:
 	_rescue_start.visible = not active
+	_rescue_menu.visible = not active
 	_rescue_prompt.visible = active
 	_rescue_confirmation.visible = active
 	focus_rescue_panel()
@@ -264,6 +282,36 @@ func _configure_right_label(label: Label) -> void:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 
+func set_organica_minimap(active: bool, projection: Dictionary) -> void:
+	if not active:
+		if is_instance_valid(organica_minimap):
+			organica_minimap.hide()
+		return
+	if not is_instance_valid(organica_minimap):
+		organica_minimap = OrganicaMinimap.new()
+		organica_minimap.name = "OrganicaMinimap"
+		add_child(organica_minimap)
+		organica_minimap.size = OrganicaMinimap.PANEL_SIZE
+	_place_organica_minimap()
+	organica_minimap.set_projection(projection)
+	organica_minimap.show()
+
+
+func _place_organica_minimap() -> void:
+	organica_minimap.position = Vector2(maxf(8.0, get_viewport().get_visible_rect().size.x
+		- organica_minimap.size.x - 8.0), 4.0)
+
+
+func _organica_minimap_open() -> bool:
+	return is_instance_valid(organica_minimap) and organica_minimap.visible
+
+
+func _right_column_width() -> float:
+	if not _organica_minimap_open():
+		return RIGHT_WIDTH
+	return clampf(organica_minimap.position.x - RIGHT_X - 6.0, 40.0, RIGHT_WIDTH)
+
+
 func _make_health_bar(fill: Color) -> ProgressBar:
 	var bar := ProgressBar.new()
 	var track := StyleBoxFlat.new()
@@ -293,11 +341,14 @@ func _build_help() -> void:
 	var label := Label.new()
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_help_panel.size.x = 624
-	label.text = help_text()
+	label.text = _commands_help_text()
 	_help_label = label
 	label.add_theme_font_size_override("font_size", GameSettings.font(HELP_FONT_SIZE))
 	_help_panel.add_child(label)
 	add_child(_help_panel)
+	_help_requested = GameSettings.help_at_start
+	_intro_help = _help_requested
+	_help_panel.visible = _help_requested
 
 
 func _build_boss_bar() -> void:
@@ -358,12 +409,72 @@ static func help_text() -> String:
 		InputRemap.pad_text(&"heavy"), InputRemap.pad_text(&"guard"), InputRemap.pad_text(&"tech"), InputRemap.pad_text(&"ultimate")]
 
 
+func _commands_help_text() -> String:
+	if _intro_help:
+		return "%s : bouger · %s : sauter\nAide complète : %s → Comment jouer" % [
+			InputHints.key(&"move"), InputHints.key(&"jump"), InputHints.key(&"pause")]
+	if GameSettings.large_text:
+		# La liste complète est déroulante dans « Comment jouer » ; en jeu,
+		# l'aide agrandie tient au-dessus du terrain, sans rapetisser les lettres.
+		return "%s bouger · %s sauter · %s esquiver\n%s attaque · %s lourde · %s zone\n%s défense · %s interagir · %s aide complète" % [
+			InputHints.key(&"move"), InputHints.key(&"jump"), InputHints.key(&"dodge"),
+			InputHints.key(&"attack"), InputHints.key(&"heavy"), InputHints.key(&"zone"),
+			InputHints.key(&"guard"), InputHints.key(&"interact"), InputHints.key(&"pause")]
+	var lines := help_text().split("\n")
+	return "\n".join(lines.slice(4) if InputHints.using_pad else lines.slice(0, 4))
+
+
+func _refresh_help() -> void:
+	var controls := _commands_help_text()
+	if _help_label.text != controls:
+		_help_label.text = controls
+	var size := GameSettings.font(HELP_FONT_SIZE)
+	if _help_label.get_theme_font_size("font_size") != size:
+		_help_label.add_theme_font_size_override("font_size", size)
+	_help_panel.size.y = _help_panel.get_combined_minimum_size().y
+
+
+func show_commands_help() -> void:
+	_intro_help = false
+	_help_requested = true
+	_refresh_help()
+
+
 func toggle_help() -> void:
-	if _help_label != null:
-		_help_label.text = help_text()
-	_help_requested = not _help_panel.visible
-	_help_panel.visible = _help_requested
-	_help_timer = INF
+	if _help_requested:
+		_intro_help = false
+		_help_requested = false
+		_help_panel.hide()
+	else:
+		show_commands_help()
+
+
+func _help_confirm_movement() -> void:
+	if _intro_help:
+		_intro_help = false
+		_help_requested = false
+		_help_panel.hide()
+
+
+func _physics_process(_delta: float) -> void:
+	if not _intro_help or not _help_requested or not is_instance_valid(hero):
+		return
+	if _help_hero != hero or _help_encounter != encounter_name:
+		_help_hero = hero
+		_help_encounter = encounter_name
+		_help_motion_x = hero.global_position.x
+		_help_walked = 0.0
+		return
+	var dx := hero.global_position.x - _help_motion_x
+	_help_motion_x = hero.global_position.x
+	# Le saut, une touche contre un mur, un recul et un déplacement de secteur ne sont pas une marche.
+	if hero.state == Hero.State.NORMAL and hero.is_on_floor() and absf(hero.intent.move) > 0.3 \
+			and signf(dx) == signf(hero.intent.move) and absf(dx) <= 16.0:
+		_help_walked += absf(dx)
+	else:
+		_help_walked = 0.0
+	if _help_walked >= 8.0:
+		_help_confirm_movement()
 
 
 func _input(event: InputEvent) -> void:
@@ -392,9 +503,8 @@ func _boss() -> Enemy:
 
 
 func _process(delta: float) -> void:
-	_help_timer -= delta
-	if _help_timer <= 0.0:
-		_help_requested = false
+	if _help_requested:
+		_refresh_help()
 	_encounter.text = encounter_name
 	_hint.text = gate_hint
 	var parts: Array[String] = []
@@ -410,14 +520,22 @@ func _process(delta: float) -> void:
 	_run.text = "   ".join(parts)
 	if not corruption_text.is_empty():
 		_run.text += ("\n" if not _run.text.is_empty() else "") + corruption_text
-	_banner.text = banner if local_notice.is_empty() else (local_notice if banner.is_empty() else banner + "\n" + local_notice)
+	var notices := PackedStringArray()
+	for message: String in [banner, local_notice, profile_notice]:
+		if not message.is_empty():
+			notices.append(message)
+	_banner.text = "\n".join(notices)
 	var boss := _boss()
 	_boss_bar.visible = boss != null
 	_boss_label.visible = boss != null
 	if boss != null:
 		var title: String = boss.boss_title() if boss.has_method("boss_title") else "Boss provisoire"
 		_boss_label.text = boss_label_text(boss, title)
+		# Le libellé près de la barre conserve le nom et la phase du boss.
+		if p04_readability_trial and title == _encounter.text:
+			_encounter.text = ""
 		_boss_bar.queue_redraw()
+	_encounter.visible = not p04_readability_trial or not _encounter.text.is_empty()
 	_set_icon_text(_loadout, _loadout_text() if is_instance_valid(hero) and hero.data != null else "")
 	_update_mastery(delta)
 	var bottom := _update_team(_layout_right())
@@ -436,6 +554,10 @@ func _process(delta: float) -> void:
 func _layout_messages(bottom: float) -> void:
 	_reward.visible = not dialogue_open and not _reward.text.is_empty()
 	_reward.size.y = _reward.get_content_height()
+	if p04_readability_trial and _reward.visible and bottom + 4.0 + _reward.size.y > 350.0:
+		var compact := _reward_text(true)
+		_set_icon_text(_reward, compact)
+		_reward.size.y = _reward.get_content_height()
 	_reward.position.y = maxf(bottom + 4.0, minf(180.0, 350.0 - _reward.size.y))
 	var limit := _reward.position.y - 4.0 if _reward.visible else 350.0
 
@@ -452,19 +574,29 @@ func _layout_messages(bottom: float) -> void:
 	if _banner.visible:
 		bottom = banner_bottom
 
-	_help_panel.position.y = maxf(80.0, bottom + 4.0)
+	var help_top := 80.0
+	if _organica_minimap_open():
+		help_top = maxf(help_top, organica_minimap.get_rect().end.y + 4.0)
+	_help_panel.position.y = maxf(help_top, bottom + 4.0)
 	_help_panel.size.y = _help_panel.get_combined_minimum_size().y
 	_help_panel.visible = _help_requested and not dialogue_open \
 		and _help_panel.get_rect().end.y <= limit
 
 
 func _layout_right() -> float:
+	if _organica_minimap_open():
+		_place_organica_minimap()
+	var column_width := _right_column_width()
+	for label: Control in [_encounter, _run, _boss_label, _loadout, _mastery_notice]:
+		if label.size.x != column_width:
+			label.size.x = column_width
 	var bottom := _encounter.position.y + _encounter.get_minimum_size().y
 	if not _run.text.is_empty():
 		_run.position.y = bottom + 2.0
 		bottom = _run.position.y + _run.get_minimum_size().y
 	if _boss_label.visible:
-		_boss_bar.position = Vector2(RIGHT_X + RIGHT_WIDTH - BOSS_BAR_WIDTH, bottom + 4.0)
+		var bar_width := minf(BOSS_BAR_WIDTH, column_width)
+		_boss_bar.position = Vector2(RIGHT_X + column_width - bar_width, bottom + 4.0)
 		_boss_label.position.y = _boss_bar.position.y + 6.0
 		bottom = _boss_label.position.y + _boss_label.get_minimum_size().y
 	_loadout.visible = not _loadout.text.is_empty()
@@ -521,6 +653,7 @@ func _update_team(right_bottom: float) -> float:
 		_revive.text = _revive_text()
 		_revive.visible = not _revive.text.is_empty()
 		if _revive.visible:
+			_revive.size.x = maxf(40.0, organica_minimap.position.x - 14.0) if _organica_minimap_open() else 620.0
 			_revive.position = Vector2(8, maxf(bottom, right_bottom) + 2.0)
 			bottom = _revive.position.y + _revive.get_minimum_size().y
 	return maxf(bottom, right_bottom)
@@ -653,14 +786,15 @@ static func boss_bar_marks(boss: Enemy) -> Array[float]:
 
 
 func _draw_boss_bar() -> void:
+	var bar_width := minf(BOSS_BAR_WIDTH, _right_column_width())
 	var boss := _boss()
 	if boss == null:
 		return
 	var ratio: float = float(boss.health.hp) / float(boss.health.max_hp)
-	_boss_bar.draw_rect(Rect2(0, 0, BOSS_BAR_WIDTH, 6), Color(0, 0, 0, 0.75))
-	_boss_bar.draw_rect(Rect2(1, 1, (BOSS_BAR_WIDTH - 2.0) * ratio, 4), Color(0.75, 0.3, 0.8))
+	_boss_bar.draw_rect(Rect2(0, 0, bar_width, 6), Color(0, 0, 0, 0.75))
+	_boss_bar.draw_rect(Rect2(1, 1, (bar_width - 2.0) * ratio, 4), Color(0.75, 0.3, 0.8))
 	for mark: float in boss_bar_marks(boss):
-		_boss_bar.draw_rect(Rect2(BOSS_BAR_WIDTH * mark, 0, 1, 6), Color(1, 1, 1, 0.6))
+		_boss_bar.draw_rect(Rect2(bar_width * mark, 0, 1, 6), Color(1, 1, 1, 0.6))
 
 
 func _cd_text(cd: Cooldown) -> String:
@@ -691,7 +825,7 @@ func _loadout_text() -> String:
 
 ## Debout sur SON piédestal : offre, puis (emplacements pleins) choix explicite de la relique à
 ## détruire et confirmation. Rien n'est jamais remplacé sans ce choix.
-func _reward_text() -> String:
+func _reward_text(compact: bool = false) -> String:
 	for node: Node in get_tree().get_nodes_in_group(&"pedestals"):
 		var p := node as RewardPedestal
 		if p == null or (p.owner_slot != hero.player_slot and p.owner_slot != RewardPedestal.FREE_SLOT) or not p.is_on_it(hero):
@@ -709,6 +843,11 @@ func _reward_text() -> String:
 				LoadoutIcons.badge(hero.loadout.technique), TechniqueDefs.display_name(hero.loadout.technique)]
 		if not p.selecting:
 			return text + "\n" + InputHints.hold(&"interact", "prendre")
+		if compact and p.selection >= 0 and p.selection < hero.loadout.relics.size():
+			var selected: StringName = hero.loadout.relics[p.selection]
+			return "Relique proposée : %s\n%s : choisir · Détruire : %s\n%s (définitif)" % [
+				p.offer_name(), InputHints.key(&"up_down"), RelicDefs.display_name(selected),
+				InputHints.hold(&"interact", "confirmer")]
 		text += "\nEmplacements pleins — %s : choisir la relique à DÉTRUIRE" % InputHints.key(&"up_down")
 		if p.selection >= 0 and p.selection < hero.loadout.relics.size():
 			var id: StringName = hero.loadout.relics[p.selection]
@@ -727,7 +866,8 @@ func _reward_text() -> String:
 		return "Source : soin de %d %% des PV, une seule fois\n%s" % [int(HealSource.HEAL_RATIO * 100.0), InputHints.hold(&"interact", "boire")]
 	# J7 : au refuge, rappeler le choix du héros et les deux départs (sans guider vers les secrets).
 	if encounter_name == "Refuge" and gate_hint == "" and not guide_active:  # le début guidé a ses propres invites
-		return "%s : changer de héros (ici seulement) · %s : choisir l’ultime\nDeux départs : en hauteur à gauche, ou au sol à droite" % [InputHints.key(&"swap_hero"), InputHints.key(&"pause")]
+		var depart: String = "Le départ : saute dans le puits" if TestArena.refuge_bourg_active else "Deux départs : en hauteur à gauche, ou au sol à droite"
+		return "%s : changer de héros (ici seulement) · %s : choisir l’ultime\n%s" % [InputHints.key(&"swap_hero"), InputHints.key(&"pause"), depart]
 	return ""
 
 

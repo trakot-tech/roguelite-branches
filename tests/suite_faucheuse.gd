@@ -66,7 +66,7 @@ func _check_data() -> void:
 	t.check(FaucheuseKit.dmg(1.0) == 9 and FaucheuseKit.dmg(1.15) == 10 and FaucheuseKit.dmg(1.45) == 13 and FaucheuseKit.dmg(1.8) == 16 and FaucheuseKit.dmg(2.6) == 23,
 		"Faucheuse : Moisson 9/10/13, Guillotine 16, chargée 23 (110 % d'une attaque du Sabreur)")
 	t.check(SABREUR.air_jumps == 0 and MAGE.air_jumps == 0 and FAUCHEUSE.air_jumps == 1, "Double saut : Faucheuse seulement, Sabreur et Mage inchangés")
-	t.check(SabreurKit.combo_total() == 33, "Sabreur : combo inchangé (33)")
+	t.check(SabreurKit.combo_total() == 43, "Sabreur : budget validé des quatre appuis (43)")
 	var m := ClanMember.generate(&"faucheuse", 12345)
 	t.check(ClanMember.NAMES[&"faucheuse"].has(m["name"]) and String(m["trait"]).begins_with("la "), "Prénom : tiré dans la liste du cahier (%s)" % ClanMember.label(m))
 	var trial: Dictionary = MainMenu.TRIAL_CONFIG
@@ -109,11 +109,15 @@ func _check_combo_and_guillotine() -> void:
 	await _setup()
 	var d: TrainingDummy = t._spawn_dummy(world, 122.0)
 	await t._frames(2)
-	for i: int in 3:
+	for i: int in 4:
 		await _press("attack_pressed")
-		await t._frames(16)
-	t.check(d.total_damage == FaucheuseKit.combo_total(), "Moisson : trois coups enchaînés, %d dégâts (attendu %d)" % [d.total_damage, FaucheuseKit.combo_total()])
-	await t._frames(30)
+		await t._frames(18)
+	t.check(d.total_damage == FaucheuseKit.combo_total(), "Moisson : quatre coups enchaînés, %d dégâts (attendu %d)" % [d.total_damage, FaucheuseKit.combo_total()])
+	await t._frames(40)
+	# T seul utilise maintenant la tornade. Une Guillotine liée conserve sa
+	# charge historique : commencer par C, puis T avant expiration du lien.
+	await _press("attack_pressed")
+	await t._frames(18)
 	var before: int = d.total_damage
 	h.intent.heavy_pressed = true
 	h.intent.heavy_held = true

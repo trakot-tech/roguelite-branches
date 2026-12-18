@@ -42,6 +42,9 @@ func _chain(charged: bool) -> void:
 	t.check(shots.size() == 1 and shots[0].velocity.y < 0.0 and shots[0].radius == Projectile.RADIUS,
 		"Mage : le trait ordinaire suit la direction haute")
 
+	# CB-20261217-02 : T juste après C = nova (CTT) ; le Triangle seul n'existe qu'en version chargée,
+	# le bref seul ne fait rien. On laisse donc expirer la fenêtre de combo avant d'appuyer.
+	_advance(hero, 46)
 	hero.intent.heavy_pressed = true
 	hero.intent.heavy_held = true
 	hero.intent.aim = Vector2.DOWN
@@ -69,17 +72,22 @@ func _chain(charged: bool) -> void:
 	hero.refresh_floor()
 	_advance(hero, 1)
 	shots = _shots(world)
-	var damage: int = MageKit.CHARGED_DAMAGE if charged else MageKit.HEAVY_DAMAGE
-	t.check(shots.size() == 2 and shots[1].velocity.y > 0.0 and shots[1].info.amount == damage
-		and hero.kit.link_state() == replayed, "Mage : l’hôte seul émet le lourd vers le bas, même au sol")
+	var damage: int = MageKit.CHARGED_DAMAGE
+	if charged:
+		t.check(shots.size() == 2 and shots[1].velocity.y > 0.0 and shots[1].info.amount == damage
+			and hero.kit.link_state() == replayed, "Mage : l’hôte seul émet le lourd vers le bas, même au sol")
+	else:
+		t.check(shots.size() == 1 and hero.act == Hero.Act.NONE and hero.kit.link_state() == replayed,
+			"Mage : l’hôte seul n’émet rien pour un Triangle bref")
 
 	_advance(hero, 45 if charged else 16)
 	hero.intent.aim = Vector2.ZERO
 	hero.intent.attack_pressed = true
 	_advance(hero, 1)
 	shots = _shots(world)
-	var radius: float = Projectile.RADIUS if charged else MageKit.HEAVY_RADIUS
-	t.check(shots.size() == 3 and shots[2].radius == radius and shots[2].info.amount == MageKit.PROJ_DAMAGE,
+	var expected: int = 3 if charged else 2
+	t.check(shots.size() == expected and shots[expected - 1].radius == Projectile.RADIUS
+		and shots[expected - 1].info.amount == MageKit.PROJ_DAMAGE,
 		"Mage : le trait de retour est élargi jusqu’à expiration de la fenêtre")
 	await t._cleanup(world)
 
@@ -124,11 +132,12 @@ func _plunge() -> void:
 	await t._frames(10)
 	hero.intent.heavy_pressed = true
 	await t._frames(2)
-	t.check(hero.act == Hero.Act.PLUNGE and dummy.total_damage == 0,
-		"Mage : le lourd en l’air commence une plongée")
+	# Règle des combos du 17/12 (CB-20261217-02) : Triangle bref seul ne fait rien, même en l'air.
+	t.check(hero.act != Hero.Act.PLUNGE and dummy.total_damage == 0,
+		"Mage : Triangle bref en l’air ne lance plus l’ancien plongeon")
 	await t._frames(35)
-	t.check(hero.is_on_floor() and dummy.total_damage == MageKit.PLUNGE_DAMAGE and _shots(world).is_empty(),
-		"Mage : la plongée explose une fois au sol")
+	t.check(hero.is_on_floor() and dummy.total_damage == 0 and _shots(world).is_empty(),
+		"Mage : au sol après un Triangle bref en l’air, aucun dégât ni tir")
 	await t._cleanup(world)
 
 
@@ -137,12 +146,11 @@ func _cancel_charge() -> void:
 	var hero: Hero = t._spawn_hero(world, MAGE)
 	await t._frames(5)
 	hero.intent.attack_pressed = true
-	_advance(hero, 6)
+	_advance(hero, 46)
 	hero.intent.heavy_pressed = true
 	hero.intent.heavy_held = true
 	_advance(hero, 12)
-	var linked: Variant = hero.kit.link_state().get("linked", false)
-	t.check(hero.act == Hero.Act.CHARGE and linked is bool and linked,
+	t.check(hero.act == Hero.Act.CHARGE and hero.kit.link_state().has("rm"),
 		"Mage : le lourd lié est prêt à partir au relâchement")
 	hero.intent.heavy_held = false
 	hero.intent.dodge_pressed = true

@@ -22,8 +22,9 @@ func run(t: Node) -> void:
 	t.check(WorldGraph.validate().is_empty(), "Retenue : tous les états accessibles ont une issue")
 	_check_invalid_states(t)
 	_check_geometry(t)
-	for order: Array in [[PUITS, CRETES, FORET], [PUITS, FORET, CRETES], [CRETES, FORET, PUITS],
-			[FORET, CRETES, PUITS], [CRETES, PUITS, FORET]]:
+	# Plan HISTORIQUE des Puits (boss Geôlier jouable) : les ordres où les Puits viendraient en dernier sont retirés,
+	# car il n'y a plus de passage Puits → Retenue (17/12) ; la suite suite_parcours_cloisons.gd couvre le parcours réel.
+	for order: Array in [[PUITS, CRETES, FORET], [PUITS, FORET, CRETES], [CRETES, PUITS, FORET]]:
 		await _check_route(t, order)
 	await _check_coop(t)
 	t.get_tree().auto_accept_quit = auto_quit
@@ -52,8 +53,10 @@ func _check_invalid_states(t: Node) -> void:
 	state = _state(CRETES, [String(FORET)])
 	state[WorldGraph.SECRET_VICTORIES] = [WorldGraph.CRETES_SECRET_BOSS]
 	var routes := WorldGraph.exits_after(CRETES, state)
-	t.check(routes.size() == 1 and routes[0]["to"] == PUITS and routes[0]["type"] == WorldGraph.NORMAL,
-		"Retenue : la liaison normale vers les Puits est unique même après la cave")
+	t.check(routes.size() == 1 and routes[0]["to"] == FINAL and routes[0]["type"] == WorldGraph.NORMAL,
+		"Retenue : après la Forêt, seule la Retenue reste (la liaison secrète vers les Puits ne mène plus nulle part)")
+	state = _state(CRETES, [])
+	state[WorldGraph.SECRET_VICTORIES] = [WorldGraph.CRETES_SECRET_BOSS]
 	state.erase(WorldGraph.FINAL_ACCESS)
 	t.check(not WorldGraph.can_travel(CRETES, FINAL, state, true)
 		and WorldGraph.can_travel(CRETES, PUITS, state, true), "Retenue : la reprise ancienne garde la route secrète")
@@ -148,9 +151,9 @@ func _check_final_room(t: Node, arena: TestArena) -> void:
 	t.check(arena._regional_recovery_problem(FINAL, arena.world.world_seed, BiomeLayout.FINAL_ROOM,
 		"arrival", pin, arena.run).is_empty(), "Retenue : reprise au seuil du combat")
 	var forged := arena.run.duplicate(true)
-	forged["completed_biomes"] = [String(CRETES), String(FORET)]
+	forged["completed_biomes"] = [String(CRETES)]
 	t.check(not arena._regional_recovery_problem(FINAL, arena.world.world_seed, BiomeLayout.FINAL_ROOM,
-		"arrival", pin, forged).is_empty(), "Retenue : reprise en salle rejetée sans les trois victoires")
+		"arrival", pin, forged).is_empty(), "Retenue : reprise en salle rejetée sans les victoires des biomes à boss")
 	var before := arena.sector_version
 	arena._take_gate(gate)
 	t.check(arena.sector_version == before, "Retenue : impossible de franchir la porte pendant le combat")

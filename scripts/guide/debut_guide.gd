@@ -74,6 +74,8 @@ var _prev_dropping: bool = false
 var _prev_zone_cd: float = 0.0
 var _last_floor_y: float = INF
 var _was_on_floor: bool = true
+## Refuge bourg : la cour haute a été atteinte (l'étape « descendre » = redescendre l'escalier jusqu'à la rue).
+var _bourg_up: bool = false
 var _bag_seq: int = 0
 var _guest_until: float = -1.0
 var _clock: float = 0.0
@@ -188,7 +190,15 @@ func _coop() -> bool:
 
 
 func _coop_key(key: String) -> String:
-	return key + ".coop" if _coop() and GuideTexts.has(key + ".coop") else key
+	var k: String = key + ".bourg" if _bourg() and GuideTexts.has(key + ".bourg") else key
+	return k + ".coop" if _coop() and GuideTexts.has(k + ".coop") else k
+
+
+## Refuge « bourg » (2560 px) : un escalier, une cour haute, et le puits pour seul départ.
+func _bourg() -> bool:
+	if arena == null or not arena.has_method("effective_def"):
+		return false
+	return (arena.effective_def() as Dictionary).get("bourg", false) == true
 
 
 ## Refuge sans planche traversable (refuge creusé J8) : variantes « gradin ».
@@ -199,6 +209,13 @@ func dug_refuge() -> bool:
 	if def.is_empty():
 		return false
 	return (def.get("platforms", []) as Array).is_empty()
+
+
+## Abscisse du pantin : celle de la carte en cours (Refuge « bourg ») sinon la constante historique.
+func pantin_x() -> float:
+	if arena != null:
+		return float((arena.effective_def() as Dictionary).get("pantin_x", PANTIN_X))
+	return PANTIN_X
 
 
 func ground_y() -> float:
@@ -287,6 +304,11 @@ func _observe(h: Hero) -> void:
 	if dropping and not _prev_dropping:
 		mark(&"descendre")
 	_prev_dropping = dropping
+	if on_floor and _bourg():
+		if pos.y <= ground_y() - RAISED_MIN:
+			_bourg_up = true
+		elif _bourg_up and pos.y >= ground_y() - 2.0:
+			mark(&"descendre")
 	if on_floor:
 		if not _was_on_floor and dug_refuge() and pos.y >= _last_floor_y + DESCENT_MIN:
 			mark(&"descendre")
@@ -316,7 +338,9 @@ func _observe(h: Hero) -> void:
 		_first_invite = cur
 		if cur != &"" and cur != &"bouger":
 			var key: String = "guide.bulle.%s" % cur
-			if (cur == &"sauter" or cur == &"descendre") and dug_refuge():
+			if (cur == &"sauter" or cur == &"descendre") and _bourg():
+				key += "_bourg"
+			elif (cur == &"sauter" or cur == &"descendre") and dug_refuge():
 				key += "_j8"
 			_say(key, true)
 
@@ -324,6 +348,12 @@ func _observe(h: Hero) -> void:
 ## Approche d'une sortie : mention de la vasque puis bulle du départ (une seule fois chacune) ; aucune mise en avant
 ## d'une sortie plutôt que l'autre.
 func _check_exit_approach(h: Hero) -> void:
+	if _bourg():
+		# Le départ du Refuge bourg est le puits (Crêtes et Forêt fermées) : la bulle part près de la margelle.
+		if absf(h.global_position.x - RefugeBourg.WELL_X) <= NEAR_EXIT and absf(h.global_position.y - RefugeBourg.FLOOR_Y) <= 30.0:
+			_say(_coop_key("guide.bulle.depart"), true)
+			_say("guide.bulle.vasque")
+		return
 	for g: SectorGate in arena.gates:
 		var c: Vector2 = g.rect().get_center()
 		if absf(h.global_position.x - c.x) <= NEAR_EXIT and absf(h.global_position.y - g.rect().end.y) <= 60.0:
@@ -380,7 +410,7 @@ func _host_props(in_refuge: bool) -> void:
 		return
 	var p := _pantin()
 	if p == null and not guided.is_empty():
-		pantin = arena._spawn(TestArena.DUMMY_SCENE, Vector2(PANTIN_X, ground_y())) as TrainingDummy
+		pantin = arena._spawn(TestArena.DUMMY_SCENE, Vector2(pantin_x(), ground_y())) as TrainingDummy
 		pantin.make_guide_pantin(BAG_OFFSET)
 	elif p != null and guided.is_empty():
 		# Plus personne n'est guidé : pantin et sac retirés (le sac ne vise plus personne, même armé).
@@ -579,6 +609,8 @@ func invite_text() -> String:
 		&"":
 			return ""
 		&"descendre":
+			if _bourg():
+				return GuideTexts.shown("guide.invite.descendre_bourg")
 			if dug_refuge():
 				return GuideTexts.shown("guide.invite.descendre_j8")
 			return GuideTexts.shown("guide.invite.descendre")

@@ -19,6 +19,7 @@ const MAX_ZONES: int = 24
 var sweep := AttackSpec.make(&"esprit_balayage", &"melee", 1.0, 0.12, 0.85, 12)
 var shoots := AttackSpec.make(&"esprit_pousses", &"slam", 1.15, 0.12, 0.85, 10)
 var room_width: float = 640.0
+var room_left: float = 0.0
 var ceiling_y: float = 0.0
 
 var _zones: Array[Rect2] = []
@@ -102,12 +103,12 @@ func start_attack(spec: AttackSpec) -> void:
 func _zones_for(spec: AttackSpec) -> Array[Rect2]:
 	var zones: Array[Rect2] = []
 	if spec == sweep:
-		var left: float = maxf(EDGE_MARGIN, global_position.x - SWEEP_REACH)
-		var right: float = minf(room_width - EDGE_MARGIN, global_position.x + SWEEP_REACH)
+		var left: float = maxf(room_left + EDGE_MARGIN, global_position.x - SWEEP_REACH)
+		var right: float = minf(room_left + room_width - EDGE_MARGIN, global_position.x + SWEEP_REACH)
 		_append_ground_band(zones, left, right, SWEEP_HEIGHT)
 	elif spec == shoots:
-		var min_x: float = EDGE_MARGIN + SHOOT_WIDTH / 2.0
-		var max_x: float = room_width - min_x
+		var min_x: float = room_left + EDGE_MARGIN + SHOOT_WIDTH / 2.0
+		var max_x: float = room_left + room_width - EDGE_MARGIN - SHOOT_WIDTH / 2.0
 		var first: float = clampf(target.global_position.x, min_x, max_x)
 		var second: float = first + (SHOOT_SPACING if first < global_position.x else -SHOOT_SPACING)
 		if second < min_x or second > max_x:

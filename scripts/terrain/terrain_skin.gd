@@ -21,6 +21,9 @@ const ROCK_FORMATIONS := {&"escarpement": 0, &"basses_terres": 1, &"repaire": 2}
 ## J8-b u11 : atlas PEINT par lieu (RGBA 248x88 = 31x11 cases de 8 px, même disposition que l'atlas procédural).
 ## Absent ou aux mauvaises dimensions : l'atlas procédural reste le secours.
 const PAINTED_PATH: String = "res://art/environment/%s/terrain_j8.png"
+## Atlas Organica : bloc de surface 16×16, bloc de masse 16×16, et tablier 16×8.
+## Découpé en quarts de 8 px pour respecter les collisions existantes au pixel.
+const ORGANICA_TILES := "res://art/environment/organica/tiles.png"
 ## Fonds de caverne (640x360) échantillonnés uniquement dans le masque des tuiles de paroi.
 const CAVE_PATH: String = "res://art/environment/%s/cave_far.png"
 const CAVE_MID_PATH: String = "res://art/environment/%s/cave_mid.png"
@@ -88,8 +91,14 @@ var cave_material: ShaderMaterial
 var solid_layer: TileMapLayer
 var _tileset: TileSet
 var _source_id: int = 0
+var _organica_source_id: int = -1
+var _bowel_atlas := false
+var _bowel_world_cell := Vector2i.ZERO
+const BOWEL_ATLAS = preload("res://scripts/terrain/organica_flesh_atlas.gd")
+const BOWEL_TILES := "res://art/environment/organica/bowel_tiles.png"
 static var _tileset_cache: Dictionary = {}
 static var _source_cache: Dictionary = {}
+static var _organica_source_cache: Dictionary = {}
 ## Distance (cellules, plafonnée) à l'air le plus proche : dégradé de profondeur sans halo en escalier.
 var _dist := PackedByteArray()
 ## Fond peint (parallaxe du lieu) : remplace le dégradé et les silhouettes de secours.
@@ -101,8 +110,8 @@ var atlas_is_painted: bool = false
 static var _palette_cache: Dictionary = {}
 
 
-func build(p_grid: TerrainGrid) -> void:
-	build_begin(p_grid)
+func build(p_grid: TerrainGrid, organica_tiles: bool = false, world_offset: Vector2 = Vector2.ZERO) -> void:
+	build_begin(p_grid, organica_tiles, world_offset)
 	while not build_step(1 << 60):
 		pass
 
@@ -117,21 +126,31 @@ var _stage: int = ST_TALUS
 var _cursor: int = 0
 
 
-func build_begin(p_grid: TerrainGrid) -> void:
+func build_begin(p_grid: TerrainGrid, organica_tiles: bool = false, world_offset: Vector2 = Vector2.ZERO) -> void:
 	grid = p_grid
+	_bowel_world_cell = Vector2i(((world_offset + grid.origin) / float(T)).floor())
 	palette = PALETTES.get(grid.style, PALETTES[&"escarpement"])
 	for c: Node in get_children():
 		c.queue_free()
 	# L'atlas ne dépend que du style : fabriqué une fois, partagé ensuite (J8-b unité 6).
 	var key: String = "%s|%s" % [grid.style, "p" if painted_enabled and painted_texture(grid.style) != null else "g"]
 	var painted: Texture2D = painted_texture(grid.style) if painted_enabled else null
+	var foreground := _organica_texture() if organica_tiles and painted_enabled else null
+	_bowel_atlas = BOWEL_ATLAS.supports(foreground)
+	if foreground != null:
+		key += "|bowel" if _bowel_atlas else "|organica"
+	_organica_source_id = -1
 	if painted != null:
 		palette = _palette_from_atlas(palette, painted)
 	if _tileset_cache.has(key):
 		_tileset = _tileset_cache[key]
 		_source_id = int(_source_cache[key])
+		_organica_source_id = int(_organica_source_cache.get(key, -1))
 	else:
 		_tileset = _make_tileset(painted)
+		if foreground != null:
+			_organica_source_id = _tileset.add_source(BOWEL_ATLAS.make_source(foreground)) if _bowel_atlas else _add_organica_source(_tileset, foreground)
+			_organica_source_cache[key] = _organica_source_id
 		_tileset_cache[key] = _tileset
 		_source_cache[key] = _source_id
 	atlas_is_painted = painted != null
@@ -173,8 +192,32 @@ func build_begin(p_grid: TerrainGrid) -> void:
 	solid_layer.position = grid.origin
 	solid_layer.z_index = -5
 	add_child(solid_layer)
-	_stage = ST_TALUS
+	# Les anciennes herbes et congés de roche se dessinent sinon devant la chair.
+	_stage = ST_FILL if _organica_source_id >= 0 else ST_TALUS
 	_cursor = 0
+
+
+static func _organica_texture() -> Texture2D:
+	var detailed := ResourceLoader.load(BOWEL_TILES, "Texture2D") as Texture2D if ResourceLoader.exists(BOWEL_TILES, "Texture2D") else null
+	if BOWEL_ATLAS.supports(detailed):
+		return detailed
+	if not ResourceLoader.exists(ORGANICA_TILES):
+		return null
+	var tex := load(ORGANICA_TILES) as Texture2D
+	if tex == null or tex.get_width() != 48 or tex.get_height() != 16:
+		return null
+	return tex
+
+
+static func _add_organica_source(tiles: TileSet, tex: Texture2D) -> int:
+	var src := TileSetAtlasSource.new()
+	src.texture = tex
+	src.texture_region_size = Vector2i(T, T)
+	for x: int in 6:
+		src.create_tile(Vector2i(x, 0))
+		if x < 4: # le tablier ne possède qu'une seule rangée
+			src.create_tile(Vector2i(x, 1))
+	return tiles.add_source(src)
 
 
 func _process(_delta: float) -> void:
@@ -261,6 +304,17 @@ func _paint_cell(x: int, y: int, erase: bool = true) -> void:
 		back_layer.erase_cell(c)
 		solid_layer.erase_cell(c)
 	var cell: int = grid.get_cell(x, y)
+	if _bowel_atlas and _organica_source_id >= 0:
+		var role := BOWEL_ATLAS.exposed_role(cell == TerrainGrid.SOLID, cell == TerrainGrid.ONE_WAY,
+			grid.in_bounds(x, y - 1) and not grid.is_solid(x, y - 1),
+			grid.in_bounds(x, y + 1) and not grid.is_solid(x, y + 1))
+		if role >= 0:
+			var world_cell := _bowel_world_cell + c
+			var finish := BOWEL_ATLAS.finish_for(world_cell, role,
+				grid.in_bounds(x - 1, y) and not grid.is_solid(x - 1, y),
+				grid.in_bounds(x + 1, y) and not grid.is_solid(x + 1, y))
+			solid_layer.set_cell(c, _organica_source_id, BOWEL_ATLAS.atlas_cell(world_cell, role, finish), finish)
+		return
 	if cell != TerrainGrid.SOLID:
 		var sup: int = grid.get_support(x, y)
 		if sup == TerrainGrid.SUPPORT_PILLAR:
@@ -279,28 +333,40 @@ func _paint_cell(x: int, y: int, erase: bool = true) -> void:
 		if sup == TerrainGrid.SUPPORT_POST:
 			solid_layer.set_cell(c, _source_id, Vector2i(0, Row.POST))
 		if cell == TerrainGrid.ONE_WAY:
+			if _organica_source_id >= 0:
+				solid_layer.set_cell(c, _organica_source_id, Vector2i(4 + posmod(x, 2), 0))
+				return
 			var l: int = 1 if grid.get_cell(x - 1, y) != TerrainGrid.ONE_WAY else 0
 			var r2: int = 2 if grid.get_cell(x + 1, y) != TerrainGrid.ONE_WAY else 0
 			solid_layer.set_cell(c, _source_id, Vector2i(l | r2, Row.PLANK))
 		return
-	var row: int = Row.MASONRY if grid.get_mat(x, y) == TerrainGrid.MAT_MASONRY else [Row.ROCK, Row.ROCK_B, Row.ROCK_C][h % 3]
-	var mask: int = 0
-	if not grid.is_solid(x, y - 1): mask |= 1
-	if not grid.is_solid(x + 1, y): mask |= 2
-	if not grid.is_solid(x, y + 1): mask |= 4
-	if not grid.is_solid(x - 1, y): mask |= 8
-	# Hors de la grille vers le haut d'une région à ciel ouvert : bord exposé.
-	if y == 0 and grid.style == &"basses_terres":
-		mask |= 1
-	var col: int = mask
-	if mask == 0:
-		# Profondeur légèrement brouillée (pas de bande nette) ; veines par strates inclinées.
-		var wob: float = sin(x * 0.37 + y * 0.21) + sin(x * 0.13 - y * 0.41)
-		var depth: float = float(_dist[y * grid.width + x]) - 2.0
-		var level: int = clampi(roundi(depth * 0.65 + wob * 0.38), 0, LEVELS - 1)
-		var band: float = sin((y + 0.28 * x + 3.0 * sin(x * 0.11)) * 0.55)
-		col = 16 + level * 3 + (2 if band > 0.86 else 1 if band < -0.75 else 0)
-	solid_layer.set_cell(c, _source_id, Vector2i(col, row))
+	if _organica_source_id >= 0:
+		var grain := posmod(x, 2)
+		if not grid.is_solid(x, y - 1):
+			solid_layer.set_cell(c, _organica_source_id, Vector2i(grain, 0))
+		elif not grid.is_solid(x, y - 2):
+			solid_layer.set_cell(c, _organica_source_id, Vector2i(grain, 1))
+		else:
+			solid_layer.set_cell(c, _organica_source_id, Vector2i(2 + grain, posmod(y, 2)))
+	else:
+		var row: int = Row.MASONRY if grid.get_mat(x, y) == TerrainGrid.MAT_MASONRY else [Row.ROCK, Row.ROCK_B, Row.ROCK_C][h % 3]
+		var mask: int = 0
+		if not grid.is_solid(x, y - 1): mask |= 1
+		if not grid.is_solid(x + 1, y): mask |= 2
+		if not grid.is_solid(x, y + 1): mask |= 4
+		if not grid.is_solid(x - 1, y): mask |= 8
+		# Hors de la grille vers le haut d'une région à ciel ouvert : bord exposé.
+		if y == 0 and grid.style == &"basses_terres":
+			mask |= 1
+		var col: int = mask
+		if mask == 0:
+			# Profondeur légèrement brouillée (pas de bande nette) ; veines par strates inclinées.
+			var wob: float = sin(x * 0.37 + y * 0.21) + sin(x * 0.13 - y * 0.41)
+			var depth: float = float(_dist[y * grid.width + x]) - 2.0
+			var level: int = clampi(roundi(depth * 0.65 + wob * 0.38), 0, LEVELS - 1)
+			var band: float = sin((y + 0.28 * x + 3.0 * sin(x * 0.11)) * 0.55)
+			col = 16 + level * 3 + (2 if band > 0.86 else 1 if band < -0.75 else 0)
+		solid_layer.set_cell(c, _source_id, Vector2i(col, row))
 	# Paroi sombre derrière les coins arrondis qui donnent sur une grotte (sinon le ciel y paraît).
 	for nb: Vector2i in [Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, -1)]:
 		var q: Vector2i = c + nb

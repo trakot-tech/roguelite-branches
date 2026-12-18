@@ -31,6 +31,9 @@ func check(condition: bool, label: String, contexte: Dictionary = {}) -> void:
 
 
 func _run_all() -> void:
+	# Parcours des Puits (17/12) : les suites historiques déroulent l'ancien plan (Entrée, Cachot, Descente, Antre, Sortie).
+	# Seule suite_parcours_cloisons.gd force le parcours réel (carte « Cloisons ») sur ses arènes.
+	TestArena.historical_puits_default = true
 	# Lancement ciblé d'une seule suite : ... test_runner.tscn -- --only=res://tests/suite_j8b_u7.gd
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
@@ -43,14 +46,18 @@ func _run_all() -> void:
 	await test_jump(SABREUR)
 	await test_jump(MAGE)
 	await test_sabreur_combo()
+	await _suite("res://tests/suite_cb_20261217_07.gd")
 	await test_sabreur_air_attack()
 	await test_sabreur_zone_cooldown()
 	await test_mage_projectile()
+	await _suite("res://tests/suite_cb_20261217_02.gd")
 	await test_mage_zone_telegraph()
 	await test_mage_moves_while_casting()
+	await _suite("res://tests/suite_cb_20261217_05.gd")
 	await test_dodge_iframes(SABREUR)
 	await test_dodge_iframes(MAGE)
 	await test_mage_air_blink_up()
+	await _suite("res://tests/suite_cb_20261217_06.gd")
 	print("--- J1-b ---")
 	await (preload("res://tests/suite_j1b.gd").new()).run(self)
 	print("--- J2 (hors reseau) ---")
@@ -97,8 +104,16 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_pnj.gd")
 	print("--- Debut guide (etapes au vrai geste, J7 et J8, coop, passage) ---")
 	await _suite("res://tests/suite_debut_guide.gd")
+	await _suite("res://tests/suite_cb24_help_scroll.gd")
+	await _suite("res://tests/suite_cb28_progression_oracle.gd")
+	await _suite("res://tests/suite_cb24_help_movement.gd")
+	await _suite("res://tests/suite_cb24_guide_input.gd")
 	print("--- Decors places automatiquement (J7 et J8) ---")
 	await _suite("res://tests/suite_decor.gd")
+	print("--- Puits Cloisons (donnees, geometrie, arene) ---")
+	await _suite("res://tests/suite_puits_cloisons.gd")
+	print("--- Parcours Refuge, Puits Cloisons, Foret (graphe, seuils, reprise) ---")
+	await _suite("res://tests/suite_parcours_cloisons.gd")
 	print("--- Polices pixel (glyphes, tailles entieres, dialogues) ---")
 	await _suite("res://tests/suite_polices.gd")
 	print("--- Progression permanente de l’invité ---")
@@ -136,6 +151,8 @@ func _run_all() -> void:
 	print("--- Manette V2 ---")
 	await _suite("res://tests/suite_manette_v2.gd")
 	await _suite("res://tests/suite_manette_menus.gd")
+	await _suite("res://tests/suite_cb22_menu_copy.gd")
+	await _suite("res://tests/suite_cb22_finisher_help.gd")
 	print("--- Sabreur V2 ---")
 	await _suite("res://tests/suite_sabreur_v2.gd")
 	print("--- Mage V2 ---")
@@ -144,6 +161,10 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_bestiaire.gd")
 	print("--- Progression V2 ---")
 	await _suite("res://tests/suite_progression_v2.gd")
+	print("--- P04 G09 (migration explicite, sans effet sur le jeu) ---")
+	await _suite("res://tests/suite_p04_g09_profile_migration.gd")
+	await _suite("res://tests/suite_p04_g09_runtime.gd")
+	await _suite("res://tests/suite_cb13_preserve_g09.gd")
 	print("--- Faucheuse V3 ---")
 	await _suite("res://tests/suite_faucheuse.gd")
 	print("--- Masque des voies de la Faucheuse ---")
@@ -176,8 +197,10 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_combat_commandes.gd")
 	print("--- Refonte V4 : esquive parfaite ---")
 	await _suite("res://tests/suite_combat_esquive.gd")
+	await _suite("res://tests/suite_corde.gd")
 	print("--- Refonte V4 : retour du mannequin ---")
 	await _suite("res://tests/suite_combat_mannequin.gd")
+	await _suite("res://tests/suite_cb_20261217_04.gd")
 	print("--- Génération V4 : plan minimal des Puits ---")
 	await _suite("res://tests/suite_gen_plan.gd")
 	print("--- Génération V4 : définitions chargeables des Puits ---")
@@ -299,12 +322,20 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_organica_lot2.gd")
 	print("--- Organica, lot 3 (terrain et contraction) ---")
 	await _suite("res://tests/suite_organica_lot3.gd")
+	print("--- Organica, grille continue (données uniquement) ---")
+	await _suite("res://tests/suite_organica_grid_layout.gd")
+	await _suite("res://tests/suite_organica_block_stream.gd")
+	await _suite("res://tests/suite_organica_block_mount.gd")
+	await _suite("res://tests/suite_organica_grid_terrain.gd")
+	await _suite("res://tests/suite_organica_block_wire.gd")
+	await _suite("res://tests/suite_organica_minimap.gd")
 	print("--- Organica, lot 4 (reprises et carte mémoire) ---")
 	await _suite("res://tests/suite_organica_lot4.gd")
 	print("--- Organica, lot 6 (hostilité et premier cœur) ---")
 	await _suite("res://tests/suite_organica_lot6.gd")
 	print("--- Organica, lot 7 (les 6 autres cœurs) ---")
 	await _suite("res://tests/suite_organica_lot7.gd")
+	await _suite("res://tests/suite_cb45_organica_heart_art.gd")
 	print("--- Organica, lot 8 (mutations et serviteurs) ---")
 	await _suite("res://tests/suite_organica_lot8.gd")
 	print("--- Organica, lot 9 (espèces en combat) ---")
@@ -315,6 +346,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_organica_lot10.gd")
 	print("--- Organica, lot 11 (Ver originel) ---")
 	await _suite("res://tests/suite_organica_lot11.gd")
+	await _suite("res://tests/suite_cb45_organica_fate_art.gd")
 	await _suite("res://tests/suite_organica_worm_boss.gd")
 	print("--- Organica, lot 13 (combat à trois et sorties) ---")
 	await _suite("res://tests/suite_organica_lot13.gd")
@@ -328,23 +360,75 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_organica_room_bench.gd")
 	await _suite("res://tests/suite_organica_coeur_blesse.gd")
 	await _suite("res://tests/suite_p04_b00_trace.gd")
+	await _suite("res://tests/suite_cb15_b6_inputs.gd")
+	await _suite("res://tests/suite_cb15_b5_hook.gd")
 	await _suite("res://tests/suite_p04_b02_sabreur.gd")
 	await _suite("res://tests/suite_gf_m03_pas.gd")
 	await _suite("res://tests/suite_gf_m02_tampon.gd")
 	await _suite("res://tests/suite_essai_web.gd")
+	await _suite("res://tests/suite_production04_preview.gd")
 	await _suite("res://tests/suite_p04_b03_faucheuse_mage.gd")
+	await _suite("res://tests/suite_cb_20261217_03.gd")
 	await _suite("res://tests/suite_p04_g01_releve.gd")
 	await _suite("res://tests/suite_p04_g03_economie.gd")
 	await _suite("res://tests/suite_coffre_libre.gd")
 	await _suite("res://tests/suite_p04_g04_troncon.gd")
+	await _suite("res://tests/suite_p04_g04_live.gd")
+	await _suite("res://tests/suite_p04_g04_launch.gd")
 	await _suite("res://tests/suite_g02_poulie.gd")
 	await _suite("res://tests/suite_p04_b05_pression.gd")
+	await _suite("res://tests/suite_cb21_p1_beast_contact.gd")
+	await _suite("res://tests/suite_cb21_pressure_queue.gd")
+	await _suite("res://tests/suite_cb23_pressure_tickets.gd")
 	await _suite("res://tests/suite_p04_g05_poulie.gd")
 	await _suite("res://tests/suite_p04_g07_climat.gd")
 	await _suite("res://tests/suite_p04_g07_reperes.gd")
+	await _suite("res://tests/suite_cb13_selective_profile.gd")
 	await _suite("res://tests/suite_p04_g08_factions.gd")
+	await _suite("res://tests/suite_p04_g08_accueil.gd")
 	await _suite("res://tests/suite_p04_b04_voies.gd")
 	await _suite("res://tests/suite_p04_b03_mage.gd")
+	await _suite("res://tests/suite_cb18_b3_input_queue.gd")
+	await _suite("res://tests/suite_cb18_b4_defense.gd")
+	await _suite("res://tests/suite_cb20_b4_mage_impact.gd")
+	await _suite("res://tests/suite_ci_reseau.gd")
+	await _suite("res://tests/suite_cb12_safe_data.gd")
+	await _suite("res://tests/suite_cb12_save_visibility.gd")
+	await _suite("res://tests/suite_cb12_release_fixtures.gd")
+	await _suite("res://tests/suite_cb19_f1_murmure.gd")
+	await _suite("res://tests/suite_cb19_f3_organica_bounds.gd")
+	await _suite("res://tests/suite_cb23_remap_robuste.gd")
+	await _suite("res://tests/suite_organica_porte_bouton.gd")
+	await _suite("res://tests/suite_organica_bloc_bench.gd")
+	await _suite("res://tests/suite_cb30_remote_silence.gd")
+	await _suite("res://tests/suite_cb32_g09_recovery.gd")
+	await _suite("res://tests/suite_organica_block_camera.gd")
+	await _suite("res://tests/suite_cb37_organica_block_recovery_model.gd")
+	await _suite("res://tests/suite_cb37_organica_room_authority.gd")
+	await _suite("res://tests/suite_cb38_organica_heart_departure.gd")
+	await _suite("res://tests/suite_cb38_organica_corridors.gd")
+	await _suite("res://tests/suite_cb38_organica_portal.gd")
+	await _suite("res://tests/suite_cb39_organica_portal_minimap.gd")
+	await _suite("res://tests/suite_cb39_organica_portal_placement.gd")
+	await _suite("res://tests/suite_cb39_organica_terrain_delta.gd")
+	await _suite("res://tests/suite_cb40_organica_fates.gd")
+	await _suite("res://tests/suite_cb40_organica_recovery_anchor.gd")
+	await _suite("res://tests/suite_cb40_organica_replica_retention.gd")
+	await _suite("res://tests/suite_cb41_organica_heart_scars.gd")
+	await _suite("res://tests/suite_cb41_organica_camera_cache.gd")
+	await _suite("res://tests/suite_cb41_organica_occupancy_cache.gd")
+	await _suite("res://tests/suite_cb43_organica_terrain_art.gd")
+	await _suite("res://tests/suite_cb43_organica_heart_sprite.gd")
+	await _suite("res://tests/suite_cb43_organica_ambience.gd")
+	await _suite("res://tests/suite_cb45_organica_passages.gd")
+	await _suite("res://tests/suite_cb46_organica_habillage.gd")
+	await _suite("res://tests/suite_cb47_organica_membrane.gd")
+	await _suite("res://tests/suite_cb44_organica_beast_atlas.gd")
+	await _suite("res://tests/suite_refuge_backdrop.gd")
+	print("--- E4 (PNJ du Refuge : halo, bulles d'ambiance, forgeronne) ---")
+	await _suite("res://tests/suite_refuge_pnj.gd")
+	await _suite("res://tests/suite_refuge_titre.gd")
+	await _suite("res://tests/suite_refuge_bourg.gd")
 
 
 # --- Aides ----------------------------------------------------------------
@@ -385,7 +469,14 @@ func _frames(count: int) -> void:
 
 
 func _cleanup(world: Node2D) -> void:
-	world.queue_free()
+	# physics_frame seul ne garantit pas que queue_free a été traité.
+	# Attendre la sortie de l'arbre empêche les héros de l'ancienne arène
+	# de capter les récompenses et autres recherches par groupe du test suivant.
+	if world.is_inside_tree():
+		world.queue_free()
+		await world.tree_exited
+	else:
+		world.queue_free()
 	await _frames(1)
 
 
@@ -451,19 +542,7 @@ func test_jump(data: HeroData) -> void:
 
 
 func test_sabreur_combo() -> void:
-	var world := _make_world()
-	var hero := _spawn_hero(world, SABREUR, 100.0)
-	var dummy := _spawn_dummy(world, 125.0)
-	await _frames(5)
-	var steps: Array[int] = []
-	for i: int in 3:
-		hero.intent.attack_pressed = true
-		await _frames(2)
-		steps.append(hero.combo_step)
-		await _frames(18)
-	check(steps == [1, 2, 0], "Sabreur : combo 3 coups puis retour au debut %s" % str(steps))
-	check(dummy.total_damage == SabreurKit.combo_total(), "Sabreur : degats du combo = %d (obtenu %d)" % [SabreurKit.combo_total(), dummy.total_damage])
-	await _cleanup(world)
+	await _suite("res://tests/suite_cb_20261217_01.gd")
 
 
 func test_sabreur_air_attack() -> void:
@@ -600,4 +679,17 @@ func _suite(path: String) -> void:
 	if script == null or not script.can_instantiate():
 		check(false, "Suite %s chargee (erreur de compilation)" % path)
 		return
+	var existing: Array[Node] = get_children()
+	print("QA_SUITE_BEGIN ", path)
 	await script.new().run(self)
+	# Une suite ayant laissé un monde en vie doit échouer explicitement ;
+	# on l'enlève ensuite pour ne pas rendre les autres résultats trompeurs.
+	for child: Node in get_children():
+		if existing.has(child) or not is_instance_valid(child):
+			continue
+		if not child.is_queued_for_deletion():
+			check(false, "Suite %s : nœud de test non libéré (%s)" % [path, child.name])
+			child.queue_free()
+		if child.is_inside_tree():
+			await child.tree_exited
+	print("QA_SUITE_END ", path)

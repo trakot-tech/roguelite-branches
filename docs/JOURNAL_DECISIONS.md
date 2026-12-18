@@ -4,6 +4,7 @@ Complète `docs/cahier/02_REGISTRE_DECISIONS.md` (non modifié). Plus récent en
 
 | Date | Décision | Statut | Portée |
 |---|---|---|---|
+| 2026-12-13 | CB-32 G09. Au redémarrage, ne remettre la version Windows écartée que si son empreinte correspond à la copie de précaution. Conserver les traces si la reprise est ambiguë. La candidate Web attend une preuve de persistance du principal et une protection entre onglets. | [D] délégué | docs/P04_G09_MIGRATION.md |
 | 2026-12-06 | Souverain. Le saut sur place couvre le passage du boss. La fuite par-dessus les braises exige une réception sûre et un trajet dégagé au moment de leur armement. | [D] délégué | docs/SOUVERAIN_LOT1_RAPPORT.md |
 | 2026-12-06 | Après validation de la grille coop reçue, conserver le type des tableaux de collision encodé par l’hôte pour préserver l’empreinte de la salle. Couvrir toutes les salles des Crêtes et de la Forêt. | [D] délégué | docs/COOP_BIOMES_LOT1_RAPPORT.md |
 | 2026-12-06 | Recette des Crêtes. La panne simulée relit une vraie reprise des Puits sans le champ d’ouverture des Crêtes. Chaque arrivée est contrôlée avec la zone de déclenchement de tous les seuils, sur les deux profils de la corniche et le repli. | [D] délégué | docs/GEN_VISIBLE_LOT3_RAPPORT.md |
@@ -457,3 +458,54 @@ Périmètre proposé par GPT de Bobby (sa mission n'a pas pu livrer de code), re
   Pas d'attente si l'invité était déjà à terre, si la salle est déjà gagnée ou perdue, ni dans les salles séparées d'Organica (elles gardent leur protection).
   Si l'hôte ferme le jeu pendant l'attente (croix ou menu) : abandon, compté comme un échec ([V] 21/11). Plantage ou arrêt forcé : panne, la reprise reste celle d'avant la coupure, sans échec.
   Raison : une coupure Wi-Fi ne doit pas coûter l'expédition ([V] 21/11 : l'invité qui quitte ne fait pas abandonner l'hôte). Reste à faire : code et tests par GPT de Bobby, relecture de GPT de Floz, essai humain sur la durée.
+
+## Tests GitHub en parallèle (13/12)
+
+- **[D] délégué** · Après le run GitHub 49081992129 (A 32 min, B 13 min), les scénarios longs 37, 38 et 76 passent dans B. A exécute 1 à 36 (dont 12b et 12c), 39 à 45 et 60 à 62. B exécute 37 à 38, 46 à 59 et 63 à 76, avec les modes de secours `hero_lock` et `menu`. Les scénarios Organica 66 à 75 gardent leurs sauvegardes communes. Cible de 22 à 23 min par groupe à vérifier sur GitHub Actions.
+
+## Audit complet du 13/12 et décisions du Conseil
+
+- **[D] délégué** (13/12, Conseil de Claude : producteur, technique, coop, sensation-combat, contradicteur ; avis de GPT de Floz et du Conseil de GPT de Bobby) · L'audit est traité en 5 lots, dans cet ordre :
+  - L0, sécurité, tout de suite : sauvegardes et réglages truqués refusés (A1) ; refus et pertes affichés au joueur (D4) ; tests GitHub qui ne collent plus du texte saisi dans des commandes (A7) ; dessins de travail retirés du paquet Web (A4, fait).
+  - L1, combat : d'abord des tests qui appuient comme un humain (B6), puis le coup final F4, les appuis perdus, les règles d'annulation et l'ultime du Sabreur.
+  - L2 : riposte possible en tenaille, Crochet arrêté par les murs, attente des bêtes limitée ; Murmure ramené à +20 % et bornes pour le Primordial et le Ver après mesure (on ne réduit rien sans chiffres).
+  - L3, sauvegardes et jeu à 2 : XP jamais comptée 2 fois (G07), champ G09 conservé, gains de l'invité gardés, reconnexion automatique, message « mettez le jeu à jour », taille des messages contrôlée.
+  - L4, finition publique : aide et textes alignés, aide des commandes réaffichable, cartons qui n'avancent qu'à l'appui, G10 aussi dans le navigateur.
+- Plus tard, après mesure : Organica (soins pour un héros neuf, gains), performances, débit réseau, économie du duo.
+- **Non retenu** : cacher le bouton Organica. Sa publication a été demandée par l'utilisateur le 13/12.
+- Raison : la sécurité d'abord, puis tout ce que la version publique « Production 04 complète » montrera ([V] 13/12). Estimation : environ 65 h, non mesurée.
+- Questions posées à l'utilisateur (une décision [V] est en jeu) :
+  - Q1 : si le partenaire se coupe et ne revient pas, le joueur resté peut-il passer de salle en salle dans le même biome ([V] 06/12) ?
+  - Q2 : la version complète garde-t-elle la règle du 30/11 (le même membre repart après une victoire), G01 servant seulement à la relève après une défaite ?
+- **[V] validé** (13/12, réponse de l'utilisateur à Q1) · Jeu à 2 : si le partenaire se coupe et ne revient pas, le joueur resté peut passer de salle en salle dans le même biome. Il ne peut ni changer de biome ni voyager vite. L'absent garde sa part d'or, mais ne gagne rien sur les salles faites sans lui.
+- **[V] validé** (13/12, réponse de l'utilisateur à Q2) · La version « Production 04 complète » garde la règle du 30/11 : le même membre repart après une victoire. G01 (relève) ne sert qu'après une défaite.
+- **[D] délégué** (13/12, après la relecture de CB-14 par GPT de Floz) · Le protocole réseau passe à 12 : un invité d'une version plus ancienne voit « mettez le jeu à jour » avant de jouer. Partenaire absent : à une sortie de biome, après 120 s d'absence, l'hôte peut choisir « Continuer seul ». Ce choix libère la place ; l'absent garde son or et les gains déjà reçus. Avant ce choix, le [V] du 13/12 s'applique (salle à salle dans le biome). Raison : sans issue, l'hôte n'avait plus que l'abandon. Reste à faire : CB-20261213-16 (GPT de Bobby).
+- **[D] délégué** (13/12, Conseil : sensation-combat, kit-mage, contradicteur, technique ; mesures du banc d'appuis CB-15) · Lot L1 du combat, à tester [T], derrière les interrupteurs P04 :
+  - B1 : F4 reprend les temps de H2 (préparation 10 images, récupération 20, mêmes dégâts). Seuls une pose, un son et un effet déjà existants le distinguent. L'arrondi qui faisait partir F4 à l'image 13 au lieu de 12 est corrigé.
+  - B3 : mémoire d'appui de 12 images, mais le 2e appui ne vieillit qu'à partir du départ du 1er. File de 2 appuis au plus (1 seul pendant une lourde). M02 est étendu à la Faucheuse, pas au Mage.
+  - B4 : pendant les 10 images de préparation d'une lourde, garde, esquive et zone sont refusées. Elles redeviennent possibles à l'impact + 11 images (Mage : + 8). Une défense refusée reste en mémoire 7 images au plus. L'ultime ne change pas.
+  - Raison : pas de bonus de fin de chaîne (P04, point 3) ; lourd engagé (U2 [V]) ; fenêtres du contrat (U4 [V]).
+  - Reste à faire : CB-20261213-17 (GPT de Bobby). Ne pas allumer B4 dans le navigateur avant d'avoir corrigé la tenaille (constat B2). 3 questions de ressenti posées à l'utilisateur.
+- **[V] validé** (13/12, réponses de l'utilisateur aux 3 questions du Conseil L1) :
+  - Le coup final F4 part aussi vite qu'une lourde normale, avec les mêmes dégâts. Il se reconnaît à sa pose, son son et son effet.
+  - L'ultime ne coupe pas une lourde pendant ses 10 images de préparation : même règle que la garde et l'esquive.
+  - Pendant la charge tenue d'une lourde (après les 10 images de préparation), on peut l'annuler avec la garde ou l'esquive, en perdant la charge.
+- **[D] délégué** (13/12, correction CB-23) · Le crédit d'esquive consulte le refus déjà mémorisé par B05 pour ce héros et cette attaque. Ce contrôle ne déclenche aucun nouvel arbitrage de contact.
+
+- **[V]** (13/12, après essai d'Organica par le joueur) · Le monde d'Organica doit former **un seul grand bloc relié**, façon metroidvania (Hollow Knight, Blasphemous, Dead Cells), et non des salles séparées par des transitions. Les transitions actuelles sont jugées mauvaises.
+- **[V]** (13/12) · Dans Organica, un passage ou portail ne fait changer de salle **que si le joueur appuie sur un bouton** pour valider. Plus de changement de salle involontaire.
+- **[V]** (13/12) · Une **minimap** en haut ou en bas à droite dans Organica montre les salles visitées et comment y accéder (système metroid).
+- **[V]** (13/12, réponses du joueur au Conseil) · Le grand bloc d'Organica est un **vrai labyrinthe généré aléatoirement**, façon metroid : on va tantôt à gauche, tantôt à droite, on monte, on descend (pas une simple descente). La **minimap est toujours affichée en haut à droite**. Un portail se passe en **maintenant la touche d'action 0,6 s**.
+- **[D]** 13/12 (Conseil : technique, coop, design roguelite, contradicteur) · Dans Organica, une porte ne change de salle que si un joueur debout dedans maintient la touche d'action 0,6 s ; l'équipe part toujours ensemble, un seul appui suffit ; l'objet le plus proche passe avant la porte. Raison : [V] 13/12 ; aujourd'hui il suffit de rester 0,6 s dans la porte (`test_arena.gd:4536`). Reste à faire : lot 1 et ses tests headless.
+- **[D]** 13/12 (Conseil : idem) · Le grand bloc d'Organica est **une seule grande grille** : les salles du graphe sont posées sur des cases de 512×208 px, dans toutes les directions (labyrinthe, [V] ci-dessus). Les salles voisines sont ouvertes par leur bord commun ; le raccourci, la valve et la sortie restent des portails à bouton. La caméra suit le joueur. Les bêtes ne vivent que dans la zone de l'équipe et ses voisines. Le duo reste dans la même zone (essais split/mirror éteints dans le bloc). La sauvegarde garde « salle + position », avec une nouvelle version. Raison : [V] 13/12 ; des salles séparées avec défilement ne font pas un seul bloc et coûtent plus cher. Reste à faire : lots 2 à 9 ; la mesure Web du lot 2 décidera d'un éventuel découpage en morceaux.
+- **[D]** 13/12 (Conseil : idem) · La minimap d'Organica est **propre à chaque joueur** et dessinée aux vraies positions, à partir de la mémoire de carte (`organica_state.gd:373`). Raison : [V] 13/12. Reste à faire : lot 8.
+
+- **[D] délégué** (13/12, Organica lot 1) · Le maintien est compté séparément pour chaque joueur. L'objet à portée réserve l'appui jusqu'au relâchement, même après consommation. Dans les essais split et mirror, la séparation garde ses conditions et le retour demande aussi 0,6 s d'action, y compris le retour de secours split. Une coupure annule le maintien commencé dans le mode connecté. L'invite est calculée sur l'appareil du joueur pour reprendre son remappage sans enrichir le message réseau.
+- **[D]** 13/12 (Claude, Organica lot 3) · Le graphe d'Organica contient des triangles (lien direct A–B plus détour A–D–B), impossibles sur une grille à 4 voisins. On ne change pas ces liens en portails : le placeur insère une case de couloir (salle de passage vide) sur le détour, ce qui fait d'une boucle de 3 une boucle de 4. Si besoin, une salle peut occuper 2 cases. Raison : garder un seul bloc continu ([V] 13/12) sans ajouter de portails.
+
+- **[D] délégué** (13/12, Organica lot 2) · Pour le banc, les artères et le premier raccord du détour déterminent les cases adjacentes et le trajet de caméra. Le deuxième raccord du détour ferme un triangle avec l'artère, impossible à poser sur trois cases partageant un bord. Le rapport JSON l'identifie. Les salles gardent leur terrain actuel, y compris les murs entre cases. Le scénario peuplé garde les bêtes de la salle traversée et de ses voisines par les liens placés, sans délai d'entrée. Voir [le rapport de mesure](ORGANICA_LOT2_BLOC_RAPPORT.md).
+
+- **[D] délégué** (13/12, correction du scénario 72) · Après la réunion miroir, le pilote hôte tient l’action pour éprouver le gel de la porte puis valider le passage commun. Un seul joueur suffit selon la règle du lot 1.
+- **[D] délégué** 17/12/2026 · Refuge R1. Conserver ensemble les peintures, l’atlas et les repères de première arrivée. Adapter la rive et la fumée en bandes de pixels. Préparer les deux ambiances sans lecture automatique. Les effets se désactivent ensemble, la caméra continue de suivre la rue.
+
+- **[D] délégué** 17/12/2026 · Refuge R2. Garder la présentation de première visite et la priorité de reprise. Réserver le rapprochement au bouton solo. Fondu de 0,22 s à la fin du mouvement puis à l’ouverture des cartons ou de l’arène, dont le décor reste indépendant.

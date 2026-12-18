@@ -3,6 +3,8 @@
 - **Conception, direction** : l'auteur du projet.
 - **Développement** : avec l'aide de Claude (Anthropic) et de ChatGPT (OpenAI).
 - **Pixel art** : original, généré pixel par pixel par `tools/gen_sprites.py`.
+- **Organica, habillage lot 1** : lointain, membranes et cœur originaux produits avec OpenAI ImageGen ; palette, reprise du raccord, quatre poses, tuiles natives et intégration par GPT de Bobby.
+- **Faune d’Organica** : silhouettes originales OpenAI ImageGen ; cadrage des poses, boucles et intégration par GPT de Bobby.
 - **Sons** : synthétisés par le jeu au démarrage (`scripts/core/sfx.gd`), aucun fichier audio tiers.
 
 ## Moteur Godot

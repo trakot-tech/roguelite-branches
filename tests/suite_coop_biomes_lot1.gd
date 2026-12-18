@@ -44,5 +44,5 @@ func run(t: Node) -> void:
 		t.check(BiomeLayout.coop_plan(params).is_empty(), "Coop V4 : version inconnue du plan %s refusée" % biome)
 	var legacy := {"mode": "host", "net_test": true, "net_test_legacy_coop": true}
 	MainMenu._configure_flow(legacy, false)
-	t.check(NetSync.PROTOCOL == 11 and not legacy.get("biomes", true) and not legacy.get("biome_rooms", true) and not legacy.get("coop_biomes", true),
+	t.check(NetSync.PROTOCOL == 12 and not legacy.get("biomes", true) and not legacy.get("biome_rooms", true) and not legacy.get("coop_biomes", true),
 		"Coop V4 : protocole 11 et parcours historique disponible pour les scénarios de compatibilité")

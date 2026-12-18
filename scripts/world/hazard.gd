@@ -16,6 +16,11 @@ const COLOR := Color(0.85, 0.35, 0.25)
 const FIRE_COLOR := Color(1.0, 0.55, 0.15)
 const BRAMBLES: StringName = &"ronces"
 const FIRE: StringName = &"feu"
+const ACID_ART_ELEMENT: StringName = &"acide"
+const ACID_ART := "res://art/environment/organica/hearts/fx_acid.png"
+static var _acid_looked_up := false
+static var _acid_art: Texture2D
+
 
 var rect: Rect2
 ## Faux chez l'invité : affichage seulement.
@@ -111,6 +116,8 @@ func get_threats() -> Array[Dictionary]:
 
 
 func _draw() -> void:
+	if element == ACID_ART_ELEMENT and _draw_organica_acid():
+		return
 	if element == FIRE:
 		_draw_fire()
 		return
@@ -120,6 +127,30 @@ func _draw() -> void:
 		var x: float = rect.position.x + i * 8.0
 		var pts := PackedVector2Array([Vector2(x, rect.end.y), Vector2(x + 4.0, rect.position.y), Vector2(x + 8.0, rect.end.y)])
 		draw_colored_polygon(pts, COLOR)
+
+
+## Couche visuelle du vrai danger acide, sans changement de délai ni de zone.
+func _draw_organica_acid() -> bool:
+	if not SpriteArt.enabled:
+		return false
+	if not _acid_looked_up:
+		_acid_looked_up = true
+		if ResourceLoader.exists(ACID_ART, "Texture2D"):
+			_acid_art = ResourceLoader.load(ACID_ART, "Texture2D") as Texture2D
+	if _acid_art == null or _acid_art.get_size() != Vector2(56,8):
+		return false
+	var armed := is_armed()
+	var fade := clampf(lifetime / 0.55, 0.40, 1.0) if lifetime >= 0.0 else 1.0
+	draw_texture_rect(_acid_art, rect, false, Color(1.0,1.0,1.0,fade if armed else 0.32))
+	var y := rect.end.y - 1.0
+	if armed:
+		draw_line(Vector2(rect.position.x,y),Vector2(rect.end.x,y),Color(GameSettings.warn_edge(),0.85),1.0)
+	else:
+		var x := rect.position.x
+		while x < rect.end.x:
+			draw_line(Vector2(x,y),Vector2(minf(x+2.0,rect.end.x),y),Color("#8d826a"),1.0)
+			x += 5.0
+	return true
 
 
 ## Flammes basses qui vacillent et pâlissent à l'approche de l'extinction (fin lisible).

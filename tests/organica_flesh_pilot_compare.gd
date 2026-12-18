@@ -1,0 +1,264 @@
+extends "res://tests/organica_bloc_shots.gd"
+## Vrai avant/après natif. Aucun déplacement de caméra ni frame de physique
+## de l’arène entre les deux images ; omettre le switch de jeu pour l’avant.
+const ROOM := OrganicaBlockMount.FLESH_PILOT_ROOM
+const BEFORE := "01_original_organica_11.png"
+const AFTER := "02_chair_vivante_organica_11.png"
+const TARGET := Vector2i(640, 360)
+
+
+func _run() -> void:
+	if OS.has_feature("web") or (DisplayServer.get_name() == "headless" and not dry_run):
+		_finish(false, "rendu natif requis")
+		return
+	if not dry_run:
+		get_window().size = TARGET
+		get_window().content_scale_size = TARGET
+		await get_tree().process_frame
+	if not dry_run:
+		if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(output)) != OK:
+			_finish(false, "sortie inaccessible")
+			return
+		var expected_files: Array[String] = [BEFORE, AFTER, "result_cb48.json",
+			"15_fixture_plateforme_avant.png", "16_fixture_plateforme_apres.png"]
+		for i: int in 12:
+			expected_files.append("anim_%02d.png" % i)
+		for expected: String in expected_files:
+			if FileAccess.file_exists(output.path_join(expected)):
+				_finish(false, "utiliser un dossier sans preuve précédente")
+				return
+	_part = "arène réelle et appui salle 11"
+	if not await _start_trial() or not closeup_room(ROOM):
+		_finish(false, "vraie salle du pilote inaccessible")
+		return
+	await frames(9)
+	var a := arena
+	var m := a.organica_block_mount
+	var h := a.local_hero()
+	var panel := a.hud._help_panel
+	var skin := m.primary_skin(ROOM)
+	if m._flesh_pilot_enabled or not skin.solid_layer.visible or skin.get_node_or_null("MembranePilot") != null \
+			or h == null or panel == null or h.is_dead() or not SpriteArt.has_sheet(h.data.hero_id):
+		_finish(false, "l’original sans nouveau réglage n’est pas chargé")
+		return
+	h.use_device_input = false
+	var wall_hearts := m.zone_actors(ROOM).get_children().filter(func(n: Node) -> bool: return n is OrganicaHeart)
+	var origin := m.stream.origin(ROOM)
+	var point := origin + Vector2(260, 145)
+	if not wall_hearts.is_empty():
+		point = (wall_hearts[0] as Node2D).global_position - Vector2(70, 0)
+	var foot := m.recovery_foot(ROOM, point)
+	if not foot.is_finite():
+		_finish(false, "aucun appui réel trouvé")
+		return
+	h.enter_biome_room(foot)
+	h.health.grant_invulnerability(10.0)
+	await frames(18)
+	if not h.is_on_floor():
+		_finish(false, "le héros ne touche pas le vrai sol")
+		return
+	a.camera.force_update_scroll()
+	await get_tree().process_frame
+	_part = "gel, deux cadrages identiques, puis restauration"
+	var original_mode := a.process_mode
+	var visible := panel.visible
+	var protection := h.health.invulnerable_time
+	a.process_mode = Node.PROCESS_MODE_DISABLED
+	if a.can_process() or h.can_process() or h.health.can_process():
+		a.process_mode = original_mode
+		_finish(false, "arène pas entièrement gelée")
+		return
+	panel.hide()
+	h.health.invulnerable_time = 0.0
+	h.queue_redraw()
+	var old := _snapshot(a, m, h)
+	var original := await _frame(BEFORE)
+	var first_alpha := _visible_alpha(h)
+	m.set_flesh_pilot_enabled(true)
+	var visual := skin.get_node_or_null("MembranePilot")
+	var renders := visual != null and not skin.solid_layer.visible
+	var new := await _frame(AFTER)
+	var motion_ok := renders
+	var phases := {}
+	var hashes := {}
+	if renders:
+		for i: int in 12:
+			var filename := "anim_%02d.png" % i
+			for member: TerrainSkin in m._zones[ROOM]["terrain"]:
+				var living := member.get_node_or_null("MembranePilot")
+				if living != null:
+					living.set_living_time(float(i) / 8.0)
+			motion_ok = await _frame(filename) and motion_ok and old == _snapshot(a, m, h)
+			phases[visual.living_fingerprint()] = true
+			if not dry_run:
+				hashes[FileAccess.get_sha256(output.path_join(filename))] = true
+	motion_ok = motion_ok and phases.size() == 12 and (dry_run or hashes.size() > 2)
+	var after := _snapshot(a, m, h)
+	var second_alpha := _visible_alpha(h)
+	var pixels_changed := dry_run or (original and new and FileAccess.get_sha256(output.path_join(BEFORE)) \
+		!= FileAccess.get_sha256(output.path_join(AFTER)))
+	var correct := original and new and pixels_changed and renders and motion_ok and old == after and not a.hud.is_help_visible() \
+		and not h.health.is_invulnerable() and (dry_run or (h.sprite_drawn and is_equal_approx(first_alpha, 1.0) \
+		and is_equal_approx(second_alpha, 1.0)))
+	var surface_count := int(visual._contours.size()) if visual != null else 0
+	var tendon_count := int(visual._tendons.size()) if visual != null else 0
+	m.set_flesh_pilot_enabled(false)
+	var restored := skin.solid_layer.visible and skin.get_node_or_null("MembranePilot") == null and old == _snapshot(a, m, h)
+	h.health.invulnerable_time = protection
+	h.queue_redraw()
+	panel.visible = visible
+	a.process_mode = original_mode
+	var fixture := await _fixture()
+	var accepted := correct and restored and surface_count > 0 and bool(fixture.ok)
+	var manifest := {
+		"seed": SEED, "room": ROOM, "size": [TARGET.x, TARGET.y], "mode": "dry-run" if dry_run else "native",
+		"ok": accepted, "motion_phases": phases.size(), "distinct_native_motion_frames": hashes.size(), "platform_fixture": fixture, "camera": str(old.camera), "feet": str(old.feet),
+		"visit": a.sector_version, "same_frame_state": old == after, "same_physical_shapes": old.physical == after.physical,
+		"opaques_native": not dry_run and is_equal_approx(first_alpha, 1.0) and is_equal_approx(second_alpha, 1.0),
+		"restored": restored, "surface_runs": surface_count, "tendons": tendon_count,
+		"pixels_changed": not dry_run and pixels_changed, "shots": [] if dry_run else _labels.keys()
+	}
+	print("CB48 COMPARE ", JSON.stringify(manifest))
+	if not dry_run:
+		var file := FileAccess.open(output.path_join("result_cb48.json"), FileAccess.WRITE)
+		if file == null:
+			_finish(false, "manifeste inaccessible")
+			return
+		file.store_string(JSON.stringify(manifest, "  ") + "\n")
+		file.close()
+	if dry_run:
+		_labels.clear()
+	_finish(accepted, "avant/après et 12 images 640×360" if not dry_run else "états vérifiés, pas de PNG")
+
+
+func _frame(filename: String) -> bool:
+	if dry_run:
+		await get_tree().process_frame
+		_labels[filename] = "dry-run only"
+		return true
+	for index: int in 2:
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	if _done or image == null or image.is_empty() or image.get_size() != TARGET:
+		return false
+	var sample := image.get_pixel(0, 0)
+	var diverse := false
+	for y: int in range(25, TARGET.y, 23):
+		for x: int in range(23, TARGET.x, 23):
+			diverse = diverse or not image.get_pixel(x, y).is_equal_approx(sample)
+	if not diverse or image.save_png(output.path_join(filename)) != OK:
+		return false
+	var readback := Image.load_from_file(output.path_join(filename))
+	if readback == null or readback.get_size() != TARGET:
+		return false
+	_labels[filename] = "640×360 natif"
+	return true
+
+
+static func _visible_alpha(h: Hero) -> float:
+	if is_instance_valid(h.art._layer) and h.art._layer.is_visible_in_tree() and h.art._frame.size() >= 5:
+		var color: Color = h.art._frame[4]
+		return color.a * _canvas_alpha(h.art._layer)
+	return _canvas_alpha(h)
+
+
+static func _canvas_alpha(item: CanvasItem) -> float:
+	var a := item.self_modulate.a
+	var current: Node = item
+	while current is CanvasItem:
+		a *= (current as CanvasItem).modulate.a
+		current = current.get_parent()
+	return a
+
+static func _snapshot(a: TestArena, m: OrganicaBlockMount, h: Hero) -> Dictionary:
+	var signatures: Array[String] = []
+	var descriptors: Array = []
+	for terrain: TerrainSkin in m._zones[ROOM]["terrain"]:
+		descriptors.append([terrain.grid.checksum(), terrain.grid.style, terrain.grid.one_way_rects()])
+		for node: Node in terrain.get_children():
+			if node is StaticBody2D:
+				for shape: Node in node.get_children():
+					if shape is CollisionShape2D and shape.shape is RectangleShape2D:
+						signatures.append(str([shape.global_transform, shape.shape.size, node.collision_layer,
+							node.collision_mask, shape.one_way_collision, shape.one_way_collision_margin, shape.disabled]))
+	signatures.sort()
+	var residents: Array = []
+	for actor: Node in m.zone_actors(ROOM).get_children():
+		if actor is Enemy:
+			residents.append([actor.get_instance_id(), actor.global_position, actor.phase, actor.health.hp])
+	var gates: Array = []
+	for gate: SectorGate in a.gates:
+		gates.append([gate.get_instance_id(), gate.rect()])
+	return {"room":m.stream.focus(), "visit":a.sector_version, "camera":a.camera.get_canvas_transform(),
+		"zoom":a.camera.zoom, "hero_atlas_frame":h.art._frame.duplicate(), "feet":h.global_position, "face":h.facing, "hp":h.health.hp, "hero_state":h.state,
+		"grid":descriptors, "physical":signatures, "actors":residents, "gates":gates}
+
+# Fixture séparée : un vrai StaticBody2D traversable, jamais ajouté à Organica.
+func _fixture() -> Dictionary:
+	var container := SubViewportContainer.new()
+	container.size = Vector2(TARGET)
+	add_child(container)
+	var viewport := SubViewport.new()
+	viewport.size = TARGET
+	viewport.world_2d = World2D.new()
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	container.add_child(viewport)
+	var terrain := TerrainSkin.new()
+	viewport.add_child(terrain)
+	var grid := TerrainGrid.new(80, 45, TerrainGrid.AIR)
+	grid.style = &"organica"
+	for x: int in range(80):
+		for y: int in range(34, 45):
+			grid.set_cell(x, y, TerrainGrid.SOLID)
+		for y: int in range(5 + (x % 18) / 8):
+			grid.set_cell(x, y, TerrainGrid.SOLID)
+	for x: int in range(25, 55):
+		grid.set_cell(x, 21, TerrainGrid.ONE_WAY)
+	terrain.build(grid, true)
+	var platform := grid.one_way_rects()[0]
+	var support := OrganicaBlockMount._add_collision(terrain, platform, true)
+	var shape := support.get_child(0) as CollisionShape2D
+	var body := CharacterBody2D.new()
+	body.collision_layer = 0
+	body.collision_mask = Combat.PLATFORM_MASK
+	var collider := CollisionShape2D.new()
+	var box := RectangleShape2D.new()
+	box.size = Vector2(12, 24)
+	collider.shape = box
+	body.add_child(collider)
+	viewport.add_child(body)
+	var margin := shape.one_way_collision_margin
+	var baseline := await _probe_platform(body, platform)
+	var before := await _frame("15_fixture_plateforme_avant.png")
+	var art := preload("res://scripts/visual/organica_membrane_pilot.gd").new()
+	art.setup(grid, Vector2.ZERO)
+	terrain.add_child(art)
+	terrain.solid_layer.hide()
+	var pilot := await _probe_platform(body, platform)
+	var after := await _frame("16_fixture_plateforme_apres.png")
+	var result := {"label": "fixture, hors salle 11", "rect": str(platform),
+		"up_and_land_before": baseline, "up_and_land_after": pilot,
+		"ok": before and after and baseline.size() == 2 and pilot == baseline
+			and shape.one_way_collision and shape.one_way_collision_margin == margin
+			and art._tendons == [platform] and support.collision_layer == Combat.PLATFORM_MASK}
+	remove_child(container)
+	container.queue_free()
+	return result
+
+func _probe_platform(body: CharacterBody2D, platform: Rect2) -> Array:
+	body.position = Vector2(platform.get_center().x, platform.position.y + 44.0)
+	var up_hit := false
+	for i: int in range(20):
+		await get_tree().physics_frame
+		up_hit = body.move_and_collide(Vector2(0, -4)) != null or up_hit
+	var crossed := body.position.y + 12.0 < platform.position.y - 2
+	var hit := false
+	for i: int in range(24):
+		await get_tree().physics_frame
+		if body.move_and_collide(Vector2(0, 4)) != null:
+			hit = true
+			break
+	if not crossed or up_hit or not hit or absf(body.position.y + 12.0 - platform.position.y) > 1.0:
+		return []
+	return [crossed, snappedf(body.position.y, 0.01)]

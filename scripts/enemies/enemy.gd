@@ -291,6 +291,8 @@ func hit_heroes_in(rect: Rect2, parryable: bool = true) -> int:
 	for result: Dictionary in get_world_2d().direct_space_state.intersect_shape(query, 8):
 		var hero: Variant = result.get("collider", null)
 		if is_instance_valid(hero) and hero is Hero and not _hit_targets.has(hero):
+			if not _allows_hero_contact(hero):
+				continue
 			var kb := Vector2(current.knockback.x * (1 if hero.global_position.x >= global_position.x else -1), current.knockback.y)
 			# La cible n'est marquée « touchée » que si le coup passe : une frame d'i-frames
 			# ne doit pas immuniser contre toute la durée de l'attaque.
@@ -298,6 +300,7 @@ func hit_heroes_in(rect: Rect2, parryable: bool = true) -> int:
 			info.parryable = parryable
 			if hero.receive_hit(info, self):
 				_hit_targets[hero] = true
+				_accepted_hero_contact(hero)
 				hits += 1
 	# V3.3 : les serviteurs de la Faucheuse pris dans le coup sont touchés aussi (les ennemis ne les visent pas exprès).
 	for node: Node in get_tree().get_nodes_in_group(&"servants"):
@@ -306,12 +309,27 @@ func hit_heroes_in(rect: Rect2, parryable: bool = true) -> int:
 			var skb := Vector2(current.knockback.x * (1 if sv.global_position.x >= global_position.x else -1), current.knockback.y)
 			if sv.receive_hit(DamageInfo.make(damage, current.id, skb, attack_element()), self):
 				_hit_targets[sv] = true
+	# Une sortie réelle reste éligible tant que le coup n'a pas déjà été refusé.
 	if damage > 0:
 		for node: Node in get_tree().get_nodes_in_group(&"heroes"):
 			var hero := node as Hero
-			if hero != null and hero.get_world_2d() == get_world_2d() and not _hit_targets.has(hero):
+			if hero != null and hero.get_world_2d() == get_world_2d() and not _hit_targets.has(hero) \
+					and _allows_hero_melee_evade(hero):
 				hero.check_melee_evade(rect)
 	return hits
+
+
+## Les autres ennemis gardent exactement leur chemin de dégâts.
+func _allows_hero_contact(_hero: Hero) -> bool:
+	return true
+
+
+func _allows_hero_melee_evade(_hero: Hero) -> bool:
+	return true
+
+
+func _accepted_hero_contact(_hero: Hero) -> void:
+	pass
 
 
 func body_rect() -> Rect2:

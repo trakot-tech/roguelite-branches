@@ -4,6 +4,16 @@ extends HeroKit
 ## orientable (8 directions). Pas de mana [P]. Valeurs [T] (prototype J1-a).
 
 const LINK_WINDOW: float = 0.45
+const REPRISE_NOVA_RADIUS: float = 90.0
+const REPRISE_NOVA_DAMAGE: int = 22
+const REPRISE_ECHO_DELAY: float = 5.0 / 60.0
+enum RepriseCast { NONE, GATHER, NOVA, COMBO_BOLT, HOLD_BOLT }
+var _reprise_cast: int = RepriseCast.NONE
+var _reprise_step: int = 0
+var _reprise_window: float = 0.0
+var _reprise_gather: float = 0.0
+var _reprise_echo: Dictionary = {}
+
 ## [D] 11/12 Conseil · P04 B03 (essai, coupé par défaut) : C1 à C4 comptent les tirs vraiment partis après un
 ## nouvel appui (blocage 5 images et recharge inchangés). Le 4e tir (C4) garde 6 dégâts, rayon 5. Le combo casse
 ## après recharge + LINK_WINDOW sans tir, ou sur tir maintenu, esquive, coup reçu, lourde, tirs spéciaux.
@@ -11,7 +21,8 @@ static var pilot_p04: bool = false
 ## P04 B04 (essai, coupé par défaut, seulement avec pilot_p04) : T juste après CCC = F4, si une voie du Mage
 ## est active : le tir lourd du jeu (14), préparé en 12 images. Sans voie : tir lourd normal.
 static var pilot_b04: bool = false
-const PILOT_F4_WINDUP: float = 12.0 / 60.0
+const P04_HEAVY_TIMING := preload("res://scripts/heroes/p04_heavy_timing.gd")
+const PILOT_H3_WINDUP: float = 12.0 / 60.0
 const PROJ_SPEED: float = 260.0
 const PROJ_DAMAGE: int = 6
 const PROJ_COOLDOWN: float = 0.2
@@ -72,7 +83,7 @@ const STAR_LOCK: float = 0.3
 const STAR_IFRAMES: float = 0.4
 const BEAM_ID: StringName = &"rayon_bref_oriente"
 const ATTACK_POSES: Array[StringName] = [
-	&"shot_up", &"shot_down", &"shot_dash_exit", &"beam_cast", &"beam_up", &"beam_down",
+	&"shot_up", &"shot_down", &"shot_dash_exit", &"beam_cast", &"beam_up", &"beam_down", &"zone_cast",
 ]
 const AIM_POSE_THRESHOLD: float = 0.35
 const BEAM_DAMAGE: int = 84
@@ -105,7 +116,10 @@ var _pilot_combo: int = 0
 var _pilot_new_press: bool = false
 var _pilot_since_shot: float = 0.0
 var _pilot_f4: bool = false
+var _pilot_h3: bool = false
 var _pilot_shot_frame: int = -1
+## Sonde de recette : un appel par vrai pas de charge, juste avant le tir.
+var test_charge_sample: Callable
 ## Vrai quand le retour ouvert vient d'un tir lourd lié (C→T) : un T de plus y devient H3 (essai P04).
 var _return_from_heavy: bool = false
 ## Voie du Mage reçue de l'hôte (chez l'invité, dont le héros n'a pas de résumé de progression).
@@ -124,6 +138,12 @@ func clear_links(_hero: Hero = null) -> void:
 	_pilot_combo = 0
 	_pilot_new_press = false
 	_pilot_f4 = false
+	_pilot_h3 = false
+	_reprise_cast = RepriseCast.NONE
+	_reprise_step = 0
+	_reprise_window = 0.0
+	_reprise_gather = 0.0
+	_reprise_echo = {}
 	# _return_from_heavy n'est pas remis ici : cancel_act() appelle clear_links() juste après que le tir lourd l'a posé.
 
 
@@ -141,6 +161,18 @@ func tick_links(hero: Hero, delta: float) -> void:
 	_return_window = maxf(0.0, _return_window - delta)
 	_dash_exit_window = maxf(0.0, _dash_exit_window - delta)
 	_pilot_since_shot += delta
+	_reprise_window = maxf(0.0, _reprise_window - delta)
+	_reprise_gather = maxf(0.0, _reprise_gather - delta)
+	if _reprise_window <= 0.0:
+		_reprise_step = 0
+	if not _reprise_echo.is_empty():
+		_reprise_echo["t"] = float(_reprise_echo["t"]) - delta
+		if hero.state != Hero.State.LOCKED or hero.act != Hero.Act.NONE:
+			_reprise_echo = {}
+		elif float(_reprise_echo["t"]) <= 0.00001:
+			var dir: Vector2 = _reprise_echo["direction"]
+			_reprise_echo = {}
+			_fire_reprise_bolt(hero, dir, true)
 	if hero.intent.attack_pressed and _pilot_shot_frame != Engine.get_physics_frames():
 		_pilot_new_press = true  # l'appui qui vient de faire partir un tir n'est pas compté deux fois
 	if _dash_exit_window <= 0.0:
@@ -157,10 +189,20 @@ func link_state() -> Dictionary:
 		"exit": _dash_exit_window, "exit_direction": _exit_direction}
 	if _perfect_dodge_window > 0.0:
 		links["perfect_dodge"] = _perfect_dodge_window
-	if _pilot_combo > 0 or _pilot_new_press or _pilot_f4:
-		links["pc"] = [_pilot_combo, _pilot_new_press, _pilot_since_shot, _pilot_f4]
+	if _pilot_combo > 0 or _pilot_new_press or _pilot_f4 or _pilot_h3:
+		# L'ancien lecteur attend dans pc[3] l'indicateur commun F4/H3.
+		links["pc"] = [_pilot_combo, _pilot_new_press, _pilot_since_shot, _pilot_f4 or _pilot_h3]
+	if _pilot_h3:
+		links["ch3"] = true
 	if _return_from_heavy and _return_window > 0.0:  # hors du retour, il ne sert à rien : ne pas l'envoyer
 		links["rfh"] = true  # relecture GPT de Bobby (11/12) : sans lui, l'invité recalculait mal le H3
+	if _reprise_cast != RepriseCast.NONE or _reprise_step > 0 or _reprise_gather > 0.0 or not _reprise_echo.is_empty():
+		var echo: Array = []
+		if not _reprise_echo.is_empty():
+			var d: Vector2 = _reprise_echo["direction"]
+			echo = [snappedf(d.x, 0.001), snappedf(d.y, 0.001), roundi(float(_reprise_echo["t"]) * 1000.0)]
+		# Forme compacte (budget d'instantané < 6000 octets) : minuteurs en ms entières, écho [dx, dy, t_ms].
+		links["rm"] = [_reprise_cast, _reprise_step, roundi(_reprise_window * 1000.0), roundi(_reprise_gather * 1000.0), echo]
 	return _store_pose(links)
 
 
@@ -182,8 +224,30 @@ func restore_links(state: Dictionary) -> void:
 	_pilot_combo = clampi(int(pc[0]), 0, 4) if ok and pc[0] is int else 0
 	_pilot_new_press = ok and pc[1] == true
 	_pilot_since_shot = float(pc[2]) if ok and pc[2] is float else 0.0
-	_pilot_f4 = ok and pc[3] == true
+	# ch3 fait foi quand il existe ; les anciennes traces n'avaient que le bit
+	# commun, avec le lien C→T actif pour F4 et absent pour H3.
+	var legacy_finisher: bool = ok and pc[3] == true
+	_pilot_h3 = state.get("ch3", legacy_finisher and not _linked_heavy) == true
+	_pilot_f4 = legacy_finisher and _linked_heavy and not _pilot_h3
 	_return_from_heavy = state.get("rfh", false) == true
+	var reprise: Variant = state.get("rm", [])
+	_reprise_cast = RepriseCast.NONE
+	_reprise_step = 0
+	_reprise_window = 0.0
+	_reprise_gather = 0.0
+	_reprise_echo = {}
+	if reprise is Array and reprise.size() == 5:
+		_reprise_cast = clampi(int(reprise[0]), RepriseCast.NONE, RepriseCast.HOLD_BOLT)
+		_reprise_step = clampi(int(reprise[1]), 0, 3)
+		_reprise_window = clampf(float(reprise[2]) / (1000.0 if reprise[2] is int else 1.0), 0.0, 1.0)
+		_reprise_gather = clampf(float(reprise[3]) / (1000.0 if reprise[3] is int else 1.0), 0.0, 1.0)
+		if reprise[4] is Array and (reprise[4] as Array).size() == 3:
+			var e: Array = reprise[4]
+			_reprise_echo = {"direction": Vector2(float(e[0]), float(e[1])).normalized(),
+				"t": clampf(float(e[2]) / 1000.0, 0.0, REPRISE_ECHO_DELAY)}
+		elif reprise[4] is Dictionary and reprise[4].get("direction") is Vector2:
+			_reprise_echo = {"direction": (reprise[4]["direction"] as Vector2).normalized(),
+				"t": clampf(float(reprise[4].get("t", 0.0)), 0.0, REPRISE_ECHO_DELAY)}
 	_restore_pose(state, ATTACK_POSES)
 
 
@@ -300,8 +364,29 @@ func primary(hero: Hero) -> bool:
 			hero.facing = int(signf(exit_direction.x))
 	_trait_window = PROJ_LOCK + LINK_WINDOW
 	var c4: bool = _pilot_step(hero, empowered or dash_exit or linked_return)
-	var visual_only: bool = hero.predicting or hero.replaying
+	var visual_only: bool = not _reprise_authority(hero)
 	var dir: Vector2 = exit_direction if dash_exit else _cast_direction(hero, visual_only)
+	if not pilot_p04 and not empowered and not dash_exit and not linked_return:
+		var fresh: bool = _pilot_new_press or hero.intent.attack_pressed
+		_pilot_new_press = false
+		_pilot_shot_frame = Engine.get_physics_frames()
+		_reprise_gather = 0.0
+		_reprise_step = _reprise_step + 1 if fresh else 0
+		var double: bool = fresh and _reprise_step >= 3
+		_reprise_window = PROJ_COOLDOWN + LINK_WINDOW if fresh else 0.0
+		if _reprise_step >= 4:
+			_reprise_step = 0
+		_fire_reprise_bolt(hero, dir, false)
+		hero.primary_cd.start(PROJ_COOLDOWN)
+		hero.lock(maxf(PROJ_LOCK, 9.0 / 60.0) if double else PROJ_LOCK, PROJ_MOVE_FACTOR, _shot_pose(dir))
+		if double:
+			_reprise_echo = {"t": REPRISE_ECHO_DELAY, "direction": dir}
+		return true
+	if not pilot_p04:
+		_reprise_step = 0
+		_reprise_window = 0.0
+		_reprise_gather = 0.0
+		_reprise_echo = {}
 	if not visual_only and empowered:
 		_emit_heavy_bolt(hero, dir, false)
 	elif not visual_only:
@@ -319,6 +404,24 @@ func primary(hero: Hero) -> bool:
 	hero.primary_cd.start(PROJ_COOLDOWN)
 	hero.lock(PROJ_LOCK, PROJ_MOVE_FACTOR, &"shot_dash_exit" if dash_exit else _shot_pose(dir))
 	return true
+
+
+func _reprise_authority(hero: Hero) -> bool:
+	return not hero.predicting and not hero.predicted and not hero.replaying and hero.multiplayer.is_server()
+
+
+func _fire_reprise_bolt(hero: Hero, direction: Vector2, echo: bool) -> void:
+	if not _reprise_authority(hero):
+		return
+	var bolt := Projectile.new()
+	var speed: float = PROJ_SPEED + 12.0 * hero.mastery_tier(Hero.RunMastery.Track.PRIMARY)
+	bolt.mastery_owner = hero
+	bolt.pierce = int(hero.stats[&"pierce"])
+	bolt.setup(direction * speed, DamageInfo.from_player(hero.player_slot, PROJ_DAMAGE, &"mage_bolt"),
+		PROJ_LIFETIME * PROJ_SPEED / speed, MAGIC_COLOR)
+	hero.get_parent().add_child(bolt)
+	bolt.global_position = _muzzle(hero)
+	Sfx.play(&"swing", 1.35 if echo else 1.15)
 
 
 func tech(hero: Hero) -> bool:
@@ -423,6 +526,21 @@ func parry_fx(perfect: bool) -> void:
 func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
+	# Combos du 17/12 (CB-20261217-02, GPT de Bobby) : au sol comme en l'air, Triangle bref seul ne fait rien,
+	# Triangle tenu = tir chargé, Triangle après les tirs = nova ou projectile lourd. Plus d'ancien plongeon.
+	if not pilot_p04:
+		var kind: int = RepriseCast.HOLD_BOLT
+		if _reprise_gather > 0.0:
+			kind = RepriseCast.NOVA
+		elif _reprise_window > 0.0 and _reprise_step == 1:
+			kind = RepriseCast.GATHER
+		elif _reprise_window > 0.0 and _reprise_step == 3:
+			kind = RepriseCast.COMBO_BOLT
+		clear_links()
+		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
+		_reprise_cast = kind
+		set_locked_pose(&"zone_cast" if kind in [RepriseCast.GATHER, RepriseCast.NOVA] else _beam_pose(_cast_direction(hero, true)), hero.facing)
+		return true
 	var linked: bool = _trait_window > 0.0
 	var f4: bool = pilot_p04 and pilot_b04 and linked and _pilot_combo == 3 and active_path(hero) != &""
 	# Essai P04 · H3 : T pendant le retour ouvert par un C→T lié = tir lourd du jeu (14) préparé en 12 images.
@@ -431,7 +549,8 @@ func heavy(hero: Hero) -> bool:
 	if hero.is_on_floor():
 		hero.begin_act(Hero.Act.CHARGE, CHARGE_MOVE_FACTOR)
 		_linked_heavy = linked
-		_pilot_f4 = f4 or h3
+		_pilot_f4 = f4
+		_pilot_h3 = h3
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -440,6 +559,9 @@ func heavy(hero: Hero) -> bool:
 func tick_act(hero: Hero, delta: float) -> void:
 	var before: float = hero.act_time
 	hero.act_time += delta
+	if _reprise_cast != RepriseCast.NONE and hero.act == Hero.Act.CHARGE:
+		_tick_reprise_cast(hero, before)
+		return
 	if hero.act == Hero.Act.GUARD:
 		if hero.act_time >= SHIELD_TIME * (1.0 + float(hero.stats[&"shield_time"])):
 			hero.cancel_act()
@@ -449,8 +571,16 @@ func tick_act(hero: Hero, delta: float) -> void:
 			hero.facing = 1 if aimed.x > 0.0 else -1
 		if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 			Sfx.play(&"charged")
-		var windup: float = PILOT_F4_WINDUP if _pilot_f4 else HEAVY_WINDUP
-		if hero.act_time >= CHARGE_MAX or (hero.act_time >= windup and not hero.intent.heavy_held):
+		var windup: float = PILOT_H3_WINDUP if _pilot_h3 else HEAVY_WINDUP
+		var ready: bool = hero.act_time >= windup
+		if pilot_p04 and pilot_b04:
+			var frames := P04_HEAVY_TIMING.FOLLOWUP_FRAMES if _pilot_h3 else P04_HEAVY_TIMING.WINDUP_FRAMES
+			windup = float(frames) / P04_HEAVY_TIMING.TICKS_PER_SECOND
+			ready = P04_HEAVY_TIMING.elapsed_frames(hero.act_time) >= frames
+		var fires: bool = hero.act_time >= CHARGE_MAX or (ready and not hero.intent.heavy_held)
+		if test_charge_sample.is_valid():
+			test_charge_sample.call(hero.act_time, windup, hero.intent.heavy_held, _pilot_f4 or _pilot_h3, fires)
+		if fires:
 			_heavy_shot(hero, hero.act_time >= CHARGE_TIME)
 	elif hero.act == Hero.Act.PLUNGE:
 		if hero.is_on_floor():
@@ -461,6 +591,51 @@ func tick_act(hero: Hero, delta: float) -> void:
 			hero.velocity.y = PLUNGE_SPEED
 	else:
 		hero.cancel_act()
+
+
+func _tick_reprise_cast(hero: Hero, before: float) -> void:
+	var aimed := _manual_direction(hero)
+	if absf(aimed.x) > 0.1:
+		hero.facing = 1 if aimed.x > 0.0 else -1
+	match _reprise_cast:
+		RepriseCast.GATHER:
+			if hero.act_time + 0.00001 >= 10.0 / 60.0:
+				hero.cancel_act()
+				hero.lock(6.0 / 60.0, PROJ_MOVE_FACTOR, &"zone_cast")
+				_reprise_gather = 0.70
+				if not hero.replaying and GameSettings.effects_scale() > 0.0:
+					_fx.append({"pos": hero.global_position, "nova": -1, "t": 0.24})
+		RepriseCast.NOVA:
+			if hero.act_time + 0.00001 >= 5.0 / 60.0:
+				_reprise_nova(hero)
+		RepriseCast.COMBO_BOLT:
+			if hero.act_time + 0.00001 >= 14.0 / 60.0:
+				_heavy_shot(hero, true)
+		RepriseCast.HOLD_BOLT:
+			var charged: bool = hero.act_time + 0.00001 >= CHARGE_TIME
+			if not hero.intent.heavy_held:
+				if charged:
+					_heavy_shot(hero, true)
+				else:
+					hero.cancel_act()
+			elif hero.act_time >= CHARGE_MAX:
+				_heavy_shot(hero, true)
+			elif charged and before < CHARGE_TIME - 0.00001 and _reprise_authority(hero):
+				Sfx.play(&"charged")
+
+
+func _reprise_nova(hero: Hero) -> void:
+	var center := hero.global_position + Vector2(0, -14)
+	hero.cancel_act()
+	hero.lock(0.26, 0.0, &"zone_cast")
+	if _reprise_authority(hero):
+		var info := DamageInfo.from_player(hero.player_slot, REPRISE_NOVA_DAMAGE, &"mage_nova", Vector2(0, -50))
+		Combat.hit_circle(hero, center, REPRISE_NOVA_RADIUS, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
+		Sfx.play(&"break", 0.76)
+	if not hero.replaying:
+		hero.gesture.emit(&"heavy")
+		if GameSettings.effects_scale() > 0.0:
+			_fx.append({"pos": hero.global_position, "nova": 1, "t": 0.44})
 
 
 ## Après un bouclier parfait : tir chargé immédiat, une seule fois.
@@ -475,25 +650,32 @@ func _riposte(hero: Hero) -> bool:
 
 
 func _heavy_shot(hero: Hero, charged: bool) -> void:
+	var track_b4 := hero.act == Hero.Act.CHARGE and Hero.b4_heavy_enabled(HeroData.Kind.MAGE)
 	var linked: bool = _linked_heavy
+	var finish: bool = pilot_p04 and pilot_b04 and _pilot_f4 and not charged
+	var recovery: float = P04_HEAVY_TIMING.recovery_seconds() if pilot_p04 and pilot_b04 and not _pilot_h3 and not charged else HEAVY_LOCK
 	_pilot_f4 = false
 	_pilot_combo = 0
 	_return_from_heavy = linked
 	hero.cancel_act()
 	if linked:
-		_return_window = HEAVY_LOCK + LINK_WINDOW
-	var visual_only: bool = hero.predicting or hero.replaying
+		_return_window = recovery + LINK_WINDOW
+	var visual_only: bool = not _reprise_authority(hero)
 	var dir: Vector2 = _cast_direction(hero, visual_only)
-	hero.lock(HEAVY_LOCK, PROJ_MOVE_FACTOR, _shot_pose(dir))
+	hero.lock(recovery, PROJ_MOVE_FACTOR, _beam_pose(dir) if finish or (charged and not pilot_p04) else _shot_pose(dir))
 	hero.primary_cd.start(PROJ_COOLDOWN)
 	if not hero.replaying:
 		hero.gesture.emit(&"heavy")
+		if finish and GameSettings.effects_scale() > 0.0:
+			_fx.append({"shield": false, "t": FX_TIME})
 	if visual_only:
+		if track_b4:
+			hero.b4_start_mage_bolt(null, PROJ_LIFETIME)
 		return
-	_emit_heavy_bolt(hero, dir, charged)
+	_emit_heavy_bolt(hero, dir, charged, finish, track_b4)
 
 
-func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool) -> void:
+func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool, finish: bool = false, track_b4: bool = false) -> void:
 	var info := DamageInfo.from_player(hero.player_slot, CHARGED_DAMAGE if charged else HEAVY_DAMAGE,
 		&"mage_charged" if charged else &"mage_heavy", Vector2(signf(dir.x) * (160.0 if charged else 80.0), -30.0))
 	info.tag = SabreurKit.GUARD_BREAK
@@ -502,9 +684,11 @@ func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool) -> void:
 	bolt.pierce = int(hero.stats[&"pierce"])
 	bolt.radius = CHARGED_RADIUS if charged else HEAVY_RADIUS
 	bolt.setup(dir * PROJ_SPEED, info, PROJ_LIFETIME, MAGIC_COLOR)
+	if track_b4:
+		hero.b4_start_mage_bolt(bolt, PROJ_LIFETIME)
 	hero.get_parent().add_child(bolt)
 	bolt.global_position = _muzzle(hero)
-	Sfx.play(&"swing", 0.8)
+	Sfx.play(&"break" if finish else &"swing", 0.8)
 
 
 func _plunge_blast(hero: Hero) -> void:
@@ -572,7 +756,18 @@ func tick(hero: Hero, delta: float) -> void:
 	_fx = _fx.filter(func(fx: Dictionary) -> bool: return float(fx["t"]) > 0.0)
 
 
+var _b4_owner: WeakRef
+
+
+func bind_b4_owner(hero: Hero) -> void:
+	_b4_owner = weakref(hero)
+
+
 func clear_pending() -> void:
+	var owner: Hero = _b4_owner.get_ref() as Hero if _b4_owner != null else null
+	if owner != null and owner.kit == self:
+		owner.b4_clear_mage_bolt()
+	_b4_owner = null
 	clear_links()
 	_target_id = 0
 	_pending.clear()
@@ -581,8 +776,8 @@ func clear_pending() -> void:
 
 func draw(hero: Hero) -> void:
 	var f: float = hero.facing
-	if not hero.sprite_drawn:  # grimoire géométrique (repli sans planche)
-		hero.draw_rect(Rect2(f * 7 - (0 if f > 0 else 6), -17, 6, 7), Color(0.45, 0.3, 0.6))
+	if not hero.sprite_drawn:  # point de magie, pas de grimoire dessiné en repli
+		hero.draw_circle(Vector2(f * 10, -16), 2.0, MAGIC_COLOR)
 	if hero.riposte_time > 0.0:
 		hero.draw_arc(Vector2(0, -38), 3.0, 0.0, TAU, 8, MAGIC_COLOR, 2.0)
 	if hero.state == Hero.State.DODGE:  # téléportation : halo le long du trajet
@@ -602,6 +797,9 @@ func draw(hero: Hero) -> void:
 	for blast: Dictionary in _pending:
 		hero.draw_arc(hero.to_local(blast["pos"]), ZONE_RADIUS, 0.0, TAU, 32, Color(MAGIC_COLOR, 0.8), 1.0)
 	for fx: Dictionary in _fx:
+		if fx.has("nova"):
+			_draw_reprise_nova(hero, fx)
+			continue
 		if fx.has("shield"):
 			hero.draw_arc(Vector2(0, -15), SHIELD_RADIUS + (8.0 if fx["shield"] else 3.0), 0.0, TAU, 28, Color(1, 1, 1, 0.9), 3.0)
 			continue
@@ -615,6 +813,31 @@ func draw(hero: Hero) -> void:
 				hero.draw_line(start, end, Color.WHITE, 2.0)
 		else:
 			hero.draw_circle(hero.to_local(fx["pos"]), float(fx.get("r", ZONE_RADIUS)), Color(MAGIC_COLOR, 0.45))
+
+
+func _draw_reprise_nova(hero: Hero, fx: Dictionary) -> void:
+	var effects := GameSettings.effects_scale()
+	if effects <= 0.0:
+		return
+	var gather: bool = int(fx["nova"]) < 0
+	var time: float = clampf(float(fx["t"]) / (0.24 if gather else 0.44), 0.0, 1.0)
+	var radius: float = 26.0 if gather else lerpf(REPRISE_NOVA_RADIUS, 31.0, time * time)
+	var center: Vector2 = hero.to_local(fx["pos"])
+	var violet := Color(0.76, 0.48, 0.96, effects * time)
+	var ivory := Color(1.0, 0.84, 0.65, effects * time)
+	for i: int in range(8):
+		var arc := PackedVector2Array()
+		for j: int in range(10):
+			var angle: float = (float(i) + lerpf(0.08, 0.92, float(j) / 9.0)) * PI / 4.0
+			arc.append(center + Vector2(cos(angle) * radius, sin(angle) * radius * 0.19))
+		hero.draw_polyline(arc, violet, 2.0)
+		var m := arc[4]
+		var point := Vector2.from_angle((float(i) + 0.5) * PI / 4.0)
+		hero.draw_line(m, m + Vector2(point.x * 6.0, point.y * 2.0) + Vector2(0, -3), ivory, 1.0)
+		if i in [0, 2, 5]:
+			var g := m + Vector2(0, -3.0 - 8.0 * (1.0 - time))
+			hero.draw_polyline(PackedVector2Array([g + Vector2(-4, 2), g + Vector2(0, -4),
+				g + Vector2(4, 2), g + Vector2(0, 5), g + Vector2(-4, 2)]), ivory, 1.0)
 
 
 func net_state() -> Dictionary:

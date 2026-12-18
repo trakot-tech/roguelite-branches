@@ -1,5 +1,7 @@
 class_name FumeeExport
 extends Node
+
+const P04_PREVIEW := preload("res://scripts/core/production04_preview.gd")
 ## Fumée des exports, activée explicitement depuis MainMenu.
 
 const SETTLE_FRAMES: int = 180
@@ -13,6 +15,7 @@ var _bot: HeroBot
 var _path: Array[StringName] = []
 var _step: int = 0
 var _boss_defeated: bool = false
+var _production04_defeated_id: String = ""
 var _waiting_for_cave: bool = false
 var _secret: Variant = null
 var _frames: int = 0
@@ -182,7 +185,8 @@ func _plan_room() -> void:
 	if room == BiomeLayout.FORET_EXIT:
 		_boss_defeated = arena.run.get("biome_boss_defeated", "") == "boss_esprit"
 	elif room == BiomeLayout.EXIT:
-		_boss_defeated = arena.run.get("biome_boss_defeated", "") == "boss_geolier"
+		_production04_defeated_id = String(arena.run.get("biome_boss_defeated", ""))
+		_boss_defeated = _production04_defeated_id == "boss_geolier"
 	elif room == BiomeLayout.CRETES_EXIT:
 		_boss_defeated = arena.run.get("biome_boss_defeated", "") == "boss_souverain"
 		if not puits.get("final", false):
@@ -362,6 +366,14 @@ func _finish(issue: String, checkpoint: Dictionary = {}) -> void:
 		"memory_start_bytes": _memory_start if _memory_start > 0 else null,
 		"memory_peak_bytes": _memory_peak if _memory_peak > 0 else null,
 		"checkpoint": checkpoint}
+	if arena.production04_profile_active:
+		result["profile_active"] = true
+		result["profile_flags"] = P04_PREVIEW.applied_flags(arena)
+		result["boss_id"] = _production04_defeated_id
+		var log_entries := arena.world.expedition_log
+		result["outcome"] = log_entries[-1].get("outcome", "") if not log_entries.is_empty() else ""
+		if is_instance_valid(_bot):
+			result["bot_actions"] = _bot.action_frames
 	if puits.get("final", false):
 		result["biome"] = "final"
 		result["final_combat_seconds"] = _seconds(_final_combat_frames) if _final_combat_frames >= 0 else null

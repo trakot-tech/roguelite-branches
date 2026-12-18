@@ -213,7 +213,7 @@ func test_burn_relic_and_immunity() -> void:
 	await frames(5)
 	pacify(g)
 	h.intent.attack_pressed = true
-	await frames(3)
+	await frames(6)
 	var hp_after_hit: int = g.health.hp
 	t.check(g.has_status(&"brulure"), "Braise captive : un vrai coup du Sabreur enflamme la cible")
 	await frames(150)
@@ -247,11 +247,11 @@ func test_echo_and_chain_guard() -> void:
 		h.intent.attack_pressed = true
 		await frames(24)
 	await frames(30)
-	var direct: int = 8 + 9 + 16 + 8
+	var direct: int = SabreurKit.combo_total()
 	dealt[0] = hp0 - g.health.hp
 	echoes[0] = h.echo_count
-	t.check(echoes[0] == 4 and dealt[0] >= direct + RelicEffects.ECHO_DAMAGE,
-		"Echo de frappe : 4 vraies touches -> une onde differee en plus (%d degats pour %d directs)" % [dealt[0], direct])
+	t.check(echoes[0] == 7 and dealt[0] >= direct + RelicEffects.ECHO_DAMAGE,
+		"Echo de frappe : 7 vrais contacts (seuil à 4) -> une onde differee en plus (%d degats pour %d directs)" % [dealt[0], direct])
 	# Garde-fou : un coup secondaire (derived) ne redéclenche aucun effet.
 	var before: int = h.echo_count
 	var d := DamageInfo.from_player(1, 1, &"t")
@@ -284,7 +284,7 @@ func test_blade_relic_on_finisher() -> void:
 		await frames(5)
 		pacify(g)
 		var hp0: int = g.health.hp
-		for i: int in 3:
+		for i: int in 4:
 			h.intent.attack_pressed = true
 			await frames(24)
 		await frames(40)

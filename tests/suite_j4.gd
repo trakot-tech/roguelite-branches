@@ -21,6 +21,8 @@ func run(runner: Node) -> void:
 	await test_prediction_never_has_authority()
 	await test_visual_offset_smoothing()
 	await test_host_input_queue()
+	await test_host_stale_inputs_do_not_advance_ack()
+	await test_host_watchdog_before_first_ack()
 	await test_extended_input_after_lost_packet()
 	await test_guest_cannot_accelerate()
 	await test_guest_invulnerability_uses_host_time()
@@ -178,6 +180,102 @@ func test_host_input_queue() -> void:
 	var moved: float = g.global_position.x - gx
 	t.check(net._last_applied_seq == 7 and vx > 20.0 and moved > 1.5 * vx / Engine.physics_ticks_per_second,
 		"File d'intentions : paquet perdu -> pas comble (2 pas pour la sequence 7, %.1f px)" % moved)
+	net.mode = NetSync.Mode.SOLO
+	arena.queue_free()
+	await frames(2)
+
+
+func test_host_stale_inputs_do_not_advance_ack() -> void:
+	var arena: TestArena = ARENA_SCENE.instantiate()
+	arena.start_encounter = &"refuge"
+	t.add_child(arena)
+	await frames(2)
+	var guest := arena.spawn_guest(&"mage")
+	await frames(5)
+	var net := arena.net
+	net.set_physics_process(false)
+	for child: Node in net.get_children():
+		if child is NetSnapshotPump:
+			child.set_physics_process(false)
+	guest.set_physics_process(false)
+	net.mode = NetSync.Mode.HOST
+	net._reset_input_tracking()
+	# Paquets normaux : ACK 1 (saut) puis entrée suivante maintenue, sans lancer un autre peer.
+	# La fixture fixe seulement l'intention et la péremption, puis utilise les deux chemins physiques réels.
+	var delta := 1.0 / Engine.physics_ticks_per_second
+	net._rpc_input(PackedFloat32Array([1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
+	net._physics_process(delta)
+	net._guest_peer = 123
+	net._last_input_ms = Time.get_ticks_msec() - NetSync.INPUT_STALE_MS - 1
+	guest.health.grant_invulnerability(0.10)
+	var before := guest.movement_state()
+	var entry_velocity: Vector2 = before[1]
+	var stationary := before.duplicate(true)
+	stationary[1] = Vector2(0.0, entry_velocity.y)
+	for ignored: int in range(8):
+		net._physics_process(delta)
+		guest._physics_process(delta)
+		await frames(1)
+	t.check(entry_velocity.y < 0.0 and absf(entry_velocity.x) > 0.0 and net._last_applied_seq == 1 and guest.input_driven
+		and guest.movement_state() == stationary,
+		"CB30 : seul l'élan horizontal commandé s'arrête ; position, chute et autres états ne bougent pas sous le même ACK")
+	t.check(not guest.health.is_invulnerable(),
+		"CB27 : les protections de dégâts expirent au temps réel de l'hôte pendant l'attente")
+	t.check(not guest.intent.jump_pressed and guest.intent.move == 0.0,
+		"CB27 : aucune ancienne commande maintenue ni ancien front ne subsiste en attente")
+	net._guest_peer = 0  # appels fixture directs : l'expéditeur de RPC vaut 0 hors connexion
+	net._rpc_input(PackedFloat32Array([1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]))
+	net._guest_peer = 123
+	net._physics_process(delta)
+	t.check(net._last_applied_seq == 2 and guest.global_position != stationary[0],
+		"CB27 : la première nouvelle entrée valide fait repartir exactement l'ACK")
+	# Témoin de l'impulsion d'un coup : la neutralisation ne détruit pas le recul.
+	guest.state = Hero.State.HURT
+	guest.velocity = Vector2(-85.0, -57.0)
+	var impact_position := guest.global_position
+	var impact_velocity := guest.velocity
+	net._last_input_ms = Time.get_ticks_msec() - NetSync.INPUT_STALE_MS - 1
+	net._physics_process(delta)
+	guest._physics_process(delta)
+	t.check(net._last_applied_seq == 2 and guest.global_position == impact_position and guest.velocity == impact_velocity,
+		"CB30 : sans nouvel ordre, le recul reçu reste mémorisé sans déplacer le héros")
+	net._guest_peer = 0
+	net.mode = NetSync.Mode.SOLO
+	arena.queue_free()
+	await frames(2)
+
+
+func test_host_watchdog_before_first_ack() -> void:
+	var arena: TestArena = ARENA_SCENE.instantiate()
+	arena.start_encounter = SectorDefs.START
+	t.add_child(arena)
+	await frames(2)
+	var guest := arena.spawn_guest(&"mage")
+	await frames(5)
+	var net := arena.net
+	net.set_physics_process(false)
+	for child: Node in net.get_children():
+		if child is NetSnapshotPump:
+			child.set_physics_process(false)
+	guest.set_physics_process(false)
+	net.mode = NetSync.Mode.HOST
+	net._reset_input_tracking()
+	net._guest_peer = 321
+	net._guest_token = "cb33-fixture"
+	net._last_input_ms = Time.get_ticks_msec() - NetSync.INPUT_STALE_MS - 1
+	guest.global_position += Vector2(0.0, -72.0)
+	guest.velocity = Vector2(0.0, -60.0)
+	var start := guest.global_position
+	var delta := 1.0 / Engine.physics_ticks_per_second
+	net._physics_process(delta)
+	guest._physics_process(delta)
+	t.check(net.guest_connected() and net._last_applied_seq == -1 and guest.global_position == start
+		and guest.input_driven, "CB33 : pas de chute sans premier ACK")
+	net._input_ack_clock_ms = Time.get_ticks_msec() - NetSync.INPUT_ACK_TIMEOUT_MS - 1
+	net._physics_process(delta)
+	t.check(not net.guest_connected() and guest.absent and net._last_applied_seq == -1
+		and net._guest_token == "cb33-fixture" and net.reserve_left() > 0.0,
+		"CB33 : le délai sans premier ACK libère le transport, pas la place")
 	net.mode = NetSync.Mode.SOLO
 	arena.queue_free()
 	await frames(2)

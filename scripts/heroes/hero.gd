@@ -30,6 +30,19 @@ const ATTACK_BUFFER: float = 0.2
 const HEAVY_BUFFER: float = 0.12
 ## Action tenue par le kit pendant un verrou (V2.2) ; CHARGE = coup lourd armé, PLUNGE = attaque plongeante.
 enum Act { NONE, CHARGE, PLUNGE, GUARD, QUICK, ULTIMATE }
+enum B4Defense { GUARD, DODGE, ZONE, ULTIMATE }
+
+const B4_PREPARATION: int = 10
+const B4_MELEE_RECOVERY: int = 11
+const B4_MAGE_RECOVERY: int = 8
+const B4_REFUSED_TICKS: int = 7
+var _b4_preparation: int = 0
+var _b4_recovery: int = 0
+var _b4_refused := Vector4i.ZERO
+var _b4_bolt: WeakRef
+var _b4_bolt_generation: int = 0
+var _b4_mage_unlock_frame: int = -1
+var _b4_predicted_flight: int = 0
 ## Parade (V2.2) : fenêtre parfaite du début, courte protection ensuite (attaque à plusieurs images), riposte offerte.
 const PARRY_PERFECT: float = 0.15
 const PARRY_TIME: float = 0.3
@@ -68,6 +81,20 @@ var _revive_target: Hero
 
 var intent := HeroIntent.new()
 var state: State = State.NORMAL
+## Corde (Puits Cloisons) : zone où les pieds peuvent grimper (vide = aucune corde dans la salle).
+## Posée par l'arène au chargement de la salle, chez l'hôte comme chez l'invité.
+var rope: Rect2 = Rect2()
+## Sens de la sortie en haut de la corde (+1 : vers la droite).
+var rope_exit_dir: int = 1
+var on_rope: bool = false
+## Corde de la salle courante, posée par l'arène : vaut aussi pour un héros créé après le chargement (invité tardif).
+static var sector_rope: Rect2 = Rect2()
+var _rope_exit_time: float = 0.0
+const ROPE_EXIT_TIME := 0.4
+const ROPE_SPEED := 146.0
+const ROPE_TOP_IMPULSE := 232.0
+const ROPE_TOP_PUSH := 90.0
+const ROPE_RELEASE_PUSH := 110.0
 var facing: int = 1
 var combo_step: int = 0
 var primary_cd := Cooldown.new()
@@ -108,6 +135,15 @@ var _jump_buffer: float = 0.0
 var _attack_buffer: float = 0.0
 ## Game Feel V2 · M02 (essai SabreurKit.pilot_m02) : vrai si le coup léger en mémoire a été appuyé avant la lourde.
 var _attack_first: bool = false
+const B3_INPUT_TICKS := 12
+const B3_PRIMARY := 1
+const B3_HEAVY := 2
+var _b3_inputs: Array[int] = []
+var _b3_head_ticks: int = 0
+var _b3_in_heavy: bool = false
+# Le second appui promu ne peut pas repousser son échéance par répétition.
+var _b3_promoted: bool = false
+var _b3_dodge_c: bool = false
 var _combo_window: float = 0.0
 var _lock_time: float = 0.0
 var _lock_move_factor: float = 1.0
@@ -155,6 +191,9 @@ var _dodge_struck: Dictionary = {}
 const DODGE_STRIKE_DAMAGE: int = 8
 var afflictions: Dictionary = {}
 var _affliction_clock: float = 0.0
+# Mêmes horloges quand plusieurs pas d’entrées sont rattrapés dans une seule image hôte.
+var _remote_affliction_frame: int = -1
+var _remote_guard_frame: int = -1
 var _affliction_view: int = 0
 ## Parades réussies, parfaites comptées à part : l'invité en déduit ses retours (son, éclat, vibration).
 var parries: int = 0
@@ -224,6 +263,8 @@ func enter_biome_room(at: Vector2) -> void:
 
 
 func _reset_entrance_motion() -> void:
+	_clear_b3_inputs()
+	_b4_reset()
 	state = State.NORMAL
 	act = Act.NONE
 	riposte_time = 0.0
@@ -317,6 +358,7 @@ func set_absent(value: bool) -> void:
 		_attack_buffer = 0.0
 		_heavy_buffer = 0.0
 		_attack_first = false
+		_clear_b3_inputs()
 	else:
 		add_to_group(&"heroes")
 		collision_layer = Combat.HERO_MASK
@@ -354,10 +396,12 @@ func receive_hit(info: DamageInfo, source: Node) -> bool:
 	reset_combo()
 	_attack_buffer = 0.0
 	_heavy_buffer = 0.0
+	_clear_b3_inputs()
 	cancel_act()
 	_cancel_revive()
 	hurt.emit(info)
 	if health.is_dead():
+		_b4_reset()
 		state = State.DEAD
 		revive_progress = 0.0
 		velocity = Vector2(info.knockback.x * 0.5, -120.0)
@@ -490,10 +534,21 @@ func movement_state() -> Array:
 		act_target, _interact_was_held]
 	if is_instance_valid(kit):
 		var links: Dictionary = kit.link_state()
+		var b4 := _b4_links()
+		if not b4.is_empty():
+			links["b4_heavy"] = b4
 		if ultimate_charge >= ULTIMATE_CHARGE_MAX:
 			links["ult_full"] = true
 		if _attack_first:
 			links["m02_af"] = true
+		if _b3_input_on() and (not _b3_inputs.is_empty() or _b3_in_heavy):
+			links["b3_input"] = [_b3_inputs.duplicate(), _b3_head_ticks, _b3_in_heavy, _b3_promoted]
+		if _b3_input_on() and _b3_dodge_c:
+			links["b3_dodge_c"] = true
+		if on_rope:
+			links["rope"] = true
+		if _rope_exit_time > 0.0:
+			links["rope_exit"] = _rope_exit_time
 		if not links.is_empty():
 			movement.append(links)
 	return movement
@@ -543,6 +598,12 @@ func set_movement_state(m: Array) -> void:
 		var payload: Variant = m[33] if m.size() > 33 else null
 		var links: Dictionary = payload if payload is Dictionary else {}
 		_attack_first = links.get("m02_af", false) == true
+		on_rope = links.get("rope", false) == true
+		var exit_left: Variant = links.get("rope_exit", 0.0)
+		_rope_exit_time = float(exit_left) if exit_left is float or exit_left is int else 0.0
+		_restore_b3_inputs(links.get("b3_input"))
+		_b3_dodge_c = _b3_input_on() and links.get("b3_dodge_c", false) == true
+		_b4_restore_links(links.get("b4_heavy"))
 		kit.restore_links(links)
 		if predicted:
 			# Seul le seuil influe sur le mouvement prédit. Les anciens états l'omettent.
@@ -573,6 +634,30 @@ func _process(delta: float) -> void:
 		if visual_offset.length() < 0.25:
 			visual_offset = Vector2.ZERO
 		queue_redraw()
+
+
+## Image hôte SANS pas autorisé pour l’invité présent : remplace health.tick(delta).
+## Ne traite ni intention, ni gravité, ni attaque. Les protections/dégâts actifs suivent
+## le temps hôte même lorsque le prochain paquet n’est pas encore arrivé.
+func tick_remote_input_silence(delta: float) -> void:
+	if not input_driven or absent or data == null or predicted or predicting or replaying:
+		return
+	health.tick(delta)
+	_tick_authoritative_afflictions(delta)
+	if act == Act.GUARD:
+		if state == State.DEAD:
+			cancel_act()
+		else:
+			_tick_guard_act(delta)
+
+
+func _tick_guard_act(delta: float) -> void:
+	if input_driven and not predicted and not predicting and not replaying:
+		var frame := Engine.get_physics_frames()
+		if _remote_guard_frame == frame:
+			return
+		_remote_guard_frame = frame
+	kit.tick_act(self, delta)
 
 
 func step(delta: float) -> void:
@@ -610,17 +695,27 @@ func step(delta: float) -> void:
 	if intent.jump_pressed:
 		_jump_buffer = data.jump_buffer
 	var m02: bool = _m02_on()
-	if intent.attack_pressed or (intent.attack_held and kit.allows_hold_fire()):
-		if m02 and intent.attack_pressed and _heavy_buffer <= 0.0:
-			_attack_first = true
-		_attack_buffer = ATTACK_BUFFER
+	var b3: bool = _b3_input_on()
+	if b3:
+		_sample_b3_inputs()
+	else:
+		if intent.attack_pressed or (intent.attack_held and kit.allows_hold_fire()):
+			if m02 and intent.attack_pressed and _heavy_buffer <= 0.0:
+				_attack_first = true
+			_attack_buffer = ATTACK_BUFFER
+			# Les contacts de la chaîne normale du Sabreur sont différés.
+			# Un front pendant une ouverture légère doit survivre jusqu'à
+			# la fin de son verrou, sans allonger les fenêtres des autres kits.
+			if kit is SabreurKit and not SabreurKit.pilot_p04 and intent.attack_pressed:
+				_attack_buffer = (kit as SabreurKit).reprise_buffer(self, delta, _attack_buffer)
+		if intent.heavy_pressed:
+			if m02 and _attack_buffer <= 0.0:
+				_attack_first = false
+			_heavy_buffer = ATTACK_BUFFER if m02 else HEAVY_BUFFER
 
-	if intent.heavy_pressed:
-		if m02 and _attack_buffer <= 0.0:
-			_attack_first = false
-		_heavy_buffer = ATTACK_BUFFER if m02 else HEAVY_BUFFER
-
-	if state == State.DEAD or state == State.HURT:
+	if _rope_step(delta):
+		pass  # sur la corde : ni attaque, ni esquive, ni gravité
+	elif state == State.DEAD or state == State.HURT:
 		_process_passive(delta)
 	elif state == State.DODGE:
 		_process_dodge(delta)
@@ -629,21 +724,23 @@ func step(delta: float) -> void:
 	else:
 		var interact_tap: bool = intent.interact_held and not _interact_was_held
 		if state == State.NORMAL and interact_tap and kit.can_execute(self) and kit.execute(self):
-			pass  # V3 : B exécute un ennemi achevable ; sinon B garde son rôle habituel
+			_clear_b3_inputs()  # V3 : B exécute un ennemi achevable ; sinon B garde son rôle habituel
 		elif state == State.NORMAL and intent.interact_held and absf(intent.move) <= 0.5 and try_start_revive():
-			pass
+			_clear_b3_inputs()
 		elif intent.dodge_pressed and try_dodge():
-			pass
+			_clear_b3_inputs()
 		elif intent.guard_pressed and try_guard():
-			pass
+			_clear_b3_inputs()
 		elif intent.ultimate_pressed and try_ultimate():
-			pass
+			_clear_b3_inputs()
 		elif intent.tech_pressed and try_tech():
-			pass
+			_clear_b3_inputs()
 		elif (intent.voie_pressed or intent.voie_haut_pressed) and try_voie(intent.voie_haut_pressed):
-			pass
+			_clear_b3_inputs()
 		elif intent.zone_pressed and try_zone():
-			pass
+			_clear_b3_inputs()
+		elif b3:
+			_dispatch_b3_attack()
 		elif _heavy_buffer > 0.0 and state == State.NORMAL and not (m02 and _attack_first and _attack_buffer > 0.0) \
 				and kit.heavy(self):
 			_heavy_buffer = 0.0
@@ -651,8 +748,10 @@ func step(delta: float) -> void:
 			_attack_buffer = 0.0
 		if state != State.DODGE and state != State.REVIVING:
 			_process_move(delta)
-			if act != Act.NONE:
-				kit.tick_act(self, delta)
+			if act == Act.GUARD:
+				_tick_guard_act(delta)
+			elif act != Act.NONE:
+				_b4_try_timed_act(delta)
 	var touchdown := not is_on_floor() and velocity.y > 0.0
 	move_and_slide()
 	if not predicting and not replaying:
@@ -661,7 +760,56 @@ func step(delta: float) -> void:
 		elif touchdown and is_on_floor() and art.pose_snapshot() >= 0:
 			art.play_pose(&"land", HeroArt.LAND_TIME)
 	_interact_was_held = intent.interact_held
+	if _b4_preparation > 0 or _b4_recovery > 0 or _b4_refused != Vector4i.ZERO or _b4_predicted_flight > 0:
+		_b4_finish_step()
 	queue_redraw()
+
+
+## Corde : Haut pour l'attraper quand les pieds sont dans la zone, Haut/Bas pour grimper, Saut pour lâcher.
+## Arrivé en haut, le héros est lancé vers la margelle (rope_exit_dir). Renvoie vrai tant qu'il grimpe.
+func _rope_step(delta: float) -> bool:
+	var zone: Rect2 = rope if rope.has_area() else sector_rope
+	if _rope_exit_time > 0.0:
+		# Élan de sortie maintenu jusqu'à la margelle, même avec Haut seul.
+		_rope_exit_time = maxf(0.0, _rope_exit_time - delta)
+		velocity.x = float(rope_exit_dir) * maxf(absf(velocity.x), ROPE_TOP_PUSH)
+		if is_on_floor() and velocity.y >= 0.0:
+			_rope_exit_time = 0.0
+	if not zone.has_area() or state != State.NORMAL or dialogue_lock or intent.talking:
+		on_rope = false
+		return false
+	var inside: bool = zone.grow(1.0).has_point(global_position)
+	if not on_rope:
+		if not inside or intent.aim.y > -0.5 or velocity.y < -1.0:
+			return false
+		on_rope = true
+		_jump_buffer = 0.0
+		_coyote = 0.0
+	if not inside:
+		on_rope = false
+		return false
+	global_position.x = zone.get_center().x
+	if _jump_buffer > 0.0:
+		on_rope = false
+		_jump_buffer = 0.0
+		var side: int = signi(int(signf(intent.move))) if absf(intent.move) > 0.2 else facing
+		facing = side if side != 0 else facing
+		velocity = Vector2(ROPE_RELEASE_PUSH * facing, -data.jump_velocity * 0.5)
+		return true
+	var climb: float = clampf(intent.aim.y, -1.0, 1.0)
+	if absf(climb) < 0.3:
+		climb = 0.0
+	velocity = Vector2(0.0, climb * ROPE_SPEED)
+	_attack_buffer = 0.0
+	_heavy_buffer = 0.0
+	if climb < 0.0 and global_position.y <= zone.position.y + 2.0:
+		on_rope = false
+		facing = rope_exit_dir
+		velocity = Vector2(ROPE_TOP_PUSH * rope_exit_dir, -ROPE_TOP_IMPULSE)
+		_rope_exit_time = ROPE_EXIT_TIME
+	elif climb > 0.0 and is_on_floor():
+		on_rope = false
+	return true
 
 
 ## Conversation avec un PNJ : aucune commande ne passe (sauf le drapeau de conversation lui-même), tampons de saut et
@@ -674,6 +822,7 @@ func _freeze_for_dialogue() -> void:
 	_jump_buffer = 0.0
 	_attack_buffer = 0.0
 	_heavy_buffer = 0.0
+	_clear_b3_inputs()
 	cancel_act()
 	velocity.x = 0.0
 
@@ -898,6 +1047,8 @@ func committed() -> bool:
 
 ## Technique rapide : recharge à l'appui, perdue si elle est interrompue (comme l'ultime).
 func try_tech() -> bool:
+	if _b4_on() and _b4_recovery_locked():
+		return false
 	if committed() or not tech_cd.is_ready():
 		return false
 	cancel_act()
@@ -915,6 +1066,8 @@ func try_tech() -> bool:
 
 ## V3.4b — bouton de voie (compétences actives de la Faucheuse) : le kit gère ses propres recharges.
 func try_voie(high: bool = false) -> bool:
+	if _b4_on() and _b4_recovery_locked():
+		return false
 	if committed():
 		return false
 	if not kit.voie(self, high):
@@ -1002,6 +1155,8 @@ func ultimate_ready() -> bool:
 
 
 func try_ultimate() -> bool:
+	if _b4_blocks_defense(B4Defense.ULTIMATE):
+		return false
 	# La prédiction dépense sa copie du seuil plein, restaurée à chaque réconciliation.
 	if ((predicted or replaying) and not predicting) or not is_instance_valid(kit):
 		return false
@@ -1024,6 +1179,8 @@ func try_ultimate() -> bool:
 
 ## La défense peut annuler le verrou d'une attaque, comme l'esquive. La recharge part à l'appui.
 func try_guard() -> bool:
+	if _b4_blocks_defense(B4Defense.GUARD):
+		return false
 	if committed() or not guard_cd.is_ready():
 		return false
 	cancel_act()
@@ -1039,6 +1196,8 @@ func try_guard() -> bool:
 
 ## La zone peut annuler le verrou d'une attaque de base, pas une esquive.
 func try_zone() -> bool:
+	if _b4_blocks_defense(B4Defense.ZONE):
+		return false
 	if state == State.DODGE or committed() or not zone_cd.is_ready():
 		return false
 	# Le palier éventuellement gagné par cette zone s'applique à la prochaine.
@@ -1056,6 +1215,8 @@ func try_zone() -> bool:
 
 ## L'esquive peut annuler le verrou d'une attaque. Une seule esquive aérienne par saut.
 func try_dodge() -> bool:
+	if _b4_blocks_defense(B4Defense.DODGE):
+		return false
 	var spare: bool = false
 	if not dodge_cd.is_ready():
 		if dodge_spare <= 0 or state == State.DODGE:
@@ -1125,6 +1286,142 @@ func _body_rect() -> Rect2:
 	return Rect2(_body_collision.global_position - shape.size / 2.0, shape.size)
 
 
+# B4 — autorisé uniquement sur le natif et sous les deux pilotes du kit.
+# L'argument optionnel permet de couvrir le profil Web sans lui permettre de déroger à l'OS.
+static func b4_heavy_enabled(kind: int, web_profile: bool = false) -> bool:
+	if OS.has_feature("web") or web_profile:
+		return false
+	match kind:
+		HeroData.Kind.SABREUR:
+			return SabreurKit.pilot_p04 and SabreurKit.pilot_b04
+		HeroData.Kind.MAGE:
+			return MageKit.pilot_p04 and MageKit.pilot_b04
+		HeroData.Kind.FAUCHEUSE:
+			return FaucheuseKit.pilot_p04 and FaucheuseKit.pilot_b04
+	return false
+
+
+func _b4_on() -> bool:
+	return data != null and b4_heavy_enabled(data.kind)
+
+
+func _b4_blocks_defense(action: B4Defense) -> bool:
+	if not _b4_on():
+		return false
+	var allowed_held := intent.heavy_held and action in [B4Defense.GUARD, B4Defense.DODGE]
+	var blocked := _b4_recovery_locked() or (act == Act.CHARGE and (_b4_preparation > 0 or not allowed_held))
+	if blocked:
+		# Une mémoire bornée n'est pas une file. Aucun code ne rejoue cet appui.
+		_b4_refused[action] = B4_REFUSED_TICKS
+	return blocked
+
+
+func _b4_recovery_locked() -> bool:
+	return _b4_recovery > 0 or _b4_predicted_flight > 0 or _b4_live_bolt() != null \
+		or _b4_mage_unlock_frame > Engine.get_physics_frames()
+
+
+func _b4_live_bolt() -> Projectile:
+	return _b4_bolt.get_ref() as Projectile if _b4_bolt != null else null
+
+
+## Appelé au départ d'une lourde préparée du Mage. Aucun projectile n'est créé en prédiction.
+func b4_start_mage_bolt(bolt: Projectile, lifetime: float) -> void:
+	if not _b4_on() or not kit is MageKit:
+		return
+	(kit as MageKit).bind_b4_owner(self)
+	b4_clear_mage_bolt()
+	if bolt == null:
+		# Borne locale conservative, remplacée par chaque instantané autoritaire.
+		_b4_predicted_flight = ceili(lifetime * Engine.physics_ticks_per_second) + 2
+		return
+	_b4_bolt = weakref(bolt)
+	bolt.flight_resolved.connect(_b4_mage_bolt_resolved.bind(_b4_bolt_generation), CONNECT_ONE_SHOT)
+	bolt.tree_exiting.connect(_b4_mage_bolt_discarded.bind(_b4_bolt_generation), CONNECT_ONE_SHOT)
+
+
+func b4_clear_mage_bolt() -> void:
+	_b4_bolt_generation += 1
+	_b4_bolt = null
+	_b4_predicted_flight = 0
+	_b4_mage_unlock_frame = -1
+	if data != null and data.kind == HeroData.Kind.MAGE:
+		_b4_recovery = 0
+
+
+func _b4_mage_bolt_resolved(_hit: bool, generation: int) -> void:
+	if generation != _b4_bolt_generation or _b4_bolt == null:
+		return
+	_b4_bolt = null
+	if not is_dead() and _b4_on():
+		# Le projectile tourne après Hero et NetSync. L'échéance absolue résiste
+		# aussi aux multiples pas d'intentions réseau effectués dans la même image.
+		_b4_mage_unlock_frame = Engine.get_physics_frames() + B4_MAGE_RECOVERY
+
+
+func _b4_mage_bolt_discarded(generation: int) -> void:
+	if generation == _b4_bolt_generation and _b4_bolt != null:
+		# Retrait explicite avant résolution (changement de secteur, nettoyage).
+		b4_clear_mage_bolt()
+
+
+func _b4_try_timed_act(delta: float) -> void:
+	var release := act == Act.CHARGE and _b4_on() and data.kind != HeroData.Kind.MAGE
+	kit.tick_act(self, delta)
+	# Un coup terminé quitte CHARGE et pose un verrou ; une annulation sans coup
+	# (perte du sol) rend directement NORMAL. Pas de re-timing des effets du kit.
+	if release and act == Act.NONE and state == State.LOCKED:
+		_b4_recovery = B4_MELEE_RECOVERY
+
+
+func _b4_finish_step() -> void:
+	_b4_preparation = maxi(_b4_preparation - 1, 0)
+	_b4_recovery = maxi(_b4_recovery - 1, 0)
+	if _b4_predicted_flight > 0:
+		_b4_predicted_flight -= 1
+		if _b4_predicted_flight == 0:
+			_b4_recovery = B4_MAGE_RECOVERY - 1
+	for action: int in range(4):
+		# Appui mémorisé sur son image et au plus six autres.
+		_b4_refused[action] = maxi(_b4_refused[action] - 1, 0)
+
+
+func _b4_reset() -> void:
+	b4_clear_mage_bolt()
+	_b4_preparation = 0
+	_b4_recovery = 0
+	_b4_refused = Vector4i.ZERO
+
+
+func _b4_links() -> Array:
+	if not _b4_on():
+		return []
+	var recovery := maxi(_b4_recovery, _b4_mage_unlock_frame - Engine.get_physics_frames() - 1)
+	var bolt := _b4_live_bolt()
+	var flight := maxi(1, ceili(bolt.lifetime * Engine.physics_ticks_per_second)) if bolt != null else _b4_predicted_flight
+	if _b4_preparation > 0 or recovery > 0 or _b4_refused != Vector4i.ZERO or flight > 0:
+		var result: Array = [_b4_preparation, recovery, _b4_refused]
+		if flight > 0:
+			result.append(flight)
+		return result
+	return []
+
+
+func _b4_restore_links(raw: Variant) -> void:
+	_b4_reset()
+	if not _b4_on() or not raw is Array or not raw.size() in [3, 4]:
+		return
+	if not raw[0] is int or not raw[1] is int or not raw[2] is Vector4i:
+		return
+	_b4_preparation = clampi(raw[0], 0, B4_PREPARATION)
+	_b4_recovery = clampi(raw[1], 0, B4_MELEE_RECOVERY)
+	_b4_refused = (raw[2] as Vector4i).clamp(Vector4i.ZERO, Vector4i.ONE * B4_REFUSED_TICKS)
+	if kit is MageKit:
+		(kit as MageKit).bind_b4_owner(self)
+		if raw.size() == 4 and raw[3] is int:
+			_b4_predicted_flight = clampi(raw[3], 0, Engine.physics_ticks_per_second * 2)
+
+
 ## Appelé par le kit : immobilise partiellement le héros pendant une attaque.
 func lock(duration: float, move_factor: float, pose: StringName = &"", pose_facing: int = 0) -> void:
 	state = State.LOCKED
@@ -1136,6 +1433,8 @@ func lock(duration: float, move_factor: float, pose: StringName = &"", pose_faci
 
 ## Début d'une action tenue : le kit la suit dans tick_act() jusqu'à lock() ou cancel_act().
 func begin_act(id: Act, move_factor: float) -> void:
+	if id == Act.CHARGE and _b4_on():
+		_b4_preparation = B4_PREPARATION
 	reset_combo()
 	act = id
 	act_time = 0.0
@@ -1144,6 +1443,8 @@ func begin_act(id: Act, move_factor: float) -> void:
 
 ## Abandonne l'action tenue, sans coup (esquive, coup reçu, dialogue…).
 func cancel_act() -> void:
+	if act == Act.CHARGE:
+		_b4_preparation = 0
 	if is_instance_valid(kit):
 		kit.clear_links(self)
 	if act == Act.NONE:
@@ -1202,8 +1503,7 @@ func _tick_timers(delta: float) -> void:
 			state = State.NORMAL
 	riposte_time = maxf(riposte_time - delta, 0.0)
 	slow_time = maxf(slow_time - delta, 0.0)
-	if not predicting and not replaying:
-		_tick_afflictions(delta)
+	_tick_authoritative_afflictions(delta)
 	if _drop_time > 0.0:
 		_drop_time -= delta
 		if _drop_time <= 0.0:
@@ -1400,6 +1700,17 @@ func _afflict(element: StringName) -> void:
 		afflictions[element] = float(AFFLICTIONS[element]["time"])
 
 
+func _tick_authoritative_afflictions(delta: float) -> void:
+	if predicting or replaying:
+		return
+	if input_driven and not predicted:
+		var frame := Engine.get_physics_frames()
+		if _remote_affliction_frame == frame:
+			return
+		_remote_affliction_frame = frame
+	_tick_afflictions(delta)
+
+
 func _tick_afflictions(delta: float) -> void:
 	if afflictions.is_empty() or state == State.DEAD or absent:
 		afflictions.clear()
@@ -1428,6 +1739,7 @@ func _affliction_damage(amount: int, id: StringName) -> void:
 	hurt.emit(info)
 	if health.hp == 0:
 		afflictions.clear()
+		_b4_reset()
 		state = State.DEAD
 		revive_progress = 0.0
 		velocity = Vector2(0.0, -120.0)
@@ -1512,6 +1824,138 @@ func _dodge_strike() -> void:
 			e.receive_hit(DamageInfo.from_player(player_slot, DODGE_STRIKE_DAMAGE, &"esquive_offensive"), self)
 
 
-## Game Feel V2 · M02 : essai du Sabreur seulement (lourde gardée 12 images comme le coup léger, ordre des appuis respecté).
+## M02 : extension à la Faucheuse dans B3, jamais au tir maintenu du Mage.
 func _m02_on() -> bool:
-	return SabreurKit.pilot_m02 and kit is SabreurKit
+	return SabreurKit.pilot_m02 and (kit is SabreurKit or (kit is FaucheuseKit and _b3_input_on()))
+
+
+func _b3_input_on() -> bool:
+	if kit is SabreurKit:
+		return SabreurKit.pilot_p04 and SabreurKit.pilot_b04
+	if kit is FaucheuseKit:
+		return FaucheuseKit.pilot_p04 and FaucheuseKit.pilot_b04
+	return kit is MageKit and MageKit.pilot_p04 and MageKit.pilot_b04
+
+
+func _clear_b3_inputs() -> void:
+	_b3_inputs.clear()
+	_b3_head_ticks = 0
+	_b3_in_heavy = false
+	_b3_promoted = false
+	_b3_dodge_c = false
+
+
+func _restore_b3_inputs(raw: Variant) -> void:
+	_clear_b3_inputs()
+	if not _b3_input_on() or not raw is Array or raw.size() != 4:
+		return
+	var actions: Variant = raw[0]
+	if not actions is Array or not raw[1] is int or not raw[2] is bool or not raw[3] is bool:
+		return
+	var max_pending := 1 if raw[2] else 2
+	if actions.size() > max_pending or raw[1] < 0 or raw[1] > B3_INPUT_TICKS:
+		return
+	if actions.is_empty() != (raw[1] == 0) or (raw[3] and actions.is_empty()):
+		return
+	for kind: Variant in actions:
+		if not kind is int or kind not in [B3_PRIMARY, B3_HEAVY]:
+			return
+	_b3_inputs.assign(actions)
+	_b3_head_ticks = raw[1]
+	_b3_in_heavy = raw[2]
+	# CB18 envoyait déjà ce bit. Il ne suspend plus le temps en réception.
+	_b3_promoted = raw[3]
+
+
+func _sample_b3_inputs() -> void:
+	if _b3_in_heavy and state == State.NORMAL and act not in [Act.CHARGE, Act.PLUNGE]:
+		_b3_in_heavy = false
+	if state not in [State.NORMAL, State.DODGE]:
+		_b3_dodge_c = false
+	# La tête avance à chaque pas réel, y compris si le coup précédent bloque
+	# encore. Le second commence à vieillir dès le départ du premier.
+	if not _b3_inputs.is_empty():
+		_b3_head_ticks -= 1
+		if _b3_head_ticks <= 0 or (kit is MageKit and _b3_inputs[0] == B3_HEAVY and _heavy_buffer <= 0.0):
+			_b3_inputs.clear()
+			_b3_head_ticks = 0
+			_b3_promoted = false
+		elif kit is MageKit and _heavy_buffer <= 0.0:
+			# La lourde Mage utilise son budget natif même si elle attend derrière C.
+			_b3_inputs.erase(B3_HEAVY)
+	# De vrais fronts seulement ; C prioritaire en cas de simultanéité.
+	if intent.attack_pressed:
+		if state == State.DODGE:
+			_b3_dodge_c = true
+		else:
+			_enqueue_b3_input(B3_PRIMARY)
+	if intent.heavy_pressed:
+		_enqueue_b3_input(B3_HEAVY)
+
+
+func _enqueue_b3_input(kind: int) -> void:
+	var capacity := 1 if _b3_in_heavy or act in [Act.CHARGE, Act.PLUNGE] else 2
+	var mage_heavy := kind == B3_HEAVY and kit is MageKit
+	# Le nouveau front du même bouton remplace son propre front en attente,
+	# sauf un second appui déjà promu dont le délai ne peut pas repartir.
+	if not _b3_inputs.is_empty() and _b3_inputs.back() == kind:
+		if _b3_inputs.size() > 1 or not _b3_promoted:
+			if mage_heavy:
+				_heavy_buffer = HEAVY_BUFFER
+			if _b3_inputs.size() == 1:
+				_b3_head_ticks = B3_INPUT_TICKS
+		return
+	if _b3_inputs.size() >= capacity:
+		return
+	if mage_heavy:
+		_heavy_buffer = HEAVY_BUFFER
+	if _b3_inputs.is_empty():
+		_b3_head_ticks = B3_INPUT_TICKS
+	_b3_inputs.append(kind)
+
+
+func _dispatch_b3_attack() -> void:
+	if _b3_dodge_c:
+		var exit_window := float(kit.link_state().get("exit", 0.0))
+		if exit_window > 0.0 and state == State.NORMAL:
+			var exit_ready := not (kit is MageKit and riposte_time <= 0.0 and not primary_cd.is_ready())
+			if exit_ready:
+				# Représenter le vrai front d'origine seulement le temps de résoudre
+				# le coup de sortie natif. Le Mage lit ce front dans tick_links :
+				# delta nul, donc aucun changement de cadence ni de durée de fenêtre.
+				var current_edge := intent.attack_pressed
+				intent.attack_pressed = true
+				if kit is MageKit:
+					kit.tick_links(self, 0.0)
+				var started := try_primary()
+				intent.attack_pressed = current_edge
+				if started:
+					_b3_dodge_c = false
+					return
+			# Un C indisponible ne doit pas gaspiller la fenêtre du premier T
+			# en file. Sans ce T, le C garde sa réservation native inchangée.
+			if _b3_inputs.is_empty() or _b3_inputs[0] != B3_HEAVY:
+				return
+		else:
+			_b3_dodge_c = false
+	if _b3_inputs.is_empty():
+		# La cadence de tir maintenu reste celle du kit, sans front fictif
+		# ni dernier tir mémorisé après le relâchement.
+		if intent.attack_held and kit.allows_hold_fire():
+			try_primary()
+		return
+	if state != State.NORMAL:
+		return
+	var kind := _b3_inputs[0]
+	var started := try_primary() if kind == B3_PRIMARY else kit.heavy(self)
+	if not started:
+		return
+	_b3_inputs.pop_front()
+	_b3_head_ticks = 0 if _b3_inputs.is_empty() else B3_INPUT_TICKS
+	_b3_in_heavy = kind == B3_HEAVY
+	_b3_promoted = not _b3_inputs.is_empty()
+	if _b3_in_heavy:
+		# La lourde a pris la sortie, donc pas de C rétroactif après sa récupération.
+		_b3_dodge_c = false
+		if kit is MageKit:
+			_heavy_buffer = 0.0

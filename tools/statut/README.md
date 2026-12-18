@@ -9,7 +9,7 @@ les exécutions GitHub Actions et les dépôts Git locaux. Il écrit
 
 Depuis la racine du dépôt, sur le serveur Linux avec Python 3.9 ou plus récent,
 la base de fuseaux horaires du système, Git, `pgrep`, `ps` et `gh` authentifié
-pour le dépôt privé.
+pour le dépôt de travail.
 
 ```sh
 mkdir -p "$HOME/.local/bin"

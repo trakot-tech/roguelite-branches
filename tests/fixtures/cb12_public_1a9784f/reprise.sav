@@ -1,0 +1,467 @@
+{
+"body": "{
+\"biome_layout\": {
+\"arrival\": Vector2(80, 280),
+\"entry\": \"arrival\",
+\"fingerprint\": \"0306b2f10f3b9b59cad035db3f0f34dfa78ea6cac74e8f0872c5456aeebcd2c0\",
+\"room\": \"organica_attente\",
+\"seed\": 2018335095,
+\"terrain\": {
+\"c\": \"8da258085cb74761\",
+\"p\": \"site:organica_attente\",
+\"passage\": 0,
+\"v\": 1
+},
+\"version\": 1
+},
+\"conflict\": {},
+\"entry\": \"arrival\",
+\"flow\": \"biomes\",
+\"gen\": {},
+\"guest_earned\": Array[StringName]([]),
+\"guest_token\": \"\",
+\"heroes\": {
+1: {
+\"bonus\": Array[StringName]([]),
+\"cds\": Array[float]([0.0, 0.0, 0.0]),
+\"d\": 0.0,
+\"echo\": 0,
+\"hero\": &\"sabreur\",
+\"hp\": 100,
+\"mastery\": Array[int]([0, 0, 0]),
+\"member_seed\": 2481078639127827706,
+\"relics\": Array[StringName]([]),
+\"souls\": [],
+\"tech\": &\"\",
+\"ultimate\": {
+\"charge\": 0.0,
+\"id\": &\"tempete_de_lames\",
+\"remaining\": 0.0
+},
+\"z\": 0.0,
+\"zd\": 0.0
+}
+},
+\"mode\": \"solo\",
+\"run\": {
+\"biome\": \"biome_organica\",
+\"boss_faction\": \"\",
+\"boss_id\": \"boss_final\",
+\"brume\": [],
+\"corruption\": 0,
+\"defeat_run_id\": \"407a66105e8710963cc9245edf70a94f\",
+\"expedition\": 1,
+\"extended_route_version\": 1,
+\"map_mode\": \"j8\",
+\"organica\": {
+\"applied\": Array[Dictionary]([]),
+\"destroyed\": {},
+\"heart_wounds\": {},
+\"memory\": {},
+\"monsters\": {
+\"monsters\": {
+1: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 1,
+\"species\": &\"assimile\",
+\"stage\": 0
+},
+2: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 1,
+\"species\": &\"parasite\",
+\"stage\": 0
+},
+3: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 2,
+\"species\": &\"gueule\",
+\"stage\": 0
+},
+4: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 2,
+\"species\": &\"parasite\",
+\"stage\": 0
+},
+5: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 3,
+\"species\": &\"parasite\",
+\"stage\": 0
+},
+6: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 3,
+\"species\": &\"sangsue\",
+\"stage\": 0
+},
+7: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 4,
+\"species\": &\"anticorps\",
+\"stage\": 0
+},
+8: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 4,
+\"species\": &\"oeil\",
+\"stage\": 0
+},
+9: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 4,
+\"species\": &\"oeil\",
+\"stage\": 0
+},
+10: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 4,
+\"species\": &\"assimile\",
+\"stage\": 0
+},
+11: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 5,
+\"species\": &\"tisseur\",
+\"stage\": 0
+},
+12: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 5,
+\"species\": &\"gardien\",
+\"stage\": 0
+},
+13: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 5,
+\"species\": &\"gardien\",
+\"stage\": 0
+},
+14: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 5,
+\"species\": &\"assimile\",
+\"stage\": 0
+},
+15: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 6,
+\"species\": &\"tisseur\",
+\"stage\": 0
+},
+16: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 6,
+\"species\": &\"gardien\",
+\"stage\": 0
+},
+17: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 6,
+\"species\": &\"sangsue\",
+\"stage\": 0
+},
+18: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 7,
+\"species\": &\"genitrice\",
+\"stage\": 0
+},
+19: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 7,
+\"species\": &\"tisseur\",
+\"stage\": 0
+},
+20: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 8,
+\"species\": &\"sangsue\",
+\"stage\": 0
+},
+21: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 8,
+\"species\": &\"oeil\",
+\"stage\": 0
+},
+22: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 8,
+\"species\": &\"assimile\",
+\"stage\": 0
+},
+23: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 8,
+\"species\": &\"gardien\",
+\"stage\": 0
+},
+24: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 9,
+\"species\": &\"tisseur\",
+\"stage\": 0
+},
+25: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 9,
+\"species\": &\"oeil\",
+\"stage\": 0
+},
+26: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 9,
+\"species\": &\"gardien\",
+\"stage\": 0
+},
+27: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 10,
+\"species\": &\"devoreur\",
+\"stage\": 0
+},
+28: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 10,
+\"species\": &\"oeil\",
+\"stage\": 0
+},
+29: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 11,
+\"species\": &\"gueule\",
+\"stage\": 0
+},
+30: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 11,
+\"species\": &\"genitrice\",
+\"stage\": 0
+},
+31: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 11,
+\"species\": &\"assimile\",
+\"stage\": 0
+},
+32: {
+\"events\": 0,
+\"fate\": &\"vivant\",
+\"room\": 11,
+\"species\": &\"devoreur\",
+\"stage\": 0
+}
+},
+\"next\": 33,
+\"wounds\": {}
+},
+\"pending\": -1,
+\"plan\": {
+\"entry\": 0,
+\"exit\": 11,
+\"links\": Array[Dictionary]([{
+\"from\": 0,
+\"kind\": &\"artery\",
+\"to\": 6
+}, {
+\"from\": 6,
+\"kind\": &\"artery\",
+\"to\": 3
+}, {
+\"from\": 3,
+\"kind\": &\"artery\",
+\"to\": 7
+}, {
+\"from\": 7,
+\"kind\": &\"artery\",
+\"to\": 1
+}, {
+\"from\": 1,
+\"kind\": &\"artery\",
+\"to\": 10
+}, {
+\"from\": 10,
+\"kind\": &\"artery\",
+\"to\": 8
+}, {
+\"from\": 8,
+\"kind\": &\"artery\",
+\"to\": 2
+}, {
+\"from\": 2,
+\"kind\": &\"artery\",
+\"to\": 9
+}, {
+\"from\": 9,
+\"kind\": &\"artery\",
+\"to\": 11
+}, {
+\"from\": 6,
+\"kind\": &\"detour\",
+\"to\": 4
+}, {
+\"from\": 4,
+\"kind\": &\"detour\",
+\"to\": 3
+}, {
+\"from\": 6,
+\"kind\": &\"artery\",
+\"to\": 5
+}, {
+\"from\": 0,
+\"kind\": &\"shortcut\",
+\"to\": 10
+}, {
+\"from\": 3,
+\"kind\": &\"valve\",
+\"to\": 8
+}]),
+\"rooms\": Array[Dictionary]([{
+\"heart\": &\"\"
+}, {
+\"heart\": &\"\"
+}, {
+\"heart\": &\"\"
+}, {
+\"heart\": &\"nerveux\"
+}, {
+\"heart\": &\"\"
+}, {
+\"heart\": &\"\"
+}, {
+\"heart\": &\"\"
+}, {
+\"heart\": &\"symbiotique\"
+}, {
+\"heart\": &\"\"
+}, {
+\"heart\": &\"\"
+}, {
+\"heart\": &\"mutant\"
+}, {
+\"heart\": &\"\"
+}])
+},
+\"positions\": {
+0: {
+\"feet\": Vector2(412, 160),
+\"room\": 0
+}
+},
+\"seed\": 2367622647,
+\"variants\": Array[int]([1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0]),
+\"version\": 1
+},
+\"organica_stock_version\": 1,
+\"organica_web_preview\": true,
+\"path\": [\"refuge\", \"organica_attente\"],
+\"phenomena\": {},
+\"phenomena_seen\": [],
+\"public_cretes\": true,
+\"public_final\": true,
+\"public_foret\": true,
+\"puits_room_state\": {
+\"organica_attente\": {
+\"offers\": Array[Dictionary]([])
+}
+},
+\"rooms_visited\": {
+\"organica_attente\": true
+},
+\"route\": \"\",
+\"supernatural_intro\": false,
+\"techniques_before\": 0,
+\"trouvailles\": {}
+},
+\"saved_at\": \"2026-12-13T08:44:21\",
+\"sector\": &\"organica_attente\",
+\"sector_version\": 1,
+\"world\": {
+\"amber_progress\": 0,
+\"chief_defeats\": {
+&\"cretes\": 0,
+&\"puits\": 0
+},
+\"conflicts_resolved\": 0,
+\"content_end_returns\": 0,
+\"corruption\": {
+\"A\": 10,
+\"B\": 20
+},
+\"discoveries\": Array[String]([]),
+\"expedition_log\": Array[Dictionary]([]),
+\"expeditions_completed\": 0,
+\"expeditions_started\": 1,
+\"factions\": {
+&\"cretes\": {
+\"strength\": 12,
+\"water\": 18
+},
+&\"puits\": {
+\"strength\": 12,
+\"water\": 70
+}
+},
+\"fallen_members\": Array[Dictionary]([]),
+\"hautcreux_completed\": 0,
+\"history\": Array[Dictionary]([]),
+\"last_attacker\": &\"\",
+\"mist_progress\": 0,
+\"phenomena_witnessed\": 0,
+\"prototype_content_end\": false,
+\"relations\": {
+&\"cretes\": {
+\"debt\": 0,
+\"grudge\": 0
+},
+&\"puits\": {
+\"debt\": 0,
+\"grudge\": 0
+}
+},
+\"supernatural_intro_pending\": false,
+\"supernatural_intro_seen\": false,
+\"techniques_unlocked\": Array[StringName]([]),
+\"tension\": 0,
+\"tier_boss_defeats\": 0,
+\"witness_log\": Array[Dictionary]([]),
+\"world_seed\": 2018335095
+}
+}",
+"check": 3659504936,
+"format": 1,
+"kind": "reprise"
+}

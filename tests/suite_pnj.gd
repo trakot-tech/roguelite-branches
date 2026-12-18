@@ -4,6 +4,8 @@ extends RefCounted
 ## monde, PNJ intouchables (aucun effet sur le camp), conversation à l'action (ouverture, suite, fermeture, Échap),
 ## héros immobile pendant la boîte, textes mesurés dans la boîte (texte normal et agrandi).
 
+## PNJ historiques du premier palier (les PNJ du Refuge vivant ont leur propre suite : suite_refuge_pnj.gd).
+const CORE: Array[StringName] = [&"vernelle", &"cabre", &"lisandre", &"neve", &"tracelin"]
 const ARENA_SCENE: PackedScene = preload("res://scenes/arena/test_arena.tscn")
 const SABREUR: HeroData = preload("res://data/heroes/sabreur.tres")
 
@@ -56,9 +58,9 @@ func free_arena(arena: Node) -> void:
 # --- Planches ---------------------------------------------------------------------------------
 
 func test_sheets() -> void:
-	t.check(NetSync.PROTOCOL == 11, "Réseau : protocole 11 (jauge et choix de l'ultime ; npc, conversation et profil invité conservés)")
+	t.check(NetSync.PROTOCOL == 12, "Réseau : protocole 12 (jauge et choix de l'ultime ; npc, conversation et profil invité conservés)")
 	var rows_expected: Dictionary = {&"vernelle": 5, &"cabre": 4, &"lisandre": 4, &"neve": 4, &"tracelin": 4}
-	for id: StringName in NpcDefs.ORDER:
+	for id: StringName in CORE:
 		var sheet: Texture2D = NpcDefs.texture(NpcDefs.sheet_path(id))
 		var por: Texture2D = NpcDefs.texture(NpcDefs.portrait_path(id))
 		t.check(sheet != null and sheet.get_size() == Vector2(576, 64 * int(rows_expected[id])),
@@ -131,7 +133,7 @@ func test_data() -> void:
 	t.check(keys_ok, "Répliques : toutes les conditions sont comprises %s" % str(bad))
 	t.check(format_ok, "Répliques : 1 à 3 lignes de 60 caractères au plus par boîte")
 	t.check(react_ok, "Répliques : chaque réaction existe dans la planche du PNJ")
-	for id: StringName in NpcDefs.ORDER:
+	for id: StringName in CORE:
 		var amb: int = 0
 		for e: Dictionary in NpcLines.for_npc(id):
 			if (e["quand"] as Dictionary).is_empty():
@@ -157,7 +159,7 @@ func test_line_selection() -> void:
 	# 1re rencontre : au refuge, la 1re expédition vient d'être comptée (expeditions_started = 1).
 	var w := world_at(1)
 	var firsts: Array[String] = []
-	for id: StringName in NpcDefs.ORDER:
+	for id: StringName in CORE:
 		firsts.append(pick(w, id))
 	t.check(firsts == ["vernelle.premiere.accueil", "cabre.premiere.accueil", "lisandre.premiere.accueil", "neve.premiere.accueil",
 		"tracelin.premiere.accueil"], "Répliques : 1re rencontre -> accueil de chaque PNJ %s" % str(firsts))
@@ -166,7 +168,7 @@ func test_line_selection() -> void:
 	t.check(reps == ["vernelle.premiere.repete"], "Répliques : reparler pendant la visite -> « repete » %s" % str(reps))
 	# Aucune réplique du surnaturel à la 1re expédition (ni dans aucune liste de reprise).
 	var leak: bool = false
-	for id: StringName in NpcDefs.ORDER:
+	for id: StringName in CORE:
 		for e: Dictionary in NpcLines.for_npc(id):
 			if (e["quand"] as Dictionary).get("surnaturel_vu", false) == true and NpcLines.matches(e, ctx):
 				leak = true

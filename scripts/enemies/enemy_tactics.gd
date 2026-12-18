@@ -34,6 +34,10 @@ const STACK_MARGIN: float = 0.35
 ## Une bête refusée n'annule rien : elle n'a pas encore annoncé son coup, elle se tient à distance.
 static var pressure_pilot: bool = false
 const PILOT_SPECIES: Array[StringName] = [&"rat_geant", &"loup", &"sanglier"]
+const PRESSURE_RIPOSTE_FRAMES := 21
+const PRESSURE_MAX_WAIT_FRAMES := 150
+const PRESSURE_TICKS_PER_SECOND := 60.0
+const PRESSURE_STRIKE_META := &"p04_pressure_strike"
 
 const BIT_ALERT: int = 1
 const BIT_GUARD: int = 2
@@ -115,13 +119,46 @@ static func is_pilot(node: Object) -> bool:
 	return pressure_pilot and node is Beast and PILOT_SPECIES.has((node as Beast).species)
 
 
+## Horloge locale à chaque héros et à son World2D. Le début d'ACTIVE compte
+## même pour un coup évité ; un vrai contact tardif protège à partir du contact.
+static func note_pressure_strike(attacker: Beast) -> void:
+	if not is_pilot(attacker):
+		return
+	var world := Combat.world_of(attacker)
+	for node: Node in attacker.get_tree().get_nodes_in_group(&"heroes"):
+		var h := node as Hero
+		if h != null and not h.is_dead() and Combat.in_world(world, h) \
+				and (h == attacker.target or _zone_covers(attacker, _hero_rect(h))):
+			note_pressure_contact(attacker, h)
+
+
+static func note_pressure_contact(attacker: Beast, hero: Hero) -> void:
+	var world := Combat.world_of(attacker)
+	if is_pilot(attacker) and Combat.in_world(world, hero):
+		hero.set_meta(PRESSURE_STRIKE_META, [world.get_instance_id(), attacker.get_instance_id(), Engine.get_physics_frames()])
+
+
+static func pressure_riposte_pending(hero: Hero, attacker: Beast) -> bool:
+	var world := Combat.world_of(hero)
+	if not is_pilot(attacker) or not Combat.in_world(world, attacker):
+		return false
+	var stamp: Array = hero.get_meta(PRESSURE_STRIKE_META, [])
+	return stamp.size() == 3 and stamp[0] == world.get_instance_id() and stamp[1] != attacker.get_instance_id() \
+		and Engine.get_physics_frames() - int(stamp[2]) < PRESSURE_RIPOSTE_FRAMES
+
+
 ## P04 · B05 : la bête pilote peut-elle annoncer ce coup ? Mêmes règles que le grunt, plus :
 ## celle qui attend depuis le plus longtemps le même héros passe en premier.
 static func may_start_beast(attacker: Beast, spec: AttackSpec) -> bool:
+	return turn_free(attacker) and pressure_spec_safe(attacker, spec)
+
+
+## Éligibilité du coup, hors ordre de file : aucune priorité si ce coup n'est pas sûr.
+static func pressure_spec_safe(attacker: Beast, spec: AttackSpec) -> bool:
 	var hero := attacker.target
 	if hero == null:
 		return true
-	if not turn_free(attacker):
+	if pressure_riposte_pending(hero, attacker):
 		return false
 	if _crosses_busy_hero(attacker, hero, spec):
 		return false
@@ -143,7 +180,8 @@ static func _crosses_busy_hero(attacker: Beast, hero: Hero, spec: AttackSpec = n
 		if other == hero or not Combat.in_world(world, other) or absf(other.global_position.y - attacker.global_position.y) > 40.0:
 			continue
 		var along: float = (other.global_position.x - from) * dir
-		if along > 0.0 and along <= reach and melee_busy_on(other, attacker) >= MAX_MELEE_PER_HERO:
+		if along > 0.0 and along <= reach and (pressure_riposte_pending(other, attacker) \
+				or melee_busy_on(other, attacker) >= MAX_MELEE_PER_HERO):
 			return true
 	return false
 
@@ -158,8 +196,14 @@ static func turn_free(attacker: Beast) -> bool:
 	var world := Combat.world_of(attacker)
 	for node: Node in attacker.get_tree().get_nodes_in_group(&"enemies"):
 		var b := node as Beast
-		if b != null and b != attacker and is_pilot(b) and b.is_alive() and b.target == hero \
-				and b.pressure_wait > attacker.pressure_wait and Combat.in_world(world, b):
+		if b == null or b == attacker or not is_pilot(b) or not b.is_alive() or b.target != hero \
+				or not Combat.in_world(world, b):
+			continue
+		var candidate := b.pressure_ready_spec()
+		if candidate == null or not pressure_spec_safe(b, candidate):
+			continue
+		if attacker.pressure_queue_since < 0 or b.pressure_queue_since < attacker.pressure_queue_since \
+				or (b.pressure_queue_since == attacker.pressure_queue_since and b.get_instance_id() < attacker.get_instance_id()):
 			return false
 	return true
 

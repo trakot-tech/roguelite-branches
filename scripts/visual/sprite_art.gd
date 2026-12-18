@@ -81,7 +81,7 @@ static func voie_mask() -> Texture2D:
 static func frame_source(id: StringName, anim: StringName, t: float) -> Rect2:
 	var fs: Vector2i = SpriteCatalog.SHEETS[id]["frame"]
 	var info := anim_info(id, anim)
-	return Rect2(float(frame_index(id, anim, t) * fs.x), float(int(info["row"]) * fs.y), float(fs.x), float(fs.y))
+	return Rect2(float((int(info.get("col", 0)) + frame_index(id, anim, t)) * fs.x), float(int(info["row"]) * fs.y), float(fs.x), float(fs.y))
 
 
 static func draw_flash(ci: CanvasItem, id: StringName, dst: Rect2, src: Rect2, overlay: Color) -> void:

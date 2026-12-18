@@ -1,0 +1,9 @@
+# Verrou de sauvegarde pendant une session native
+
+Deux instances natives récentes du jeu ne peuvent pas ouvrir le même dossier de sauvegarde sur un même ordinateur. Le menu refuse la seconde avant les écritures de partie et avant les cartons de démarrage. « Nouveau monde » demande aussi un verrou avant de toucher au dossier. Le verrou est rendu lors du retour au menu ou de la fermeture. Sur un même ordinateur, l'hôte et l'invité peuvent jouer avec des dossiers différents en lançant par exemple l'invité avec `--join=127.0.0.1 --save-dir=…`. Le dossier par défaut reste `user://save`.
+
+Le verrou ne crée aucun fichier. Il réserve deux emplacements TCP parmi trois, uniquement sur l'adresse IPv4 de boucle locale. Il n'accepte et n'émet aucune connexion. La réservation est exclusive entre instances du jeu et est libérée par l'OS dès que le processus se termine, y compris après un arrêt brutal. Deux ports indisponibles pour une autre raison donnent un refus prudent. Le chemin est ramené à une adresse locale absolue et les liens reconnus par Godot sont résolus. Ce n'est pas un verrou entre machines, entre conteneurs réseau distincts, pour des alias non résolus par Godot, ni avec un ancien binaire ne participant pas au mécanisme.
+
+Le Web est volontairement inchangé. Deux onglets d'une même origine peuvent viser la même sauvegarde IndexedDB : ce lot ne fournit pas d'exclusion entre onglets et ne valide pas ce cas.
+
+Recette Linux (Godot importé) : `python3 tools/run_cb29_session_lock.py`. Elle isole les données du jeu et les dossiers de test. Vérifier également `bash tools/run_net_tests.sh --smoke-progression` sur le candidat. Une recette native Windows reste nécessaire avant de conclure sur l'exécutable Windows. Référence moteur : [TCPServer](https://github.com/godotengine/godot/blob/master/core/io/tcp_server.cpp) et [configuration Winsock](https://github.com/godotengine/godot/blob/master/drivers/windows/net_socket_winsock.cpp).

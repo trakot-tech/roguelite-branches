@@ -39,7 +39,7 @@ func run(runner: Node) -> void:
 	await test_pause_menu_gamepad()
 	await test_prompts_follow_device()
 	await test_dev_mode_gates_test_arenas()
-	test_host_address_is_local_only()
+	await test_host_address_is_local_only()
 	await test_session_log_written()
 	await test_discovery_survives_crash_then_abandon()
 	await test_host_journal_has_no_address()
@@ -641,11 +641,30 @@ func test_host_address_is_local_only() -> void:
 	var ips := NetSync.local_ipv4()
 	var all_private: bool = ips.all(func(a: String) -> bool: return a.begins_with("10.") or a.begins_with("192.168.") or a.begins_with("172."))
 	t.check(all_private, "Hebergement : seules des adresses IPv4 LOCALES sont affichees (%s), jamais presentees comme publiques" % ", ".join(ips))
-	var about := MainMenu.ABOUT_TEXT
-	t.check(about.contains("En solo ou à deux") and about.contains("Puits oubliés") and about.contains("Crêtes brisées")
-		and about.contains("Forêt engloutie") and about.contains("PROVISOIRES") and about.contains("ouvrir la Retenue et affronter le Veilleur.")
-		and about.contains("le jeu par Internet n'a pas encore été vérifié"),
-		"Présentation de la démo : trois biomes en solo ou à deux, visuels provisoires, Retenue et Veilleur, Internet non vérifié")
+	var dir := ROOT.path_join("menu_about")
+	wipe(dir)
+	var menu := await new_menu(false, dir)
+	var about_screen: Control = menu._screens[&"about"]
+	var join_screen: Control = menu._screens[&"join"]
+	for web: bool in [true, false]:
+		var platform := "Web" if web else "PC"
+		var about := MainMenu.ABOUT_TEXT % [HowToPlay.ROUTE, HowToPlay.HEROES, HowToPlay.platform_text(web)]
+		t.check(about.contains("Puits oubliés") and about.contains("Crêtes brisées") and about.contains("Forêt engloutie")
+			and about.contains("Les graphismes et les sons sont provisoires")
+			and about.contains("ouvrir la Retenue et affronter le Veilleur."),
+			"Présentation %s : trois biomes, visuels et sons provisoires, Retenue et Veilleur" % platform)
+		var play_mode := "solo uniquement" if web else "en solo ou en coop à deux"
+		t.check(about.contains(play_mode), "Présentation %s : %s" % [platform, play_mode])
+		if web == OS.has_feature("web"):
+			var labels := about_screen.find_children("*", "Label", true, false)
+			t.check(labels.any(func(label: Label) -> bool: return label.text.begins_with(about)),
+				"Présentation %s : le texte composé est affiché dans À propos" % platform)
+	var join_labels := join_screen.find_children("*", "Label", true, false)
+	t.check(join_labels.any(func(label: Label) -> bool:
+		return label.text.contains("Par Internet") and label.text.contains("non testé à ce jour")),
+		"Coop PC : l'écran Rejoindre avertit que le jeu par Internet n'a pas encore été vérifié")
+	menu.queue_free()
+	await frames(2)
 
 
 func test_session_log_written() -> void:
@@ -738,18 +757,26 @@ func test_pause_help_and_menu_return() -> void:
 	await go(arena, &"exit_a")
 	arena.toggle_pause()
 	await frames(2)
-	arena.pause_menu._show_help()
-	await frames(2)
-	var help_ok: bool = arena.pause_menu._text.text.contains("BUT DE LA DÉMO")
-	arena.pause_menu._on_a()  # Retour
-	await frames(2)
-	var back: bool = arena.pause_menu.visible and not arena.pause_menu.helping
-	arena.pause_menu._btn_menu.pressed.emit()
-	await frames(2)
-	var confirm_ok: bool = arena.pause_menu.confirming and arena.pause_menu.to_menu and arena.pause_menu._btn_b.text.contains("Abandonner")
-	arena.pause_menu._on_a()  # Annuler
-	await frames(2)
-	t.check(help_ok and back and confirm_ok and arena.encounter == &"a1", "Pause : « Comment jouer » puis retour ; « Menu principal » demande confirmation (abandon en expedition) et peut etre annule")
+	var menu := arena.pause_menu
+	menu._btn_help.grab_focus()
+	await push(key(KEY_ENTER))
+	t.check(menu.visible and menu.helping and menu._title.text == "Comment jouer"
+		and menu._text.is_visible_in_tree() and menu._text.text.contains("Depuis le Refuge")
+		and menu._text.text.contains("Puits oubliés") and menu._text.text.contains("COMBAT :")
+		and menu._help_scroll.scroll_vertical == 0 and menu._help_back.has_focus(),
+		"Pause : « Comment jouer » ouvre le guide actuel, visible au début, avec Retour accessible")
+	await push(key(KEY_ENTER))  # Retour : vraie activation du bouton concentré.
+	t.check(menu.visible and not menu.helping and menu._btn_menu.is_visible_in_tree(),
+		"Pause : Retour depuis le guide restaure le menu de pause")
+	menu._btn_menu.grab_focus()
+	await push(key(KEY_ENTER))
+	t.check(menu.confirming and menu.to_menu and menu._btn_b.text.contains("Abandonner")
+		and menu._btn_a.text.begins_with("Annuler") and menu._btn_a.has_focus(),
+		"Pause : « Menu principal » en expédition demande une confirmation, Annuler par défaut")
+	await push(key(KEY_ENTER))  # Annuler : la partie ne doit pas quitter le secteur.
+	t.check(menu.visible and not menu.helping and not menu.confirming and not menu.to_menu
+		and arena.get_tree().paused and arena.encounter == &"a1",
+		"Pause : annuler l’abandon conserve l’expédition en pause dans le même secteur")
 	arena.toggle_pause()
 	arena.get_tree().paused = false
 	arena.queue_free()

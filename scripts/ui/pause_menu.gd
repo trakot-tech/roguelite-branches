@@ -23,10 +23,15 @@ var _confirmed_quit_effect: StringName = &""
 var _panel: PanelContainer
 var _title: Label
 var _text: Label
+var _help_scroll: ScrollContainer
+var _help_actions: HBoxContainer
+var _help_back: Button
+var _text_index: int
 var _btn_a: Button
 var _btn_b: Button
 var _btn_opt: Button
 var _btn_help: Button
+var _btn_hud_help: Button
 var _btn_menu: Button
 ## « Passer le guide » : seulement pendant le début guidé (DEBUT_GUIDE.md §5).
 var _btn_guide: Button
@@ -83,11 +88,35 @@ func _ready() -> void:
 	_title.add_theme_font_size_override("font_size", GameSettings.FONT_ENLARGED)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_title)
+	_btn_hud_help = Button.new()
+	_btn_hud_help.text = "Afficher l’aide à l’écran"
+	_btn_hud_help.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
+	_btn_hud_help.pressed.connect(func() -> void:
+		if arena != null and arena.hud != null:
+			arena.hud.show_commands_help()
+			close())
 	_text = Label.new()
 	_text.add_theme_font_size_override("font_size", GameSettings.font(11))
 	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_text.custom_minimum_size = Vector2(340, 0)
 	box.add_child(_text)
+	_text_index = _text.get_index()
+	_help_scroll = HowToPlay.reading_pane(196.0)
+	_help_scroll.hide()
+	box.add_child(_help_scroll)
+	_help_actions = HBoxContainer.new()
+	_help_actions.hide()
+	box.add_child(_help_actions)
+	_btn_hud_help.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_help_actions.add_child(_btn_hud_help)
+	_help_back = Button.new()
+	_help_back.text = "Retour"
+	_help_back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_help_back.pressed.connect(_on_a)
+	_help_back.focus_entered.connect(func() -> void: Sfx.play(&"ui_move"))
+	_help_actions.add_child(_help_back)
+	_btn_hud_help.focus_neighbor_right = _btn_hud_help.get_path_to(_help_back)
+	_help_back.focus_neighbor_left = _help_back.get_path_to(_btn_hud_help)
 	_btn_a = Button.new()
 	_btn_opt = Button.new()
 	_btn_help = Button.new()
@@ -158,6 +187,8 @@ func confirms_checkpoint_exit() -> bool:
 
 
 func close() -> void:
+	_restore_pause_text()
+	_btn_hud_help.hide()
 	_hide_biome_map()
 	_hide_world_map()
 	visible = false
@@ -212,6 +243,8 @@ func _show_options() -> void:
 
 ## Carnet des repères (essai P04 G07) : même fonctionnement que l'aide, « Retour » ramène à la pause.
 func _show_carnet() -> void:
+	_restore_pause_text()
+	_btn_hud_help.hide()
 	_hide_ultimate_choices()
 	_hide_world_map()
 	if _btn_map != null:
@@ -243,12 +276,33 @@ func _show_help() -> void:
 		if c != null:
 			c.visible = false
 	_title.text = "Comment jouer"
-	_text.text = HowToPlay.text()
-	_btn_a.text = "Retour"
-	_btn_a.grab_focus()
+	if _text.get_parent() != _help_scroll:
+		_text.reparent(_help_scroll, false)
+	_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_help_scroll.show()
+	_help_scroll.scroll_vertical = 0
+	_text.text = HowToPlay.text(arena.local_hero() if is_instance_valid(arena) else null)
+	_text.add_theme_font_size_override("font_size", GameSettings.font(12))
+	_btn_hud_help.add_theme_font_size_override("font_size", GameSettings.font(12))
+	_help_back.add_theme_font_size_override("font_size", GameSettings.font(12))
+	_btn_hud_help.show()
+	_help_actions.show()
+	_btn_a.hide()
+	_help_back.grab_focus()
+
+
+func _restore_pause_text() -> void:
+	if _text.get_parent() == _help_scroll:
+		_text.reparent(_box, false)
+		_box.move_child(_text, _text_index)
+	_help_scroll.hide()
+	_help_actions.hide()
+	_btn_a.show()
 
 
 func _show_pause() -> void:
+	_restore_pause_text()
+	_btn_hud_help.hide()
 	_hide_biome_map()
 	_hide_world_map()
 	if arena != null and arena.can_view_biome_map():
@@ -297,6 +351,7 @@ func _show_pause() -> void:
 	helping = false
 	to_menu = false
 	_title.text = "Pause"
+	_text.add_theme_font_size_override("font_size", GameSettings.font(11))
 	_text.text = "La partie est arrêtée." if arena.pause_stops_world() else "Coop en ligne : la partie continue pendant que ce menu est ouvert."
 	_refresh_ultimate_choices()
 	_btn_a.text = "Reprendre"
@@ -467,7 +522,7 @@ func _show_world_map(focus_back: bool = true) -> void:
 	if current is String or current is StringName:
 		var missing := WorldGraph.missing_after_boss(StringName(current), context)
 		if missing != &"":
-			_text.text += "\nLa Retenue exige trois victoires. Boss manquant : %s." % WorldGraph.biome(missing)["title"]
+			_text.text += "\nLa Retenue exige la victoire sur chaque biome à boss. Boss manquant : %s." % WorldGraph.biome(missing)["title"]
 	_world_map.show_routes(context, arena.can_travel_world_map,
 		arena.experimental_biomes or arena.coop_biomes_active, arena.public_cretes_enabled(), arena.public_foret_enabled())
 	_world_map.show()
@@ -503,6 +558,8 @@ func on_main_page() -> bool:
 
 
 func _show_confirm() -> void:
+	_restore_pause_text()
+	_btn_hud_help.hide()
 	_hide_ultimate_choices()
 	# Relecture GPT de Floz : depuis le Carnet (ou l'aide) aussi, le bouton de confirmation revient,
 	# et « Annuler » ne doit pas se croire encore sur la page précédente.
@@ -562,6 +619,11 @@ func _on_b() -> void:
 		menu_confirmed.emit()
 	else:
 		quit_confirmed.emit()
+
+
+func _input(event: InputEvent) -> void:
+	if visible and is_instance_valid(_help_scroll) and _help_scroll.is_visible_in_tree() and HowToPlay.scroll_input(_help_scroll, event):
+		get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:

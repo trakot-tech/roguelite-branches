@@ -97,7 +97,7 @@ func test_zone_cancels_combo_lock() -> void:
 	var dummy: TrainingDummy = t._spawn_dummy(world, 225.0)
 	await frames(3)
 	hero.intent.attack_pressed = true
-	await frames(3)
+	await frames(6)
 	hero.intent.zone_pressed = true
 	await frames(2)
 	t.check(dummy.total_damage == int(SabreurKit.COMBO[0]["damage"]) + SabreurKit.ZONE_DAMAGE and not hero.zone_cd.is_ready(), "Sabreur : coup puis onde en annulation (%d degats)" % dummy.total_damage)
@@ -109,9 +109,9 @@ func test_attack_buffer_chains_combo() -> void:
 	var hero := spawn_hero(world, SABREUR, 200.0)
 	var dummy: TrainingDummy = t._spawn_dummy(world, 225.0)
 	await frames(3)
-	# 3 appuis rapides (toutes les 8 frames, donc pendant les verrous) : le tampon doit enchaîner
-	# les 3 coups du combo sans en perdre.
-	for i: int in 3:
+	# 4 appuis rapides (toutes les 8 frames), chaîne actuelle à 7 contacts.
+	# Le tampon doit exécuter chaque commande sans perte.
+	for i: int in 4:
 		hero.intent.attack_pressed = true
 		await frames(8)
 	await frames(40)
@@ -343,12 +343,18 @@ func test_grunt_stagger_by_combo() -> void:
 	var hero := spawn_hero(world, SABREUR, 200.0)
 	var grunt := spawn_grunt(world, 222.0)
 	await frames(3)
+	# Isoler la poise : les réactions du héros aux attaques sont testées séparément.
+	# La chaîne actuelle a quatre commandes et ses derniers contacts sont différés.
+	hero.health.grant_invulnerability(10.0)
 	var staggered: bool = false
-	for i: int in 3:
+	for i: int in 4:
 		hero.intent.attack_pressed = true
 		for f: int in 14:
 			await frames(1)
 			staggered = staggered or grunt.phase == Enemy.Phase.STAGGER
+	for f: int in 25:
+		await frames(1)
+		staggered = staggered or grunt.phase == Enemy.Phase.STAGGER
 	t.check(staggered, "Ennemi : le combo du Sabreur provoque un etourdissement (poise)")
 	await cleanup(world)
 

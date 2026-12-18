@@ -34,16 +34,17 @@ static func coop_receipt(run: Dictionary, sector: String) -> Vector2i:
 	return receipts.get(_receipt_key(run, sector), Vector2i.ZERO)
 
 
-static func credit_coop_clear(run: Dictionary, sector: String, total: int) -> void:
+static func credit_coop_clear(run: Dictionary, sector: String, total: int, host_only: bool = false) -> void:
 	if coop_receipt(run, sector) != Vector2i.ZERO:
 		return
 	var wallet: Dictionary = run.get_or_add(COOP_WALLET, {})
 	var receipts: Dictionary = wallet.get_or_add("receipts", {})
 	var host_extra: bool = wallet.get("host_extra", true)
 	var base: int = total >> 1
-	var parts := Vector2i(base + int(host_extra), base + int(not host_extra))
+	var parts := Vector2i(base + int(host_extra), 0 if host_only else base + int(not host_extra))
 	add_coop_gold(run, NetSync.HOST_SLOT, parts.x)
-	add_coop_gold(run, NetSync.GUEST_SLOT, parts.y)
+	if not host_only:
+		add_coop_gold(run, NetSync.GUEST_SLOT, parts.y)
 	receipts[_receipt_key(run, sector)] = parts
 	wallet["host_extra"] = not host_extra
 
@@ -75,7 +76,7 @@ static func valid_coop_economy(run: Dictionary) -> bool:
 		if slot not in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT] or not balances[slot] is int or balances[slot] < 0:
 			return false
 	for key: Variant in receipts:
-		if not key is String or receipts[key] not in [Vector2i(3, 2), Vector2i(2, 3)]:
+		if not key is String or receipts[key] not in [Vector2i(3, 2), Vector2i(2, 3), Vector2i(3, 0), Vector2i(2, 0)]:
 			return false
 	for slot: Variant in shops:
 		var stock: Variant = shops[slot]

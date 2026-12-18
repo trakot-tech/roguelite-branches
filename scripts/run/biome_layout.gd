@@ -202,6 +202,8 @@ static func fingerprint(plan: Dictionary) -> String:
 		parts.append(plan["version"])
 		for key: String in keys:
 			parts.append([key, terrain[key]])
+	if plan.has(P04Troncon.DUO_WIRE):
+		parts.append([P04Troncon.DUO_WIRE, plan[P04Troncon.DUO_WIRE]])
 	if plan.has("shortcut"):
 		parts.append(plan["shortcut"])
 	if plan["biome_id"] is StringName and plan["biome_id"] == CRETES:
@@ -244,7 +246,7 @@ static func descent_def(identity: Dictionary) -> Dictionary:
 
 ## Terrains prévalidés, réemployés avec des arrivées et des portes propres aux salles.
 static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = false,
-		secret: bool = false, altar: bool = false, merchant: bool = false) -> Dictionary:
+		secret: bool = false, altar: bool = false, merchant: bool = false, pilot: bool = false) -> Dictionary:
 	var def: Dictionary
 	if id == DESCENTE:
 		def = descent_def(descent)
@@ -325,6 +327,8 @@ static func room_def(id: StringName, descent: Dictionary = {}, returns: bool = f
 	def["sources"] = []
 	for key: String in ["generated", "gen", "phenomena"]:
 		def.erase(key)
+	if pilot and id == DESCENTE:
+		return P04Troncon.assemble_descente(def)
 	return def
 
 
@@ -821,7 +825,15 @@ static func coop_plan(params: Dictionary) -> Dictionary:
 		var descent: Variant = params.get("descent", null)
 		if not descent is Dictionary or descent.is_empty() or params.get("version", -1) != MERCHANT_VERSION:
 			return {}
-		return build_puits(descent, true, has_secret(seed), MERCHANT_VERSION)
+		var puits := build_puits(descent, true, has_secret(seed), MERCHANT_VERSION)
+		if params.has(P04Troncon.DUO_WIRE):
+			var signature := P04Troncon.duo_signature()
+			if signature.is_empty() or params[P04Troncon.DUO_WIRE] != signature:
+				return {}
+			puits[P04Troncon.DUO_WIRE] = signature
+		return puits
+	if params.has(P04Troncon.DUO_WIRE):
+		return {}
 	var plan := regional_plan(biome, seed)
 	if plan.is_empty() or params.get("version", -1) != plan["version"] \
 			or params.get("passage", -1) != plan["passage"]:
@@ -830,7 +842,8 @@ static func coop_plan(params: Dictionary) -> Dictionary:
 
 
 static func coop_room_def(id: StringName, plan: Dictionary) -> Dictionary:
-	var room := room_def(id, plan["descent"], true, plan["rooms"].has(SECRET), true, true) \
+	var room := room_def(id, plan["descent"], true, plan["rooms"].has(SECRET), true, true,
+		plan.has(P04Troncon.DUO_WIRE)) \
 		if plan["biome_id"] == PUITS else regional_room_def(id, plan)
 	if id in [CACHOT, CRETES_PASSAGE] and not room.is_empty():
 		# Un poste sur le terrain existant permet un nettoyage avant la Descente et après un changement de biome.

@@ -30,25 +30,32 @@ func _chain(charged: bool, late: bool) -> void:
 	dummy.add_child(second_shape)
 	await t._frames(5)
 
-	var light: int = SabreurKit.COMBO[0]["damage"]
-	var finisher: int = SabreurKit.COMBO[-1]["damage"]
+	# Règle CB-20261217-01 : les contacts légers sont différés (5 images), T juste après le 1er C est la
+	# projection (CTT), après CC le lourd garde sa préparation/charge et son retour lié vers le finisseur.
+	var light: int = SabreurKit.REPRISE_DAMAGE[0][0]
+	var second: int = SabreurKit.REPRISE_DAMAGE[1][0]
+	var finisher: int = 0
+	for amount: int in SabreurKit.REPRISE_DAMAGE[3]:
+		finisher += amount
 	hero.intent.attack_pressed = true
 	await t._frames(14)
 	t.check(dummy.total_damage == light, "Sabreur : un léger ne touche qu'une fois un mannequin à deux formes")
+	hero.intent.attack_pressed = true
+	await t._frames(12)
 	hero.intent.heavy_pressed = true
 	hero.intent.heavy_held = true
 	await t._frames(39 if charged else 2)
-	t.check(hero.act == Hero.Act.CHARGE and dummy.total_damage == light,
+	t.check(hero.act == Hero.Act.CHARGE and dummy.total_damage == light + second,
 		"Sabreur : le lourd lié conserve sa préparation")
 	hero.intent.heavy_held = false
 	await t._frames(42)
 	var heavy: int = SabreurKit.CHARGED_HIT["damage"] if charged else SabreurKit.HEAVY_HIT["damage"]
-	t.check(dummy.total_damage == light + heavy, "Sabreur : le lourd lié touche une fois, même chargé")
+	t.check(dummy.total_damage == light + second + heavy, "Sabreur : le lourd lié touche une fois, même chargé")
 	if late:
 		await t._frames(35)
 	hero.intent.attack_pressed = true
-	await t._frames(2)
-	t.check(dummy.total_damage == light + heavy + (light if late else finisher),
+	await t._frames(20)
+	t.check(dummy.total_damage == light + second + heavy + (light if late else finisher),
 		"Sabreur : le retour au léger donne le finisseur dans la fenêtre et le premier coup après expiration")
 	await t._cleanup(world)
 
@@ -63,8 +70,8 @@ func _directions() -> void:
 		await t._frames(5)
 		hero.intent.aim = direction
 		hero.intent.attack_pressed = true
-		await t._frames(2)
-		var light: int = SabreurKit.COMBO[0]["damage"]
+		await t._frames(8)
+		var light: int = SabreurKit.REPRISE_DAMAGE[0][0]
 		t.check(upper.total_damage == (light if direction == Vector2.UP else 0)
 			and lower.total_damage == (light if direction == Vector2.DOWN else 0)
 			and front.total_damage == (light if direction == Vector2.RIGHT else 0),
@@ -123,6 +130,8 @@ func _replay_charge() -> void:
 	await t._frames(5)
 	hero.intent.attack_pressed = true
 	await t._frames(14)
+	hero.intent.attack_pressed = true
+	await t._frames(12)
 	hero.intent.aim = Vector2.UP
 	hero.intent.heavy_pressed = true
 	hero.intent.heavy_held = true
@@ -150,7 +159,7 @@ func _replay_charge() -> void:
 	hero.refresh_floor()
 	hero.step(DT)
 	var heavy: int = SabreurKit.HEAVY_HIT["damage"]
-	var light: int = SabreurKit.COMBO[0]["damage"]
+	var light: int = SabreurKit.REPRISE_DAMAGE[0][0] + SabreurKit.REPRISE_DAMAGE[1][0]
 	t.check(upper.total_damage == heavy and front.total_damage == light and kit.link_state() == replayed,
 		"Sabreur coop : l'hôte résout seul le lourd haut et ouvre la même fenêtre")
 	await t._cleanup(world)

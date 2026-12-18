@@ -40,9 +40,10 @@ func run(t: Node) -> void:
 	tree.current_scene = web  # le pilote reste un frère vivant pendant les vrais changements de scène
 	var button := _button(web)
 	t.check(button != null and button.text == "Essayer Organica (solo, essai)"
-		and button.get_parent().get_child(button.get_index() - 1).text.begins_with("Essayer la refonte : les Puits"),
+		and button.get_parent().get_child(button.get_index() - 1).name == &"TryPuits",
 		"Organica Web : bouton forcé derrière l’essai Les Puits")
 	await _exercise_travel(t, tree, preview)
+	_test_archive_source_change(t)
 	t.check(normal_before == [FileAccess.get_sha256(world_path), FileAccess.get_sha256(recovery_path), FileAccess.get_sha256(profile_path)],
 		"Organica Web : monde, profil et reprise ordinaires inchangés octet pour octet")
 	var close := tree.current_scene
@@ -189,10 +190,20 @@ func _exercise_travel(t: Node, tree: SceneTree, dir: String) -> void:
 	current["world"] = "format-incompatible"
 	t.check(SaveStore.write(path, "reprise", current, true, false),
 		"Organica Web : fixture de reprise à en-tête incompatible")
+	var raw_backup := FileAccess.open(path + ".bak", FileAccess.WRITE)
+	if raw_backup != null:
+		raw_backup.store_string("Sauvegarde interrompue – été\n")
+		raw_backup.close()
+	var main_before := FileAccess.get_sha256(path)
+	var backup_before := FileAccess.get_sha256(path + ".bak")
 	arena = await _click(tree)
 	t.check(is_instance_valid(arena) and arena.encounter == BiomeLayout.ORGANICA_WAITING
 		and _run_id(arena) != previous_run and arena.recovery_problem(SaveStore.read(path, "reprise")) == "",
 		"Organica Web : clic avec reprise incompatible, nouvel essai valide sans impasse au Refuge")
+	var archives := _archives(dir)
+	t.check(archives.size() == 2 and not main_before.is_empty() and not backup_before.is_empty()
+		and main_before != backup_before and main_before in archives.values() and backup_before in archives.values(),
+		"Organica Web : les deux archives uniques contiennent exactement leurs octets d’origine, accents inclus")
 	if not is_instance_valid(arena):
 		return
 	t.check(not receipt_before.is_empty() and FileAccess.file_exists(receipt)
@@ -200,3 +211,38 @@ func _exercise_travel(t: Node, tree: SceneTree, dir: String) -> void:
 		and arena.world.expedition_log.all(func(e: Dictionary) -> bool:
 			return e.get(SaveStore.DEFEAT_RUN_ID) != previous_run),
 		"Organica Web : une reprise incompatible ne permet ni d’effacer le reçu ni d’inventer la clôture")
+
+
+func _archives(dir: String) -> Dictionary:
+	var result := {}
+	for f: String in DirAccess.get_files_at(dir):
+		if f.ends_with(".illisible"):
+			result[f] = FileAccess.get_sha256(dir.path_join(f))
+	return result
+
+
+func _test_archive_source_change(t: Node) -> void:
+	var dir := "user://test_organica_web_archive_%d" % Time.get_ticks_usec()
+	var path := SaveStore.recovery_path(dir)
+	DirAccess.make_dir_recursive_absolute(dir)
+	for candidate: String in [path, path + ".bak"]:
+		var raw := FileAccess.open(candidate, FileAccess.WRITE)
+		if raw != null:
+			raw.store_string("Enregistrement interrompu : " + candidate)
+			raw.close()
+	var a := SaveStore.prepare_organica_archive(path)
+	var b := SaveStore.prepare_organica_archive(path)
+	t.check(not a.is_empty() and not b.is_empty() and a.get("key") != b.get("key")
+		and _archives(dir).size() == 4 and FileAccess.file_exists(path) and FileAccess.file_exists(path + ".bak"),
+		"Organica Web : préparation répétée, quatre noms uniques, aucun original retiré")
+	var changed := FileAccess.open(path + ".bak", FileAccess.WRITE)
+	if changed != null:
+		changed.store_string("Nouvelle copie reçue entre-temps")
+		changed.close()
+	t.check(not SaveStore.retire_archived_organica_recovery(path, a)
+		and FileAccess.file_exists(path) and FileAccess.file_exists(path + ".bak")
+		and FileAccess.get_file_as_string(path + ".bak") == "Nouvelle copie reçue entre-temps",
+		"Organica Web : remplacement d’un original pendant l’attente détecté, aucun retrait")
+	for f: String in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(f))
+	DirAccess.remove_absolute(dir)

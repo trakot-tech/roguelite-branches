@@ -59,6 +59,7 @@ func _sabreur() -> void:
 	var dummy: TrainingDummy = t._spawn_dummy(world, 125.0)
 	await t._frames(5)
 	h.try_primary()
+	await t._frames(6)
 	t.check(dummy.total_damage > 0 and h.mastery.snapshot() == [0, 0, 0], "Maîtrise : un pantin ne donne aucun usage")
 	dummy.queue_free()
 	await t._frames(2)
@@ -71,18 +72,28 @@ func _sabreur() -> void:
 	h.global_position = Vector2(100.0, 320.0)
 	h.velocity = Vector2.ZERO
 	var e := _grunt(world, 125.0)
-	var second := _grunt(world, 145.0)
 	await t._frames(5)
 	e.health.grant_invulnerability(1.0)
 	h.state = Hero.State.NORMAL
-	h.combo_step = 0
+	h.kit.clear_links(h)
+	h.riposte_time = 0.0
+	var hp_immune: int = e.health.hp
 	h.try_primary()
-	t.check(h.mastery.snapshot()[0] == 0, "Maîtrise : un impact sur une cible invulnérable ne compte pas")
+	await t._frames(12)
+	t.check(h.mastery.snapshot()[0] == 0 and e.health.hp == hp_immune,
+		"Maîtrise : un impact sur une cible invulnérable ne compte pas")
 	e.health.invulnerable_time = 0.0
+	h.kit.clear_links(h)
+	var second := _grunt(world, 145.0)
+	await t._frames(5)
 	for i: int in 6:
-		h.state = Hero.State.NORMAL
-		h.try_primary()
-		t.check(h.mastery_tier(RunMastery.Track.PRIMARY) == (1 if i == 5 else 0), "Maîtrise Sabreur : seuil après %d touches" % (i + 1))
+		# Attendre chaque verrou réel et tous les contacts ; une commande,
+		# même multi-impact ou multi-cible, ne doit créditer qu'un usage.
+		var ready: bool = h.try_primary()
+		await t._frames(26)
+		t.check(ready and h.mastery.snapshot()[0] == i + 1
+			and h.mastery_tier(RunMastery.Track.PRIMARY) == (1 if i == 5 else 0),
+			"Maîtrise Sabreur : seuil après %d commandes touchées" % (i + 1))
 	var hp_first: int = e.health.hp
 	var hp_second: int = second.health.hp
 	h.zone_cd.reset()
@@ -121,10 +132,18 @@ func _sabreur() -> void:
 	# Ce test vise le premier coup ordinaire : on referme ces fenêtres.
 	h.kit.clear_links(h)
 	h.riposte_time = 0.0
+	# Les nouveaux effets ne portent plus de rectangle de collision. Deux
+	# mannequins (demi-largeur 8) vérifient la portée physique, 36 px.
+	h.global_position = Vector2(100.0, 320.0)
+	h.velocity = Vector2.ZERO
+	h.facing = 1
+	var near_edge: TrainingDummy = t._spawn_dummy(world, 148.0)
+	var outside: TrainingDummy = t._spawn_dummy(world, 153.0)
+	await t._frames(3)
 	h.try_primary()
-	var fx: Array = h.kit.net_state()["fx"]
-	var slash: Rect2 = fx.back()["rect"]
-	t.check(is_equal_approx(slash.size.x, 36.0), "Maîtrise : portée du premier coup bornée à +6 px")
+	await t._frames(6)
+	t.check(near_edge.total_damage > 0 and outside.total_damage == 0,
+		"Maîtrise : portée du premier coup bornée à +6 px")
 	h.zone_cd.reset()
 	h.try_zone()
 	t.check(is_equal_approx(h.zone_cd.duration, h.data.zone_cooldown - 0.36), "Maîtrise : recharge de zone bornée à −0,36 s")

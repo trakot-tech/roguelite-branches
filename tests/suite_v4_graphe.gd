@@ -36,9 +36,14 @@ func _check_graph(t: Node) -> void:
 		"V4 : la Retenue est jouable via une expédition éligible")
 	t.check(WorldGraph.biome(&"puits").is_empty() and WorldGraph.biome(&"cretes").is_empty(),
 		"V4 : anciennes clés distinctes")
-	t.check(WorldGraph.exits_after(PUITS, {"biome_id": PUITS}).is_empty()
+	t.check(WorldGraph.exits_after(CRETES, {"biome_id": CRETES}).is_empty()
 		and WorldGraph.exits_after(CRETES, _apres_boss(PUITS)).is_empty(),
 		"V4 : sorties fermées avant le bon boss")
+	# Les Puits n'ont pas de boss (17/12) : leurs sorties ne dépendent d'aucune victoire et ne mènent jamais à la Retenue.
+	var puits_exits: Array[Dictionary] = WorldGraph.exits_after(PUITS, {"biome_id": PUITS})
+	t.check(not WorldGraph.has_boss(PUITS) and puits_exits.size() == 2
+		and puits_exits.all(func(edge: Dictionary) -> bool: return edge["to"] != FINAL),
+		"V4 : les Puits sans boss ouvrent Crêtes et Forêt, jamais la Retenue")
 	for to: StringName in [FINAL, PUITS, &"inconnu"]:
 		t.check(not WorldGraph.can_travel(PUITS, to, _apres_boss(PUITS)),
 			"V4 : trajet indisponible ou absent refusé vers %s" % to)

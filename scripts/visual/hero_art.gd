@@ -81,6 +81,9 @@ func draw(hero: Hero) -> bool:
 		return false
 	var key_before: int = _lock_key
 	var a: StringName = pick(hero)
+	var salto: bool = a == &"reprise_salto"
+	if salto:
+		a = &"air_attack"
 	var restart: bool = hero.state == Hero.State.LOCKED and _lock_key != key_before
 	var t: float = animator.time_in(a, SpriteArt.now(), restart)
 	if hero.act == Hero.Act.CHARGE or hero.act == Hero.Act.GUARD:
@@ -98,13 +101,17 @@ func draw(hero: Hero) -> bool:
 	if hero.state == Hero.State.LOCKED and hero.kit != null:
 		facing = hero.kit.locked_pose_facing(facing)
 	var flip := facing < 0
+	# Pivot visuel au torse : ne déplace ni le corps physique ni les zones de contact.
+	var angle: float = TAU * clampf((hero.act_time - 0.065) / 0.34, 0.0, 1.0) * facing if salto else 0.0
+	var pivot := Vector2(0, -19)
+	var rotation_offset := pivot - pivot.rotated(angle)
 	if _layer == null:
-		return SpriteArt.draw(hero, id, a, t, flip, tint, overlay)
+		return _draw_direct(hero, id, a, t, flip, tint, overlay, rotation_offset, angle)
 	var voie := _prepare_voie(hero) if id == &"faucheuse" else false
 	var mask := SpriteArt.region_mask(id) if not voie and not hero.member.is_empty() else null
 	if not voie and mask == null:
 		_layer.hide()
-		return SpriteArt.draw(hero, id, a, t, flip, tint, overlay)
+		return _draw_direct(hero, id, a, t, flip, tint, overlay, rotation_offset, angle)
 	_layer.material = _voie_material if voie else _material
 	if mask != null:
 		var key := [id, hero.member["seed"]]
@@ -116,11 +123,22 @@ func draw(hero: Hero) -> bool:
 			_material.set_shader_parameter("cloth", (TEAL if id == &"sabreur" else BLUE)[hero.member["cloth"]])
 			_material.set_shader_parameter("accent", ACCENT[hero.member["accent"]])
 	_frame = [id, a, t, flip, tint]
-	_layer.position = hero.visual_offset
+	_layer.position = hero.visual_offset + rotation_offset
+	_layer.rotation = angle
 	_layer.show()
 	_layer.queue_redraw()
+	hero.draw_set_transform(rotation_offset, angle)
 	SpriteArt.draw_flash(hero, id, SpriteArt.dest_rect(id, flip), SpriteArt.frame_source(id, a, t), overlay)
+	hero.draw_set_transform(Vector2.ZERO)
 	return true
+
+
+func _draw_direct(hero: Hero, id: StringName, anim: StringName, time: float, flip: bool,
+		tint: Color, overlay: Color, offset: Vector2, angle: float) -> bool:
+	hero.draw_set_transform(offset, angle)
+	var ok := SpriteArt.draw(hero, id, anim, time, flip, tint, overlay)
+	hero.draw_set_transform(Vector2.ZERO)
+	return ok
 
 
 ## Prépare le matériau de voie à partir du même état local ou répliqué que le kit.
@@ -217,7 +235,7 @@ func _action(hero: Hero) -> StringName:
 		if not _grounded(hero):
 			return &"air_attack"
 		# advance_combo a déjà avancé combo_step : le coup joué est le précédent.
-		return _combo_anim(hero.combo_step, SabreurKit.pilot_p04, SabreurKit.COMBO.size())
+		return _combo_anim(hero.combo_step, true, SabreurKit.PILOT_COMBO.size())
 	if kit is MageKit:
 		if hero.act == Hero.Act.PLUNGE or hero.act == Hero.Act.GUARD:
 			return &"zone_cast"
@@ -245,7 +263,7 @@ func _action(hero: Hero) -> StringName:
 				return &"attack_2"  # Crochet
 		if not _grounded(hero):
 			return &"air_attack"
-		return _combo_anim(hero.combo_step, FaucheuseKit.pilot_p04, FaucheuseKit.COMBO.size())
+		return _combo_anim(hero.combo_step, true, FaucheuseKit.PILOT_COMBO.size())
 	return &"idle"
 
 

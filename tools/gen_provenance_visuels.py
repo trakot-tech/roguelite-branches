@@ -9,19 +9,35 @@ OUT = ROOT / "docs/PROVENANCE_VISUELS.md"
 CC = "[CC BY 4.0](../art/LICENSE.md)"
 IMAGEGEN = "Génération ChatGPT / ImageGen"
 RULES = [
+    (r"refuge/sol_raccord\.png", "Raccord généré à partir de refuge/physical.png (GPT de Bobby) → tools/gen_refuge_raccord_sol.gd"),
+    (r"refuge/puits_roche_recadre\.png", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 · recadrage 108 × 160 (532, 560) de puits_roche.png"),
+    (r"refuge/.*", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17"),
+    (r"decor/puits_cloisons/.*", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17"),
+    (r"environment/organica/cb51_tendon_detail\.png", "Pixel art original : détail et animation du tendon CB51 → tools/gen_cb51_tendon_detail.py"),
+    (r"environment/organica/cb50_counterforms\.png", "Pixel art original : silhouettes, contreformes et animation CB50 → tools/gen_cb50_counterforms.py"),
+    (r"environment/organica/cb49_viscera\.png", "Pixel art original : planche CB49 dessinée à résolution native → tools/gen_cb49_viscera.py"),
+    (r"enemies/organica/(_sources/)?(anticorps|assimile|devoreur|gardien|genitrice|gueule|oeil|parasite|sangsue|tisseur)\.png", IMAGEGEN + " → tools/gen_organica_beasts.py · docs/ORGANICA_HABILLAGE_LOT2.md"),
     (r"fonts/_sources/.*\.txt", "Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md"),
     (r"fonts/taille_deau_(texte|titres)\.ttf", "Police Taille d’Eau · tools/gen_polices.py"),
     (r"environment/_sources/decor_.*\.json", "Recette de découpe · tools/gen_decor.py"),
+    (r"heroes/mage/mage_sheet(_mask|_regions)?\.png",
+     "Planches issues de la génération ChatGPT pour Branches : elfe noire et poses affinées, réassemblées et masquées · docs/ATLAS_MAGE_17_12.md"),
     (r"heroes/_sources/mage/cadrage\.json", "Recette de cadrage · tools/gen_heros_v3_mage.py"),
     (r"environment/_sources/(cave_fonds|mid_v2|refuge|carrefour|repaire|basses_terres|escarpement|title|j8_.*)\.png",
      IMAGEGEN + " · art/environment/STYLE.md, art/environment/TERRAIN_J8.md, tools/gen_cave_fonds.py"),
     (r"environment/_sources/decor_(basses_terres|carrefour|escarpement|refuge|repaire)\.png",
      "Planches de découpe · 49a7e17, tools/gen_decor.py · génération initiale à confirmer"),
+    (r"environment/_sources/organica_(far|mid|heart)\.png", IMAGEGEN + " · docs/ORGANICA_HABILLAGE_LOT1.md"),
+    (r"environment/organica/bowel_(far|mid|tiles|valve|shut|shortcut|exit)\.png", IMAGEGEN + " · préparation pixel art Organica · docs/ORGANICA_SURFACES_PASSAGES.md"),
+    (r"environment/organica/heart\.png", IMAGEGEN + " → tools/gen_organica_art.py"),
+    (r"environment/organica/hearts/(nerveux|blinde|corrosif|immunitaire|symbiotique|mutant|fx_acid|fx_nerve)\.png", IMAGEGEN + " · préparation pixel art Organica · docs/ORGANICA_COEURS_SECONDAIRES.md"),
     (r"environment/[^/]+/tiles\.png", "Dessin procédural · tools/gen_environment.py"),
     (r"environment/(title|[^/]+/(far|mid))\.png", IMAGEGEN + " → tools/gen_environment.py"),
     (r"environment/[^/]+/terrain_j8\.png", IMAGEGEN + " → tools/gen_terrain_atlas.py"),
     (r"environment/[^/]+/cave_far\.png", IMAGEGEN + " → tools/gen_cave_fonds.py"),
     (r"environment/[^/]+/decor\.(png|json)", "Planche et recette dans _sources → tools/gen_decor.py"),
+    (r"npcs/(forgeronne|residente)/[^/]+\.png",
+     "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 (décision du joueur du 17/12) → planches assemblées par tools/gen_npc_refuge.gd"),
     (r"npcs/_sources/[^/]+\.png", IMAGEGEN + " · art/npcs/NPCS.md"),
     (r"npcs/[^/]+/[^/]+\.png", IMAGEGEN + " → tools/gen_npc_sprites.py"),
     (r"heroes/_sources/finition\.png", IMAGEGEN + " · poses atterrissage/relevé → tools/gen_heros_v3_*.py (finition)"),
@@ -31,6 +47,8 @@ RULES = [
     (r"heroes/_sources/(heros_concepts|mage/[^/]+|sabreur/[^/]+)\.png", IMAGEGEN + " · 5c14699, 310104d, b08b2d2"),
     (r"heroes/_v1/.*\.png|enemies/_v1/.*\.png", "Archive du dessin procédural · tools/gen_sprites.py"),
     (r"heroes/_v2/[^/]+/[^/]+_regions\.png", "Masque de régions V2 · tools/gen_clan_regions_v2.py"),
+    (r"heroes/sabreur/sabreur_sheet(_mask|_regions)?\.png",
+     "Planches V3 conservées et 23 poses d’animatiques issues de la génération ChatGPT pour Branches, recalées et masquées · docs/ATLAS_SABREUR_17_12.md"),
     (r"heroes/[^/]+/[^/]+_regions\.png", "Masque de régions V3 · tools/gen_clan_regions_v3.py"),
     (r"heroes/_v2/mage/.*\.png", IMAGEGEN + " + V1 → tools/gen_heros_v2_mage.py"),
     (r"heroes/_v2/sabreur/.*\.png", IMAGEGEN + " + V1 → tools/gen_heros_v2_sabreur.py"),
@@ -38,6 +56,8 @@ RULES = [
     (r"heroes/sabreur/.*\.png", IMAGEGEN + " → tools/gen_heros_v3_sabreur.py"),
     (r"heroes/_sources/faucheuse/poses_v4\.png", IMAGEGEN + " · docs/POSES_FAUCHEUSE_RAPPORT.md"),
     (r"heroes/_sources/faucheuse/voies\.png", IMAGEGEN + " · motifs détourés → tools/gen_faucheuse_voies.py"),
+    (r"heroes/faucheuse/faucheuse_(sheet(_mask)?|voie_mask)\.png",
+     "Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md"),
     (r"heroes/faucheuse/faucheuse_voie_mask\.png", IMAGEGEN + " · masque aligné par pose → tools/gen_faucheuse_voies.py"),
     (r"heroes/faucheuse/.*\.png", "Planche de référence V3 n° 04 (dossier du joueur) redessinée par ChatGPT/Codex + poses V4 ImageGen → tools/gen_heros_v3_faucheuse.py"),
     (r"enemies/_sources/(veilleur|retenue).png", IMAGEGEN + " · docs/FINAL_LOT4_RAPPORT.md"),
@@ -77,7 +97,7 @@ def provenance(rel):
         return "Documentation du dépôt", "Documentation"
     for pattern, origin in RULES:
         if re.fullmatch(pattern, rel):
-            return origin, CC if rel.endswith((".png", ".ttf", ".txt")) else "Métadonnées"
+            return origin, CC if rel.endswith((".png", ".webp", ".ttf", ".txt")) else "Métadonnées"
     return "Origine à documenter", CC if rel.endswith((".png", ".ttf")) else "À documenter"
 
 

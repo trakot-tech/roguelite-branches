@@ -52,13 +52,13 @@ func _combo_without_rewards(t: Node) -> void:
 	var profile_events: Array[StringName] = []
 	hero.progress_stat.connect(func(stat: StringName) -> void: profile_events.append(stat))
 	await t._frames(3)
-	for step: int in 3:
+	for step: int in 4:
 		hero.intent.attack_pressed = true
 		await t._frames(1)
 		hero.intent.attack_pressed = false
-		await t._frames(16)
+		await t._frames(18)
 	t.check(dummy.recent_damage() == FaucheuseKit.combo_total(),
-		"Mannequin : les trois coups de Moisson alimentent le total récent")
+		"Mannequin : les quatre coups de Moisson alimentent le total récent")
 	t.check(hero.mastery.snapshot() == [0, 0, 0], "Mannequin : le combo ne crédite aucune piste de maîtrise")
 	t.check(is_zero_approx(kit.soul_gauge().value) and not kit.soul_gauge().awakened,
 		"Mannequin : le combo ne charge pas la jauge d'âmes")

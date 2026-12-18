@@ -29,9 +29,17 @@ func attacks() -> Array[AttackSpec]:
 
 
 func _pick_attack(d: Vector2) -> AttackSpec:
+	return _attack_spec_facing(d, facing)
+
+
+func _pressure_spec_at(d: Vector2) -> AttackSpec:
+	return _attack_spec_facing(d, 1 if d.x > 0.0 else -1)
+
+
+func _attack_spec_facing(d: Vector2, dir: int) -> AttackSpec:
 	if absf(d.x) <= 28.0:
 		return bite
-	if absf(d.x) >= LEAP_MIN and absf(d.x) <= LEAP_MAX and absf(d.y) < 30.0 and free_run(facing, absf(d.x)) >= absf(d.x) - 4.0:
+	if absf(d.x) >= LEAP_MIN and absf(d.x) <= LEAP_MAX and absf(d.y) < 30.0 and free_run(dir, absf(d.x)) >= absf(d.x) - 4.0:
 		return leap
 	return null
 

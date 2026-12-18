@@ -101,7 +101,7 @@ func engage_against_attackers(arena: TestArena, raider: FactionUnit) -> void:
 	place(arena.hero, 398, 1)
 	await frames(3)
 	arena.hero.intent.attack_pressed = true
-	await frames(4)
+	await frames(6)
 	place(arena.hero, 300, 1)
 
 
@@ -288,7 +288,7 @@ func test_frost_marks_and_partner_detonates() -> void:
 	await frames(2)
 	var hp0: int = g.health.hp
 	sab.intent.attack_pressed = true
-	await frames(4)
+	await frames(6)
 	t.check(not g.has_status(&"marque") and hp0 - g.health.hp >= Synergies.DETONATION_DAMAGE,
 		"B : le Sabreur fait detoner la marque posee par la Prison de givre")
 	arena.queue_free()
@@ -514,7 +514,7 @@ func test_boosted_hits_keep_flags() -> void:
 	b.damaged.connect(func(info: DamageInfo) -> void: received.append(info))
 	place(h, b.global_position.x - 30.0, 1)
 	await frames(2)
-	for i: int in 3:
+	for i: int in 4:
 		h.intent.attack_pressed = true
 		await frames(24)
 	await frames(40)

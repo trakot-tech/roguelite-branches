@@ -19,6 +19,8 @@ const KEYS: Array[String] = [
 	"guide.bulle.descendre", "guide.bulle.descendre_j8", "guide.bulle.attaquer", "guide.bulle.zone",
 	"guide.bulle.esquiver", "guide.bulle.esquiver.rate", "guide.bulle.esquiver.assez", "guide.bulle.vasque",
 	"guide.bulle.depart", "guide.bulle.depart.coop",
+	"guide.bulle.depart.bourg", "guide.bulle.depart.bourg.coop", "guide.bulle.sauter_bourg", "guide.bulle.descendre_bourg",
+	"guide.invite.descendre_bourg",
 ]
 
 static var _texts: Dictionary = {}

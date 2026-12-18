@@ -1,0 +1,90 @@
+{
+"body": "{
+\"counted\": Array[String]([]),
+\"expeditions_played\": 0,
+\"members\": {
+&\"mage\": 2385954889172472455,
+&\"sabreur\": 2481078639127827706
+},
+\"progress\": {
+\"essence\": 0,
+\"gold\": 0,
+\"heroes\": {
+&\"faucheuse\": {
+\"nodes\": [],
+\"path\": &\"\",
+\"paths\": [],
+\"stats\": {
+&\"chief_flawless\": 0,
+&\"chief_low_hp\": 0,
+&\"chief_with_servant\": 0,
+&\"dodges\": 0,
+&\"double_kills\": 0,
+&\"edge_kills\": 0,
+&\"elites\": 0,
+&\"executions\": 0,
+&\"kills\": 0,
+&\"perfect_dodges\": 0,
+&\"perfect_guards\": 0,
+&\"raises\": 0,
+&\"servant_kills\": 0,
+&\"ultimates\": 0
+},
+\"weapon\": 0,
+\"xp\": 0
+},
+&\"mage\": {
+\"nodes\": [],
+\"path\": &\"\",
+\"paths\": [],
+\"stats\": {
+&\"chief_flawless\": 0,
+&\"chief_low_hp\": 0,
+&\"chief_with_servant\": 0,
+&\"dodges\": 0,
+&\"double_kills\": 0,
+&\"edge_kills\": 0,
+&\"elites\": 0,
+&\"executions\": 0,
+&\"kills\": 0,
+&\"perfect_dodges\": 0,
+&\"perfect_guards\": 0,
+&\"raises\": 0,
+&\"servant_kills\": 0,
+&\"ultimates\": 0
+},
+\"weapon\": 0,
+\"xp\": 0
+},
+&\"sabreur\": {
+\"nodes\": [],
+\"path\": &\"\",
+\"paths\": [],
+\"stats\": {
+&\"chief_flawless\": 0,
+&\"chief_low_hp\": 0,
+&\"chief_with_servant\": 0,
+&\"dodges\": 0,
+&\"double_kills\": 0,
+&\"edge_kills\": 0,
+&\"elites\": 0,
+&\"executions\": 0,
+&\"kills\": 0,
+&\"perfect_dodges\": 0,
+&\"perfect_guards\": 0,
+&\"raises\": 0,
+&\"servant_kills\": 0,
+&\"ultimates\": 0
+},
+\"weapon\": 0,
+\"xp\": 0
+}
+}
+},
+\"techniques\": Array[StringName]([]),
+\"version\": 2
+}",
+"check": 2821111399,
+"format": 1,
+"kind": "profil"
+}

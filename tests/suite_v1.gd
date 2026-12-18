@@ -779,6 +779,7 @@ func test_u6_old_settings_file_compatible() -> void:
 func test_u6_options_panel_remap_flow() -> void:
 	_u6_reset_all()
 	var panel := OptionsPanel.new()
+	panel.process_mode = Node.PROCESS_MODE_ALWAYS  # même contexte hérité que PauseMenu
 	var closed: Array[bool] = []
 	panel.closed.connect(func() -> void: closed.append(true))
 	t.add_child(panel)
@@ -806,6 +807,7 @@ func test_u6_options_panel_remap_flow() -> void:
 	var pjump: Button = rp._buttons["jump|p"]
 	var pleft: Button = rp._buttons["move_left|p"]
 	t.check(kjump.focus_mode == Control.FOCUS_ALL and pjump.focus_mode == Control.FOCUS_ALL and pleft.disabled, "U6 : cases clavier et manette navigables ; deplacement manette non modifiable")
+	var initial_cfg := FileAccess.get_file_as_bytes(GameSettings.path())
 	kjump.pressed.emit()
 	t.check(rp.is_listening(), "U6 : valider une case attend la nouvelle commande")
 	var ev := InputEventKey.new()
@@ -813,13 +815,38 @@ func test_u6_options_panel_remap_flow() -> void:
 	ev.pressed = true
 	rp._input(ev)
 	t.check(not rp.is_listening() and _u6_has_key(&"jump", KEY_G) and kjump.text == "G", "U6 : touche captee -> appliquee immediatement et affichee")
-	# Echap annule sans rien changer, et ne ferme pas le panneau.
+	# Le compte à rebours est visible immédiatement et suit le temps écoulé.
+	var saved_commands := FileAccess.get_file_as_bytes(GameSettings.path())
+	var saved_cfg := ConfigFile.new()
+	t.check(saved_cfg.load(GameSettings.path()) == OK and saved_cfg.get_value("commandes", "clavier_jump") == [KEY_G]
+		and saved_commands != initial_cfg, "D5 : une affectation validée, elle, est enregistrée")
+	var before_remap := InputRemap.custom.duplicate(true)
+	var viewport := rp.get_viewport()
+	var fixed_copy: String = (rp.get_child(1) as Label).text
+	t.check(fixed_copy.contains("Échap et Start (Options) sont fixes") and fixed_copy.contains("pause reste toujours accessible"), "D5 : commandes fixes et raison visibles")
 	kjump.pressed.emit()
+	t.check(rp._status.is_visible_in_tree() and rp._status.text.contains("6 s."), "D5 : 6 s affichées dès l'entrée en capture")
+	var was_paused := t.get_tree().paused
+	t.get_tree().paused = true
+	await t.get_tree().create_timer(1.1).timeout
+	t.check(rp.is_listening() and rp._status.text.contains("5 s."), "D5 : le délai descend à 5 s pendant une pause réelle")
+	# Echap traverse la vraie chaîne d'événements et annule sans fermer le panneau.
 	var esc := InputEventKey.new()
 	esc.physical_keycode = KEY_ESCAPE
 	esc.pressed = true
-	rp._input(esc)
-	t.check(not rp.is_listening() and _u6_has_key(&"jump", KEY_G) and closed.is_empty(), "U6 : Echap annule l'attente sans modifier ni quitter")
+	viewport.push_input(esc)
+	t.check(not rp.is_listening() and rp.is_visible_in_tree() and kjump.has_focus() and closed.is_empty()
+		and rp._status.text.contains("Commande inchangée") and InputRemap.custom == before_remap
+		and _u6_has_key(&"jump", KEY_G) and FileAccess.get_file_as_bytes(GameSettings.path()) == saved_commands,
+		"D5 : Échap annule en place, rend le focus, ne modifie ni commande active ni fichier")
+	kjump.pressed.emit()
+	await t.get_tree().create_timer(5.1).timeout
+	t.check(rp.is_listening() and rp._status.text.contains("1 s."), "D5 : dernière seconde visible sans 0 intermédiaire")
+	await t.get_tree().create_timer(1.0).timeout
+	t.get_tree().paused = was_paused
+	t.check(not rp.is_listening() and rp._status.text.contains("Temps écoulé") and kjump.has_focus()
+		and InputRemap.custom == before_remap and FileAccess.get_file_as_bytes(GameSettings.path()) == saved_commands,
+		"D5 : expiration à 6 s, sans écrire ni changer la commande")
 	# Manette : bouton capte ; Start annule.
 	pjump.pressed.emit()
 	var jb := InputEventJoypadButton.new()
@@ -832,8 +859,13 @@ func test_u6_options_panel_remap_flow() -> void:
 	var st := InputEventJoypadButton.new()
 	st.button_index = JOY_BUTTON_START
 	st.pressed = true
-	rp._input(st)
-	t.check(not rp.is_listening() and _u6_has_pad(&"jump", JOY_BUTTON_LEFT_SHOULDER), "U6 : Start annule l'attente a la manette")
+	var saved_pad := FileAccess.get_file_as_bytes(GameSettings.path())
+	viewport.push_input(st)
+	t.check(not rp.is_listening() and rp.is_visible_in_tree() and pjump.has_focus() and _u6_has_pad(&"jump", JOY_BUTTON_LEFT_SHOULDER)
+		and FileAccess.get_file_as_bytes(GameSettings.path()) == saved_pad, "D5 : Start annule sans modifier ni écrire la commande manette")
+	t.check(esc.is_action_pressed(&"pause") and st.is_action_pressed(&"pause")
+		and InputRemap.is_reserved(KEY_ESCAPE, false) and InputRemap.is_reserved(JOY_BUTTON_START, true),
+		"D5 : Échap et Start restent réservés et liés à Pause après remappage")
 	# Une touche clavier n'est pas prise pour une commande manette (et inversement).
 	pjump.pressed.emit()
 	rp._input(ev)
@@ -952,8 +984,12 @@ func test_u7_profile_file() -> void:
 	var r := PlayerProfile.load_or_migrate(path, {})
 	t.check(r.origin == "secours" and r.techniques == [techs[0]], "U7 : fichier altere -> copie de secours relue")
 	DirAccess.remove_absolute(path + ".bak")
+	var is_archive := func(f: String) -> bool:
+		return f.begins_with(path.get_file() + ".") and f.ends_with(".illisible")
+	var archives_before := Array(DirAccess.get_files_at(path.get_base_dir())).filter(is_archive).size()
 	var r2 := PlayerProfile.load_or_migrate(path, wd)
-	t.check(r2.origin == "illisible" and FileAccess.file_exists(path + ".illisible") and r2.techniques == [techs[0]],
+	var archives_after := Array(DirAccess.get_files_at(path.get_base_dir())).filter(is_archive).size()
+	t.check(r2.origin == "illisible" and archives_after > archives_before and r2.techniques == [techs[0]],
 		"U7 : fichier illisible sans secours -> mis de cote, profil refait depuis le monde (rien de perdu)")
 	_wipe(dir)
 
@@ -1294,9 +1330,22 @@ func test_u9_sprite_sheets() -> void:
 		var tex: Texture2D = load(sheet.get("tex", "")) if not sheet.is_empty() else null
 		var fs: Vector2i = sheet.get("frame", Vector2i.ZERO)
 		var pv: Vector2i = sheet.get("pivot", Vector2i.ZERO)
-		var rows: int = (sheet.get("anims", {}) as Dictionary).size()
-		t.check(SpriteArt.has_sheet(id) and tex != null and tex.get_width() % fs.x == 0 and tex.get_height() == fs.y * rows
-			and pv.x * 2 == fs.x and pv.y <= fs.y, "U9 planche %s chargée, cadre %s, pivot centré aux pieds" % [id, str(fs)])
+		var valid: bool = SpriteArt.has_sheet(id) and tex != null and fs.x > 0 and fs.y > 0
+		if valid:
+			valid = tex.get_width() % fs.x == 0 and tex.get_height() % fs.y == 0
+			var occupied: Dictionary = {}
+			for anim: Dictionary in (sheet.get("anims", {}) as Dictionary).values():
+				var row: int = int(anim.get("row", -1))
+				var col: int = int(anim.get("col", 0))
+				var count: int = int(anim.get("frames", 0))
+				valid = valid and row >= 0 and col >= 0 and count > 0 \
+					and (row + 1) * fs.y <= tex.get_height() and (col + count) * fs.x <= tex.get_width()
+				for x: int in range(col, col + count):
+					var cell := Vector2i(x, row)
+					valid = valid and not occupied.has(cell)
+					occupied[cell] = true
+		t.check(valid and pv.x * 2 == fs.x and pv.y >= 0 and pv.y <= fs.y,
+			"U9 planche %s chargée, cadre %s, pivot centré aux pieds" % [id, str(fs)])
 	var limits: Dictionary = {
 		&"sabreur": {&"attack_1": 0.20, &"attack_2": 0.20, &"attack_3": 0.30, &"air_attack": 0.22, &"zone_wave": 0.28,
 			&"zone_upcut": 0.28, &"dodge": 0.18, &"hurt": 0.25},

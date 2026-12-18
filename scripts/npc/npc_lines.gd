@@ -24,6 +24,16 @@ const KEYS: Array[String] = ["premiere", "exp", "dernier_retour", "echecs", "der
 const MAX_LINES: int = 3
 const MAX_CHARS: int = 60
 
+## Répliques d'ambiance des PNJ NON interactifs (bulles courtes, une à la fois, tirées dans l'ordre).
+const AMBIENT: Dictionary = {
+	&"residente": [
+		"Ça fait du bien de rentrer.",
+		"Il fait bon ici, à cette heure.",
+		"Le bois est enfin au sec.",
+		"On rallume les lanternes.",
+	],
+}
+
 static var _lines: Array = []
 static var _by_id: Dictionary = {}
 
@@ -52,6 +62,11 @@ static func _load() -> void:
 		if e is Dictionary and (e as Dictionary).has("id") and (e as Dictionary).get("texte") is Array:
 			_lines.append(e)
 			_by_id[String(e["id"])] = e
+
+
+## Répliques d'ambiance du PNJ (vide s'il n'en a pas).
+static func ambient(npc: StringName) -> Array:
+	return AMBIENT.get(npc, [])
 
 
 static func line(id: String) -> Dictionary:

@@ -4,6 +4,11 @@ const ARENA: PackedScene = preload("res://scenes/arena/test_arena.tscn")
 
 
 func run(t: Node) -> void:
+	await _test_replay(t, false)
+	await _test_replay(t, true)
+
+
+func _test_replay(t: Node, absent: bool) -> void:
 	var arena: TestArena = ARENA.instantiate()
 	arena.start_encounter = SectorDefs.START
 	arena.biome_mode = true
@@ -23,7 +28,7 @@ func run(t: Node) -> void:
 	arena.run["puits_descent"] = SectorBuilder.draw_puits_descent(
 		arena.world.world_seed, int(arena.run.get("expedition", 0)))
 	arena.save_dir = "user://test_coop_biomes_lot4_%d" % Time.get_ticks_usec()
-	_test_replay(t, arena, guest)
+	_check_replay(t, arena, guest, absent)
 	arena.net.mode = NetSync.Mode.SOLO
 	var dir: String = arena.save_dir
 	await t._cleanup(arena)
@@ -34,7 +39,7 @@ func run(t: Node) -> void:
 	SaveStore.last_warning = warning_before
 
 
-func _test_replay(t: Node, arena: TestArena, guest: Hero) -> void:
+func _check_replay(t: Node, arena: TestArena, guest: Hero, absent: bool) -> void:
 	t.check(BiomeRoomState.valid_coop_economy({}), "Or V4 : les champs de l’économie restent facultatifs")
 	var key := arena._biome_route_key(BiomeLayout.CACHOT)
 	arena.run[TestArena.ROUTE_ENCOUNTERS] = {key: {
@@ -48,18 +53,28 @@ func _test_replay(t: Node, arena: TestArena, guest: Hero) -> void:
 		"Or V4 : le Cachot charge une vraie cible et un autre ennemi")
 	if arena.encounter != BiomeLayout.CACHOT or arena._remaining != 2:
 		return
-	arena.write_recovery("arrival")
-	arena.set_guest_absent(true)
+	var prior_guest_gold := 7 if absent else 0
+	if absent:
+		BiomeRoomState.add_coop_gold(arena.run, NetSync.GUEST_SLOT, prior_guest_gold)
+	var guest_share := 0 if absent else 2
+	var guest_gold := prior_guest_gold + guest_share
+	var label := "Or V4 (invité absent)" if absent else "Or V4 (invité présent)"
+	t.check(arena.write_recovery("arrival"), label + " : seuil du Cachot écrit")
+	arena.set_guest_absent(absent)
 	_clear_room(arena)
 	var offers := _offers(arena, NetSync.GUEST_SLOT)
-	t.check(guest.absent and arena.coop_gold_view(NetSync.GUEST_SLOT) == Vector2i(2, 2) and not offers.is_empty(),
-		"Or V4 : le nettoyage réserve la part et l’offre de l’invité absent")
+	t.check(guest.absent == absent and arena._resolved
+		and arena.coop_gold_view(NetSync.GUEST_SLOT) == Vector2i(guest_gold, guest_share)
+		and offers.is_empty() == absent,
+		label + " : le nettoyage respecte le solde antérieur et l’éligibilité à l’offre")
 	arena._remember_room_offers()
 	arena.load_sector(BiomeLayout.MERCHANT, "arrival")
 	arena.load_sector(BiomeLayout.CACHOT, "from_merchant")
 	arena.set_guest_absent(false)
-	t.check(arena._remaining == 0 and _offers(arena, NetSync.GUEST_SLOT) == offers,
-		"Or V4 : la revisite restitue la même offre au partenaire revenu")
+	t.check(not guest.absent and arena._remaining == 0
+		and arena.coop_gold_view(NetSync.GUEST_SLOT) == Vector2i(guest_gold, guest_share)
+		and _offers(arena, NetSync.GUEST_SLOT) == offers,
+		label + " : la revisite conserve le solde et l’état de l’offre")
 
 	var path := SaveStore.recovery_path(arena.save_dir)
 	var resumed := SaveStore.read(path, "reprise")
@@ -67,25 +82,29 @@ func _test_replay(t: Node, arena: TestArena, guest: Hero) -> void:
 	var backup := SaveStore.read(path + ".bak", "reprise")
 	t.check(BiomeRoomState.valid_coop_economy(saved_run)
 		and BiomeRoomState.coop_gold(saved_run, NetSync.HOST_SLOT) == 3
-		and BiomeRoomState.coop_gold(saved_run, NetSync.GUEST_SLOT) == 2
-		and BiomeRoomState.coop_receipt(saved_run, key) == Vector2i(3, 2)
+		and BiomeRoomState.coop_gold(saved_run, NetSync.GUEST_SLOT) == guest_gold
+		and BiomeRoomState.coop_receipt(saved_run, key) == Vector2i(3, guest_share)
 		and backup.get("run", {}).get(BiomeRoomState.COOP_WALLET, {}) == saved_run.get(BiomeRoomState.COOP_WALLET, {}),
-		"Or V4 : reçu, soldes et alternance sont écrits ensemble dans le principal et le secours")
+		label + " : reçu, soldes et alternance sont écrits ensemble dans le principal et le secours")
 	if resumed.is_empty():
 		return
 	arena.remove_guest()
 	arena._restore_sector_recovery(resumed, BiomeLayout.CACHOT)
-	t.check(arena._remaining == 2, "Or V4 : une reprise remet en jeu les ennemis du seuil")
+	t.check(arena._remaining == 2, label + " : la reprise remet en jeu les ennemis du seuil")
+	arena.set_guest_absent(absent)
 	_clear_room(arena)
 	t.check(arena._resolved and arena.coop_gold_view(NetSync.HOST_SLOT) == Vector2i(3, 3)
-		and arena.coop_gold_view(NetSync.GUEST_SLOT) == Vector2i(2, 2),
-		"Or V4 : rejouer le nettoyage conserve les deux soldes")
+		and arena.coop_gold_view(NetSync.GUEST_SLOT) == Vector2i(guest_gold, guest_share),
+		label + " : rejouer le nettoyage conserve les deux soldes")
+	if absent:
+		t.check(_offers(arena, NetSync.GUEST_SLOT).is_empty(),
+			label + " : rejouer le nettoyage ne crée pas d’offre pour l’invité")
 	var second_key := arena._biome_route_key(BiomeLayout.DESCENTE)
 	BiomeRoomState.credit_coop_clear(arena.run, second_key, TestArena.CORRUPTION_ROUTE_GOLD)
 	t.check(BiomeRoomState.coop_receipt(arena.run, second_key) == Vector2i(2, 3)
 		and BiomeRoomState.coop_gold(arena.run, NetSync.HOST_SLOT) == 5
-		and BiomeRoomState.coop_gold(arena.run, NetSync.GUEST_SLOT) == 5,
-		"Or V4 : le nettoyage suivant donne toujours la pièce supplémentaire à l’invité")
+		and BiomeRoomState.coop_gold(arena.run, NetSync.GUEST_SLOT) == guest_gold + 3,
+		label + " : le nettoyage suivant à deux donne la pièce supplémentaire à l’invité")
 
 
 func _offers(arena: TestArena, slot: int) -> Array:
