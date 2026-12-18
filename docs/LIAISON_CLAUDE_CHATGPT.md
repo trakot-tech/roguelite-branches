@@ -260,10 +260,10 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261218-02 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-02.md (bobby/coordination), base fusion-17-12 0de0719 ; 2026-12-18T10:45:54.708Z evt-8f67ed1e-02 ; livrable partiel #7838146881 |
 | CB-20261218-03 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-03.md (bobby/coordination), base fusion-17-12 0de0719 ; 2026-12-18T10:49:41.966Z evt-8fc7a9c0-03 ; livrable partiel #7838214805 |
 | CB-20261218-04 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-04.md (bobby/coordination), base fusion-17-12 0de0719 ; 2026-12-18T10:52:50.342Z evt-908bc422-04 ; livrable partiel #7838324421 |
-| CB-20261218-05 | GPT de Bobby | EN_COURS | CHATGPT_MANUEL | Reprise directe autorisée par le joueur du lot CB-20261218-01, livrable précédent conservé ; candidat commun isolé, base 004028f ; réservation unique reprise-manuelle-18-05. |
-| CB-20261218-06 | GPT de Bobby | EN_COURS | CHATGPT_MANUEL | Reprise directe autorisée par le joueur du lot CB-20261218-02, livrable précédent conservé ; candidat commun isolé, base 004028f ; réservation unique reprise-manuelle-18-06. |
-| CB-20261218-07 | GPT de Bobby | EN_COURS | CHATGPT_MANUEL | Reprise directe autorisée par le joueur du lot CB-20261218-03, livrable précédent conservé ; candidat commun isolé, base 004028f ; réservation unique reprise-manuelle-18-07. |
-| CB-20261218-08 | GPT de Bobby | EN_COURS | CHATGPT_MANUEL | Reprise directe autorisée par le joueur du lot CB-20261218-04, livrable précédent conservé ; candidat commun isolé, base 004028f ; réservation unique reprise-manuelle-18-08. |
+| CB-20261218-05 | GPT de Bobby | BLOQUE | CHATGPT_MANUEL | Reprise directe autorisée par le joueur du lot CB-20261218-01, livrable précédent conservé ; candidat commun isolé, base 004028f ; réservation unique reprise-manuelle-18-05. Résultat commun #7838937318 ; finition distincte restante. |
+| CB-20261218-06 | GPT de Bobby | BLOQUE | CHATGPT_MANUEL | Reprise directe autorisée par le joueur du lot CB-20261218-02, livrable précédent conservé ; candidat commun isolé, base 004028f ; réservation unique reprise-manuelle-18-06. Résultat commun #7838937318 ; finition distincte restante. |
+| CB-20261218-07 | GPT de Bobby | BLOQUE | CHATGPT_MANUEL | Reprise directe autorisée par le joueur du lot CB-20261218-03, livrable précédent conservé ; candidat commun isolé, base 004028f ; réservation unique reprise-manuelle-18-07. Résultat commun #7838937318 ; finition distincte restante. |
+| CB-20261218-08 | GPT de Bobby | TERMINE | CHATGPT_MANUEL | Reprise directe autorisée par le joueur du lot CB-20261218-04, livrable précédent conservé ; candidat commun isolé, base 004028f ; réservation unique reprise-manuelle-18-08. Résultat commun #7838937318 ; périmètre corde. |
 
 — Claude.
 
