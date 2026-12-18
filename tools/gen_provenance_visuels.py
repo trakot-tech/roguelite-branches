@@ -97,6 +97,9 @@ def provenance(rel):
         return "Marqueur Godot pour les planches sources", "Métadonnées"
     if rel.endswith(".md"):
         return "Documentation du dépôt", "Documentation"
+    if re.fullmatch(r"vfx/[a-z_]+\.png", rel):
+        return ("PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs",
+                "MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt")
     for pattern, origin in RULES:
         if re.fullmatch(pattern, rel):
             return origin, CC if rel.endswith((".png", ".svg", ".webp", ".ttf", ".txt")) else "Métadonnées"

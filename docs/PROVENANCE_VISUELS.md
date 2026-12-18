@@ -454,3 +454,21 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/refuge/puits_lueur.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/refuge/puits_roche_recadre.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 · recadrage 108 × 160 (532, 560) de puits_roche.png | [CC BY 4.0](../art/LICENSE.md) |
 | `art/refuge/sol_raccord.png` | Raccord généré à partir de refuge/physical.png (GPT de Bobby) → tools/gen_refuge_raccord_sol.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/vfx/fau_crit.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/fau_crit.png.import` | Fiche d’import Godot de `vfx/fau_crit.png` | Métadonnées |
+| `art/vfx/fau_hit.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/fau_hit.png.import` | Fiche d’import Godot de `vfx/fau_hit.png` | Métadonnées |
+| `art/vfx/fau_poof.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/fau_poof.png.import` | Fiche d’import Godot de `vfx/fau_poof.png` | Métadonnées |
+| `art/vfx/mage_burst.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/mage_burst.png.import` | Fiche d’import Godot de `vfx/mage_burst.png` | Métadonnées |
+| `art/vfx/mage_charge.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/mage_charge.png.import` | Fiche d’import Godot de `vfx/mage_charge.png` | Métadonnées |
+| `art/vfx/mage_hit.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/mage_hit.png.import` | Fiche d’import Godot de `vfx/mage_hit.png` | Métadonnées |
+| `art/vfx/sab_crit.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/sab_crit.png.import` | Fiche d’import Godot de `vfx/sab_crit.png` | Métadonnées |
+| `art/vfx/sab_hit.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/sab_hit.png.import` | Fiche d’import Godot de `vfx/sab_hit.png` | Métadonnées |
+| `art/vfx/sab_slam.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/sab_slam.png.import` | Fiche d’import Godot de `vfx/sab_slam.png` | Métadonnées |
