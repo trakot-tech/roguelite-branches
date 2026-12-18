@@ -84,6 +84,7 @@ const STAR_IFRAMES: float = 0.4
 const BEAM_ID: StringName = &"rayon_bref_oriente"
 const ATTACK_POSES: Array[StringName] = [
 	&"shot_up", &"shot_down", &"shot_dash_exit", &"beam_cast", &"beam_up", &"beam_down", &"zone_cast",
+	&"mage_cast_open", &"mage_cast_out", &"mage_cast_brace", &"mage_cast_recoil",
 ]
 const AIM_POSE_THRESHOLD: float = 0.35
 const BEAM_DAMAGE: int = 84
@@ -165,6 +166,18 @@ func tick_links(hero: Hero, delta: float) -> void:
 	_reprise_gather = maxf(0.0, _reprise_gather - delta)
 	if _reprise_window <= 0.0:
 		_reprise_step = 0
+	if not pilot_p04 and hero.state == Hero.State.LOCKED and hero.act == Hero.Act.NONE:
+		# La planche entière alterne projection (jambe arrière tendue), reprise d'appui
+		# (bassin redressé), puis fermeture. Aucun décalage d'entrée ou du projectile.
+		var facing_pose: int = locked_pose_facing(hero.facing)
+		if locked_pose == &"mage_cast_recoil":
+			if (not _reprise_echo.is_empty() and float(_reprise_echo["t"]) <= 3.0 / 60.0) \
+					or (_reprise_echo.is_empty() and hero._lock_time <= 3.0 / 60.0):
+				set_locked_pose(&"mage_cast_brace", facing_pose)
+		elif locked_pose == &"mage_cast_out" and hero._lock_time <= 3.0 / 60.0:
+			set_locked_pose(&"mage_cast_brace", facing_pose)
+		elif locked_pose == &"mage_cast_brace" and _reprise_echo.is_empty() and hero._lock_time <= 1.0 / 60.0:
+			set_locked_pose(&"mage_cast_open", facing_pose)
 	if not _reprise_echo.is_empty():
 		_reprise_echo["t"] = float(_reprise_echo["t"]) - delta
 		if hero.state != Hero.State.LOCKED or hero.act != Hero.Act.NONE:
@@ -172,6 +185,8 @@ func tick_links(hero: Hero, delta: float) -> void:
 		elif float(_reprise_echo["t"]) <= 0.00001:
 			var dir: Vector2 = _reprise_echo["direction"]
 			_reprise_echo = {}
+			if absf(dir.y) <= AIM_POSE_THRESHOLD:
+				set_locked_pose(&"mage_cast_recoil", hero.facing)
 			_fire_reprise_bolt(hero, dir, true)
 	if hero.intent.attack_pressed and _pilot_shot_frame != Engine.get_physics_frames():
 		_pilot_new_press = true  # l'appui qui vient de faire partir un tir n'est pas compté deux fois
@@ -374,11 +389,14 @@ func primary(hero: Hero) -> bool:
 		_reprise_step = _reprise_step + 1 if fresh else 0
 		var double: bool = fresh and _reprise_step >= 3
 		_reprise_window = PROJ_COOLDOWN + LINK_WINDOW if fresh else 0.0
+		var cast_pose: StringName = _shot_pose(dir)
+		if cast_pose == &"":
+			cast_pose = &"mage_cast_recoil" if double or _reprise_step == 2 else &"mage_cast_out"
 		if _reprise_step >= 4:
 			_reprise_step = 0
 		_fire_reprise_bolt(hero, dir, false)
 		hero.primary_cd.start(PROJ_COOLDOWN)
-		hero.lock(maxf(PROJ_LOCK, 9.0 / 60.0) if double else PROJ_LOCK, PROJ_MOVE_FACTOR, _shot_pose(dir))
+		hero.lock(maxf(PROJ_LOCK, 9.0 / 60.0) if double else PROJ_LOCK, PROJ_MOVE_FACTOR, cast_pose)
 		if double:
 			_reprise_echo = {"t": REPRISE_ECHO_DELAY, "direction": dir}
 		return true
@@ -421,7 +439,14 @@ func _fire_reprise_bolt(hero: Hero, direction: Vector2, echo: bool) -> void:
 		PROJ_LIFETIME * PROJ_SPEED / speed, MAGIC_COLOR)
 	hero.get_parent().add_child(bolt)
 	bolt.global_position = _muzzle(hero)
+	bolt.flight_resolved.connect(_show_bolt_impact.bind(bolt, false), CONNECT_ONE_SHOT)
 	Sfx.play(&"swing", 1.35 if echo else 1.15)
+
+
+func _show_bolt_impact(hit: bool, bolt: Projectile, charged: bool) -> void:
+	if not hit or not is_instance_valid(bolt) or GameSettings.effects_scale() <= 0.0:
+		return
+	_fx.append({"pos": bolt.global_position, "m": 2 if charged else 1, "t": 0.18})
 
 
 func tech(hero: Hero) -> bool:
@@ -630,7 +655,26 @@ func _reprise_nova(hero: Hero) -> void:
 	hero.lock(0.26, 0.0, &"zone_cast")
 	if _reprise_authority(hero):
 		var info := DamageInfo.from_player(hero.player_slot, REPRISE_NOVA_DAMAGE, &"mage_nova", Vector2(0, -50))
-		Combat.hit_circle(hero, center, REPRISE_NOVA_RADIUS, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
+		var affected: Array = []
+		var sample := func(target: Object, damage: DamageInfo) -> DamageInfo:
+			if target is Enemy or target is TrainingDummy:
+				affected.append([target, target.health.hp, target.global_position])
+			return damage
+		Combat.hit_circle(hero, center, REPRISE_NOVA_RADIUS, info, Combat.ENEMY_MASK,
+			Hero.RunMastery.Track.PRIMARY, sample)
+		if GameSettings.effects_scale() > 0.0:
+			# Un signe par côté effectivement touché, le plus proche ; la recette ne modifie aucun dégât.
+			var resonances: Dictionary = {}
+			for entry: Array in affected:
+				var target: Node2D = entry[0]
+				var pos: Vector2 = entry[2]
+				if not is_instance_valid(target) or target.health.hp >= int(entry[1]):
+					continue
+				var side: int = -1 if pos.x < center.x else 1
+				if not resonances.has(side) or pos.distance_squared_to(center) < Vector2(resonances[side]).distance_squared_to(center):
+					resonances[side] = pos
+			for position: Vector2 in resonances.values():
+				_fx.append({"pos": position + Vector2(0, -13), "m": 3, "t": 0.18})
 		Sfx.play(&"break", 0.76)
 	if not hero.replaying:
 		hero.gesture.emit(&"heavy")
@@ -688,6 +732,9 @@ func _emit_heavy_bolt(hero: Hero, dir: Vector2, charged: bool, finish: bool = fa
 		hero.b4_start_mage_bolt(bolt, PROJ_LIFETIME)
 	hero.get_parent().add_child(bolt)
 	bolt.global_position = _muzzle(hero)
+	if charged and not pilot_p04:
+		bolt.mage_bolt_facing = dir
+		bolt.flight_resolved.connect(_show_bolt_impact.bind(bolt, true), CONNECT_ONE_SHOT)
 	Sfx.play(&"break" if finish else &"swing", 0.8)
 
 
@@ -789,14 +836,20 @@ func draw(hero: Hero) -> void:
 		hero.draw_arc(Vector2(0, -15), SHIELD_RADIUS, 0.0, TAU, 28, Color.WHITE if sharp else MAGIC_COLOR, 3.0 if sharp else 1.0)
 	elif hero.act == Hero.Act.CHARGE:
 		var ratio: float = clampf(hero.act_time / CHARGE_TIME, 0.0, 1.0)
-		hero.draw_circle(Vector2(f * MUZZLE.x, MUZZLE.y), 2.0 + ratio * 6.0, Color(MAGIC_COLOR, 0.95 if ratio >= 1.0 else 0.6))
-		if ratio >= 1.0:
-			hero.draw_arc(Vector2(f * MUZZLE.x, MUZZLE.y), 11.0, 0.0, TAU, 16, Color.WHITE, 1.0)
+		if not pilot_p04:
+			_draw_arcane_charge(hero, f, ratio)
+		else:
+			hero.draw_circle(Vector2(f * MUZZLE.x, MUZZLE.y), 2.0 + ratio * 6.0, Color(MAGIC_COLOR, 0.95 if ratio >= 1.0 else 0.6))
+			if ratio >= 1.0:
+				hero.draw_arc(Vector2(f * MUZZLE.x, MUZZLE.y), 11.0, 0.0, TAU, 16, Color.WHITE, 1.0)
 	elif hero.act == Hero.Act.PLUNGE:
 		hero.draw_line(Vector2(0, -6), Vector2(0, -40), Color(MAGIC_COLOR, 0.55), 3.0)
 	for blast: Dictionary in _pending:
 		hero.draw_arc(hero.to_local(blast["pos"]), ZONE_RADIUS, 0.0, TAU, 32, Color(MAGIC_COLOR, 0.8), 1.0)
 	for fx: Dictionary in _fx:
+		if fx.has("m"):
+			_draw_bolt_impact(hero, fx)
+			continue
 		if fx.has("nova"):
 			_draw_reprise_nova(hero, fx)
 			continue
@@ -815,29 +868,93 @@ func draw(hero: Hero) -> void:
 			hero.draw_circle(hero.to_local(fx["pos"]), float(fx.get("r", ZONE_RADIUS)), Color(MAGIC_COLOR, 0.45))
 
 
+func _draw_arcane_charge(hero: Hero, f: float, ratio: float) -> void:
+	if hero.act_time < 0.10:
+		return
+	var effects: float = GameSettings.effects_scale()
+	if effects <= 0.0:
+		return
+	var at := Vector2(f * MUZZLE.x, MUZZLE.y)
+	var a: float = smoothstep(0.10, 0.82, ratio) * effects
+	var gold := Color(1.0, 0.79, 0.44, a)
+	var arcane := Color(0.60, 0.44, 1.0, a)
+	for ring: int in 3:
+		var points := PackedVector2Array()
+		for j: int in range(24):
+			var angle: float = float(j) * TAU / 24.0 + hero.act_time * (3.0 + ring)
+			var pos := Vector2(cos(angle) * (8.0 + ring * 3.0), sin(angle) * (3.0 + ring))
+			points.append(at + pos.rotated(f * (float(ring) - 1.0) * 0.82) * (0.50 + 0.50 * ratio))
+		points.append(points[0])
+		hero.draw_polyline(points, arcane if ring != 1 else gold, 1.0, false)
+	for j: int in 8:
+		var theta: float = float(j) * TAU / 8.0 + hero.act_time * 7.0
+		var point := at + Vector2.from_angle(theta) * lerpf(19, 7, ratio) * Vector2(1.0, 0.62)
+		hero.draw_rect(Rect2(point, Vector2(2, 1)), gold)
+	hero.draw_circle(at, 2.0 + ratio * 3.5, Color(0.94, 0.96, 1.0, a))
+
+
+func _draw_bolt_impact(hero: Hero, fx: Dictionary) -> void:
+	var age: float = 1.0 - clampf(float(fx["t"]) / 0.18, 0.0, 1.0)
+	var a: float = GameSettings.effects_scale() * (1.0 - age)
+	if a <= 0.0:
+		return
+	var at: Vector2 = hero.to_local(fx["pos"])
+	if int(fx["m"]) == 3:
+		var r: float = lerpf(5.0, 17.0, age)
+		hero.draw_arc(at, r, 0.10, TAU + 0.10, 20, Color(0.71, 0.46, 1.0, a * 0.8), 1.0)
+		for j: int in 5:
+			var dir := Vector2.from_angle(0.6 + j * 1.28)
+			hero.draw_line(at + dir * 4.0, at + dir * r, Color(1.0, 0.78, 0.49, a * 0.86), 1.0)
+		return
+	var heavy: bool = int(fx["m"]) == 2
+	var span: float = lerpf(2, 19 if heavy else 9, age)
+	for i: int in (8 if heavy else 5):
+		var d := Vector2.from_angle(float(i) * 2.39996)
+		hero.draw_line(at + d * span * 0.58, at + d * span, Color(0.94, 0.77, 1.0, a), 1.0)
+	hero.draw_arc(at, span, 0.3, 5.3, 16, Color(0.54, 0.82, 1.0, a), 1.0)
+
+
 func _draw_reprise_nova(hero: Hero, fx: Dictionary) -> void:
 	var effects := GameSettings.effects_scale()
 	if effects <= 0.0:
 		return
 	var gather: bool = int(fx["nova"]) < 0
 	var time: float = clampf(float(fx["t"]) / (0.24 if gather else 0.44), 0.0, 1.0)
-	var radius: float = 26.0 if gather else lerpf(REPRISE_NOVA_RADIUS, 31.0, time * time)
-	var center: Vector2 = hero.to_local(fx["pos"])
-	var violet := Color(0.76, 0.48, 0.96, effects * time)
-	var ivory := Color(1.0, 0.84, 0.65, effects * time)
+	var age: float = 1.0 - time
+	var radius: float = 26.0 if gather else lerpf(31.0, REPRISE_NOVA_RADIUS, 1.0 - pow(time, 3.0))
+	var center: Vector2 = hero.to_local(fx["pos"]) + Vector2(0, -3)
+	var violet := Color(0.68, 0.40, 0.95, effects * time)
+	var brass := Color(1.0, 0.74, 0.44, effects * time)
 	for i: int in range(8):
-		var arc := PackedVector2Array()
-		for j: int in range(10):
-			var angle: float = (float(i) + lerpf(0.08, 0.92, float(j) / 9.0)) * PI / 4.0
-			arc.append(center + Vector2(cos(angle) * radius, sin(angle) * radius * 0.19))
-		hero.draw_polyline(arc, violet, 2.0)
-		var m := arc[4]
-		var point := Vector2.from_angle((float(i) + 0.5) * PI / 4.0)
-		hero.draw_line(m, m + Vector2(point.x * 6.0, point.y * 2.0) + Vector2(0, -3), ivory, 1.0)
-		if i in [0, 2, 5]:
-			var g := m + Vector2(0, -3.0 - 8.0 * (1.0 - time))
-			hero.draw_polyline(PackedVector2Array([g + Vector2(-4, 2), g + Vector2(0, -4),
-				g + Vector2(4, 2), g + Vector2(0, 5), g + Vector2(-4, 2)]), ivory, 1.0)
+		var outer := PackedVector2Array()
+		var inner := PackedVector2Array()
+		for j: int in range(13):
+			var u: float = float(j) / 12.0
+			var angle: float = (float(i) + lerpf(0.065, 0.94, u)) * PI / 4.0
+			var radial := Vector2(cos(angle), sin(angle) * 0.20)
+			outer.append(center + radial * (radius + sin(u * TAU) * 1.5))
+			inner.append(center + radial * (radius * 0.79))
+			if j in [3, 6, 9]:
+				hero.draw_line(inner[-1], inner[-1] + radial * (3.0 if j != 6 else 6.0), brass, 1.0)
+		hero.draw_polyline(outer, violet, 2.0, false)
+		hero.draw_polyline(inner, Color(brass, brass.a * 0.72), 1.0, false)
+		hero.draw_line(inner[0], outer[0], brass, 1.0)
+		hero.draw_line(inner[-1], outer[-1], brass, 1.0)
+	if gather:
+		return
+	for k: int in 3:
+		var theta: float = float(k) * TAU / 3.0 + age * 0.85 + 0.25
+		var radial := Vector2(cos(theta), sin(theta) * 0.20)
+		var root := center + radial * (radius * 0.86)
+		var g := root + Vector2(0, -9.0 - age * 10.0)
+		hero.draw_line(root, g, Color(violet, violet.a * 0.65), 1.0)
+		match k:
+			0:
+				hero.draw_polyline(PackedVector2Array([g + Vector2(-4, 2), g + Vector2(0, -4), g + Vector2(4, 2), g + Vector2(0, 5), g + Vector2(-4, 2)]), brass, 1.0, false)
+			1:
+				hero.draw_polyline(PackedVector2Array([g + Vector2(-4, -3), g + Vector2(3, -3), g + Vector2(-3, 3), g + Vector2(4, 3)]), brass, 1.0, false)
+			2:
+				hero.draw_polyline(PackedVector2Array([g + Vector2(-4, 3), g + Vector2(-3, -2), g + Vector2(0, 2), g + Vector2(3, -2), g + Vector2(4, 3)]), brass, 1.0, false)
 
 
 func net_state() -> Dictionary:

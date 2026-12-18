@@ -14,6 +14,8 @@ func run(runner: Node) -> void:
 	await _dash_exit()
 	await _plunge()
 	await _cancel_charge()
+	await _reprise_fx()
+	await _nova_two_sides()
 
 
 func _shots(world: Node2D) -> Array[Projectile]:
@@ -159,3 +161,93 @@ func _cancel_charge() -> void:
 		and hero.kit.link_state() == MageKit.new().link_state(),
 		"Mage : l’esquive annule le lourd et les fenêtres expirent")
 	await t._cleanup(world)
+
+func _reprise_fx() -> void:
+	var previous: int = GameSettings.effects_mode
+	GameSettings.effects_mode = 1
+	for seq: String in ["CCCC", "CTT", "CCCT", "H", "T"]:
+		var world: Node2D = t._make_world()
+		var hero: Hero = t._spawn_hero(world, MAGE)
+		var dummy: TrainingDummy = t._spawn_dummy(world, 134.0)
+		await t._frames(5)
+		var i := 0
+		var hold := 0
+		var bolt_fx := 0
+		var prior_bolt_count := 0
+		var nova_frame := -1
+		var heavy := false
+		var hits: Array[int] = []
+		dummy.health.damaged.connect(func(info: DamageInfo, _hp: int) -> void: hits.append(info.amount))
+		for tick: int in 175:
+			await t.get_tree().physics_frame
+			hero.intent.heavy_held = hold > 0
+			hold = maxi(0, hold - 1)
+			if i < seq.length() and hero.state == Hero.State.NORMAL and hero.act == Hero.Act.NONE and hero.primary_cd.is_ready():
+				if seq[i] == "C":
+					hero.intent.attack_pressed = true
+				else:
+					hero.intent.heavy_pressed = true
+					if seq[i] == "H":
+						hold = 41
+						hero.intent.heavy_held = true
+				i += 1
+			var state: Dictionary = hero.kit.net_state()
+			for fx: Dictionary in state["fx"]:
+				if fx.has("m") and float(fx["t"]) >= 0.18 - DT - 0.00001:
+					if hits.size() > prior_bolt_count:
+						bolt_fx += 1
+						prior_bolt_count = hits.size()
+				if fx.get("nova", 0) == 1 and nova_frame < 0:
+					nova_frame = tick
+					t.check(hits.size() == 2, "CB18-02 : la nova active suit le vrai contact")
+			for shot: Projectile in _shots(world):
+				if not heavy and shot.mage_bolt_facing != Vector2.ZERO:
+					heavy = true
+					var replica := Projectile.new()
+					replica.apply_net_state(shot.net_state())
+					t.check(replica.mage_bolt_facing.is_equal_approx(shot.mage_bolt_facing), "CB18-02 : direction compacte reconstituée")
+					replica.free()
+					break
+			if heavy and tick > 160:
+				break
+		match seq:
+			"CCCC":
+				t.check(hits == [6, 6, 6, 6, 6, 6] and bolt_fx == 6 and not heavy,
+					"CB18-02 : CCCC, six contacts, six éclats sur les contacts")
+			"CTT":
+				t.check(nova_frame >= 0 and not heavy, "CB18-02 : CTT déclenche la nova et pas le projectile lourd")
+			"CCCT":
+				t.check(hits == [6, 6, 6, 6, 32] and bolt_fx == 5 and heavy,
+					"CB18-02 : CCCT, quatre impacts puis le lourd et son éclat")
+			"H":
+				t.check(hits == [32] and bolt_fx == 1 and heavy, "CB18-02 : même projectile et éclat pour T maintenu")
+			"T":
+				t.check(hits.is_empty() and bolt_fx == 0 and not heavy, "CB18-02 : T bref isolé sans attaque ni éclat")
+		await t._cleanup(world)
+	GameSettings.effects_mode = previous
+
+func _nova_two_sides() -> void:
+	var previous: int = GameSettings.effects_mode
+	GameSettings.effects_mode = 1
+	var world: Node2D = t._make_world()
+	var hero: Hero = t._spawn_hero(world, MAGE)
+	var back: TrainingDummy = t._spawn_dummy(world, 65.0)
+	var front: TrainingDummy = t._spawn_dummy(world, 136.0)
+	await t._frames(5)
+	hero.facing = 1
+	hero.intent.attack_pressed = true
+	await t._frames(14)
+	hero.intent.heavy_pressed = true
+	await t._frames(20)
+	hero.intent.heavy_pressed = true
+	await t._frames(3)
+	var before: Array = (hero.kit.net_state()["fx"] as Array).filter(func(fx: Dictionary) -> bool: return fx.get("m", 0) == 3)
+	t.check(before.is_empty() and back.total_damage == 0, "CB18-06 : aucune résonance arrière avant la nova")
+	await t._frames(5)
+	var after: Array = (hero.kit.net_state()["fx"] as Array).filter(func(fx: Dictionary) -> bool: return fx.get("m", 0) == 3)
+	var xs: Array = after.map(func(fx: Dictionary) -> int: return roundi((fx["pos"] as Vector2).x))
+	xs.sort()
+	t.check(after.size() == 2 and xs == [65, 136] and back.total_damage > 0 and front.total_damage > back.total_damage,
+		"CB18-06 : résonances avant/arrière sur les deux cibles réellement touchées")
+	await t._cleanup(world)
+	GameSettings.effects_mode = previous

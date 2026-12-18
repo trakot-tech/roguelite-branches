@@ -27,6 +27,9 @@ func run(t: Node) -> void:
 			t.check(menu.current_screen() == &"" and launches.is_empty(), "Titre · entrée bloquée pendant l’apparition")
 			menu._process(0.5)
 		var cards := scenario == 2
+		# Isolation (relecture de GPT de Bobby, 18/12) : hors scénario « cartons », le guide est considéré vu ; sinon les
+		# cartons passent désormais avant le zoom et masquent les contrôles du zoom.
+		GameSettings.guide_done = not cards
 		if cards:
 			GameSettings.guide_done = false
 			menu.dry_run = false

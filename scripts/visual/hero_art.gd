@@ -74,18 +74,27 @@ func draw(hero: Hero) -> bool:
 		if _layer != null:
 			_layer.hide()
 		return false
-	var id: StringName = hero.data.hero_id
+	var base_id: StringName = hero.data.hero_id
+	var id: StringName = base_id
 	if not SpriteArt.has_sheet(id):
 		if _layer != null:
 			_layer.hide()
 		return false
 	var key_before: int = _lock_key
 	var a: StringName = pick(hero)
+	if a in [&"rope_up", &"rope_down", &"rope_hold", &"rope_exit"]:
+		var rope_id := StringName(String(base_id) + "_corde")
+		if SpriteArt.has_sheet(rope_id):
+			id = rope_id
+		else:
+			a = &"idle"
 	var salto: bool = a == &"reprise_salto"
 	if salto:
 		a = &"air_attack"
 	var restart: bool = hero.state == Hero.State.LOCKED and _lock_key != key_before
 	var t: float = animator.time_in(a, SpriteArt.now(), restart)
+	if a == &"rope_down":
+		t = float(3 - posmod(floori(t * 9.0), 4)) / 9.0
 	if hero.act == Hero.Act.CHARGE or hero.act == Hero.Act.GUARD:
 		t = 0.0  # katana levé, en attente
 	if a == &"land" or a == &"get_up":
@@ -120,7 +129,7 @@ func draw(hero: Hero) -> bool:
 			_material.set_shader_parameter("regions", mask)
 			_material.set_shader_parameter("skin", SKIN[hero.member["skin"]])
 			_material.set_shader_parameter("hair", HAIR[hero.member["hair"]])
-			_material.set_shader_parameter("cloth", (TEAL if id == &"sabreur" else BLUE)[hero.member["cloth"]])
+			_material.set_shader_parameter("cloth", (TEAL if base_id == &"sabreur" else BLUE)[hero.member["cloth"]])
 			_material.set_shader_parameter("accent", ACCENT[hero.member["accent"]])
 	_frame = [id, a, t, flip, tint]
 	_layer.position = hero.visual_offset + rotation_offset
@@ -203,6 +212,15 @@ func _pick_base(hero: Hero) -> StringName:
 				_locked_anim = _action(hero)
 				_lock_key = key
 			return _locked_anim
+	var rope_state: int = hero.rope_art_state()
+	if rope_state == 1:
+		if hero.velocity.y < -1.0:
+			return &"rope_up"
+		if hero.velocity.y > 1.0:
+			return &"rope_down"
+		return &"rope_hold"
+	if rope_state == 2:
+		return &"rope_exit"
 	if _grounded(hero):
 		if _remaining() > 0.0:
 			return _pose

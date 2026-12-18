@@ -9,6 +9,8 @@ OUT = ROOT / "docs/PROVENANCE_VISUELS.md"
 CC = "[CC BY 4.0](../art/LICENSE.md)"
 IMAGEGEN = "Génération ChatGPT / ImageGen"
 RULES = [
+    (r"heroes/corde/(sabreur|mage|faucheuse)(_mask|_regions)?\.svg",
+     "Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py"),
     (r"refuge/sol_raccord\.png", "Raccord généré à partir de refuge/physical.png (GPT de Bobby) → tools/gen_refuge_raccord_sol.gd"),
     (r"refuge/puits_roche_recadre\.png", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 · recadrage 108 × 160 (532, 560) de puits_roche.png"),
     (r"refuge/.*", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17"),
@@ -97,7 +99,7 @@ def provenance(rel):
         return "Documentation du dépôt", "Documentation"
     for pattern, origin in RULES:
         if re.fullmatch(pattern, rel):
-            return origin, CC if rel.endswith((".png", ".webp", ".ttf", ".txt")) else "Métadonnées"
+            return origin, CC if rel.endswith((".png", ".svg", ".webp", ".ttf", ".txt")) else "Métadonnées"
     return "Origine à documenter", CC if rel.endswith((".png", ".ttf")) else "À documenter"
 
 

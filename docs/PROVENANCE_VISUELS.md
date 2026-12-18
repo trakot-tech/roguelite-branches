@@ -267,6 +267,24 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/heroes/_v2/sabreur/sabreur_sheet.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_mask.png` | Génération ChatGPT / ImageGen + V1 → tools/gen_heros_v2_sabreur.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/_v2/sabreur/sabreur_sheet_regions.png` | Masque de régions V2 · tools/gen_clan_regions_v2.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/faucheuse.svg` | Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/faucheuse.svg.import` | Fiche d’import Godot de `heroes/corde/faucheuse.svg` | Métadonnées |
+| `art/heroes/corde/faucheuse_mask.svg` | Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/faucheuse_mask.svg.import` | Fiche d’import Godot de `heroes/corde/faucheuse_mask.svg` | Métadonnées |
+| `art/heroes/corde/faucheuse_regions.svg` | Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/faucheuse_regions.svg.import` | Fiche d’import Godot de `heroes/corde/faucheuse_regions.svg` | Métadonnées |
+| `art/heroes/corde/mage.svg` | Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/mage.svg.import` | Fiche d’import Godot de `heroes/corde/mage.svg` | Métadonnées |
+| `art/heroes/corde/mage_mask.svg` | Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/mage_mask.svg.import` | Fiche d’import Godot de `heroes/corde/mage_mask.svg` | Métadonnées |
+| `art/heroes/corde/mage_regions.svg` | Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/mage_regions.svg.import` | Fiche d’import Godot de `heroes/corde/mage_regions.svg` | Métadonnées |
+| `art/heroes/corde/sabreur.svg` | Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/sabreur.svg.import` | Fiche d’import Godot de `heroes/corde/sabreur.svg` | Métadonnées |
+| `art/heroes/corde/sabreur_mask.svg` | Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/sabreur_mask.svg.import` | Fiche d’import Godot de `heroes/corde/sabreur_mask.svg` | Métadonnées |
+| `art/heroes/corde/sabreur_regions.svg` | Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py | [CC BY 4.0](../art/LICENSE.md) |
+| `art/heroes/corde/sabreur_regions.svg.import` | Fiche d’import Godot de `heroes/corde/sabreur_regions.svg` | Métadonnées |
 | `art/heroes/faucheuse/faucheuse_sheet.png` | Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/faucheuse/faucheuse_sheet_mask.png` | Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |
 | `art/heroes/faucheuse/faucheuse_voie_mask.png` | Génération ChatGPT pour Branches : robe noire, poses dérivées et faux séparée · docs/ATLAS_FAUCHEUSE_17_12.md | [CC BY 4.0](../art/LICENSE.md) |

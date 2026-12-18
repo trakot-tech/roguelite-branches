@@ -50,9 +50,46 @@ func run(t: Node) -> void:
 	var buffered_damage: Array = buffered["hits"].map(func(hit: Dictionary) -> int: return int(hit["amount"]))
 	t.check(buffered_damage == EXPECTED and buffered["gestures"].size() == 4,
 		"CB17-01 · quatre appuis rapides mémorisés, sept vrais contacts sans doublon")
+	await _contact_fx(t)
 	await _heavy_chains(t)
 	await _real_targets(t)
 	SabreurKit.pilot_p04 = pilot_before
+
+
+func _contact_fx(t: Node) -> void:
+	var world: Node2D = t._make_world()
+	var hero: Hero = t._spawn_hero(world, SABREUR)
+	var dummy: TrainingDummy = t._spawn_dummy(world, 134.0)
+	var hit_frames: Array[int] = []
+	dummy.health.damaged.connect(func(_info: DamageInfo, _hp: int) -> void:
+		hit_frames.append(Engine.get_physics_frames()))
+	await t._frames(5)
+	var seen: Array[int] = []
+	var anchored := true
+	var exact := true
+	var issued := 0
+	var game_mode: int = GameSettings.effects_mode
+	GameSettings.effects_mode = 1
+	for _frame: int in 110:
+		await t.get_tree().physics_frame
+		if issued < 4 and hero.state == Hero.State.NORMAL and hero.act == Hero.Act.NONE:
+			hero.intent.attack_pressed = true
+			issued += 1
+		var state: Dictionary = hero.kit.net_state()
+		for fx: Dictionary in state["fx"]:
+			if not fx.has("x"):
+				continue
+			var profile: int = absi(int(fx["i"]))
+			if seen.has(profile):
+				continue
+			seen.append(profile)
+			anchored = anchored and Vector2(fx["x"]).distance_squared_to(dummy.global_position + Vector2(0, -16)) < 0.1
+			exact = exact and not hit_frames.is_empty() and Engine.get_physics_frames() - hit_frames.back() == 1
+	t.check(seen == [1, 2, 3, 4, 5, 6, 7] and exact,
+		"CB18-01 · sept profils FX neufs, tous sur le tick d'impact")
+	t.check(anchored, "CB18-01 · traces monde sur le mannequin, non sur le centre de la zone")
+	GameSettings.effects_mode = game_mode
+	await t._cleanup(world)
 
 
 func _heavy_chains(t: Node) -> void:
