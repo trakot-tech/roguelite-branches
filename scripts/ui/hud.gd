@@ -559,6 +559,8 @@ func _layout_messages(bottom: float) -> void:
 		_set_icon_text(_reward, compact)
 		_reward.size.y = _reward.get_content_height()
 	_reward.position.y = maxf(bottom + 4.0, minf(180.0, 350.0 - _reward.size.y))
+	if _reward.visible and _reward.text.begins_with(REFUGE_IDLE_MARK):
+		_reward.position.y = maxf(bottom + 4.0, 350.0 - _reward.size.y)
 	var limit := _reward.position.y - 4.0 if _reward.visible else 350.0
 
 	_hint.position.y = maxf(128.0, bottom + 4.0)
@@ -825,6 +827,10 @@ func _loadout_text() -> String:
 
 ## Debout sur SON piédestal : offre, puis (emplacements pleins) choix explicite de la relique à
 ## détruire et confirmation. Rien n'est jamais remplacé sans ce choix.
+## Marque (invisible) du simple rappel du Refuge : il se pose en bas de l'écran pour ne pas couper la zone de jeu (18/12).
+const REFUGE_IDLE_MARK := "\u200b"
+
+
 func _reward_text(compact: bool = false) -> String:
 	for node: Node in get_tree().get_nodes_in_group(&"pedestals"):
 		var p := node as RewardPedestal
@@ -867,7 +873,7 @@ func _reward_text(compact: bool = false) -> String:
 	# J7 : au refuge, rappeler le choix du héros et les deux départs (sans guider vers les secrets).
 	if encounter_name == "Refuge" and gate_hint == "" and not guide_active:  # le début guidé a ses propres invites
 		var depart: String = "Le départ : saute dans le puits" if TestArena.refuge_bourg_active else "Deux départs : en hauteur à gauche, ou au sol à droite"
-		return "%s : changer de héros (ici seulement) · %s : choisir l’ultime\n%s" % [InputHints.key(&"swap_hero"), InputHints.key(&"pause"), depart]
+		return REFUGE_IDLE_MARK + "%s : changer de héros (ici seulement) · %s : choisir l’ultime\n%s" % [InputHints.key(&"swap_hero"), InputHints.key(&"pause"), depart]
 	return ""
 
 
