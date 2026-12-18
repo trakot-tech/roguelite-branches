@@ -501,6 +501,13 @@ var _recall_live: bool = false
 var _recall_seen: Dictionary = {}
 ## Juice déjà joué pour le rappel en cours.
 var _recall_juiced: bool = false
+## CTT (mandat des neuf combos, 18/12) : le 2e T est un « pas du suaire ». Pendant sa préparation, une ombre
+## reste au sol et la silhouette réapparaît en l'air (sans images de bond), puis redescend d'un coup pour le
+## balayage rasant. Purement visuel : corps, préparation, zone et dégâts de la Guillotine sont inchangés.
+var _shroud: bool = false
+const SHROUD_RISE := 0.2       # part de la préparation où l'ombre se forme avant la disparition
+const SHROUD_FALL := 0.78      # début du retour rapide au sol
+const SHROUD_LIFT := Vector2(10.0, -38.0)
 
 
 func clear_links(hero: Hero = null) -> void:
@@ -517,6 +524,7 @@ func clear_links(hero: Hero = null) -> void:
 	_recall_live = false
 	_recall_seen.clear()
 	_recall_juiced = false
+	_shroud = false
 
 
 func open_dash_exit() -> void:
@@ -532,7 +540,7 @@ func tick_links(_hero: Hero, delta: float) -> void:
 
 func link_state() -> Dictionary:
 	if not _linked_heavy and _return_window <= 0.0 and _dash_exit_window <= 0.0 and _pilot_ct_window <= 0.0 and not _pilot_h3 \
-			and not _pilot_f4 and _reprise_mode == RepriseScythe.NONE and _reprise_ct <= 0.0:
+			and not _pilot_f4 and _reprise_mode == RepriseScythe.NONE and _reprise_ct <= 0.0 and not _shroud:
 		return _store_pose({})
 	var state := {"linked": _linked_heavy, "return": _return_window, "exit": _dash_exit_window}
 	if _pilot_ct_window > 0.0 or _pilot_h3:
@@ -540,6 +548,8 @@ func link_state() -> Dictionary:
 		state["h3"] = _pilot_h3
 	if _pilot_f4:
 		state["f4"] = true
+	if _shroud:
+		state["sh"] = true
 	if _reprise_mode != RepriseScythe.NONE or _reprise_ct > 0.0:
 		state["rsc"] = [_reprise_mode, roundi(_reprise_ct * 1000.0), _recall_live, _recall_from, _recall_to]
 	return _store_pose(state)
@@ -558,6 +568,7 @@ func restore_links(state: Dictionary) -> void:
 	_pilot_ct_window = ct if ct is float else 0.0
 	_pilot_h3 = h3 if h3 is bool else false
 	_pilot_f4 = state.get("f4", false) == true
+	_shroud = state.get("sh", false) == true
 	_reprise_mode = RepriseScythe.NONE
 	_reprise_ct = 0.0
 	_recall_live = false
@@ -678,6 +689,7 @@ func heavy(hero: Hero) -> bool:
 			set_locked_pose(&"scythe_sweep", hero.facing)
 			return true
 	var linked: bool = hero.combo_window_open()
+	var shroud: bool = not pilot_p04 and _reprise_ct > 0.0 and hero.is_on_floor()
 	var h3: bool = pilot_p04 and _pilot_ct_window > 0.0
 	var f4: bool = pilot_p04 and pilot_b04 and linked and hero.combo_step == 3 and _return_window <= 0.0 \
 		and ProgressDefs.active_path_of(hero) != &""
@@ -692,6 +704,7 @@ func heavy(hero: Hero) -> bool:
 		_linked_heavy = linked and not h3
 		_pilot_h3 = h3
 		_pilot_f4 = f4
+		_shroud = shroud
 	else:
 		hero.begin_act(Hero.Act.PLUNGE, PLUNGE_DRIFT)
 	return true
@@ -709,8 +722,9 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	var center := Vector2(hero.facing * (4.0 + size.x / 2.0), -size.y / 2.0)
 	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
-	if _pilot_h3 and not charged:
+	if (_pilot_h3 or _shroud) and not charged:
 		info.juice = &"fau_ctt2"  # 2e Guillotine du CTT : balayage rasant final
+	_shroud = false
 	var linked: bool = _linked_heavy
 	var recovery: float = P04_HEAVY_TIMING.recovery_seconds() if pilot_p04 and pilot_b04 and not _pilot_h3 and not charged \
 		else float(hit["lock"]) / _speed()
@@ -1369,7 +1383,7 @@ func draw(hero: Hero) -> void:
 				var a: float = lerpf(0.0, 1.9, i / 8.0)
 				pts.append(top + Vector2(f * sin(a) * 20.0, -cos(a) * 9.0 + 6.0))
 			hero.draw_polyline(pts, BLADE_COLOR, 2.0)
-	if hero.act == Hero.Act.CHARGE and _reprise_mode == RepriseScythe.NONE and not _has_reprise_fx():
+	if hero.act == Hero.Act.CHARGE and _reprise_mode == RepriseScythe.NONE and not _has_reprise_fx() and not _shroud:
 		var ratio: float = clampf(hero.act_time / CHARGE_TIME, 0.0, 1.0)
 		var full: bool = ratio >= 1.0
 		hero.draw_arc(Vector2(0, -15), 20.0, -PI / 2.0, -PI / 2.0 + TAU * ratio, 24, Color(BLADE_COLOR, 1.0 if full else 0.6), 3.0 if full else 1.0)
@@ -1594,3 +1608,28 @@ func apply_net_state(state: Dictionary) -> void:
 	_anchor = Vector2.INF
 	if an is Vector2:
 		_anchor = an
+
+
+## Préparation du pas du suaire, de 0 à 1 (−1 hors du CTT).
+func _shroud_progress(hero: Hero) -> float:
+	if not _shroud or hero.act != Hero.Act.CHARGE:
+		return -1.0
+	return hero.act_time / maxf(0.001, HEAVY_WINDUP)
+
+
+func art_lift(hero: Hero) -> Vector2:
+	var p: float = _shroud_progress(hero)
+	if p < SHROUD_RISE or p >= 1.0:
+		return Vector2.ZERO
+	var lift := Vector2(SHROUD_LIFT.x * hero.facing, SHROUD_LIFT.y)
+	if p < SHROUD_FALL:
+		return lift  # réapparition directe en l'air
+	return lift * (1.0 - (p - SHROUD_FALL) / (1.0 - SHROUD_FALL))
+
+
+## Opacité de l'ombre laissée au sol (0 = aucune) : silhouette noire du sprite à la place quittée.
+func art_shadow(hero: Hero) -> float:
+	var p: float = _shroud_progress(hero)
+	if p < 0.0 or p >= 1.0:
+		return 0.0
+	return clampf(p / SHROUD_RISE, 0.0, 1.0) * (0.6 + 0.4 * GameSettings.effects_scale())

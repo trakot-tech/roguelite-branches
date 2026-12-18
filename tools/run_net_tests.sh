@@ -1100,6 +1100,15 @@ run_coop_rescue hero_lock 24821
 run_coop_rescue menu 24822
 fi
 
+if net_group a 77 78 79; then
+echo "== Scénario 77 : neuf combos, Sabreur hôte puis Mage invité (contacts de l'hôte, présentation sans doublon chez l'invité)"
+PAIR_HOST_HERO=sabreur PAIR_GUEST_HERO=mage run_pair 77_neuf_combos_sm 24830 neuf_combos --encounter=training
+echo "== Scénario 78 : neuf combos, Mage hôte puis Faucheuse invitée"
+PAIR_HOST_HERO=mage PAIR_GUEST_HERO=faucheuse run_pair 78_neuf_combos_mf 24831 neuf_combos --encounter=training --rescue-reaper-profile
+echo "== Scénario 79 : neuf combos, Faucheuse hôte puis Sabreur invité"
+PAIR_HOST_HERO=faucheuse PAIR_GUEST_HERO=sabreur run_pair 79_neuf_combos_fs 24832 neuf_combos --encounter=training
+fi
+
 [[ "$mode" == --list ]] && exit 0
 
 if [ $FAIL -ne 0 ]; then

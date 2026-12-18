@@ -153,6 +153,16 @@ func draw(_hero: Hero) -> void:
 	pass
 
 
+## Décalage purement visuel du sprite du héros (ni corps physique ni zone de contact). Voir FaucheuseKit (CTT).
+func art_lift(_hero: Hero) -> Vector2:
+	return Vector2.ZERO
+
+
+## Opacité d'une ombre du sprite laissée à la place du corps (0 = aucune), avec art_lift.
+func art_shadow(_hero: Hero) -> float:
+	return 0.0
+
+
 ## État visuel transmis à l'invité (effets, zones en attente). Pas de logique côté invité.
 func net_state() -> Dictionary:
 	return {}

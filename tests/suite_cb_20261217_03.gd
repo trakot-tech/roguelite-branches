@@ -15,6 +15,11 @@ func run(t: Node) -> void:
 	t.check(ctt["hits"].map(func(h: Array) -> String: return str(h[2])) == [
 		"faucheuse_moisson", "faucheuse_guillotine", "faucheuse_guillotine"],
 		"CB17-03 · CTT conserve les deux Guillotines, sans rappel")
+	var shroud := await _shroud(t)
+	t.check(shroud["first_lift"] == 0 and shroud["max_up"] >= 30.0 and shroud["shadow"] and shroud["lift_at_hit"] == 0.0
+		and shroud["hits"] == 3,
+		"CB17-03 · CTT : 2e T en pas du suaire (ombre au sol, réapparition haute %.0f px, au sol au contact, 3 contacts) %s" % [
+			shroud["max_up"], shroud])
 	var on := await _tornado(t)
 	GameSettings.effects_mode = 0
 	var off := await _tornado(t)
@@ -83,3 +88,39 @@ func _recall(t: Node, wall: bool, edge: bool = false) -> Array:
 	var result := [hero.position.x, hits[0]]
 	await t._cleanup(world)
 	return result
+
+
+## CTT : aucun décalage pendant le 1er T ; au 2e T, ombre puis silhouette haute, revenue au sol à l'impact.
+func _shroud(t: Node) -> Dictionary:
+	var world: Node2D = t._make_world()
+	var hero: Hero = t._spawn_hero(world, FAUCHEUSE)
+	var dummy: TrainingDummy = t._spawn_dummy(world, hero.position.x + 34.0)
+	var out := {"first_lift": 0, "max_up": 0.0, "shadow": false, "lift_at_hit": -1.0, "hits": 0}
+	dummy.health.damaged.connect(func(_info: DamageInfo, _hp: int) -> void:
+		out["hits"] = int(out["hits"]) + 1
+		if int(out["hits"]) == 3:
+			out["lift_at_hit"] = absf(hero.kit.art_lift(hero).y))
+	await t._frames(5)
+	hero.facing = 1
+	var seq := "CTT"
+	var index: int = 0
+	for frame: int in 150:
+		await t.get_tree().physics_frame
+		hero.intent.attack_held = false
+		hero.intent.heavy_held = false
+		var lift: Vector2 = hero.kit.art_lift(hero)
+		if index <= 2 and lift != Vector2.ZERO:
+			out["first_lift"] = int(out["first_lift"]) + 1
+		if index == 3:
+			out["max_up"] = maxf(float(out["max_up"]), -lift.y)
+			out["shadow"] = out["shadow"] or hero.kit.art_shadow(hero) > 0.0
+		var free: bool = hero.state == Hero.State.NORMAL and hero.act == Hero.Act.NONE
+		if index < seq.length() and (free or frame == 0):
+			if seq[index] == "C":
+				hero.intent.attack_pressed = true
+			else:
+				hero.intent.heavy_pressed = true
+				hero.intent.heavy_held = true
+			index += 1
+	await t._cleanup(world)
+	return out

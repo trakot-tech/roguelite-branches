@@ -239,6 +239,8 @@ func _ready() -> void:
 			_host_arbitration.call_deferred()
 		"combo_sim":
 			_host_combo_sim.call_deferred()
+		"neuf_combos":
+			_host_nine_combos.call_deferred()
 		"mage_f4":
 			_host_mage_f4.call_deferred()
 		"host_guest_profile":
@@ -591,6 +593,8 @@ func client_view() -> Dictionary:
 		"types": _client_types(), "gates": arena.gates.size(), "hint": arena.gate_hint, "stats": net.stats(),
 		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
 		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp(), "mage_pa": _mage_remote_path()}
+	view["jr"] = Juice.replays
+	view["spk"] = ImpactSparks.requests
 	if scenario == "cb07_mode_c":
 		var pilot := _has_arg("--cb07-expect-pilot")
 		var want := _cb07_profile_path(pilot)
@@ -8273,3 +8277,103 @@ func _cb07_gate_host() -> void:
 	check(view.get("enc") == BiomeLayout.CACHOT and view.get("map", {}).get("sv", -1) == visit,
 		"CB07 : l’invité est toujours dans le Cachot à l’annulation")
 	await _lot7_finish()
+
+
+## Recette des neuf combos (mandat du 18/12) : chaque héros joue CCCC, CTT et CCCT sur le mannequin, d'abord
+## le héros de l'hôte puis celui de l'invité (vraies commandes de l'invité, envoyées par ENet). L'hôte seul
+## décide des contacts ; l'invité doit afficher les mêmes PV, sans rejouer plus de retours de frappe que l'hôte
+## n'en a émis ni poser plus d'éclats qu'il n'y a de contacts. Une ligne NET mesure par combo et par rôle.
+const NINE_SEQS: Array[String] = ["CCCC", "CTT", "CCCT"]
+
+func _host_nine_combos() -> void:
+	_timeout = 300.0
+	host_hero().use_device_input = false
+	var connected := await wait_until(net.guest_connected, 20.0)
+	check(connected, "Neuf combos : invité connecté")
+	if not connected:
+		_finish(1)
+		return
+	if _arg("--hero", "") == "faucheuse":
+		_lot5_unlock_reaper()
+		if host_hero().data.hero_id != &"faucheuse":
+			host_hero().swap_data(TestArena.FAUCHEUSE)
+		arena._assign_member(host_hero())
+	await wait_s(0.6)
+	var dummy: TrainingDummy = null
+	for n: Node in arena.actors.get_children():
+		if n is TrainingDummy and n.global_position.y == 320.0:
+			dummy = n
+	check(dummy != null, "Neuf combos : mannequin trouvé")
+	if dummy == null:
+		_finish(1)
+		return
+	var log_hits: Array = []
+	dummy.health.damaged.connect(func(info: DamageInfo, _hp: int) -> void:
+		log_hits.append({"slot": info.source_slot, "ab": String(info.ability_id), "amt": info.amount,
+			"derived": info.derived, "f": Engine.get_physics_frames()}))
+	var by_hero: Dictionary = {}
+	for slot: int in [NetSync.HOST_SLOT, NetSync.GUEST_SLOT]:
+		var actor: Hero = arena.hero_for_slot(slot)
+		var other: Hero = arena.hero_for_slot(3 - slot)
+		var role: String = "hote" if slot == NetSync.HOST_SLOT else "invite"
+		for seq: String in NINE_SEQS:
+			var label: String = "%s %s (%s)" % [String(actor.data.hero_id), seq, role]
+			place(other, dummy.global_position.x - 240.0, 1)
+			place(actor, dummy.global_position.x - 34.0, 1)
+			actor.reset_combo()
+			await wait_s(0.9)
+			var v0 := await report()
+			var juice0: int = actor.juice_count
+			var hp0: int = dummy.total_damage
+			log_hits.clear()
+			var presses: Array = []
+			for i: int in seq.length():
+				var free := await wait_until(func() -> bool:
+					return actor.state == Hero.State.NORMAL and actor.act == Hero.Act.NONE, 2.0)
+				if not free and i > 0:
+					break
+				presses.append(Engine.get_physics_frames())
+				var heavy: bool = seq[i] == "T"
+				if slot == NetSync.HOST_SLOT:
+					if heavy:
+						actor.intent.heavy_pressed = true
+						actor.intent.heavy_held = true
+					else:
+						actor.intent.attack_pressed = true
+						actor.intent.attack_held = true
+					await get_tree().physics_frame
+					actor.intent.heavy_held = false
+					actor.intent.attack_held = false
+				else:
+					client_intent({"heavy_pressed": true, "heavy_held": true} if heavy else {"attack_pressed": true, "attack_held": true})
+					await get_tree().physics_frame
+					await get_tree().physics_frame
+					client_intent({"heavy_held": false, "attack_held": false})
+				await get_tree().physics_frame
+				await get_tree().physics_frame
+			await wait_s(1.8)
+			var dealt: int = dummy.total_damage - hp0
+			var v1 := await report_until(func(v: Dictionary) -> bool: return int(v.get("dummy_total", -1)) == dummy.total_damage, 5.0)
+			var mine: Array = log_hits.filter(func(h: Dictionary) -> bool: return int(h["slot"]) == slot)
+			var amounts: Array = mine.map(func(h: Dictionary) -> int: return int(h["amt"]))
+			var abilities: Array = mine.map(func(h: Dictionary) -> String: return String(h["ab"]))
+			var juiced: int = actor.juice_count - juice0
+			var replays: int = int(v1.get("jr", 0)) - int(v0.get("jr", 0))
+			var sparks: int = int(v1.get("spk", 0)) - int(v0.get("spk", 0))
+			print("NET mesure NEUF_COMBOS ", JSON.stringify({"hero": String(actor.data.hero_id), "seq": seq, "role": role,
+				"presses": presses.map(func(f: int) -> int: return f - int(presses[0])), "contacts": amounts.size(),
+				"amounts": amounts, "abilities": abilities, "dealt": dealt, "juice_host": juiced,
+				"guest_replays": replays, "guest_sparks": sparks, "guest_total": int(v1.get("dummy_total", -1))}))
+			check(presses.size() == seq.length(), "Neuf combos %s : %d appuis acceptés" % [label, presses.size()])
+			check(amounts.size() > 0 and log_hits.size() == mine.size(),
+				"Neuf combos %s : %d contacts de ce héros seul, décidés par l'hôte (%s)" % [label, amounts.size(), amounts])
+			check(int(v1.get("dummy_total", -1)) == dummy.total_damage, "Neuf combos %s : dégâts identiques chez l'invité (%d)" % [label, dealt])
+			check(replays <= juiced, "Neuf combos %s : retours de frappe chez l'invité sans doublon (%d rejoués pour %d émis)" % [label, replays, juiced])
+			check(sparks <= amounts.size(), "Neuf combos %s : éclats chez l'invité sans doublon (%d pour %d contacts)" % [label, sparks, amounts.size()])
+			var key: String = "%s_%s" % [String(actor.data.hero_id), seq]
+			if by_hero.has(key):
+				check(by_hero[key] == amounts, "Neuf combos %s : mêmes contacts que joué par l'autre pair (%s)" % [label, by_hero[key]])
+			by_hero[key] = amounts
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)

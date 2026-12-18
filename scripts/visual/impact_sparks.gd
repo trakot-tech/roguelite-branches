@@ -8,6 +8,8 @@ const IVORY := Color(0.92, 0.98, 0.90)
 const PALE_TEAL := Color(0.74, 0.91, 0.86)
 const MIN_SPARKS := 5
 const MAX_SPARKS := 19
+## Recette : demandes d'éclats (même désactivés), pour compter les présentations sans en créer.
+static var requests: int = 0
 
 var _rays: Array[Vector3] = []  # x, y : direction ; z : longueur finale
 var _life: float = 0.0
@@ -17,6 +19,7 @@ var _side: int = 0
 
 ## Pose des éclats sur `target` pour un coup de `amount` dégâts ; `side` : sens du coup (-1, 1) ou 0 si inconnu.
 static func spawn(target: Node2D, amount: int, side: int = 0) -> void:
+	requests += 1
 	var scale_fx: float = GameSettings.effects_scale()
 	if scale_fx <= 0.0 or target == null or not target.is_inside_tree() or amount <= 0:
 		return

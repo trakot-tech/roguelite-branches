@@ -58,6 +58,8 @@ const MAX_SHAKE := 3.0
 ## Fenêtre (images physiques) où l'impact le plus fort l'emporte pour l'invité (plus longue que l'écart des instantanés).
 const NET_WINDOW_FRAMES := 6
 
+## Recette : nombre de retours de frappe rejoués chez l'invité (aucun effet de jeu).
+static var replays: int = 0
 ## Héros du joueur local (posé par l'arène à chaque image) : lui seul secoue l'écran.
 static var local_hero: Hero
 static var _amp: float = 0.0
@@ -86,6 +88,7 @@ static func landed(hero: Hero, info: DamageInfo) -> void:
 ## Invité : l'hôte signale qu'un coup de `hero` a touché (code stable de HITS, 0 : coup sans valeur propre).
 static func replay(hero: Hero, code: int) -> void:
 	if hero != null:
+		replays += 1
 		_apply(hero, _entry(code))
 
 
