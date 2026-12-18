@@ -15,11 +15,12 @@ const FLOOR_Y: float = 300.0
 ## Limite gauche de la caméra : celle du décor peint (RefugeBackdrop.PAINTED_CAMERA_LEFT).
 const CAMERA_LEFT: float = 80.0
 
-## Escalier : pied et sommet (pieds du héros) ; la terrasse court du sommet vers la gauche jusqu'à UPPER_LEFT.
+## Escalier : pied et sommet (pieds du héros) ; la terrasse court du sommet vers la gauche jusqu'à UPPER_LEFT,
+## c'est-à-dire jusqu'au bord gauche de l'écran (CAMERA_LEFT) : les Crêtes se rejoignent en sortant par ce bord.
 const STAIR_FOOT: Vector2 = Vector2(620.0, 300.0)
 const STAIR_TOP: Vector2 = Vector2(496.0, 184.0)
-const UPPER_LEFT: float = 196.0
-## Le mur gauche ferme le bord de la terrasse derrière le seuil des Crêtes.
+const UPPER_LEFT: float = CAMERA_LEFT
+## Le mur gauche est le bord de l'écran ; le seuil des Crêtes le longe (pas de grille ni de porte : décision du joueur, 18/12).
 ## Ne pas laisser un cul-de-sac sous la terrasse, trop haut pour en ressortir.
 const WALL_LEFT: float = UPPER_LEFT
 ## Mur de droite au pied du rocher qui clôt la rue (la porte de la Forêt est retirée : décision du joueur, 18/12).
@@ -35,12 +36,12 @@ const FALL_Y: float = 312.0
 ## Fond invisible du puits : sans la chute vers les Puits, le héros s'y pose (tests, repli).
 const PIT_FLOOR_Y: float = 440.0
 
-## Seuils (rectangles de sortie, bas = pieds). Crêtes : bout de la voie haute, à gauche. Pas de porte de la Forêt au Refuge
+## Seuils (rectangles de sortie, bas = pieds). Crêtes : bord gauche de l'écran, au bout de la voie haute. Pas de porte de la Forêt au Refuge
 ## (refusée par le joueur, 18/12) : la Forêt se rejoint par la corde des Puits. Le Puits n'a pas de porte.
 ## Les identifiants suivent TestArena.BIOME_EXITS (b = deuxième biome de départ, c = troisième).
 const GATE_CRETES_ID: StringName = &"exit_b"
 const GATE_FORET_ID: StringName = &"exit_c"
-const GATE_CRETES: Rect2 = Rect2(200, 124, 40, 60)
+const GATE_CRETES: Rect2 = Rect2(CAMERA_LEFT, 124, 20, 60)
 
 const HOME: Vector2 = Vector2(720, 300)
 const ENTRY_PUITS: Vector2 = Vector2(1560, 300)
@@ -135,7 +136,7 @@ static func _body() -> StaticBody2D:
 
 
 ## Décor dessiné de la rue au-delà du village peint : puits (arrière, lueurs, bord avant devant le héros), rambarde et
-## rocher qui closent la rue, grille scellée des Crêtes. Dessins de GPT de Bobby (prototype 2026-12-17), pixels entiers à l'échelle 1 ;
+## rocher qui closent la rue (plus de grille des Crêtes : on sort par le bord gauche). Dessins de GPT de Bobby (prototype 2026-12-17), pixels entiers à l'échelle 1 ;
 ## le sol, lui, est peint dans physical.png jusqu'à x 2560.
 const PORTAIL := preload("res://scripts/visual/refuge_portail.gd")
 const PUITS := preload("res://scripts/visual/refuge_puits.gd")
@@ -156,7 +157,6 @@ class Decor extends Node2D:
 		draw_texture(RefugeBourg.RACCORD_SOL, RefugeBourg.RACCORD_SOL_POS, RefugeBourg.BACKDROP.DUSK_TERRAIN)
 		RefugeBourg.PUITS.back_static(self, RefugeBourg.WELL_X)
 		RefugeBourg.PORTAIL.static_bout_de_rue(self)
-		RefugeBourg.PORTAIL.static_cretes(self)
 
 
 ## Lanternes, flammes et lueurs derrière le héros : seules pièces animées (une douzaine d'images par seconde suffit).
@@ -179,7 +179,6 @@ class Lamps extends Node2D:
 
 	func _draw() -> void:
 		RefugeBourg.PUITS.back_anim(self, RefugeBourg.WELL_X, time)
-		RefugeBourg.PORTAIL.lamps_cretes(self, time)
 
 
 ## Bord avant de la margelle, devant le héros (il disparaît derrière en tombant dans l'ouverture).

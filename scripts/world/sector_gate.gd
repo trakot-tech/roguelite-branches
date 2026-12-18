@@ -186,6 +186,8 @@ func _draw() -> void:
 			font_size = 17 if GameSettings.text_scale() > 1.0 else 9
 		var w: float = _label_width(font, label, font_size)
 		var pos := Vector2(roundf(r.get_center().x - w / 2.0), roundf(r.position.y - 8.0))
+		if data.get("painted", false) == true:
+			pos.x = maxf(pos.x, r.position.x + 2.0)  # sortie au bord de l'écran (Refuge) : libellé entier à l'écran
 		draw_string_outline(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color.BLACK)
 		draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, col)
 	if hold > 0.0:
