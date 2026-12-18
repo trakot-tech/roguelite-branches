@@ -4,7 +4,7 @@
   "guide.carton.1": "Ici, même la montagne a pris la forme de l'eau.\nOn appelle ça le Hautcreux.",
   "guide.carton.2": "Aux Crêtes, on essore des filets pour boire.\nAu Puits, on dort à portée des cuves.",
   "guide.carton.3": "Entre les deux, je tiens le feu. Moi, c'est Vernelle.\nAu Refuge, les lames restent au fourreau.",
-  "guide.carton.2.biomes": "Depuis le Refuge, choisis les Puits oubliés\nou les Crêtes brisées. Repère les passages.",
+  "guide.carton.2.biomes": "Depuis le Refuge, on descend aux Puits oubliés.\nRepère les passages.",
   "guide.carton.3.biomes": "Je tiens le feu. Moi, c’est Vernelle.\nAu Refuge, les lames restent au fourreau.",
   "guide.carton.passer": "{pause} : passer les cartons",
   "guide.invite.bouger": "{move} : marcher",
@@ -40,7 +40,12 @@
   "filet.piquet_a": "Un piquet jumeau : même rainure, même usure.\nLa rainure regarde vers l'autre rive.",
   "filet.piquet_sec": "La rainure est sèche. Rien ne s'y dépose par ce temps.",
   "filet.filet": "La brume perle dans la rainure et file le long d'un brin.\nCe piquet tenait un filet.",
-  "guide.invite.relever": "Maintenir {interact} : aider à se relever"
+  "guide.invite.relever": "Maintenir {interact} : aider à se relever",
+  "guide.bulle.depart.bourg": "Le seul départ, c'est le puits. Saute dedans,\nl'eau au fond amortit. Moi, je garde le feu.",
+  "guide.bulle.depart.bourg.coop": "Le seul départ, c'est le puits. Sautez dedans,\nl'eau au fond amortit. Je garde le feu.",
+  "guide.bulle.sauter_bourg": "Grimpe l'escalier jusqu'à la cour haute.\nLe balai y monte, tes bottes aussi.",
+  "guide.bulle.descendre_bourg": "Redescends par l'escalier.\nDoucement, les marches ont mon âge.",
+  "guide.invite.descendre_bourg": "{move} : redescendre l'escalier"
  },
  "vernelle_parler": [
   "Le dernier qui a sorti sa lame ici a frotté le sang.\nLe pantin, lui, n'emprunte jamais de savon.",

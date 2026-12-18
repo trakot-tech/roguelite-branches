@@ -227,6 +227,12 @@ func _open_arena(hero_id: StringName) -> void:
 	arena.auto_respawn = false
 	arena.quit_after_abandon = false
 	arena.net_config = {"net_test": true, "hero": hero_id}
+	if hero_id == &"faucheuse":
+		# La Faucheuse est verrouillée sans la quête (âmes des trois biomes + boss secret) : profil de test débloqué.
+		var souls: Dictionary = {}
+		for biome: Variant in ReaperQuest.MINIBOSS_BY_BIOME:
+			souls[String(biome)] = true
+		arena.net_config["test_profile"] = {"reaper_quest": {"souls": souls, "secret_boss_defeated": true}}
 	arena.get_node("Hero").use_device_input = false
 	add_child(arena)
 	_arena = arena

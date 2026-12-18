@@ -72,7 +72,12 @@ func _check_atlas(t: Node) -> void:
 	for prefix: String in ["", "awake_"]:
 		for pose: StringName in FaucheuseKit.ATTACK_POSES:
 			var key := StringName(prefix + String(pose))
+			var base_info: Dictionary = animations.get(pose, {})
+			if prefix == "awake_" and not animations.has(key) and int(base_info.get("frames", 0)) == 1:
+				continue  # poses uniques des combos (GPT de Bobby, 17/12) : pas de version éveillée, la base sert
 			var info: Dictionary = animations.get(key, {})
+			if not info.is_empty() and _single_cell(t, pixels, frame, info, "Faucheuse", key):
+				continue
 			if info.is_empty():
 				t.check(false, "Faucheuse : animation présente (%s)" % key)
 				continue
@@ -85,3 +90,14 @@ func _check_atlas(t: Node) -> void:
 				t.check(bounds.has_area() and bounds.end.y == pivot.y
 					and bounds.position.x <= pivot.x and bounds.end.x > pivot.x,
 					"Faucheuse : appui et taille utile de %s, image %d" % [key, column])
+
+
+## Pose unique des combos (GPT de Bobby, 17/12) : une case libre de l'atlas (colonne « col »), non bouclée, non vide.
+## Les poses aériennes (salto, tornade) ne posent pas les pieds au pivot : leur appui est vérifié par les suites CB-17.
+func _single_cell(t: Node, pixels: Image, frame: Vector2i, info: Dictionary, hero: String, pose: StringName) -> bool:
+	if int(info.get("frames", 0)) != 1:
+		return false
+	var cell := Vector2i(int(info.get("col", 0)), int(info["row"]))
+	var bounds := pixels.get_region(Rect2i(cell * frame, frame)).get_used_rect()
+	t.check(not bool(info["loop"]) and bounds.has_area(), "%s : pose unique non vide (%s)" % [hero, pose])
+	return true

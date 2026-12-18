@@ -3498,7 +3498,13 @@ func _biome_gate(id: StringName, g: Dictionary) -> Dictionary:
 		# Les portes sont posées avant que _track_run initialise la nouvelle expédition.
 		var opens_rooms: bool = _solo_biome_rooms() or coop_biomes_active
 		var room_start := _biome_start_room(biome) if opens_rooms else &""
-		if WorldGraph.destination_available(biome, opens_rooms and experimental_biomes, opens_rooms, opens_rooms):
+		if refuge_bourg_active and gid != &"exit_a" and opens_rooms and cloisons_route_on():
+			# Refuge bourg (décision du 17/12) : au départ, la seule sortie est le puits ; Crêtes et Forêt restent
+			# fermées (on rejoint la Forêt par la corde des Puits, les Crêtes depuis la Forêt).
+			out["label"] = "%s · fermé" % title
+			out["closed_label"] = out["label"]
+			out["requires_clear"] = true
+		elif WorldGraph.destination_available(biome, opens_rooms and experimental_biomes, opens_rooms, opens_rooms):
 			out["label"] = "%s%s" % [title, " ↑" if gid == &"exit_a" else ""]
 			out["requires_clear"] = false
 			if room_start != &"":
@@ -3768,6 +3774,10 @@ func _biome_arrival_entry(room: StringName) -> String:
 ## Refuge l'appellera aussi. L'équipe arrive en haut du conduit (vitesse de chute non conservée) et tombe jusqu'à l'eau.
 ## `from_gate` : la porte a déjà validé le passage (et posé l'accord coop).
 func _enter_puits_by_fall(from_gate: bool = false) -> bool:
+	if _is_organica_web_trial():
+		# Comme les autres sorties du Refuge pendant l'essai : pas de vrai départ par le puits.
+		gate_hint = "Pour relancer l’essai, reviens au menu et choisis « Essayer Organica »."
+		return false
 	if not from_gate:
 		if encounter != SectorDefs.START or _is_remote_view() or not biome_mode \
 				or not (_solo_biome_rooms() or coop_biomes_active) or not cloisons_route_on():
@@ -3785,6 +3795,8 @@ func _enter_puits_by_fall(from_gate: bool = false) -> bool:
 	return travelled
 
 
+const ROPE_WAIT_HINT: String = "La corde attend toute l'équipe."
+
 ## Seuil physique de la corde : toute l'équipe présente, debout dans le seuil, part pour la Forêt (aucune touche).
 func _cloisons_threshold_step() -> bool:
 	if encounter != PuitsCloisons.ID or _is_remote_view() or _cloisons_refused_visit == sector_version:
@@ -3792,10 +3804,18 @@ func _cloisons_threshold_step() -> bool:
 	var team := present_heroes()
 	if team.is_empty():
 		return false
+	var inside: int = 0
 	for h: Hero in team:
-		if h.is_dead() or not PuitsCloisons.in_foret_threshold(h.global_position):
-			return false
-	if coop_biomes_active and (_coop_gate_in_progress or not _coop_team_ready()):
+		if not h.is_dead() and PuitsCloisons.in_foret_threshold(h.global_position):
+			inside += 1
+	if inside == 0:
+		if gate_hint == ROPE_WAIT_HINT:
+			gate_hint = ""
+		return false
+	# Règle de coupure (C1) comme aux autres seuils : l'hôte n'attend pas un invité décroché.
+	if inside < team.size() or (coop_biomes_active and (_coop_gate_in_progress
+			or (not _coop_team_ready() and not _coop_c1_guest_absent()))):
+		gate_hint = ROPE_WAIT_HINT  # jamais un seuil muet
 		return false
 	gate_hint = ""
 	_enter_foret_by_rope()
@@ -3825,8 +3845,8 @@ func _enter_foret_by_rope() -> bool:
 	if coop_biomes_active:
 		_coop_gate_in_progress = false
 	if not travelled:
+		# Échec passager (chargement, poignée de main) : pas de verrou définitif, l'équipe peut retenter.
 		run = previous
-		_cloisons_refused_visit = sector_version
 	return travelled
 
 

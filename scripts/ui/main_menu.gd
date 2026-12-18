@@ -248,7 +248,7 @@ func _screen(id: StringName) -> VBoxContainer:
 
 func _build_main() -> void:
 	var box := _screen(&"main")
-	box.add_child(_title("Roguelite à embranchements"))
+	box.add_child(_title("Branches"))  # même nom que le logo de l'écran titre
 	box.add_child(_label("Démo jouable", 12))
 	_hero_button = _button("Héros : Sabreur   (changer)", _toggle_hero)
 	box.add_child(_hero_button)
@@ -1148,8 +1148,11 @@ func _start_arena(cfg: Dictionary) -> void:
 	# Refuge « bourg » : jeu normal en mode biomes (solo, hôte) ; l'invité suit l'hôte par l'instantané.
 	# Même décision que le parcours des Puits : robots réseau et fumées gardent l'ancien Refuge et l'ancien plan,
 	# le jeu normal a la carte bourg ET la chute vers Cloisons (jamais un puits sans destination).
-	arena.refuge_bourg = (arena.biome_mode or cfg.get("coop_biomes_trial", false) == true) and cfg.get("mode", "solo") != "client" \
-		and arena.cloisons_route_on()
+	# Seulement quand le puits mène vraiment aux Cloisons : solo avec salles de biome, ou hôte coop. L'essai « Puits (solo) »
+	# sans salles garde l'ancien Refuge et sa porte (sinon puits refusé et portes fermées : joueur coincé).
+	var bourg_mode: String = String(cfg.get("mode", "solo"))
+	arena.refuge_bourg = arena.cloisons_route_on() and ((bourg_mode == "solo" and arena.biome_mode and bool(cfg.get("biome_rooms", false))) \
+		or (bourg_mode == "host" and (cfg.get("coop_biomes_trial", false) == true or cfg.get("coop_biomes", false) == true)))
 	arena.biome_rooms_enabled = bool(cfg.get("biome_rooms", false))
 	arena.experimental_biomes = bool(cfg.get("experimental_biomes", false))
 	if cfg.has("net_test"):

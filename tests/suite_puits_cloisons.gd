@@ -204,11 +204,18 @@ func _check_arena() -> void:
 	t.check(body != null and body.get_child_count() == 679, "Arène : un seul corps statique, un segment par face")
 	if body != null:
 		t.check(body.collision_layer == Combat.WORLD_MASK, "Arène : corps sur la couche monde")
+	# Les deux murs invisibles du cadre (hors de la carte, x < 0 et x > largeur) existent pour toute salle sans grille
+	# de terrain : ils ne sont pas du terrain. Tout autre corps dans la carte serait un bloc en trop.
 	var bodies: int = 0
+	var frame_walls: int = 0
 	for child: Node in arena.level.get_children():
-		if child is StaticBody2D:
-			bodies += 1
-	t.check(bodies == 1, "Arène : aucun autre bloc de terrain (corps : %d)" % bodies)
+		if child is StaticBody2D and child != body:
+			if (child as StaticBody2D).position.x < 0.0 or (child as StaticBody2D).position.x > 2512.0:
+				frame_walls += 1
+			else:
+				bodies += 1
+	t.check(bodies == 0 and frame_walls <= 2,
+		"Arène : aucun autre bloc de terrain (corps : %d, murs du cadre : %d)" % [bodies, frame_walls])
 	t.check(arena.level.get_node_or_null("PuitsCloisonsDecor") != null, "Arène : fond peint et accessoires posés")
 	t.check(arena.camera.limit_left == 0 and arena.camera.limit_top == 0 and arena.camera.limit_right == 2512
 		and arena.camera.limit_bottom == 1256, "Arène : limites de caméra = carte peinte")

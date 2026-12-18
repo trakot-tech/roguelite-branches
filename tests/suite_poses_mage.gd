@@ -19,13 +19,16 @@ func run(t: Node) -> void:
 	await t._frames(16)
 	t.check(hero.art.pick(hero) == &"idle" and kit.locked_pose == &"", "Mage : retour au repos après le trait")
 
+	# CB-20261217-02 : T juste après C ouvre la nova (CTT) ; la fenêtre doit être expirée. Le Triangle seul
+	# n'existe plus qu'en version chargée (≥ 0,6 s), dont la pose est celle du tir orienté (beam_*).
+	await t._frames(25)
 	hero.intent.heavy_pressed = true
 	hero.intent.heavy_held = true
-	await t._frames(13)
+	await t._frames(40)
 	hero.intent.aim = Vector2.DOWN
 	hero.intent.heavy_held = false
 	await t._frames(2)
-	t.check(hero.art.pick(hero) == &"shot_down", "Mage : lourd selon la visée basse au relâchement")
+	t.check(hero.art.pick(hero) == &"beam_down", "Mage : lourd chargé selon la visée basse au relâchement")
 	await t._frames(20)
 
 	hero.intent.aim = Vector2.ZERO

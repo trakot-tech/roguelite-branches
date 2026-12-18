@@ -517,7 +517,8 @@ func parry_fx(perfect: bool) -> void:
 func heavy(hero: Hero) -> bool:
 	if hero.riposte_time > 0.0:
 		return _riposte(hero)
-	if not pilot_p04:
+	# Au sol seulement : en l'air, T garde la plongée historique (les fiches CB-20261217-02 ne la retirent pas).
+	if not pilot_p04 and hero.is_on_floor():
 		var kind: int = RepriseCast.HOLD_BOLT
 		if _reprise_gather > 0.0:
 			kind = RepriseCast.NOVA

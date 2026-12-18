@@ -79,6 +79,15 @@ static func visible_routes(id: StringName, run_state: Dictionary) -> Array[Dicti
 			continue  # impasse : ne jamais proposer un biome dont on ne pourrait plus repartir
 		if edge["type"] == NORMAL or has_secret_victory(run_state, edge["secret_boss_id"]):
 			routes.append(edge.duplicate(true))
+	# Expédition reprise dans l'ancien plan des Puits (avant les Cloisons) : l'ancienne sortie vers la Retenue reste,
+	# sinon Crêtes et Forêt déjà faites ne laisseraient aucune issue après le Geôlier.
+	if id == &"biome_puits" and String(run_state.get("biome", "")) == String(BiomeLayout.PUITS) \
+			and not run_state.has("cloisons_version") and enabled and _all_bosses_at_exit(id, run_state):
+		var has_final := false
+		for edge: Dictionary in routes:
+			has_final = has_final or edge["to"] == FINAL_ID
+		if not has_final:
+			routes.append({"to": FINAL_ID, "type": NORMAL})
 	return routes
 
 

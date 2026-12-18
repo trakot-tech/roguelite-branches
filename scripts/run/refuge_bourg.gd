@@ -224,6 +224,10 @@ class Watch extends Node:
 			return
 		if arena.has_method(&"_enter_puits_by_fall") and bool(arena.call(&"_enter_puits_by_fall")):
 			return
+		# Refus expliqué au joueur (jamais un retour au bord silencieux).
+		var hud_node: Variant = arena.get(&"hud")
+		if hud_node is Object and is_instance_valid(hud_node):
+			(hud_node as Object).set(&"banner", "Le puits attend toute l'équipe.")
 		for item: Variant in arena.call(&"present_heroes"):
 			var h: Hero = item as Hero
 			if h != null and absf(h.global_position.x - RefugeBourg.WELL_X) < RefugeBourg.WELL_OPEN \

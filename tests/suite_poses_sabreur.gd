@@ -27,6 +27,8 @@ func run(t: Node) -> void:
 	t.check(replica.locked_pose == &"", "Sabreur : état de mouvement ancien accepté")
 	await t._frames(25)
 	t.check(hero.art.pick(hero) == &"idle", "Sabreur : retour au repos après le léger")
+	# La fenêtre de combo (CTT : T juste après C = projection) doit être expirée : ici le lourd est libre.
+	await t._frames(20)
 
 	hero.intent.aim = Vector2.DOWN
 	hero.intent.heavy_pressed = true
@@ -72,9 +74,15 @@ func _check_atlas(t: Node) -> void:
 		and regions.get_size() == texture.get_size(), "Sabreur : planche et masques alignés")
 	var animations: Dictionary = sheet["anims"]
 	for pose: StringName in SabreurKit.ATTACK_POSES:
+		if pose == &"reprise_salto":
+			# Pose virtuelle : le salto tourne l'image de l'attaque aérienne autour du torse (hero_art.gd).
+			t.check(animations.has(&"air_attack"), "Sabreur : le salto s'appuie sur l'attaque aérienne")
+			continue
 		var info: Dictionary = animations.get(pose, {})
 		if info.is_empty():
 			t.check(false, "Sabreur : animation présente (%s)" % pose)
+			continue
+		if _single_cell(t, pixels, frame, info, "Sabreur", pose):
 			continue
 		var frame_count: int = info["frames"]
 		t.check(frame_count == 2 and not bool(info["loop"]), "Sabreur : deux images sans boucle (%s)" % pose)
@@ -85,3 +93,14 @@ func _check_atlas(t: Node) -> void:
 			t.check(bounds.has_area() and bounds.end.y == pivot.y
 				and bounds.position.x <= pivot.x and bounds.end.x > pivot.x,
 				"Sabreur : appui et taille utile de %s, image %d" % [pose, column])
+
+
+## Pose unique des combos (GPT de Bobby, 17/12) : une case libre de l'atlas (colonne « col »), non bouclée, non vide.
+## Les poses aériennes (salto, tornade) ne posent pas les pieds au pivot : leur appui est vérifié par les suites CB-17.
+func _single_cell(t: Node, pixels: Image, frame: Vector2i, info: Dictionary, hero: String, pose: StringName) -> bool:
+	if int(info.get("frames", 0)) != 1:
+		return false
+	var cell := Vector2i(int(info.get("col", 0)), int(info["row"]))
+	var bounds := pixels.get_region(Rect2i(cell * frame, frame)).get_used_rect()
+	t.check(not bool(info["loop"]) and bounds.has_area(), "%s : pose unique non vide (%s)" % [hero, pose])
+	return true

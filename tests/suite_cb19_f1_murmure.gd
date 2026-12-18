@@ -52,14 +52,27 @@ func _emit(t: Node, result: Dictionary) -> void:
 	result["direct"] = direct.reduce(func(total: int, hit: Dictionary) -> int: return total + int(hit["amount"]), 0)
 	result["derived"] = derived.reduce(func(total: int, hit: Dictionary) -> int: return total + int(hit["amount"]), 0)
 	print("F1TRACE ", JSON.stringify(result))
-	var expected := 3 if result["arm"] == "CCC" else 1
+	var expected := _expected_direct(str(result["hero"]), str(result["arm"]))
 	var label := "%s %s rang %d âme=%d %s %s" % [result["hero"], result["arm"], result["rank"],
 		result["souls"], result["talent"], result["branch"]]
-	t.check(result["matched"] and direct.size() == expected and result["total"] > 0
+	t.check(result["matched"] and direct.size() == expected and (result["total"] > 0 or expected == 0)
 		and result["total"] == result["direct"] + result["derived"]
 		and derived.all(func(hit: Dictionary) -> bool: return hit["tag"] == "double")
 		and result["hero_hp_before"] == result["hero_hp_after"] and result["target_pos"] == [128.0, 320.0],
 		"CB19-F1 %s : vrais coups directs, doubles identifiés, mêmes position/PV" % label)
+
+
+## Coups directs attendus (combos du 17/12, CB-20261217-01/02/03) : trois appuis C donnent 1+1+2 contacts au
+## Sabreur et 1+1+2 tirs au Mage ; le Triangle bref seul du Mage ne fait rien ; le Triangle seul de la
+## Faucheuse (bref ou maintenu) est la Tornade, deux contacts. Les autres bras gardent un coup (trois pour CCC).
+func _expected_direct(hero: String, arm: String) -> int:
+	if arm == "CCC":
+		return 4 if hero in ["sabreur", "mage"] else 3
+	if hero == "mage" and arm == "T":
+		return 0
+	if hero == "faucheuse" and arm in ["T", "H"]:
+		return 2
+	return 1
 
 
 func _spawn_target(world: Node2D, guarded: bool) -> Grunt:
