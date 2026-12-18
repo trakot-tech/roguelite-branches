@@ -68,6 +68,8 @@ static func hit_shape(source: Node2D, shape: Shape2D, xform: Transform2D, info: 
 		var used: DamageInfo = adjust.call(target, info) if adjust.is_valid() else info
 		if target.has_method("receive_hit") and target.receive_hit(used, source):
 			hits += 1
+			if source is Hero and target is Node2D:
+				ImpactSparks.spawn(target as Node2D, used.amount, int(signf(used.knockback.x)))
 			hit_enemy = hit_enemy or (mastery_track >= 0 and target is Enemy)
 	if hit_enemy and not info.derived and source is Hero:
 		(source as Hero).record_mastery(mastery_track)

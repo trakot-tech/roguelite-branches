@@ -1527,7 +1527,8 @@ func client_apply_entities(ents: Array, parent: Node) -> void:
 		var state: Dictionary = entry[2]
 		seen[id] = true
 		var node: Node = _client_entities.get(id)
-		if node == null or not is_instance_valid(node):
+		var fresh: bool = node == null or not is_instance_valid(node)
+		if fresh:
 			node = _create_entity(type)
 			if node == null:
 				continue
@@ -1537,11 +1538,18 @@ func client_apply_entities(ents: Array, parent: Node) -> void:
 				node.apply_net_state(state)
 			parent.add_child(node)
 			_client_entities[id] = node
-		if _client_parked_block_beasts.erase(id):
+		var unparked: bool = _client_parked_block_beasts.erase(id)
+		if unparked:
 			if node.get_parent() != parent:
 				node.reparent(parent, true)
 			node.show()
+		# Éclats de contact chez l'invité : les PV d'une cible baissent (l'hôte les pose au contact confirmé).
+		# Pas à la création ni au retour d'une bête garée (une baisse de PV pendant son absence n'est pas un contact).
+		var life: Health = node.get("health") if not fresh and not unparked and (node is Enemy or node is TrainingDummy) else null
+		var hp_before: int = life.hp if life != null else -1
 		node.apply_net_state(state)
+		if life != null and hp_before > 0 and life.hp < hp_before:
+			ImpactSparks.spawn(node as Node2D, hp_before - life.hp)
 	for id: int in _client_entities.keys():
 		if not seen.has(id):
 			var gone: Node = _client_entities[id]

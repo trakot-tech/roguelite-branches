@@ -362,6 +362,9 @@ func _reprise_contact(hero: Hero, group: int, index: int, strike: Dictionary) ->
 		&"sabreur_slash", Vector2(direction * impulse, -20.0 if final else 0.0))
 	if final:
 		info.tag = &"finisher"
+		info.juice = &"sab_c4c"
+	elif group == 2 and index == 1:
+		info.juice = &"sab_c3b"  # ferme le X : premier accent du CCCC (référence : contacts 4 et 7)
 	var impact := hero.global_position + center
 	var touched: bool = false
 	if not hero.predicting and not hero.predicted and not hero.replaying and hero.multiplayer.is_server():

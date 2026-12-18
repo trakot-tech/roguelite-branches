@@ -499,6 +499,8 @@ var _recall_from := Vector2.ZERO
 var _recall_to := Vector2.ZERO
 var _recall_live: bool = false
 var _recall_seen: Dictionary = {}
+## Juice déjà joué pour le rappel en cours.
+var _recall_juiced: bool = false
 
 
 func clear_links(hero: Hero = null) -> void:
@@ -514,6 +516,7 @@ func clear_links(hero: Hero = null) -> void:
 	_reprise_ct = 0.0
 	_recall_live = false
 	_recall_seen.clear()
+	_recall_juiced = false
 
 
 func open_dash_exit() -> void:
@@ -593,6 +596,8 @@ func primary(hero: Hero) -> bool:
 	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_moisson", knockback)
 	if grounded and not dash_exit and step == combo.size() - 1:
 		info.tag = &"finisher"
+	if grounded and not dash_exit:
+		info.juice = StringName("fau_c%d" % (step + 1))
 	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY, axis, grip)
 	var pose: StringName = &""
 	if axis.y < 0.0:
@@ -704,6 +709,8 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	var center := Vector2(hero.facing * (4.0 + size.x / 2.0), -size.y / 2.0)
 	var info := DamageInfo.from_player(hero.player_slot, _d(hero, hit["pct"]), &"faucheuse_guillotine_chargee" if charged else &"faucheuse_guillotine",
 		Vector2(hero.facing * float(hit["knockback"]), -40.0))
+	if _pilot_h3 and not charged:
+		info.juice = &"fau_ctt2"  # 2e Guillotine du CTT : balayage rasant final
 	var linked: bool = _linked_heavy
 	var recovery: float = P04_HEAVY_TIMING.recovery_seconds() if pilot_p04 and pilot_b04 and not _pilot_h3 and not charged \
 		else float(hit["lock"]) / _speed()
@@ -942,6 +949,7 @@ func _tick_reprise_scythe(hero: Hero, before: float) -> void:
 		_recall_to = destination + Vector2(-sign_x * 10.0, -17)
 		_recall_live = true
 		_recall_seen.clear()
+		_recall_juiced = false
 		_fx.append({"reprise_recall": true, "from": _recall_from, "to": _recall_to,
 			"t": REPRISE_RETURN_TIME + FLIGHT_AT - TELEPORT_AT})
 		set_locked_pose(&"fau_recall_empty", hero.facing)
@@ -988,6 +996,10 @@ func _recall_contact(hero: Hero, from: Vector2, to: Vector2) -> void:
 		info.tag = &"finisher"
 		if enemy.receive_hit(info, hero):
 			hero.record_mastery(Hero.RunMastery.Track.PRIMARY)
+			ImpactSparks.spawn(enemy, info.amount, int(signf(to.x - from.x)))
+			if not _recall_juiced:
+				_recall_juiced = true  # un seul gel et une seule secousse par rappel, quel que soit le nombre de cibles
+				Juice.landed(hero, info)
 			Sfx.play(&"break", 0.82)
 
 

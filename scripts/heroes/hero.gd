@@ -205,6 +205,7 @@ var _seen_parries: Array = []
 var juice_count: int = 0
 var juice_last: int = 0
 var juice_frame: int = -1000
+var juice_sent: bool = false
 ## Invité : dernier compteur reçu ; -1 tant qu'aucun instantané (rien n'est rejoué au premier).
 var _seen_juice: int = -1
 
@@ -920,6 +921,7 @@ func net_state() -> Dictionary:
 	s["par"] = [parries, perfect_parries]
 	if juice_count > 0:
 		s["jl"] = [juice_count, juice_last]
+		juice_sent = true  # le prochain impact, même faible, remplace le code transmis
 	if data.kind == HeroData.Kind.SABREUR and riposte_time > 0.0:
 		s["riposte_ready"] = true
 	if affliction_bits() != 0:
