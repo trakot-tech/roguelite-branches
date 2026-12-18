@@ -97,6 +97,9 @@ func _heavy_chains(t: Node) -> void:
 	t.check(_damage(ctt["hits"]) == [8, 20, 24] and _ids(ctt["hits"]) == [
 		"sabreur_slash", "sabreur_combo_launch", "sabreur_combo_slam"],
 		"CB17-01 · CTT : léger, projection et frappe au sol, sans doublon")
+	var roofed: Dictionary = await DRIVER.play(t, SABREUR, "CTT", _roof)
+	t.check(_damage(roofed["hits"]) == [8, 20, 24] and _ids(roofed["hits"]).back() == "sabreur_combo_slam",
+		"CB17-01 · CTT sous une plateforme traversable (Refuge) : le salto la traverse et plante au sol %s" % [_damage(roofed["hits"])])
 	var trajectory: Dictionary = await DRIVER.play_timed(t, SABREUR, {0: "C", 12: "T", 29: "T"}, 110)
 	var height := 0.0
 	for frame: Dictionary in trajectory["frames"]:
@@ -152,3 +155,17 @@ func _ids(hits: Array) -> Array:
 
 func _damage(hits: Array) -> Array:
 	return hits.map(func(hit: Array) -> int: return int(hit[1]))
+
+
+## Plateforme traversable 70 px au-dessus du sol, comme le balcon au-dessus du mannequin du Refuge.
+func _roof(hero: Hero) -> void:
+	var body := StaticBody2D.new()
+	body.collision_layer = Combat.PLATFORM_MASK
+	var shape := RectangleShape2D.new()
+	shape.size = Vector2(240, 8)
+	var collision := CollisionShape2D.new()
+	collision.shape = shape
+	collision.one_way_collision = true
+	body.add_child(collision)
+	body.position = hero.position + Vector2(20, -70)
+	hero.get_parent().add_child(body)

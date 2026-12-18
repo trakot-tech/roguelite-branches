@@ -158,6 +158,14 @@ func draw(hero: Hero) -> bool:
 	var angle: float = TAU * clampf((hero.act_time - 0.065) / 0.34, 0.0, 1.0) * facing if salto else 0.0
 	var pivot := Vector2(0, -19)
 	var rotation_offset := pivot - pivot.rotated(angle)
+	var lift: Vector2 = hero.kit.art_lift(hero) if hero.kit != null else Vector2.ZERO
+	var shadow: float = hero.kit.art_shadow(hero) if hero.kit != null else 0.0
+	if shadow > 0.0:
+		# Ombre au sol (pas du suaire de la Faucheuse) : même image, noire, à la place du corps.
+		hero.draw_set_transform(rotation_offset, angle)
+		SpriteArt.draw_flash(hero, id, SpriteArt.dest_rect(id, flip), SpriteArt.frame_source(id, a, t), Color(0.03, 0.02, 0.05, shadow))
+		hero.draw_set_transform(Vector2.ZERO)
+	rotation_offset += lift
 	if _layer == null:
 		return _draw_direct(hero, id, a, t, flip, tint, overlay, rotation_offset, angle)
 	var voie := _prepare_voie(hero) if id == &"faucheuse" else false
