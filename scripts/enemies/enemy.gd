@@ -77,6 +77,10 @@ var _poise_damage: int = 0
 var _hit_targets: Dictionary = {}
 var _flash: float = 0.0
 var _clock: float = 0.0
+## Tremblement de la silhouette sous un gros coup (visuel seul, dérivé des PV chez l'invité) : fin en ms.
+var _shudder_until: int = 0
+const SHUDDER_MIN_DAMAGE: int = 12
+const SHUDDER_MS: int = 120
 
 @onready var health: Health = $Health
 
@@ -363,11 +367,12 @@ func receive_hit(info: DamageInfo, _source: Node) -> bool:
 		if is_instance_valid(hero):
 			hero.credit_ultimate_charge(hp_before - health.hp, health.is_dead())
 	_flash = FLASH_TIME
+	_hit_fx(hp_before - health.hp)
 	if info.source_slot > 0:
 		last_hit_by[info.source_slot] = _clock
 		last_hero_hit_slot = info.source_slot
 	damaged.emit(info)
-	Sfx.play(&"hit", 0.9 if info.derived else 1.0)
+	Sfx.play(hit_sound(hp_before - health.hp), 0.9 if info.derived else 1.0)
 	# Mort AVANT les effets secondaires : un effet imbriqué (détonation, réaction) ne peut plus faire
 	# mourir deux fois la cible (une seule émission de « defeated »).
 	var killed: bool = health.is_dead()
@@ -417,6 +422,7 @@ func _die() -> void:
 	current = null
 	remove_from_group(Combat.THREAT_GROUP)
 	collision_layer = 0
+	_death_fx()
 	defeated.emit(self)
 
 
@@ -472,7 +478,10 @@ func apply_net_state(s: Dictionary) -> void:
 	_status_bits_view = int(s.get("st", 0))
 	# Invité : mêmes retours sonores que chez l'hôte, déduits de l'état reçu.
 	if _net_applied and health.hp < old_hp:
-		Sfx.play(&"hit")
+		Sfx.play(hit_sound(old_hp - health.hp))
+		_hit_fx(old_hp - health.hp)
+	if _net_applied and phase == Phase.DEAD and old_phase != Phase.DEAD:
+		_death_fx()
 	if _net_applied and phase == Phase.WINDUP and old_phase != Phase.WINDUP:
 		Sfx.play(&"warn")
 	_net_applied = true
@@ -601,7 +610,13 @@ func draw_body_art() -> bool:
 		overlay = Color(1, 1, 1, 0.3 * GameSettings.effects_scale())
 	elif phase == Phase.WINDUP:
 		overlay = Color(WINDUP_TINT, clampf(0.35 + 0.3 * GameSettings.effects_scale() * sin(_clock * 30.0), 0.0, 1.0) * 0.6)
-	return SpriteArt.draw(self, id, a, art_time(a), facing < 0, Color.WHITE, overlay)
+	var shake: float = shudder_offset()
+	if shake != 0.0:
+		draw_set_transform(Vector2(shake, 0.0))
+	var drawn: bool = SpriteArt.draw(self, id, a, art_time(a), facing < 0, Color.WHITE, overlay)
+	if shake != 0.0:
+		draw_set_transform(Vector2.ZERO)
+	return drawn
 
 
 ## Télégraphe standard : contour + remplissage qui progresse jusqu'au coup (lecture du timing
@@ -648,3 +663,35 @@ func _draw_health_bar() -> void:
 	var pos := Vector2(-w / 2.0, -body_size.y - 5.0)
 	draw_rect(Rect2(pos, Vector2(w, 3)), Color(0, 0, 0, 0.7))
 	draw_rect(Rect2(pos, Vector2(w * float(health.hp) / float(health.max_hp), 3)), Color(0.9, 0.25, 0.25))
+
+
+# --- Retours visuels (hôte et invité, aucun état de jeu) ---------------------
+
+## Son d'impact : plus grave et plus long pour les finisseurs (seuil des grandes planches de contact).
+static func hit_sound(amount: int) -> StringName:
+	return &"hit_heavy" if amount >= ImpactSparks.HEAVY_CONTACT else &"hit"
+
+
+## Gros coup reçu : la silhouette tremble brièvement (« Secousses et flashs » désactivé : rien).
+func _hit_fx(amount: int) -> void:
+	if amount >= SHUDDER_MIN_DAMAGE and GameSettings.effects_scale() > 0.0:
+		_shudder_until = Time.get_ticks_msec() + SHUDDER_MS
+
+
+## Décalage horizontal du tremblement, en px (alterne à chaque image affichée).
+func shudder_offset() -> float:
+	if Time.get_ticks_msec() >= _shudder_until:
+		return 0.0
+	return 1.0 if Engine.get_frames_drawn() % 2 == 0 else -1.0
+
+
+## Mort : éclair blanc, bouffée de cendre (ou soleil noir pour un chef), petite secousse si le joueur local est proche.
+func _death_fx() -> void:
+	var boss: bool = is_in_group(&"boss")
+	_flash = maxf(_flash, 0.12)
+	Sfx.play(&"kill", 0.75 if boss else 1.0)
+	var parent := get_parent()
+	if parent != null:
+		# Le soleil noir du chef est ancré au sol ; la bouffée de cendre part du milieu du corps.
+		VfxBurst.play(parent, &"boss_mort" if boss else &"en_mort", global_position if boss else global_position + Vector2(0.0, -body_size.y * 0.5))
+	Juice.nearby_shake(global_position, 3.0 if boss else 1.2, 0.3 if boss else 0.1)

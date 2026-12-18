@@ -72,6 +72,7 @@ func _init_body(size: Vector2) -> void:
 
 func _ready() -> void:
 	super()
+	phase_changed.connect(_phase_fx)
 	add_to_group(&"boss")
 	add_to_group(&"tier_bosses")
 	# Résistance au gel (générique) : 40 % de la durée, ralenti atténué. Un chef gelé reste
@@ -377,6 +378,18 @@ func net_state() -> Dictionary:
 
 
 func apply_net_state(s: Dictionary) -> void:
+	if _net_applied and int(s["bp"]) > boss_phase:
+		_phase_fx(int(s["bp"]))
 	boss_phase = s["bp"]
 	faction = s["fa"]
 	super(s)
+
+
+## Changement de phase (hôte : signal ; invité : phase reçue) : onde, éclair, secousse marquée.
+func _phase_fx(_new_phase: int) -> void:
+	_flash = maxf(_flash, 0.15)
+	Sfx.play(&"phase")
+	var parent := get_parent()
+	if parent != null:
+		VfxBurst.play(parent, &"boss_phase", global_position + Vector2(0.0, -body_size.y * 0.5))
+	Juice.nearby_shake(global_position, 3.0, 0.35)

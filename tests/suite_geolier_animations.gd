@@ -54,3 +54,7 @@ func run(t: Node) -> void:
 	Sfx.played = sounds
 	boss.free()
 	guest.free()
+	# Effets de planche (onde de phase) posés sous le lanceur de tests : rangés avec le chef.
+	for node: Node in t.get_children():
+		if node is VfxBurst:
+			node.free()

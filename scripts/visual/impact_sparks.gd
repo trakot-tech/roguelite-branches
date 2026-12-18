@@ -27,8 +27,15 @@ const CONTACT_VFX: Dictionary = {&"sabreur": [&"sab_hit", &"sab_crit"], &"mage":
 ## `source` : héros auteur s'il est connu (hôte) ; sinon (invité) le héros le plus proche donne la couleur du contact.
 static func spawn(target: Node2D, amount: int, side: int = 0, source: Node = null) -> void:
 	requests += 1
+	if target == null or not target.is_inside_tree() or amount <= 0:
+		return
+	var author: Hero = source as Hero if source is Hero else nearest_hero(target)
+	if not target is Enemy:
+		Sfx.play(Enemy.hit_sound(amount))  # mannequin et cibles hors Enemy : même son d'impact que les ennemis
+	if author != null:
+		author.note_combo_hit()  # compteur de coups : indépendant du réglage des effets
 	var scale_fx: float = GameSettings.effects_scale()
-	if scale_fx <= 0.0 or target == null or not target.is_inside_tree() or amount <= 0:
+	if scale_fx <= 0.0:
 		return
 	var parent := target.get_parent()
 	if parent == null:
@@ -52,7 +59,7 @@ static func spawn(target: Node2D, amount: int, side: int = 0, source: Node = nul
 	var body: Variant = target.get("body_size")
 	var lift: float = (body as Vector2).y / 2.0 if body is Vector2 else 14.0
 	fx.global_position = target.global_position + Vector2(0, -lift)
-	var id := contact_vfx(source as Hero if source is Hero else nearest_hero(target), amount)
+	var id := contact_vfx(author, amount)
 	if id != &"":
 		VfxBurst.play(parent, id, fx.global_position, side < 0)
 

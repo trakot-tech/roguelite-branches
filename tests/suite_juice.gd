@@ -63,6 +63,7 @@ func run(t: Node) -> void:
 		"Juice : un code reçu retrouve son coup, un code inconnu donne le retour par défaut")
 	_sparks(t)
 	await _vfx(t)
+	await _finitions(t)
 
 
 func _sparks(t: Node) -> void:
@@ -98,8 +99,8 @@ func _vfx(t: Node) -> void:
 		var pivot: Vector2 = s["pivot"]
 		sound = sound and tex != null and tex.get_width() == size.x * int(s["columns"]) and tex.get_height() == size.y * rows \
 			and pivot.x >= 0.0 and pivot.y >= 0.0 and pivot.x <= size.x + 8 and pivot.y <= size.y + 8 \
-			and VfxBurst.duration(id) > 0.2 and VfxBurst.duration(id) <= 1.1
-	t.check(sound and VfxCatalog.SHEETS.size() >= 9, "VFX : %d planches chargées, découpe et pivot cohérents, 0,2 à 1,1 s" % VfxCatalog.SHEETS.size())
+			and VfxBurst.duration(id) > 0.2 and VfxBurst.duration(id) <= 2.0
+	t.check(sound and VfxCatalog.SHEETS.size() >= 9, "VFX : %d planches chargées, découpe et pivot cohérents, 0,2 à 2 s (mort de chef)" % VfxCatalog.SHEETS.size())
 	var ids := {}
 	for hero_id: String in ["sabreur", "mage", "faucheuse"]:
 		var h := Hero.new()
@@ -132,3 +133,75 @@ func _vfx(t: Node) -> void:
 	hero.free()
 	t.check(slam.size() == 1 and slam[0][0] == &"sab_slam" and charge.size() == 1 and charge[0][0] == &"mage_charge",
 		"VFX : plantage du Sabreur et concentration du Mage posés par l'état réel du kit")
+
+
+## Finitions du 18/12 (décision du joueur) : mort, tremblement, phase de chef, compteur, réserve du Mage, ambiance.
+func _finitions(t: Node) -> void:
+	var mode := GameSettings.effects_mode
+	GameSettings.effects_mode = 0
+	var world: Node2D = t._make_world()
+	var hero: Hero = t._spawn_hero(world, load("res://data/heroes/sabreur.tres"))
+	var grunt: Grunt = preload("res://scenes/enemies/grunt.tscn").instantiate()
+	grunt.position = Vector2(160, 320)
+	grunt.move_speed = 0.0
+	world.add_child(grunt)
+	await t._frames(3)
+	grunt.receive_hit(DamageInfo.from_player(1, 14, &"sabreur_heavy", Vector2(40, 0)), hero)
+	var shook: bool = false
+	for _f: int in 4:
+		await t.get_tree().process_frame
+		shook = shook or grunt.shudder_offset() != 0.0
+	var played: int = VfxBurst.played
+	var sounds: Dictionary = Sfx.played.duplicate()
+	grunt.receive_hit(DamageInfo.from_player(1, 999, &"sabreur_heavy", Vector2(40, 0)), hero)
+	t.check(int(Sfx.played.get(&"kill", 0)) == int(sounds.get(&"kill", 0)) + 1
+		and int(Sfx.played.get(&"hit_heavy", 0)) == int(sounds.get(&"hit_heavy", 0)) + 1,
+		"Finitions : coup fatal lourd = son d'impact lourd + son de mort")
+	var death_fx: Array = world.get_children().filter(func(n: Node) -> bool: return n is VfxBurst and n._id == &"en_mort")
+	t.check(shook and VfxBurst.played > played and death_fx.size() == 1,
+		"Finitions : un gros coup fait trembler l'ennemi, sa mort pose une bouffée de cendre (%s, %d)" % [shook, death_fx.size()])
+	var boss := BossPuits.new()
+	boss.position = Vector2(300, 320)
+	world.add_child(boss)
+	await t._frames(2)
+	boss.receive_hit(DamageInfo.from_player(1, boss.health.max_hp / 2 + 1, &"sabreur_heavy", Vector2.ZERO), hero)
+	var wave: Array = world.get_children().filter(func(n: Node) -> bool: return n is VfxBurst and n._id == &"boss_phase")
+	t.check(boss.boss_phase == 2 and wave.size() == 1, "Finitions : passage du chef en 2e phase marqué par une onde (%d)" % wave.size())
+	await t._cleanup(world)
+
+	var counter := Hero.new()
+	for _i: int in 4:
+		counter.note_combo_hit()
+	var shown: Vector2 = counter.combo_display()
+	counter._combo_last_ms -= Hero.COMBO_GAP_MS + 1
+	counter.note_combo_hit()
+	t.check(shown.x == 4.0 and shown.y > 0.0 and counter.combo_hits == 1 and counter.combo_display() == Vector2.ZERO,
+		"Finitions : compteur de coups (4 affichés, repart à 1 après une pause, rien sous 3)")
+	counter.free()
+
+	world = t._make_world()
+	var mage: Hero = t._spawn_hero(world, load("res://data/heroes/mage.tres"))
+	await t._frames(3)
+	var shots: Array[int] = []
+	world.child_entered_tree.connect(func(n: Node) -> void:
+		if n is Projectile and (shots.is_empty() or shots.back() != Engine.get_physics_frames()):
+			shots.append(Engine.get_physics_frames()))
+	for f: int in [0, 3, 3]:
+		await t._frames(f)
+		mage.intent.attack_pressed = true
+	await t._frames(50)
+	t.check(shots.size() == 3, "Finitions : Mage, trois appuis rapides = trois tirs (le 3e gardé en réserve) %s" % [shots])
+	await t._cleanup(world)
+
+	var root := Node2D.new()
+	t.add_child(root)
+	var kinds: Array = []
+	for biome: StringName in [&"biome_puits", &"biome_foret", &"biome_cretes", &"biome_organica", &""]:
+		var amb := BiomeAmbience.mount(root, biome, Rect2(0, 0, 640, 360))
+		kinds.append(amb.kind if amb != null else &"-")
+	GameSettings.effects_mode = 2
+	var off := BiomeAmbience.mount(root, &"biome_puits", Rect2(0, 0, 640, 360))
+	t.check(kinds == [&"gouttes", &"spores", &"vent", &"-", &"-"] and off == null,
+		"Finitions : ambiance par biome (Puits, Forêt, Crêtes), aucune ailleurs ni effets coupés %s" % [kinds])
+	GameSettings.effects_mode = mode
+	root.queue_free()

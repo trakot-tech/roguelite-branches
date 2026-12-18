@@ -20,3 +20,11 @@ Avant de créer ou modifier une attaque, un personnage, un ennemi, un boss, une 
   chaque machine les dérive des contacts (`ImpactSparks.spawn`) ou de l'état visuel répliqué du kit (`HeroKit.art_vfx`, `vfx_key`, `vfx_on_change`).
 - Points d'accroche : contact (`ImpactSparks.spawn`, planche par héros, grande planche dès 24 dégâts (finisseurs)), Sabreur `vfx_on_change` (katana planté),
   Mage `art_vfx` (Triangle tenu), Faucheuse `vfx_on_change` (pas du suaire, rappel).
+
+## Finitions du 18/12 (décision du joueur)
+- Mort d'un ennemi : `en_mort` (bouffée de cendre) + éclair blanc + petite secousse si le joueur local est à moins de 260 px ;
+  chef : `boss_mort`. Chef qui change de phase : `boss_phase` + secousse marquée. Hôte et invité (dérivé de l'état reçu).
+- Gros coup (≥ 12 dégâts) : la silhouette de l'ennemi tremble 0,12 s (1 px).
+- Ambiance de biome (`BiomeAmbience`, dessinée par le jeu, rien de la bibliothèque ne convenait) : gouttes (Puits), spores (Forêt), vent (Crêtes) ;
+  le Refuge a déjà ses flammes et braises, Organica son habillage.
+- Écartés à l'essai : implosion (disque sombre trop grand), smite (pas un reflet), gouttes/bulles/clé/corps gelé (décor ou objet dessiné).

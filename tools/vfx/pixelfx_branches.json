@@ -53,6 +53,14 @@
       "#260a12",
       "#4a0f1a",
       "#8a2a34"
+    ],
+    "cendre": [
+      "#0c0b10",
+      "#1d1a22",
+      "#38333d",
+      "#5b5560",
+      "#8a8490",
+      "#d8d2dc"
     ]
   },
   "effets": [
@@ -169,12 +177,63 @@
       "fps": 30,
       "usage": "Faucheuse : fumée rouge et noire où elle disparaît et réapparaît (pas du suaire du CTT, rappel du CCCT)",
       "note": "sans le disque blanc de départ ni le nuage qui traîne (cachait le décor)"
+    },
+    {
+      "id": "en_mort",
+      "src": "spawn/poof",
+      "palette": "cendre",
+      "stars": [
+        "#8a8490",
+        "#d8d2dc",
+        "#ffffff"
+      ],
+      "frames": [
+        2,
+        13,
+        1
+      ],
+      "fps": 30,
+      "usage": "Mort d'un ennemi : bouffée de cendre (0,4 s)"
+    },
+    {
+      "id": "boss_mort",
+      "src": "shadow/dark-explosion",
+      "frames": [
+        24,
+        80,
+        2
+      ],
+      "fps": 30,
+      "usage": "Mort d'un chef : soleil noir qui éclate"
+    },
+    {
+      "id": "boss_phase",
+      "src": "explosions/plasma-explosion",
+      "frames": [
+        0,
+        22,
+        2
+      ],
+      "fps": 30,
+      "usage": "Chef : passage en 2e phase (onde)"
     }
   ],
   "ecartes": [
     {
       "src": "arcane/blink-out, arcane/blink-in",
       "raison": "dessinent leur propre silhouette de personnage : doublerait la Faucheuse"
+    },
+    {
+      "src": "explosions/implosion",
+      "raison": "disque sombre de 165 px : cache plateformes et décor"
+    },
+    {
+      "src": "holy/smite",
+      "raison": "pas un reflet : rayon vertical et anneau au sol, confondu avec une attaque"
+    },
+    {
+      "src": "water/drip, water/bubbles, pickups/key-glint, spawn/shatter-death",
+      "raison": "dessinent leur propre décor ou objet (stalactite, fond d'eau, clé, corps gelé)"
     }
   ]
 }

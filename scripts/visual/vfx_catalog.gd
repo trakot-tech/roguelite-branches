@@ -13,4 +13,7 @@ const SHEETS: Dictionary = {
 	&"fau_hit": {"tex": "res://art/vfx/fau_hit.png", "frame": Vector2i(112, 66), "columns": 3, "frames": 14, "fps": 30, "pivot": Vector2(25, 55)},  # impacts/hit-spark
 	&"fau_crit": {"tex": "res://art/vfx/fau_crit.png", "frame": Vector2i(157, 108), "columns": 4, "frames": 20, "fps": 30, "pivot": Vector2(61, 82)},  # impacts/crit-hit
 	&"fau_poof": {"tex": "res://art/vfx/fau_poof.png", "frame": Vector2i(66, 66), "columns": 4, "frames": 11, "fps": 30, "pivot": Vector2(33, 57)},  # spawn/poof
+	&"en_mort": {"tex": "res://art/vfx/en_mort.png", "frame": Vector2i(67, 66), "columns": 4, "frames": 12, "fps": 30, "pivot": Vector2(33, 57)},  # spawn/poof
+	&"boss_mort": {"tex": "res://art/vfx/boss_mort.png", "frame": Vector2i(247, 235), "columns": 6, "frames": 29, "fps": 15, "pivot": Vector2(124, 198)},  # shadow/dark-explosion
+	&"boss_phase": {"tex": "res://art/vfx/boss_phase.png", "frame": Vector2i(199, 186), "columns": 4, "frames": 12, "fps": 15, "pivot": Vector2(101, 93)},  # explosions/plasma-explosion
 }
