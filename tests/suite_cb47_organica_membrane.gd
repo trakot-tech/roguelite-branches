@@ -5,6 +5,10 @@ const ROOM := OrganicaBlockMount.FLESH_PILOT_ROOM
 
 
 func run(t: Node) -> void:
+	await _living_flesh_everywhere(t)
+	# Pilote CB47 mesuré seul, sur l'habillage d'origine (le terrain « chair vivante » généralisé le 18/12 est coupé ici).
+	var flesh_all := OrganicaBlockMount.living_flesh_all
+	OrganicaBlockMount.living_flesh_all = false
 	var model := OrganicaState.begin(51803)
 	var mount := OrganicaBlockMount.new()
 	t.add_child(mount)
@@ -12,6 +16,7 @@ func run(t: Node) -> void:
 	t.check(mounted, "CB47 : vraie zone Organica chargée")
 	if not mounted:
 		mount.queue_free()
+		OrganicaBlockMount.living_flesh_all = flesh_all
 		return
 	var initial := _layout(mount)
 	var skin := mount.primary_skin(ROOM)
@@ -36,6 +41,7 @@ func run(t: Node) -> void:
 		and _layout(mount) == initial and model.to_dict() == before,
 		"CB47 : l’arrêt restitue exactement l’apparence de base et ses objets")
 	mount.queue_free()
+	OrganicaBlockMount.living_flesh_all = flesh_all
 
 	var fixture := TerrainGrid.new(12, 9, TerrainGrid.AIR)
 	for x: int in range(1, 11):
@@ -84,3 +90,28 @@ func _layout(m: OrganicaBlockMount) -> Array:
 						result.append([shape.global_transform, shape.shape.size, child.collision_layer,
 							child.collision_mask, shape.one_way_collision, shape.one_way_collision_margin, shape.disabled])
 	return result
+
+
+## Décision du joueur (18/12) : le terrain « chair vivante » de GPT de Bobby habille toutes les salles, pas une seule.
+func _living_flesh_everywhere(t: Node) -> void:
+	var model := OrganicaState.begin(51803)
+	var mount := OrganicaBlockMount.new()
+	t.add_child(mount)
+	var shown := 0
+	var dressed := true
+	var collisions_kept := true
+	if mount.setup(model):
+		for id: int in range(mount.layout.get("rooms", []).size()):
+			if not mount.show_room(id):
+				continue
+			shown += 1
+			for skin: TerrainSkin in mount._zones[id]["terrain"]:
+				dressed = dressed and skin.get_node_or_null("SpriteViscera") != null and not skin.solid_layer.visible
+				var solid: bool = not skin.grid.merged_rects(TerrainGrid.SOLID).is_empty()
+				var bodies: bool = skin.get_children().any(func(n: Node) -> bool: return n is CollisionObject2D)
+				collisions_kept = collisions_kept and (bodies or not solid)
+	t.check(OrganicaBlockMount.living_flesh_all and shown > 1 and dressed,
+		"Organica : chair vivante sur toutes les salles affichées (%d salles)" % shown)
+	t.check(collisions_kept, "Organica : chair vivante visuelle, collisions du terrain conservées")
+	mount.queue_free()
+	await t.get_tree().process_frame
