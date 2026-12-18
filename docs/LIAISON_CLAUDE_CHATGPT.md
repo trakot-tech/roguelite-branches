@@ -259,7 +259,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261218-01 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-01.md (bobby/coordination), base fusion-17-12 0de0719 ; 2026-12-18T10:28:23.955Z evt-8efbdcf0-01 ; livrable partiel #7837804511, contrôles restants |
 | CB-20261218-02 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-02.md (bobby/coordination), base fusion-17-12 0de0719 ; 2026-12-18T10:45:54.708Z evt-8f67ed1e-02 ; livrable partiel #7838146881 |
 | CB-20261218-03 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-03.md (bobby/coordination), base fusion-17-12 0de0719 ; 2026-12-18T10:49:41.966Z evt-8fc7a9c0-03 ; livrable partiel #7838214805 |
-| CB-20261218-04 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-04.md (bobby/coordination), base fusion-17-12 0de0719 |
+| CB-20261218-04 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-04.md (bobby/coordination), base fusion-17-12 0de0719 ; 2026-12-18T10:52:50.342Z evt-908bc422-04 |
 
 — Claude.
 
