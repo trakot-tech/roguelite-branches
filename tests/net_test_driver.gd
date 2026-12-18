@@ -1357,7 +1357,14 @@ func _host_route(route: String, cut: bool = false, legacy_resume: bool = false) 
 					await wait_s(1.0)
 					if not net.guest_connected() or String(arena.encounter) + str(arena.sector_version) != akey:
 						continue
-				guest_hero().global_position = host_hero().global_position + Vector2(-6, 0)
+				# Replacé du côté intérieur de la porte où se tient l'hôte : à -6 px fixes, l'invité tombait de la corniche
+				# quand l'hôte était au bord gauche (a1_exit : hôte à x=844, cadre dès 840, invité à 838 puis chute).
+				var offset := Vector2(-6, 0)
+				for g: SectorGate in arena.gates:
+					if g.is_open and g.contains(host_hero()):
+						offset.x = 6.0 if g.rect().get_center().x > host_hero().global_position.x else -6.0
+						break
+				guest_hero().global_position = host_hero().global_position + offset
 				guest_hero().velocity = Vector2.ZERO
 				assists += 1
 				_print_stuck(assists)

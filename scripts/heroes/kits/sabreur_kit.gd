@@ -180,10 +180,10 @@ func link_state() -> Dictionary:
 	if not _reprise_chain.is_empty():
 		# Forme compacte (budget d'instantané < 6000 octets) : [groupe, suivant, écoulé, sens, vertical, rang, maîtrise].
 		var rc: Dictionary = _reprise_chain
-		state["rc"] = [rc["group"], rc["next"], snappedf(float(rc["elapsed"]), 0.001), rc["facing"], rc["vertical"],
+		state["rc"] = [rc["group"], rc["next"], roundi(float(rc["elapsed"]) * 1000.0), rc["facing"], rc["vertical"],
 			rc["tier"], rc["mastery_paid"]]
 	if _reprise_h_mode != RepriseHeavy.NONE or _reprise_h_ct > 0.0:
-		state["rh"] = [_reprise_h_mode, _reprise_h_ct, _reprise_h_air]
+		state["rh"] = [_reprise_h_mode, roundi(_reprise_h_ct * 1000.0), _reprise_h_air]  # minuteur en ms entières (budget)
 	return _store_pose(state)
 
 
@@ -208,7 +208,7 @@ func restore_links(state: Dictionary) -> void:
 	_reprise_h_air = false
 	if reprise is Array and reprise.size() == 3:
 		_reprise_h_mode = clampi(int(reprise[0]), RepriseHeavy.NONE, RepriseHeavy.CRESCENT)
-		_reprise_h_ct = clampf(float(reprise[1]), 0.0, 1.0)
+		_reprise_h_ct = clampf(float(reprise[1]) / (1000.0 if reprise[1] is int else 1.0), 0.0, 1.0)
 		_reprise_h_air = reprise[2] == true
 	_restore_pose(state, ATTACK_POSES)
 
@@ -307,7 +307,7 @@ func _restore_reprise_chain(value: Variant) -> void:
 	_reprise_chain = {}
 	if value is Array and (value as Array).size() == 7:
 		var a: Array = value
-		value = {"group": a[0], "next": a[1], "elapsed": a[2], "facing": a[3], "vertical": a[4], "tier": a[5],
+		value = {"group": a[0], "next": a[1], "elapsed": float(a[2]) / 1000.0, "facing": a[3], "vertical": a[4], "tier": a[5],
 			"mastery_paid": a[6]}
 	if not value is Dictionary or value.is_empty():
 		return

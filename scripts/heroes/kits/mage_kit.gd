@@ -197,7 +197,12 @@ func link_state() -> Dictionary:
 	if _return_from_heavy and _return_window > 0.0:  # hors du retour, il ne sert à rien : ne pas l'envoyer
 		links["rfh"] = true  # relecture GPT de Bobby (11/12) : sans lui, l'invité recalculait mal le H3
 	if _reprise_cast != RepriseCast.NONE or _reprise_step > 0 or _reprise_gather > 0.0 or not _reprise_echo.is_empty():
-		links["rm"] = [_reprise_cast, _reprise_step, _reprise_window, _reprise_gather, _reprise_echo.duplicate()]
+		var echo: Array = []
+		if not _reprise_echo.is_empty():
+			var d: Vector2 = _reprise_echo["direction"]
+			echo = [snappedf(d.x, 0.001), snappedf(d.y, 0.001), roundi(float(_reprise_echo["t"]) * 1000.0)]
+		# Forme compacte (budget d'instantané < 6000 octets) : minuteurs en ms entières, écho [dx, dy, t_ms].
+		links["rm"] = [_reprise_cast, _reprise_step, roundi(_reprise_window * 1000.0), roundi(_reprise_gather * 1000.0), echo]
 	return _store_pose(links)
 
 
@@ -234,9 +239,13 @@ func restore_links(state: Dictionary) -> void:
 	if reprise is Array and reprise.size() == 5:
 		_reprise_cast = clampi(int(reprise[0]), RepriseCast.NONE, RepriseCast.HOLD_BOLT)
 		_reprise_step = clampi(int(reprise[1]), 0, 3)
-		_reprise_window = clampf(float(reprise[2]), 0.0, 1.0)
-		_reprise_gather = clampf(float(reprise[3]), 0.0, 1.0)
-		if reprise[4] is Dictionary and reprise[4].get("direction") is Vector2:
+		_reprise_window = clampf(float(reprise[2]) / (1000.0 if reprise[2] is int else 1.0), 0.0, 1.0)
+		_reprise_gather = clampf(float(reprise[3]) / (1000.0 if reprise[3] is int else 1.0), 0.0, 1.0)
+		if reprise[4] is Array and (reprise[4] as Array).size() == 3:
+			var e: Array = reprise[4]
+			_reprise_echo = {"direction": Vector2(float(e[0]), float(e[1])).normalized(),
+				"t": clampf(float(e[2]) / 1000.0, 0.0, REPRISE_ECHO_DELAY)}
+		elif reprise[4] is Dictionary and reprise[4].get("direction") is Vector2:
 			_reprise_echo = {"direction": (reprise[4]["direction"] as Vector2).normalized(),
 				"t": clampf(float(reprise[4].get("t", 0.0)), 0.0, REPRISE_ECHO_DELAY)}
 	_restore_pose(state, ATTACK_POSES)

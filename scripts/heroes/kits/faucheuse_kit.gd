@@ -538,7 +538,7 @@ func link_state() -> Dictionary:
 	if _pilot_f4:
 		state["f4"] = true
 	if _reprise_mode != RepriseScythe.NONE or _reprise_ct > 0.0:
-		state["rsc"] = [_reprise_mode, _reprise_ct, _recall_live, _recall_from, _recall_to]
+		state["rsc"] = [_reprise_mode, roundi(_reprise_ct * 1000.0), _recall_live, _recall_from, _recall_to]
 	return _store_pose(state)
 
 
@@ -561,7 +561,7 @@ func restore_links(state: Dictionary) -> void:
 	var reprise: Variant = state.get("rsc", [])
 	if reprise is Array and reprise.size() == 5:
 		_reprise_mode = clampi(int(reprise[0]), RepriseScythe.NONE, RepriseScythe.RECALL)
-		_reprise_ct = clampf(float(reprise[1]), 0.0, 1.0)
+		_reprise_ct = clampf(float(reprise[1]) / (1000.0 if reprise[1] is int else 1.0), 0.0, 1.0)
 		_recall_live = reprise[2] == true and reprise[3] is Vector2 and reprise[4] is Vector2
 		if _recall_live:
 			_recall_from = reprise[3]
