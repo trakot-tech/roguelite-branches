@@ -62,6 +62,7 @@ func run(t: Node) -> void:
 	t.check(Juice._entry(int(Juice.HITS[&"sabreur_heavy"][0])) == Juice.HITS[&"sabreur_heavy"] and Juice._entry(999) == Juice.DEFAULT_HIT,
 		"Juice : un code reçu retrouve son coup, un code inconnu donne le retour par défaut")
 	_sparks(t)
+	await _vfx(t)
 
 
 func _sparks(t: Node) -> void:
@@ -83,3 +84,51 @@ func _sparks(t: Node) -> void:
 		"Éclats de contact : aucun avec « Secousses et flashs : désactivé »")
 	GameSettings.effects_mode = mode
 	root.queue_free()
+
+
+## Planches d'effets (art/vfx, PixelFX) : chargées, bien découpées, choisies selon le héros et la force du coup,
+## coupées avec les effets, et posées par les vrais états des kits.
+func _vfx(t: Node) -> void:
+	var sound := true
+	for id: StringName in VfxCatalog.SHEETS:
+		var s: Dictionary = VfxCatalog.SHEETS[id]
+		var tex := VfxBurst.texture(id)
+		var size: Vector2i = s["frame"]
+		var rows: int = ceili(float(s["frames"]) / float(s["columns"]))
+		var pivot: Vector2 = s["pivot"]
+		sound = sound and tex != null and tex.get_width() == size.x * int(s["columns"]) and tex.get_height() == size.y * rows \
+			and pivot.x >= 0.0 and pivot.y >= 0.0 and pivot.x <= size.x + 8 and pivot.y <= size.y + 8 \
+			and VfxBurst.duration(id) > 0.2 and VfxBurst.duration(id) <= 1.1
+	t.check(sound and VfxCatalog.SHEETS.size() >= 9, "VFX : %d planches chargées, découpe et pivot cohérents, 0,2 à 1,1 s" % VfxCatalog.SHEETS.size())
+	var ids := {}
+	for hero_id: String in ["sabreur", "mage", "faucheuse"]:
+		var h := Hero.new()
+		h.data = load("res://data/heroes/%s.tres" % hero_id)
+		ids[hero_id] = [ImpactSparks.contact_vfx(h, 6), ImpactSparks.contact_vfx(h, 24)]
+		h.free()
+	t.check(ids == {"sabreur": [&"sab_hit", &"sab_crit"], "mage": [&"mage_hit", &"mage_burst"], "faucheuse": [&"fau_hit", &"fau_crit"]},
+		"VFX : contact propre à chaque héros, grande planche pour les coups lourds %s" % [ids])
+	var mode := GameSettings.effects_mode
+	var root := Node2D.new()
+	t.add_child(root)
+	GameSettings.effects_mode = 2
+	t.check(VfxBurst.play(root, &"sab_hit", Vector2.ZERO) == null, "VFX : aucune planche avec « Secousses et flashs : désactivé »")
+	GameSettings.effects_mode = 0
+	var fx := VfxBurst.play(root, &"sab_hit", Vector2(10.4, 20.6), true)
+	t.check(fx != null and fx.global_position == Vector2(10, 21), "VFX : planche posée au pixel près")
+	await t._frames(ceili(VfxBurst.duration(&"sab_hit") * 60.0) + 6)
+	t.check(not is_instance_valid(fx), "VFX : la planche se libère seule à la fin")
+	GameSettings.effects_mode = mode
+	root.queue_free()
+	var sab := SabreurKit.new()
+	var hero := Hero.new()
+	hero.facing = 1
+	sab.locked_pose = &"sab_plant0"
+	var slam: Array = sab.vfx_on_change(hero, &"", sab.vfx_key(hero))
+	var mage := MageKit.new()
+	hero.act = Hero.Act.CHARGE
+	hero.act_time = 0.3
+	var charge: Array = mage.art_vfx(hero)
+	hero.free()
+	t.check(slam.size() == 2 and slam[0][0] == &"sab_slam" and charge.size() == 1 and charge[0][0] == &"mage_charge",
+		"VFX : plantage du Sabreur et concentration du Mage posés par l'état réel du kit")

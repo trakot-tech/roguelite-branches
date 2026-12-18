@@ -1,0 +1,36 @@
+Roguelite Branches — ressources de tiers distribuées avec le jeu
+================================================================
+
+Effets visuels de combat (art/vfx/*.png, scripts/visual/vfx_catalog.gd)
+------------------------------------------------------------------------
+Planches générées par tools/vfx/bake_pixelfx.mjs depuis PixelFX 0.3.1
+(https://github.com/patch-gg/pixelfx, commit 5294518ce7c72e48b6100a744596e0acf57f2826),
+palettes et découpes propres à Branches.
+
+  PixelFX — MIT License — Copyright (c) 2026 Patch
+  Contient des recettes adaptées de :
+  - Sprite Fusion, pixel art VFX (https://www.spritefusion.com/pixel-art-vfx)
+    MIT License — Copyright (c) 2026 Hugo Duprez
+  - Hollow Crown (https://github.com/rehan-remade/hollow-crown)
+    MIT License — Copyright (c) 2026 rehan-remade
+  La police « Patch Pixel » de la galerie PixelFX n'est PAS utilisée ni distribuée.
+
+Texte de la licence MIT (s'applique à chacune des œuvres ci-dessus, avec sa mention de copyright) :
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.

@@ -17,8 +17,15 @@ var _left: float = 0.0
 var _side: int = 0
 
 
+## Contact lourd (finisseurs, lourdes, croissant, nova, rappel) : grande planche au lieu de la petite.
+const HEAVY_CONTACT := 18
+const CONTACT_VFX: Dictionary = {&"sabreur": [&"sab_hit", &"sab_crit"], &"mage": [&"mage_hit", &"mage_burst"],
+	&"faucheuse": [&"fau_hit", &"fau_crit"]}
+
+
 ## Pose des éclats sur `target` pour un coup de `amount` dégâts ; `side` : sens du coup (-1, 1) ou 0 si inconnu.
-static func spawn(target: Node2D, amount: int, side: int = 0) -> void:
+## `source` : héros auteur s'il est connu (hôte) ; sinon (invité) le héros le plus proche donne la couleur du contact.
+static func spawn(target: Node2D, amount: int, side: int = 0, source: Node = null) -> void:
 	requests += 1
 	var scale_fx: float = GameSettings.effects_scale()
 	if scale_fx <= 0.0 or target == null or not target.is_inside_tree() or amount <= 0:
@@ -45,6 +52,30 @@ static func spawn(target: Node2D, amount: int, side: int = 0) -> void:
 	var body: Variant = target.get("body_size")
 	var lift: float = (body as Vector2).y / 2.0 if body is Vector2 else 14.0
 	fx.global_position = target.global_position + Vector2(0, -lift)
+	var id := contact_vfx(source as Hero if source is Hero else nearest_hero(target), amount)
+	if id != &"":
+		VfxBurst.play(parent, id, fx.global_position, side < 0)
+
+
+## Planche de contact (VfxCatalog) selon le héros et la force du coup ; &"" si aucune.
+static func contact_vfx(hero: Hero, amount: int) -> StringName:
+	if hero == null or hero.data == null or not CONTACT_VFX.has(hero.data.hero_id):
+		return &""
+	return CONTACT_VFX[hero.data.hero_id][1 if amount >= HEAVY_CONTACT else 0]
+
+
+static func nearest_hero(target: Node2D) -> Hero:
+	var best: Hero = null
+	var distance := INF
+	for node: Node in target.get_tree().get_nodes_in_group(&"heroes"):
+		var h := node as Hero
+		if h == null or not Combat.same_world(h, target):
+			continue
+		var d: float = h.global_position.distance_squared_to(target.global_position)
+		if d < distance:
+			distance = d
+			best = h
+	return best
 
 
 func _process(delta: float) -> void:

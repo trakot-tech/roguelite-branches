@@ -229,3 +229,19 @@ func perfect_guard_bonus(_hero: Hero) -> float:
 ## V3.4 — recharge d'esquive (Pas de l'Abîme la raccourcit).
 func dodge_cooldown(_hero: Hero, base: float) -> float:
 	return base
+
+
+## Planches d'effets (VfxCatalog) dessinées sous le héros selon son état, à chaque image :
+## [[id, position locale, temps dans l'effet, miroir, en boucle]]. Lu chez l'hôte comme chez l'invité.
+func art_vfx(_hero: Hero) -> Array:
+	return []
+
+
+## Clé d'état visuel ; quand elle change, HeroArt pose les effets ponctuels rendus par vfx_on_change.
+func vfx_key(_hero: Hero) -> StringName:
+	return &""
+
+
+## Effets ponctuels au changement d'état visuel : [[id, position globale, miroir]].
+func vfx_on_change(_hero: Hero, _old: StringName, _new: StringName) -> Array:
+	return []

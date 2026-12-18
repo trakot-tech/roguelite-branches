@@ -65,6 +65,8 @@ func _frozen_time(a: StringName, t: float) -> float:
 	_freeze_until = -1
 	return SpriteArt.now() - animator.started
 var _frame: Array = []
+## Dernière clé d'état visuel vue (effets ponctuels au changement).
+var _vfx_key: StringName = &""
 var animator := SpriteAnimator.new()
 var _locked_anim: StringName = &""
 var _lock_key: int = -1
@@ -158,6 +160,7 @@ func draw(hero: Hero) -> bool:
 	var angle: float = TAU * clampf((hero.act_time - 0.065) / 0.34, 0.0, 1.0) * facing if salto else 0.0
 	var pivot := Vector2(0, -19)
 	var rotation_offset := pivot - pivot.rotated(angle)
+	_draw_vfx(hero, rotation_offset)
 	var lift: Vector2 = hero.kit.art_lift(hero) if hero.kit != null else Vector2.ZERO
 	var shadow: float = hero.kit.art_shadow(hero) if hero.kit != null else 0.0
 	if shadow > 0.0:
@@ -356,3 +359,22 @@ static func _combo_anim(step_after: int, pilot: bool, native_size: int) -> Strin
 	if pilot:
 		return PILOT_COMBO_ANIMS[posmod(step_after - 1, PILOT_COMBO_ANIMS.size())]
 	return StringName("attack_%d" % (posmod(step_after - 1, native_size) + 1))
+
+
+## Effets de planche du kit (docs/vfx/CATALOGUE_VFX.md) : ponctuels au changement d'état, continus selon l'état.
+func _draw_vfx(hero: Hero, offset: Vector2) -> void:
+	if hero.kit == null:
+		return
+	var key: StringName = hero.kit.vfx_key(hero)
+	if key != _vfx_key:
+		var bursts: Array = hero.kit.vfx_on_change(hero, _vfx_key, key)
+		_vfx_key = key
+		var parent := hero.get_parent()
+		for b: Array in bursts:
+			(func() -> void: VfxBurst.play(parent, b[0], b[1], b[2])).call_deferred()
+	var scale_fx: float = GameSettings.effects_scale()
+	if scale_fx <= 0.0:
+		return
+	var tint := Color(1, 1, 1, 1.0 if scale_fx >= 1.0 else 0.55)
+	for v: Array in hero.kit.art_vfx(hero):
+		VfxBurst.draw_frame(hero, v[0], v[1] + offset, v[2], v[3], tint, v[4])

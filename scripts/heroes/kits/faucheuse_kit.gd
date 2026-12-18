@@ -1010,7 +1010,7 @@ func _recall_contact(hero: Hero, from: Vector2, to: Vector2) -> void:
 		info.tag = &"finisher"
 		if enemy.call(&"receive_hit", info, hero) == true:
 			hero.record_mastery(Hero.RunMastery.Track.PRIMARY)
-			ImpactSparks.spawn(enemy, info.amount, int(signf(to.x - from.x)))
+			ImpactSparks.spawn(enemy, info.amount, int(signf(to.x - from.x)), hero)
 			if not _recall_juiced:
 				_recall_juiced = true  # un seul gel et une seule secousse par rappel, quel que soit le nombre de cibles
 				Juice.landed(hero, info)
@@ -1647,3 +1647,22 @@ func art_shadow(hero: Hero) -> float:
 	if p < 0.0 or p >= 1.0:
 		return 0.0
 	return clampf(p / SHROUD_RISE, 0.0, 1.0) * (0.6 + 0.4 * GameSettings.effects_scale())
+
+
+## Fumée rouge et noire où elle disparaît et réapparaît : pas du suaire (CTT) et rappel (CCCT).
+func vfx_key(hero: Hero) -> StringName:
+	if art_lift(hero) != Vector2.ZERO:
+		return &"shroud"
+	if locked_pose == &"fau_recall_empty":
+		return &"recall"
+	return &""
+
+
+func vfx_on_change(hero: Hero, _old: StringName, new: StringName) -> Array:
+	var flip: bool = hero.facing < 0
+	if new == &"shroud":
+		return [[&"fau_poof", hero.global_position, flip], [&"fau_poof", hero.global_position + art_lift(hero), flip]]
+	if new == &"recall":
+		var origin: Vector2 = _recall_from + Vector2(hero.facing * 14.0, 17.0) if _recall_live else hero.global_position
+		return [[&"fau_poof", origin, flip], [&"fau_poof", hero.global_position, flip]]
+	return []

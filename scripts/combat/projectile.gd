@@ -61,7 +61,7 @@ func _physics_process(delta: float) -> void:
 			if landed:
 				_resolve_flight(true)
 				if is_instance_valid(mastery_owner) and target is Node2D:
-					ImpactSparks.spawn(target as Node2D, info.amount, int(signf(velocity.x)))
+					ImpactSparks.spawn(target as Node2D, info.amount, int(signf(velocity.x)), mastery_owner)
 				if not _juiced and is_instance_valid(mastery_owner) and Combat.same_world(self, mastery_owner):
 					_juiced = true  # un seul retour par tir, même perçant
 					Juice.landed(mastery_owner, info)
