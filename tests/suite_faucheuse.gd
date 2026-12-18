@@ -599,7 +599,8 @@ func _check_voie_rendu() -> void:
 				stages_ok = stages_ok and h.sprite_drawn and kit.path_stage(h) == stage
 				var layer: Node2D = h.art._layer
 				if stage == 0:
-					stages_ok = stages_ok and not layer.visible
+					# Sans voie : calque de palette en mode « liseré seul » (contre-jour de nuit, 18/12).
+					stages_ok = stages_ok and _rim_only(layer)
 				else:
 					var mat := layer.material as ShaderMaterial
 					var color: Color = ProgressDefs.PATHS[path]["color"]
@@ -624,7 +625,7 @@ func _check_voie_rendu() -> void:
 	kit.apply_net_state({})
 	h.queue_redraw()
 	await t._frames(2)
-	t.check(not h.art._layer.visible, "Faucheuse : une ancienne trame sans voie retire le calque")
+	t.check(_rim_only(h.art._layer), "Faucheuse : une ancienne trame sans voie retire le calque des voies (liseré seul)")
 	await t._cleanup(world)
 
 
@@ -723,3 +724,11 @@ func _check_voie_actives() -> void:
 	await _setup(SABREUR)
 	t.check(not h.try_voie(), "Voie : le Sabreur n'a pas de compétence de voie")
 	await t._cleanup(world)
+
+
+## Calque de la Faucheuse sans voie : palette sans masque de régions, liseré de contre-jour actif.
+func _rim_only(layer: Node2D) -> bool:
+	var mat := layer.material as ShaderMaterial
+	return layer.visible and mat != null and mat.shader == HeroArt.PALETTE \
+		and mat.get_shader_parameter("has_regions") == false \
+		and (mat.get_shader_parameter("rim") as Color).is_equal_approx(HeroArt.FAUCHEUSE_RIM)
