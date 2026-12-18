@@ -26,6 +26,10 @@ const REVIVE_HP_RATIO: float = 0.3
 const REVIVE_IFRAMES: float = 1.0
 
 const ATTACK_BUFFER: float = 0.2
+## Mage (décision du joueur, 18/12) : un 2e appui pendant la recharge n'est plus fusionné avec le 1er, il est gardé
+## pour le tir suivant. Encodé dans _attack_buffer (déjà répliqué) : au-dessus de ATTACK_QUEUE_MARK = un tir en réserve.
+const ATTACK_QUEUE_MARK: float = 0.3
+const ATTACK_QUEUE_KEEP: float = 0.26
 ## Appui sur l'attaque lourde gardé en mémoire (cahier V2 §2).
 const HEAVY_BUFFER: float = 0.12
 ## Action tenue par le kit pendant un verrou (V2.2) ; CHARGE = coup lourd armé, PLUNGE = attaque plongeante.
@@ -711,7 +715,10 @@ func step(delta: float) -> void:
 		if intent.attack_pressed or (intent.attack_held and kit.allows_hold_fire()):
 			if m02 and intent.attack_pressed and _heavy_buffer <= 0.0:
 				_attack_first = true
-			_attack_buffer = ATTACK_BUFFER
+			if kit is MageKit and intent.attack_pressed and _attack_buffer > 0.0:
+				_attack_buffer = ATTACK_QUEUE_MARK + ATTACK_BUFFER  # 2e appui avant le tir : gardé en réserve
+			else:
+				_attack_buffer = maxf(_attack_buffer, ATTACK_BUFFER) if kit is MageKit else ATTACK_BUFFER
 			# Les contacts de la chaîne normale du Sabreur sont différés.
 			# Un front pendant une ouverture légère doit survivre jusqu'à
 			# la fin de son verrou, sans allonger les fenêtres des autres kits.
@@ -754,7 +761,8 @@ func step(delta: float) -> void:
 				and kit.heavy(self):
 			_heavy_buffer = 0.0
 		elif _attack_buffer > 0.0 and try_primary():
-			_attack_buffer = 0.0
+			# Réserve du Mage : le tir suivant part dès la fin de la recharge (0,2 s), d'où une marge d'une image et demie.
+			_attack_buffer = ATTACK_QUEUE_KEEP if _attack_buffer > ATTACK_QUEUE_MARK else 0.0
 		if state != State.DODGE and state != State.REVIVING:
 			_process_move(delta)
 			if act == Act.GUARD:
@@ -1659,6 +1667,7 @@ func _draw() -> void:
 		draw_string(GameSettings.BODY_FONT, Vector2(-width * 0.5, -38), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#f0eee3"))
 	elif show_player_tag:
 		draw_string(GameSettings.BODY_FONT, Vector2(-4, -34), "J%d" % player_slot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))
+	_draw_combo_counter(-52.0 if show_member_tag and not member.is_empty() else -46.0)
 	if state == State.REVIVING and _revive_target != null and is_instance_valid(_revive_target):
 		# Le releveur voit aussi la progression (il ne regarde pas forcément le corps).
 		var p: float = clampf(_revive_target.revive_progress / REVIVE_TIME, 0.0, 1.0)
@@ -1989,3 +1998,37 @@ func _dispatch_b3_attack() -> void:
 		_b3_dodge_c = false
 		if kit is MageKit:
 			_heavy_buffer = 0.0
+
+
+# --- Compteur de coups (décision du joueur, 18/12/2026) ------------------------
+## Contacts enchaînés sans pause de plus de COMBO_GAP_MS ; affiché à partir de COMBO_SHOWN_FROM. Visuel seul :
+## compté là où les éclats de contact sont posés (hôte : auteur du coup ; invité : héros le plus proche de la cible).
+const COMBO_GAP_MS: int = 1200
+const COMBO_SHOWN_FROM: int = 3
+var combo_hits: int = 0
+var _combo_last_ms: int = -100000
+
+
+func note_combo_hit() -> void:
+	var now: int = Time.get_ticks_msec()
+	combo_hits = combo_hits + 1 if now - _combo_last_ms <= COMBO_GAP_MS else 1
+	_combo_last_ms = now
+
+
+## Nombre affiché (0 = rien) et opacité (s'efface pendant les 300 dernières ms).
+func combo_display() -> Vector2:
+	var since: int = Time.get_ticks_msec() - _combo_last_ms
+	if combo_hits < COMBO_SHOWN_FROM or since > COMBO_GAP_MS:
+		return Vector2.ZERO
+	return Vector2(combo_hits, clampf(float(COMBO_GAP_MS - since) / 300.0, 0.0, 1.0))
+
+
+func _draw_combo_counter(y: float) -> void:
+	var shown := combo_display()
+	if shown.x <= 0.0:
+		return
+	var text := "%d coups" % int(shown.x)
+	var width := GameSettings.BODY_FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+	var at := Vector2(-width * 0.5, y)
+	draw_string_outline(GameSettings.BODY_FONT, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0.06, 0.08, 0.13, shown.y))
+	draw_string(GameSettings.BODY_FONT, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.84, 0.45, shown.y))

@@ -508,6 +508,8 @@ var _shroud: bool = false
 const SHROUD_RISE := 0.2       # part de la préparation où l'ombre se forme avant la disparition
 const SHROUD_FALL := 0.78      # début du retour rapide au sol
 const SHROUD_LIFT := Vector2(10.0, -38.0)
+## Préparation allongée du pas du suaire (décision du joueur, 18/12) : l'ombre au sol se lit (~0,2 s au lieu de 0,13).
+const SHROUD_WINDUP: float = 0.26
 
 
 func clear_links(hero: Hero = null) -> void:
@@ -906,7 +908,7 @@ func tick_act(hero: Hero, delta: float) -> void:
 				return
 			if before < CHARGE_TIME and hero.act_time >= CHARGE_TIME and not hero.replaying:
 				Sfx.play(&"charged")
-			var ready: bool = hero.act_time >= (PILOT_H3_WINDUP if _pilot_h3 else HEAVY_WINDUP)
+			var ready: bool = hero.act_time >= (PILOT_H3_WINDUP if _pilot_h3 else (SHROUD_WINDUP if _shroud else HEAVY_WINDUP))
 			if pilot_p04 and pilot_b04:
 				ready = P04_HEAVY_TIMING.elapsed_frames(hero.act_time) >= (
 					P04_HEAVY_TIMING.FOLLOWUP_FRAMES if _pilot_h3 else P04_HEAVY_TIMING.WINDUP_FRAMES)
@@ -1628,7 +1630,7 @@ func apply_net_state(state: Dictionary) -> void:
 func _shroud_progress(hero: Hero) -> float:
 	if not _shroud or hero.act != Hero.Act.CHARGE:
 		return -1.0
-	return hero.act_time / maxf(0.001, HEAVY_WINDUP)
+	return hero.act_time / SHROUD_WINDUP
 
 
 func art_lift(hero: Hero) -> Vector2:
@@ -1661,7 +1663,7 @@ func vfx_key(hero: Hero) -> StringName:
 func vfx_on_change(hero: Hero, _old: StringName, new: StringName) -> Array:
 	var flip: bool = hero.facing < 0
 	if new == &"shroud":
-		return [[&"fau_poof", hero.global_position, flip], [&"fau_poof", hero.global_position + art_lift(hero), flip]]
+		return [[&"fau_poof", hero.global_position, flip]]  # une seule fumée : là où elle disparaît
 	if new == &"recall":
 		var origin: Vector2 = _recall_from + Vector2(hero.facing * 14.0, 17.0) if _recall_live else hero.global_position
 		return [[&"fau_poof", origin, flip], [&"fau_poof", hero.global_position, flip]]

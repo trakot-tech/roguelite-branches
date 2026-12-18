@@ -454,6 +454,12 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/refuge/puits_lueur.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/refuge/puits_roche_recadre.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 · recadrage 108 × 160 (532, 560) de puits_roche.png | [CC BY 4.0](../art/LICENSE.md) |
 | `art/refuge/sol_raccord.png` | Raccord généré à partir de refuge/physical.png (GPT de Bobby) → tools/gen_refuge_raccord_sol.gd | [CC BY 4.0](../art/LICENSE.md) |
+| `art/vfx/boss_mort.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/boss_mort.png.import` | Fiche d’import Godot de `vfx/boss_mort.png` | Métadonnées |
+| `art/vfx/boss_phase.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/boss_phase.png.import` | Fiche d’import Godot de `vfx/boss_phase.png` | Métadonnées |
+| `art/vfx/en_mort.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
+| `art/vfx/en_mort.png.import` | Fiche d’import Godot de `vfx/en_mort.png` | Métadonnées |
 | `art/vfx/fau_crit.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
 | `art/vfx/fau_crit.png.import` | Fiche d’import Godot de `vfx/fau_crit.png` | Métadonnées |
 | `art/vfx/fau_hit.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |

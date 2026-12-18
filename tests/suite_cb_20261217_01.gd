@@ -134,6 +134,29 @@ func _real_targets(t: Node) -> void:
 		"CB17-01 · un vrai ennemi ayant pris le lanceur s'élève")
 	await t._cleanup(world)
 
+	# Mesure (pas un critère) : Grunt réglé comme en jeu (équilibre et PV d'origine), immobile pour viser juste.
+	world = t._make_world()
+	hero = t._spawn_hero(world, SABREUR)
+	enemy = preload("res://scenes/enemies/grunt.tscn").instantiate()
+	enemy.position = Vector2(129, 320)
+	enemy.move_speed = 0.0
+	world.add_child(enemy)
+	enemy._rest = 1.0e9
+	await t._frames(5)
+	enemy_start = enemy.position.y
+	var top: float = enemy_start
+	hero.intent.attack_pressed = true
+	await t._frames(13)
+	hero.intent.heavy_pressed = true
+	for _f: int in 40:
+		await t._frames(1)
+		if is_instance_valid(enemy):
+			top = minf(top, enemy.position.y)
+	print("MESURE CB17-01 lanceur sur Grunt d'origine : poise %d, élévation %d px, PV %s" % [
+		enemy.poise if is_instance_valid(enemy) else -1, roundi(enemy_start - top),
+		str(enemy.health.hp) + "/" + str(enemy.max_hp) if is_instance_valid(enemy) else "mort"])
+	await t._cleanup(world)
+
 	world = t._make_world()
 	hero = t._spawn_hero(world, SABREUR)
 	var far: TrainingDummy = t._spawn_dummy(world, 240.0)

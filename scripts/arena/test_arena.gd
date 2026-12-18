@@ -2187,6 +2187,9 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		level.add_child(REFUGE_BACKDROP.new())
 	elif _organica_habillage == null:
 		_add_backdrop(width, height, def["tint"], id)
+	if not bourg and not in_block and _organica_habillage == null:
+		# Ambiance légère du biome (gouttes, spores, vent) : décor seul, derrière les acteurs.
+		BiomeAmbience.mount(level, StringName(String(run.get("biome", ""))), Rect2(0.0, top, width, bottom - top), hash(id))
 	if not in_block:
 		for rect: Rect2 in def["solid"]:
 			_add_block(rect, false, not skinned)

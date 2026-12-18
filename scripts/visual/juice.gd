@@ -123,6 +123,13 @@ static func shake(amplitude: float, duration: float, axis: int = 0) -> void:
 		_axis = axis
 
 
+## Secousse pour un événement du monde (mort, phase de chef) : seulement si le héros local est assez près pour le voir.
+static func nearby_shake(at: Vector2, amplitude: float, duration: float, reach: float = 260.0) -> void:
+	if not is_instance_valid(local_hero) or local_hero.global_position.distance_to(at) > reach:
+		return
+	shake(amplitude, duration)
+
+
 static func _current() -> float:
 	if _left <= 0.0:
 		return 0.0
