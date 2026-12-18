@@ -99,8 +99,8 @@ func _vfx(t: Node) -> void:
 		var pivot: Vector2 = s["pivot"]
 		sound = sound and tex != null and tex.get_width() == size.x * int(s["columns"]) and tex.get_height() == size.y * rows \
 			and pivot.x >= 0.0 and pivot.y >= 0.0 and pivot.x <= size.x + 8 and pivot.y <= size.y + 8 \
-			and VfxBurst.duration(id) > 0.2 and VfxBurst.duration(id) <= 1.1
-	t.check(sound and VfxCatalog.SHEETS.size() >= 9, "VFX : %d planches chargées, découpe et pivot cohérents, 0,2 à 1,1 s" % VfxCatalog.SHEETS.size())
+			and VfxBurst.duration(id) > 0.2 and VfxBurst.duration(id) <= 2.0
+	t.check(sound and VfxCatalog.SHEETS.size() >= 9, "VFX : %d planches chargées, découpe et pivot cohérents, 0,2 à 2 s (mort de chef)" % VfxCatalog.SHEETS.size())
 	var ids := {}
 	for hero_id: String in ["sabreur", "mage", "faucheuse"]:
 		var h := Hero.new()

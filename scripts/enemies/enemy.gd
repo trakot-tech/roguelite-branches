@@ -692,5 +692,6 @@ func _death_fx() -> void:
 	Sfx.play(&"kill", 0.75 if boss else 1.0)
 	var parent := get_parent()
 	if parent != null:
-		VfxBurst.play(parent, &"boss_mort" if boss else &"en_mort", global_position + Vector2(0.0, -body_size.y * 0.5))
+		# Le soleil noir du chef est ancré au sol ; la bouffée de cendre part du milieu du corps.
+		VfxBurst.play(parent, &"boss_mort" if boss else &"en_mort", global_position if boss else global_position + Vector2(0.0, -body_size.y * 0.5))
 	Juice.nearby_shake(global_position, 3.0 if boss else 1.2, 0.3 if boss else 0.1)
