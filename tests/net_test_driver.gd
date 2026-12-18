@@ -8284,6 +8284,12 @@ func _cb07_gate_host() -> void:
 ## décide des contacts ; l'invité doit afficher les mêmes PV, sans rejouer plus de retours de frappe que l'hôte
 ## n'en a émis ni poser plus d'éclats qu'il n'y a de contacts. Une ligne NET mesure par combo et par rôle.
 const NINE_SEQS: Array[String] = ["CCCC", "CTT", "CCCT"]
+## Cadence d'un joueur (images entre appuis), relevée sur l'hôte avec la règle « appui dès que libre ».
+const NINE_CADENCE: Dictionary = {
+	"sabreur": {"CCCC": [0, 12, 24, 41], "CTT": [0, 12, 29], "CCCT": [0, 12, 24, 41]},
+	"mage": {"CCCC": [0, 14, 28, 42], "CTT": [0, 14, 31], "CCCT": [0, 14, 28, 42]},
+	"faucheuse": {"CCCC": [0, 12, 24, 37], "CTT": [0, 12, 41], "CCCT": [0, 12, 24, 37]},
+}
 
 func _host_nine_combos() -> void:
 	_timeout = 300.0
@@ -8327,29 +8333,33 @@ func _host_nine_combos() -> void:
 			var hp0: int = dummy.total_damage
 			log_hits.clear()
 			var presses: Array = []
-			for i: int in seq.length():
+			if slot == NetSync.GUEST_SLOT:
+				# L'invité joue lui-même la suite image par image chez lui (c_play), à la cadence mesurée côté hôte
+				# pour le même héros ; ses commandes partent ensuite par ENet comme celles d'un vrai joueur.
+				var cadence: Array = NINE_CADENCE[String(actor.data.hero_id)][seq]
+				var steps: Array = []
+				for i: int in seq.length():
+					steps.append([int(cadence[i]), {"heavy_pressed": true, "heavy_held": true} if seq[i] == "T" \
+						else {"attack_pressed": true, "attack_held": true}])
+				c_play.rpc_id(net._guest_peer, steps)
+				presses = cadence.map(func(f: int) -> int: return f + Engine.get_physics_frames())
+				await wait_s(float(int(cadence.back()) + 4) / 60.0)
+			for i: int in (seq.length() if slot == NetSync.HOST_SLOT else 0):
 				var free := await wait_until(func() -> bool:
 					return actor.state == Hero.State.NORMAL and actor.act == Hero.Act.NONE \
 						and (actor.data.hero_id != &"mage" or actor.primary_cd.is_ready()), 2.0)
 				if not free and i > 0:
 					break
 				presses.append(Engine.get_physics_frames())
-				var heavy: bool = seq[i] == "T"
-				if slot == NetSync.HOST_SLOT:
-					if heavy:
-						actor.intent.heavy_pressed = true
-						actor.intent.heavy_held = true
-					else:
-						actor.intent.attack_pressed = true
-						actor.intent.attack_held = true
-					await get_tree().physics_frame
-					actor.intent.heavy_held = false
-					actor.intent.attack_held = false
+				if seq[i] == "T":
+					actor.intent.heavy_pressed = true
+					actor.intent.heavy_held = true
 				else:
-					client_intent({"heavy_pressed": true, "heavy_held": true} if heavy else {"attack_pressed": true, "attack_held": true})
-					await get_tree().physics_frame
-					await get_tree().physics_frame
-					client_intent({"heavy_held": false, "attack_held": false})
+					actor.intent.attack_pressed = true
+					actor.intent.attack_held = true
+				await get_tree().physics_frame
+				actor.intent.heavy_held = false
+				actor.intent.attack_held = false
 				await get_tree().physics_frame
 				await get_tree().physics_frame
 			await wait_s(1.8)

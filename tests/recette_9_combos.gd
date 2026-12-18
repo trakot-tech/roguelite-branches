@@ -57,7 +57,7 @@ func _measure(id: StringName, sequence: String, hold: bool) -> void:
 	var juice_before: int = hero.juice_count
 	var hp_before: int = dummy.health.hp
 	_rec = {"id": sujet, "hero": String(hero.data.hero_id), "sequence": sequence, "hold": hold,
-		"inputs": [], "contacts": [], "sparks": 0,
+		"inputs": [], "contacts": [], "sparks": 0, "trace": [],
 		"facing": hero.facing, "x_start": hero.global_position.x}
 	_hit_images.clear()
 	var on_hit := func(info: DamageInfo, _hp: int) -> void:
@@ -84,6 +84,13 @@ func _measure(id: StringName, sequence: String, hold: bool) -> void:
 			break
 		if frame % SEQ_STEP == 0 and (index > 0 or frame == 0):
 			_seq_frame()
+		if index > 0 and frame % 3 == 0:
+			# Trace du corps (diagnostic des sauts : hauteur, appui, ce que le héros touche).
+			var hit := hero.get_last_slide_collision()
+			var col: Object = hit.get_collider() if hit != null else null
+			(_rec["trace"] as Array).append([frame, roundi(hero.global_position.x), roundi(hero.global_position.y),
+				hero.is_on_floor(), hero.collision_mask, String(col.get_class()) + ":" + String((col as Node).name) + ":" \
+				+ str(col.get("collision_layer")) if col is Node else ""])
 		hero.intent.attack_held = false
 		hero.intent.heavy_held = held_left > 0
 		if held_left > 0:
