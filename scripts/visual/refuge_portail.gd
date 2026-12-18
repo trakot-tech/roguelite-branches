@@ -213,6 +213,13 @@ static func door(c: Object,p:Vector2) -> void:
 	for i:int in range(11): rect(c,p,-44.+i*8.,2.,3.,1.,"#75605f")
 
 ## Portail de la Forêt, partie immobile : rambarde, rocher, guérite et porte à deux vantaux (fermée).
+## Bout de la rue sans porte (18/12) : la rambarde et le rocher seuls ferment la rue à droite du puits.
+static func static_bout_de_rue(c: Object) -> void:
+	var p := Vector2(CENTER_X, ROAD_Y)
+	approach(c, p)
+	rock(c, p)
+
+
 static func static_foret(c: Object) -> void:
 	var p := Vector2(CENTER_X, ROAD_Y)
 	approach(c, p)

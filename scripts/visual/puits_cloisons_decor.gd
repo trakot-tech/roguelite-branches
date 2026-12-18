@@ -49,7 +49,34 @@ func _draw() -> void:
 	var rock: Texture2D = _img("roche_ouvrage")
 	if rock != null:
 		draw_texture(rock, -PuitsCloisons.OFFSET)
+	_thin_ledges(view)
 	_decor(view)
+
+
+## Cloisons de roche de 2 à 3 px (collision : sol y 822/821, plafond y 824) que la roche peinte ne montre pas : sans ce dessin, le
+## héros marche en plein milieu d'une cavité. Coordonnées de la CARTE (x0, x1, y du sol, y du plafond), converties ici dans le
+## repère du prototype. Le trait dépasse de 1 px au-dessus du sol et d'au plus 3 px sous le plafond (tolérance < 4 px).
+const THIN_LEDGES: Array[Vector4] = [
+	Vector4(886.0, 926.0, 822.0, 824.0),
+	Vector4(1023.0, 1096.0, 822.0, 824.0),
+	Vector4(1538.0, 1609.0, 821.0, 824.0),
+]
+const LEDGE_BODY: Color = Color(0.205, 0.192, 0.172)
+const LEDGE_LIGHT: Color = Color(0.34, 0.32, 0.28)
+const LEDGE_SHADE: Color = Color(0.07, 0.065, 0.06)
+
+
+func _thin_ledges(view: Rect2) -> void:
+	for ledge: Vector4 in THIN_LEDGES:
+		var x0: float = ledge.x - PuitsCloisons.OFFSET.x
+		var x1: float = ledge.y - PuitsCloisons.OFFSET.x
+		var top: float = ledge.z - PuitsCloisons.OFFSET.y - 1.0
+		var bottom: float = ledge.w - PuitsCloisons.OFFSET.y + 3.0
+		if not view.intersects(Rect2(x0, top, x1 - x0, bottom - top)):
+			continue
+		draw_rect(Rect2(x0, top, x1 - x0, bottom - top), LEDGE_BODY)
+		draw_rect(Rect2(x0, top, x1 - x0, 1.0), LEDGE_LIGHT)
+		draw_rect(Rect2(x0, bottom - 1.0, x1 - x0, 1.0), LEDGE_SHADE)
 
 
 func _glow(p: Vector2, radius: float, base: Color) -> void:

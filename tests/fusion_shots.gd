@@ -158,6 +158,14 @@ func _shot(sujet: String) -> void:
 	_save(get_viewport().get_texture().get_image(), sujet)
 
 
+## Séquence (animation de contrôle) : une image sur `step` dans _out_dir/sequences/<nom>_NNN.png, à l'échelle 1.
+func _seq(name: String, index: int) -> void:
+	await RenderingServer.frame_post_draw
+	var dir: String = _out_dir.path_join("sequences")
+	DirAccess.make_dir_recursive_absolute(dir)
+	get_viewport().get_texture().get_image().save_png(dir.path_join("%s_%03d.png" % [name, index]))
+
+
 func _on_post_draw() -> void:
 	if not _want_snap:
 		return
@@ -188,10 +196,18 @@ func _step_title() -> void:
 	menu._veil.hide()
 	for screen: Control in menu._screens.values():
 		screen.hide()
-	await _frames(52)
+	# Séquence du zoom (une image sur 3) jusqu'à mi-course, puis la capture fixe, puis la fin du zoom.
+	for i: int in 17:
+		await _seq("titre_zoom", i)
+		await _frames(3)
 	if menu._phase != MainMenu.Phase.ZOOM:
 		_fail("titre_phase_zoom", "le zoom est déjà terminé (phase %d)" % menu._phase)
 	await _shot("titre_phase_zoom")
+	for i: int in range(17, 34):
+		if menu._phase != MainMenu.Phase.ZOOM:
+			break
+		await _seq("titre_zoom", i)
+		await _frames(3)
 	menu.queue_free()
 	_aborted = false
 	await _frames(3)
@@ -319,8 +335,7 @@ func _shot_gate_cretes() -> void:
 
 
 func _shot_gate_foret() -> void:
-	var rect: Rect2 = RefugeBourg.GATE_FORET
-	await _look(Vector2(rect.position.x - 40.0, rect.end.y), 1)
+	await _look(Vector2(RefugeBourg.WALL_RIGHT - 60.0, RefugeBourg.FLOOR_Y), 1)
 	await _shot("refuge_grille_foret")
 
 
@@ -415,10 +430,21 @@ func _shot_jump() -> void:
 
 
 func _shot_fall() -> void:
+	var n: int = 0
 	for i: int in 240:
 		if _arena.encounter == PuitsCloisons.ID:
 			break
+		if i % 2 == 0:
+			await _seq("chute_puits", n)
+			n += 1
 		await _frames(1)
+	# Suite de la séquence dans le gouffre : la réception doit se lire comme la même chute.
+	for k: int in 30:
+		if _arena.encounter != PuitsCloisons.ID:
+			break
+		await _seq("chute_puits", n)
+		n += 1
+		await _frames(2)
 	if _arena.encounter != PuitsCloisons.ID:
 		_fail("cloisons_chute", "la chute n'a pas mené aux Puits Cloisons (salle : %s)" % _arena.encounter)
 		await _shot("cloisons_chute")

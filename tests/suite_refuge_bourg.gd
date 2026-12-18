@@ -154,14 +154,12 @@ func test_gates_npcs_decor() -> void:
 	await t._frames(20)
 	t.check(arena.gate_by_id(&"exit_a") == null, "Refuge bourg · pas de porte pour le Puits (c'est le puits)")
 	var crete := arena.gate_by_id(RefugeBourg.GATE_CRETES_ID)
-	var foret := arena.gate_by_id(RefugeBourg.GATE_FORET_ID)
-	t.check(crete != null and foret != null, "Refuge bourg · seuils Crêtes et Forêt présents")
-	if crete != null and foret != null:
-		t.check(not crete.is_open and not foret.is_open, "Refuge bourg · Crêtes et Forêt fermées au départ")
-		t.check(crete.rect().position.x < RefugeBourg.WELL_X and foret.rect().position.x > RefugeBourg.WELL_X,
-			"Refuge bourg · Crêtes à gauche du puits, Forêt à droite")
-		t.check(String(crete.data.get("label", "")) != "" and String(foret.data.get("label", "")) != "",
-			"Refuge bourg · libellés des sorties fermées", {"crete": crete.data.get("label", ""), "foret": foret.data.get("label", "")})
+	t.check(arena.gate_by_id(RefugeBourg.GATE_FORET_ID) == null, "Refuge bourg · aucune porte de la Forêt (refusée par le joueur)")
+	t.check(crete != null, "Refuge bourg · seuil des Crêtes présent")
+	if crete != null:
+		t.check(not crete.is_open, "Refuge bourg · Crêtes fermées au départ")
+		t.check(crete.rect().position.x < RefugeBourg.WELL_X, "Refuge bourg · Crêtes à gauche du puits")
+		t.check(String(crete.data.get("label", "")) != "", "Refuge bourg · libellé de la sortie fermée", {"crete": crete.data.get("label", "")})
 	var seen: Dictionary = {}
 	var cabres: int = 0
 	for n: Node in arena.actors.get_children():
@@ -204,9 +202,9 @@ func test_decor_art() -> void:
 		var tex: Texture2D = load(path) as Texture2D
 		t.check(tex != null and tex.get_width() > 0, "Refuge bourg · texture chargée : %s" % path.get_file())
 	t.check(PORTAIL != null and PUITS != null, "Refuge bourg · scripts de dessin du puits et des grilles chargés")
-	t.check(PORTAIL.CENTER_X > RefugeBourg.GATE_FORET.end.x and PORTAIL.APPROACH_X <= RefugeBourg.WALL_RIGHT,
-		"Refuge bourg · portail de la Forêt peint juste après le seuil et le mur de droite")
-	t.check(RefugeBourg.GATE_FORET.end.x == RefugeBourg.WALL_RIGHT, "Refuge bourg · le seuil de la Forêt touche le mur, au pied du portail peint")
+	# Le mur de droite est au pied du rocher peint (rock() commence à CENTER_X + 36) : aucun obstacle invisible avant lui.
+	t.check(absf(RefugeBourg.WALL_RIGHT - (PORTAIL.CENTER_X + 36.0)) <= 4.0,
+		"Refuge bourg · mur de droite au pied du rocher qui clôt la rue", {"mur": RefugeBourg.WALL_RIGHT})
 	for g: Dictionary in RefugeBourg.def()["gates"]:
 		t.check(g.get("painted", false) == true, "Refuge bourg · porte %s dessinée par le décor, sans cadre par-dessus" % g["id"])
 	var c: float = PORTAIL.CRETES_X

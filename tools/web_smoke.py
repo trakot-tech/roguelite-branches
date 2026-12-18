@@ -57,8 +57,16 @@ async def main() -> int:
             fails.append("Refuge non atteint après les cartons")
         await pg.keyboard.down("KeyD"); await pg.wait_for_timeout(1500); await pg.keyboard.up("KeyD")
         await pg.screenshot(path=f"{OUT}/2_refuge.png")
-        files = await pg.evaluate(LIST_FILES)
-        saves = [f for f in files if f.endswith("/save/monde.sav") or f.endswith("/save/profil.sav")]
+        # Le Refuge bourg (2560 px) est plus lourd à dessiner en rendu logiciel : la copie vers IndexedDB, faite
+        # entre deux images, peut arriver quelques secondes après l'arrivée. On attend la sauvegarde (20 s au plus)
+        # au lieu de la lire une seule fois ; l'exigence (monde + profil présents) est inchangée.
+        saves = []
+        for _ in range(40):
+            files = await pg.evaluate(LIST_FILES)
+            saves = [f for f in files if f.endswith("/save/monde.sav") or f.endswith("/save/profil.sav")]
+            if len(saves) >= 2:
+                break
+            await pg.wait_for_timeout(500)
         if len(saves) < 2:
             fails.append(f"sauvegarde absente après le départ en solo ({saves})")
         await pg.reload(wait_until="load")

@@ -141,6 +141,9 @@ func _check_walk() -> void:
 		"Parcours : l'expédition est « Puits » (plan Cloisons v%d), sans plan historique" % PuitsCloisons.CLOISONS_VERSION)
 	t.check(hero.global_position.distance_to(PuitsCloisons.ENTRY_CHUTE) < 40.0,
 		"Parcours : arrivée en haut du conduit (%s)" % hero.global_position)
+	# Continuité (18/12) : l'arrivée garde l'élan de la chute, le héros tombe encore dans le conduit.
+	t.check(hero.velocity.y >= TestArena.FALL_ARRIVAL_SPEED and absf(hero.global_position.x - PuitsCloisons.ENTRY_CHUTE.x) <= TestArena.FALL_ARRIVAL_SPREAD,
+		"Parcours : arrivée en pleine chute, sans arrêt (vitesse %.0f)" % hero.velocity.y)
 	t.check(arena.gates.is_empty() and not arena.can_view_world_map() and not arena.can_view_biome_map()
 		and not WorldGraph.destinations().any(arena.can_travel_world_map),
 		"Parcours : aucune porte, aucune carte du monde ni voyage depuis Cloisons (aucun seuil vers la Retenue)")

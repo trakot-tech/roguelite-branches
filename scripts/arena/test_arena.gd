@@ -3789,10 +3789,33 @@ func _enter_puits_by_fall(from_gate: bool = false) -> bool:
 		_coop_gate_in_progress = true
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
+	# Continuité de la chute (retour du joueur, 18/12) : chaque héros garde son élan vertical, son sens et son écart
+	# dans l'ouverture du puits ; à l'arrivée il continue de tomber dans le gouffre au lieu d'apparaître immobile.
+	var fall_motion: Dictionary = {}
+	for slot: int in heroes:
+		var faller := hero_for_slot(slot)
+		if faller != null:
+			fall_motion[slot] = [maxf(faller.velocity.y, FALL_ARRIVAL_SPEED), faller.facing,
+				clampf(faller.global_position.x - RefugeBourg.WELL_X, -FALL_ARRIVAL_SPREAD, FALL_ARRIVAL_SPREAD)]
 	var travelled := _travel_to_sector(PuitsCloisons.ID, PuitsCloisons.ENTRY_CHUTE_NAME, true)
+	if travelled:
+		for slot: int in fall_motion:
+			var landed := hero_for_slot(slot)
+			if landed != null and not landed.is_dead():
+				var motion: Array = fall_motion[slot]
+				landed.global_position.x = PuitsCloisons.ENTRY_CHUTE.x + float(motion[2])
+				landed.velocity = Vector2(0.0, float(motion[0]))
+				landed.facing = int(motion[1])
+		camera.reset_smoothing()
 	if own_handshake:
 		_coop_gate_in_progress = false
 	return travelled
+
+
+## Vitesse de chute minimale gardée en arrivant dans les Puits-Cloisons, et écart horizontal maximal conservé
+## depuis le centre du puits (l'ouverture fait 46 px ; le gouffre d'arrivée est plus large).
+const FALL_ARRIVAL_SPEED: float = 140.0
+const FALL_ARRIVAL_SPREAD: float = 12.0
 
 
 const ROPE_WAIT_HINT: String = "La corde attend toute l'équipe."

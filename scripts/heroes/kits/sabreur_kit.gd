@@ -772,8 +772,14 @@ func draw(hero: Hero) -> void:
 			var attack_effect: Variant = fx.get("attack_pose", false)
 			var scalable: bool = (attack_effect is bool and attack_effect) or fx.has("precision_activation")
 			var opacity: float = effects if scalable else 1.0
-			hero.draw_rect(r, Color(1, 1, 1, 0.35 * opacity))
-			hero.draw_rect(r, Color(1, 1, 1, 0.9 * opacity), false, 1.0)
+			if opacity <= 0.0:
+				continue
+			# Arc de lame sur l'allonge du coup, jamais la zone de frappe en rectangle (retour du joueur, 18/12).
+			var reach: float = maxf(absf(r.position.x), absf(r.end.x))
+			var mid: float = 0.0 if f > 0 else PI
+			var arc_c := Vector2(0, r.get_center().y)
+			hero.draw_arc(arc_c, reach, mid - 0.85, mid + 0.85, 14, Color(1.0, 0.97, 0.9, 0.85 * opacity), 3.0)
+			hero.draw_arc(arc_c, reach - 4.0, mid - 0.6, mid + 0.6, 10, Color(1.0, 0.85, 0.55, 0.5 * opacity), 1.0)
 		else:
 			hero.draw_arc(Vector2(0, -14), fx["radius"], 0.0, TAU, 32, Color(1, 0.9, 0.8, 0.9), 2.0)
 

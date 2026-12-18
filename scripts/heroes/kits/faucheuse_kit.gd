@@ -1422,8 +1422,10 @@ func draw(hero: Hero) -> void:
 				var mid: float = 0.0 if f > 0 else PI
 				hero.draw_arc(c, r.size.x + 6.0, mid - 0.9, mid + 0.9, 14, Color(BLADE_COLOR, 0.8 * opacity), 3.0)
 			else:
-				hero.draw_rect(r, Color(BLADE_COLOR, 0.25 * opacity))
-				hero.draw_rect(r, Color(BLADE_COLOR, 0.9 * opacity), false, 1.0)
+				# Arc de faux sur l'allonge du coup, jamais la zone de frappe en rectangle (retour du joueur, 18/12).
+				var reach: float = maxf(absf(r.position.x), absf(r.end.x))
+				var mid2: float = 0.0 if f > 0 else PI
+				hero.draw_arc(Vector2(0, r.get_center().y), reach, mid2 - 0.9, mid2 + 0.9, 14, Color(BLADE_COLOR, 0.8 * opacity), 3.0)
 
 
 func _has_reprise_fx() -> bool:

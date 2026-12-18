@@ -22,7 +22,8 @@ const UPPER_LEFT: float = 196.0
 ## Le mur gauche ferme le bord de la terrasse derrière le seuil des Crêtes.
 ## Ne pas laisser un cul-de-sac sous la terrasse, trop haut pour en ressortir.
 const WALL_LEFT: float = UPPER_LEFT
-const WALL_RIGHT: float = 1830.0
+## Mur de droite au pied du rocher qui clôt la rue (la porte de la Forêt est retirée : décision du joueur, 18/12).
+const WALL_RIGHT: float = 1912.0
 
 ## Puits : centre, demi-ouverture et demi-largeur extérieure (margelle portante entre OPEN et OUTER).
 const WELL_X: float = 1664.0
@@ -34,12 +35,12 @@ const FALL_Y: float = 312.0
 ## Fond invisible du puits : sans la chute vers les Puits, le héros s'y pose (tests, repli).
 const PIT_FLOOR_Y: float = 440.0
 
-## Seuils (rectangles de sortie, bas = pieds). Crêtes : bout de la voie haute, à gauche ; Forêt : bout de la rue, à droite.
-## Les identifiants suivent TestArena.BIOME_EXITS (b = deuxième biome de départ, c = troisième) ; le Puits n'a pas de porte.
+## Seuils (rectangles de sortie, bas = pieds). Crêtes : bout de la voie haute, à gauche. Pas de porte de la Forêt au Refuge
+## (refusée par le joueur, 18/12) : la Forêt se rejoint par la corde des Puits. Le Puits n'a pas de porte.
+## Les identifiants suivent TestArena.BIOME_EXITS (b = deuxième biome de départ, c = troisième).
 const GATE_CRETES_ID: StringName = &"exit_b"
 const GATE_FORET_ID: StringName = &"exit_c"
 const GATE_CRETES: Rect2 = Rect2(200, 124, 40, 60)
-const GATE_FORET: Rect2 = Rect2(1790, 240, 40, 60)  # contre le pilier du portail peint (mur à 1830)
 
 const HOME: Vector2 = Vector2(720, 300)
 const ENTRY_PUITS: Vector2 = Vector2(1560, 300)
@@ -62,7 +63,6 @@ static func def() -> Dictionary:
 		"entries": {"home": HOME, "puits": ENTRY_PUITS},
 		"gates": [
 			{"id": GATE_CRETES_ID, "rect": GATE_CRETES, "to": &"a1", "entry": "from_refuge", "label": "", "requires_clear": true, "painted": true},
-			{"id": GATE_FORET_ID, "rect": GATE_FORET, "to": &"b1", "entry": "from_refuge", "label": "", "requires_clear": true, "painted": true},
 		],
 		# Collisions posées par build() (un seul corps) : aucun rectangle coloré.
 		"solid": [], "platforms": [],
@@ -134,8 +134,8 @@ static func _body() -> StaticBody2D:
 	return body
 
 
-## Décor dessiné de la rue au-delà du village peint : puits (arrière, lueurs, bord avant devant le héros), portail scellé
-## de la Forêt et grille scellée des Crêtes. Dessins de GPT de Bobby (prototype 2026-12-17), pixels entiers à l'échelle 1 ;
+## Décor dessiné de la rue au-delà du village peint : puits (arrière, lueurs, bord avant devant le héros), rambarde et
+## rocher qui closent la rue, grille scellée des Crêtes. Dessins de GPT de Bobby (prototype 2026-12-17), pixels entiers à l'échelle 1 ;
 ## le sol, lui, est peint dans physical.png jusqu'à x 2560.
 const PORTAIL := preload("res://scripts/visual/refuge_portail.gd")
 const PUITS := preload("res://scripts/visual/refuge_puits.gd")
@@ -155,7 +155,7 @@ class Decor extends Node2D:
 	func _draw() -> void:
 		draw_texture(RefugeBourg.RACCORD_SOL, RefugeBourg.RACCORD_SOL_POS, RefugeBourg.BACKDROP.DUSK_TERRAIN)
 		RefugeBourg.PUITS.back_static(self, RefugeBourg.WELL_X)
-		RefugeBourg.PORTAIL.static_foret(self)
+		RefugeBourg.PORTAIL.static_bout_de_rue(self)
 		RefugeBourg.PORTAIL.static_cretes(self)
 
 
@@ -179,7 +179,6 @@ class Lamps extends Node2D:
 
 	func _draw() -> void:
 		RefugeBourg.PUITS.back_anim(self, RefugeBourg.WELL_X, time)
-		RefugeBourg.PORTAIL.lamps_foret(self, time)
 		RefugeBourg.PORTAIL.lamps_cretes(self, time)
 
 
