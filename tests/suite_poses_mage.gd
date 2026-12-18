@@ -96,10 +96,13 @@ func _check_atlas(t: Node) -> void:
 			t.check(false, "Mage : animation présente (%s)" % pose)
 			continue
 		var frame_count: int = info["frames"]
-		t.check(frame_count == 2 and not bool(info["loop"]), "Mage : deux images sans boucle (%s)" % pose)
+		var key_pose: bool = String(pose).begins_with("mage_cast_")
+		var first_col: int = int(info.get("col", 0))
+		t.check(frame_count == (1 if key_pose else 2) and not bool(info["loop"]),
+			"Mage : nombre de cellules par pose sans boucle (%s)" % pose)
 		var row: int = info["row"]
 		for column: int in frame_count:
-			var rect := Rect2i(Vector2i(column, row) * frame, frame)
+			var rect := Rect2i(Vector2i(first_col + column, row) * frame, frame)
 			var bounds := pixels.get_region(rect).get_used_rect()
 			t.check(bounds.has_area() and bounds.end.y == pivot.y
 				and bounds.position.x <= pivot.x and bounds.end.x > pivot.x,

@@ -14,6 +14,7 @@ var lifetime: float = 1.0
 var color: Color = Color(0.6, 0.85, 1.0)
 var radius: float = RADIUS
 var crescent_facing: int = 0
+var mage_bolt_facing: Vector2 = Vector2.ZERO
 ## V2.5 : ennemis encore traversables, et ceux déjà touchés par ce tir.
 var pierce: int = 0
 var _pierced: Dictionary = {}
@@ -76,12 +77,35 @@ func _resolve_flight(hit: bool) -> void:
 
 
 func _draw() -> void:
+	if mage_bolt_facing != Vector2.ZERO:
+		var d := mage_bolt_facing.normalized()
+		var cross := d.orthogonal()
+		var fx: float = GameSettings.effects_scale()
+		draw_colored_polygon(PackedVector2Array([d * 14, d * 1 + cross * 5, -d * (10 + 12 * fx), d - cross * 5]),
+			Color(0.45, 0.36, 0.96))
+		draw_polyline(PackedVector2Array([-d * 13 + cross * 3, -d * 2 + cross * 2, d * 11]),
+			Color(0.55, 0.85, 1.0), 2.0, false)
+		draw_line(-d * 6, d * 11, Color(0.98, 0.94, 1.0), 1.0)
+		return
 	if crescent_facing != 0:
-		var points := PackedVector2Array()
-		for i: int in range(13):
-			var phi: float = lerpf(-1.15, 1.15, float(i) / 12.0)
-			points.append(Vector2(float(crescent_facing) * (cos(phi) * 21.0 - 12.0), sin(phi) * 14.0))
-		draw_polyline(points, color, 3.0, false)
+		var effects: float = GameSettings.effects_scale()
+		var spine := PackedVector2Array()
+		var edge := PackedVector2Array()
+		var inner := PackedVector2Array()
+		var f := float(crescent_facing)
+		var tall := lerpf(14.0, 25.0, effects)
+		for i: int in range(25):
+			var u: float = float(i) / 24.0
+			var phi: float = lerpf(-1.32, 1.32, u)
+			var pos := Vector2(f * (cos(phi) * 28.0 - 16.0), sin(phi) * tall)
+			var taper := pow(sin(PI * u), 1.15)
+			spine.append(pos)
+			edge.append(pos + Vector2(f * 2.0 * taper, 0))
+			inner.append(pos - Vector2(f * (3.0 + 8.0 * effects) * taper, 0))
+		inner.reverse()
+		edge.append_array(inner)
+		draw_colored_polygon(edge, Color(color.lerp(Color(0.19, 0.79, 0.73), 0.52), 0.65))
+		draw_polyline(spine, Color(1.0, 0.91, 0.72), 1.0, false)
 		return
 	draw_circle(Vector2.ZERO, radius, color)
 	draw_circle(Vector2.ZERO, radius - 2.0, Color.WHITE)
@@ -95,6 +119,8 @@ func net_state() -> Dictionary:
 	var result := {"p": global_position, "c": color, "r": radius}
 	if crescent_facing != 0:
 		result["cf"] = crescent_facing
+	if mage_bolt_facing != Vector2.ZERO:
+		result["m"] = roundi(mage_bolt_facing.angle() * 1000.0)
 	return result
 
 
@@ -104,4 +130,6 @@ func apply_net_state(s: Dictionary) -> void:
 	radius = clampf(float(s.get("r", RADIUS)), RADIUS, 16.0)
 	var facing: Variant = s.get("cf", 0)
 	crescent_facing = clampi(facing, -1, 1) if facing is int else 0
+	var angle: Variant = s.get("m", null)
+	mage_bolt_facing = Vector2.from_angle(float(angle) / 1000.0) if angle is int else Vector2.ZERO
 	queue_redraw()

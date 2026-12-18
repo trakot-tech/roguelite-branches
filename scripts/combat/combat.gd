@@ -42,10 +42,10 @@ static func hit_rect(source: Node2D, center: Vector2, size: Vector2, info: Damag
 	return hit_shape(source, shape, Transform2D(0.0, center), info, mask, mastery_track, adjust)
 
 
-static func hit_circle(source: Node2D, center: Vector2, radius: float, info: DamageInfo, mask: int = ENEMY_MASK, mastery_track: int = -1) -> int:
+static func hit_circle(source: Node2D, center: Vector2, radius: float, info: DamageInfo, mask: int = ENEMY_MASK, mastery_track: int = -1, adjust: Callable = Callable()) -> int:
 	var shape := CircleShape2D.new()
 	shape.radius = radius
-	return hit_shape(source, shape, Transform2D(0.0, center), info, mask, mastery_track)
+	return hit_shape(source, shape, Transform2D(0.0, center), info, mask, mastery_track, adjust)
 
 
 ## Applique le coup une fois par cible touchée ; retourne le nombre de cibles affectées.

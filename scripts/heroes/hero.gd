@@ -87,6 +87,7 @@ var rope: Rect2 = Rect2()
 ## Sens de la sortie en haut de la corde (+1 : vers la droite).
 var rope_exit_dir: int = 1
 var on_rope: bool = false
+var _net_rope_art: int = 0  # affichage du héros distant seulement
 ## Corde de la salle courante, posée par l'arène : vaut aussi pour un héros créé après le chargement (invité tardif).
 static var sector_rope: Rect2 = Rect2()
 var _rope_exit_time: float = 0.0
@@ -887,6 +888,14 @@ func _cancel_revive() -> void:
 
 # --- État réseau (affichage chez l'invité) ---------------------------------
 
+func rope_art_state() -> int:
+	if on_rope:
+		return 1
+	if _rope_exit_time > 0.0:
+		return 2
+	return _net_rope_art
+
+
 func net_state() -> Dictionary:
 	var s := {
 		"d": data.hero_id, "p": global_position, "v": velocity, "f": facing, "s": state,
@@ -894,6 +903,9 @@ func net_state() -> Dictionary:
 		"zcd": zone_cd.remaining, "zd": zone_cd.duration, "dcd": dodge_cd.remaining,
 		"rv": revive_progress, "ab": absent, "k": kit.net_state(), "lo": loadout.to_net(),
 	}
+	var rope_pose: int = rope_art_state()
+	if rope_pose != 0:
+		s["rp"] = rope_pose
 	s["cds"] = extra_cooldowns()
 	var ultimate := ultimate_snapshot()
 	ultimate["ready_count"] = _ultimate_ready_count
@@ -941,6 +953,8 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 		velocity = s["v"]
 		facing = s["f"]
 		state = _last_auth_state
+		var rp: Variant = s.get("rp", 0)
+		_net_rope_art = clampi(int(rp), 0, 2) if rp is int else 0
 		var held: Variant = s.get("act")
 		act = int(held[0]) as Act if held is Array else Act.NONE
 		act_time = float(held[1]) if held is Array else 0.0

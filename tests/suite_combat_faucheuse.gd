@@ -21,6 +21,7 @@ func run(runner: Node) -> void:
 	await _interrupt_exit(true)
 	await _air_dash()
 	await _spectral_credit()
+	await _reprise_visuals()
 
 
 func _chain(charged: bool, late: bool = false) -> void:
@@ -178,3 +179,55 @@ func _spectral_credit() -> void:
 		% [str(hits.map(func(i: DamageInfo) -> String: return "%s/%d/%s/%s" % [i.tag, i.amount, i.edge, i.derived])),
 			str(hero.mastery.snapshot()), str(kit.gauge.awakened)])
 	await t._cleanup(world)
+
+func _reprise_visuals() -> void:
+	var previous: int = GameSettings.effects_mode
+	GameSettings.effects_mode = 1
+	for seq: String in ["CCCC", "CTT", "CCCT", "T"]:
+		var world: Node2D = t._make_world()
+		var hero: Hero = t._spawn_hero(world, FAUCHEUSE)
+		var hp: Array[int] = []
+		var victim: Node2D
+		if seq == "CCCT":
+			victim = _grunt(world, Vector2(129, 320))
+		else:
+			victim = t._spawn_dummy(world, 128.0)
+		victim.health.damaged.connect(func(info: DamageInfo, _left: int) -> void: hp.append(info.amount))
+		await t._frames(5)
+		var start: float = hero.global_position.x
+		var issued := 0
+		var profiles: Array[int] = []
+		var pulses: Array[int] = []
+		var recall := false
+		var old_rect := false
+		var ok := true
+		for _frame: int in 140:
+			await t.get_tree().physics_frame
+			if issued < seq.length() and hero.state == Hero.State.NORMAL and hero.act == Hero.Act.NONE:
+				if seq[issued] == "C":
+					hero.intent.attack_pressed = true
+				else:
+					hero.intent.heavy_pressed = true
+				issued += 1
+			for fx: Dictionary in hero.kit.net_state()["fx"]:
+				if fx.has("c") and not profiles.has(absi(int(fx["j"]))):
+					profiles.append(absi(int(fx["j"])))
+					ok = ok and hp.size() >= profiles.size()
+				if fx.has("reprise_tornado") and not pulses.has(int(fx["reprise_tornado"])):
+					pulses.append(int(fx["reprise_tornado"]))
+					ok = ok and hp.size() >= pulses.size()
+				if fx.has("reprise_recall"):
+					recall = recall or (hero.kit.locked_pose == &"fau_recall_empty" and absf(hero.global_position.x - start) > 90.0)
+				old_rect = old_rect or fx.has("rect")
+		match seq:
+			"CCCC":
+				t.check(ok and hp.size() == 4 and profiles == [1, 2, 3, 4], "CB18-03 : quatre profils lors des quatre Moissons")
+			"CTT":
+				t.check(ok and hp.size() == 3 and profiles == [1, 5, 6] and not old_rect, "CB18-03 : deux croissants et aucun rectangle en CTT")
+			"CCCT":
+				t.check(recall and hp.size() == 4, "CB18-03 : faux séparée et quatrième contact sur un vrai ennemi")
+			"T":
+				t.check(ok and hp.size() == 2 and pulses == [1, 2] and is_equal_approx(hero.global_position.x, start),
+					"CB18-03 : deux tours et deux contacts sans téléportation")
+		await t._cleanup(world)
+	GameSettings.effects_mode = previous

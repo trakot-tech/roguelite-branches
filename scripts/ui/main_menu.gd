@@ -593,7 +593,12 @@ func _process(delta: float) -> void:
 		var progress := smoothstep(0.0, ZOOM_SECONDS, _transition_time)
 		_refuge.title_left = lerpf(287.0, _refuge.camera_origin_for(720.0), progress)
 		_refuge.title_zoom = lerpf(0.94, 1.0, progress)
-		_refuge.modulate = Color.WHITE.lerp(Color.BLACK, smoothstep(1.38, ZOOM_SECONDS, _transition_time))
+		# Continuité demandée par le joueur (18/12) : aucun fondu au noir ; « Branches » remonte et sort du cadre
+		# pendant que la caméra rejoint le cadrage exact du jeu (héros au Refuge, zoom 1).
+		if is_instance_valid(_logo):
+			_logo.show()
+			_logo.position.y = lerpf(6.0, -float(WORDMARK.get_height()) - 8.0, smoothstep(0.0, ZOOM_SECONDS * 0.8, _transition_time))
+			_logo.modulate.a = 1.0 - smoothstep(ZOOM_SECONDS * 0.5, ZOOM_SECONDS * 0.8, _transition_time)
 		if _transition_time >= ZOOM_SECONDS:
 			_phase = Phase.TRANSFER
 			_continue_launch(_departure)
@@ -977,13 +982,27 @@ func _launch(cfg: Dictionary) -> void:
 	if play_solo and is_instance_valid(_refuge) and GameSettings.effects_scale() > 0.0 \
 			and not cfg.get("dev", false) and not cfg.has("net_test"):
 		_departure = cfg
-		_transition_time = 0.0
-		_phase = Phase.ZOOM
 		_veil.hide()
 		for screen: Control in _screens.values():
 			screen.hide()
+		if _cards_needed(cfg):
+			# Premier lancement : les cartons passent avant le zoom, sur le titre ; le zoom mène ensuite droit au jeu.
+			cfg["cards_shown"] = true
+			_play_cards(cfg, true)
+			return
+		_start_zoom()
 		return
 	_continue_launch(cfg)
+
+
+func _start_zoom() -> void:
+	_transition_time = 0.0
+	_phase = Phase.ZOOM
+
+
+func _cards_needed(cfg: Dictionary) -> bool:
+	return bool(cfg.get("guide", not cfg.has("net_test"))) and not GameSettings.guide_done and not cfg.has("net_test") \
+		and guide_cards_enabled and not cfg.get("cards_shown", false)
 
 
 func _continue_launch(cfg: Dictionary) -> void:
@@ -996,7 +1015,8 @@ func _continue_launch(cfg: Dictionary) -> void:
 	if not cfg.has("guide"):
 		cfg["guide"] = not cfg.has("net_test")
 	# E0 : les cartons passent AVANT l'arrivée au Refuge (entre « Jouer » et l'arène), jamais par-dessus le jeu.
-	if bool(cfg["guide"]) and not GameSettings.guide_done and not cfg.has("net_test") and guide_cards_enabled:
+	if bool(cfg["guide"]) and not GameSettings.guide_done and not cfg.has("net_test") and guide_cards_enabled \
+			and not cfg.get("cards_shown", false):
 		_play_cards(cfg)
 		return
 	_start_arena(cfg)
@@ -1017,6 +1037,22 @@ func _reveal(target: Node) -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 100
 	target.add_child(layer)
+	# Depuis le zoom du titre : la dernière image du Refuge (même cadrage que la caméra du jeu) s'efface au-dessus du
+	# jeu ; seuls le héros et l'interface apparaissent, sans écran noir ni coupe.
+	var last: Image = null
+	if target is TestArena and is_instance_valid(_refuge) and DisplayServer.get_name() != "headless":
+		last = get_viewport().get_texture().get_image()
+	if last != null and not last.is_empty():
+		var still := TextureRect.new()
+		still.texture = ImageTexture.create_from_image(last)
+		still.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		still.set_anchors_preset(Control.PRESET_FULL_RECT)
+		still.stretch_mode = TextureRect.STRETCH_SCALE
+		layer.add_child(still)
+		var fade := layer.create_tween()
+		fade.tween_property(still, "modulate:a", 0.0, 0.35)
+		fade.tween_callback(layer.queue_free)
+		return
 	var shade := ColorRect.new()
 	shade.color = Color.BLACK
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1027,7 +1063,7 @@ func _reveal(target: Node) -> void:
 	tween.tween_callback(layer.queue_free)
 
 
-func _play_cards(cfg: Dictionary) -> void:
+func _play_cards(cfg: Dictionary, then_zoom: bool = false) -> void:
 	guide_cards = GuideCards.new()
 	guide_cards.biomes = bool(cfg.get("biomes", false))
 	var dir: String = cfg.get("save_dir", "")
@@ -1037,18 +1073,24 @@ func _play_cards(cfg: Dictionary) -> void:
 			guide_cards.biomes = TestArena.recovery_flow(snap) == "biomes"
 	add_child(guide_cards)
 	_reveal(guide_cards)
-	guide_cards.finished.connect(func() -> void: _after_cards(cfg))
+	guide_cards.finished.connect(func() -> void: _after_cards(cfg, then_zoom))
 
 
 ## Attend le relâchement de la seule entrée qui a fermé les cartons, puis lance (aucun délai fixe : un nouvel appui
 ## n'est jamais avalé, une attaque maintenue pour fermer ne tire pas en arrivant).
-func _after_cards(cfg: Dictionary) -> void:
+func _after_cards(cfg: Dictionary, then_zoom: bool = false) -> void:
 	_cards_release_action = guide_cards.closing_action if guide_cards != null else &""
 	while _cards_release_action != &"" and InputMap.has_action(_cards_release_action) and Input.is_action_pressed(_cards_release_action) \
 			and is_inside_tree():
 		await get_tree().process_frame
 	_cards_release_action = &""
 	if not is_inside_tree():
+		return
+	if then_zoom:
+		if is_instance_valid(guide_cards):
+			guide_cards.queue_free()
+		guide_cards = null
+		_start_zoom()
 		return
 	_start_arena(cfg)
 

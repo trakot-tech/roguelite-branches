@@ -362,18 +362,35 @@ func _reprise_contact(hero: Hero, group: int, index: int, strike: Dictionary) ->
 		&"sabreur_slash", Vector2(direction * impulse, -20.0 if final else 0.0))
 	if final:
 		info.tag = &"finisher"
+	var impact := hero.global_position + center
+	var touched: bool = false
 	if not hero.predicting and not hero.predicted and not hero.replaying and hero.multiplayer.is_server():
 		# La maîtrise compte une commande ayant réellement touché, pas chaque sous-impact.
 		var mastery_before: Array[int] = hero.mastery.snapshot()
 		var track: int = -1 if strike["mastery_paid"] else Hero.RunMastery.Track.PRIMARY
-		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, track)
+		var samples: Array = []
+		var sample := func(target: Object, damage: DamageInfo) -> DamageInfo:
+			if target is Enemy or target is TrainingDummy:
+				samples.append([target, target.health.hp, target.global_position])
+			return damage
+		touched = Combat.hit_rect(hero, impact, size, info, Combat.ENEMY_MASK, track, sample) > 0
+		var nearest := INF
+		for entry: Array in samples:
+			var target: Node2D = entry[0]
+			var at: Vector2 = entry[2]
+			var distance := at.distance_squared_to(impact)
+			if distance < nearest and is_instance_valid(target) and target.health.hp < int(entry[1]):
+				nearest = distance
+				impact = at + Vector2(0, -16)
 		if track >= 0 and hero.mastery.snapshot() != mastery_before:
 			strike["mastery_paid"] = true
 	if not hero.replaying and GameSettings.effects_scale() > 0.0:
-		_fx.append({"cut": center, "direction": direction, "tilt": index, "group": group,
-			"t": FX_TIME * (1.8 if final else 1.25)})
-	if not hero.predicting and not hero.replaying and index > 0:
-		Sfx.play(&"swing", 0.8 if final else 1.15)
+		# Compact : position monde, profil signé, durée. L'invité restitue la même trace.
+		var profile: int = [1, 2, 3, 5][group] + index
+		var hold: float = [0.09, 0.10, 0.19, 0.14, 0.14, 0.14, 0.19][profile - 1]
+		_fx.append({"x": impact, "i": direction * profile, "t": hold})
+	if not hero.predicting and not hero.replaying and touched and (index > 0 or group >= 2):
+		Sfx.play(&"break" if final else &"swing", 0.8 if final else 1.15)
 
 
 func _riposte(hero: Hero) -> bool:
@@ -557,7 +574,9 @@ func _reprise_h_tick(hero: Hero, before: float) -> void:
 				var knock := Vector2(hero.facing * 28.0, -420.0)
 				var info := DamageInfo.from_player(hero.player_slot, HEAVY_HIT["damage"],
 					&"sabreur_combo_launch", knock)
-				_end_act(hero, {"lock": 6.0 / 60.0}, size, center, info, GUARD_BREAK, &"sab_c2")
+				_end_act(hero, {"lock": 6.0 / 60.0}, size, center, info, GUARD_BREAK, &"sab_c2", false, false)
+				if not hero.replaying and GameSettings.effects_scale() > 0.0:
+					_fx.append({"x": hero.global_position + center, "i": hero.facing * 8, "t": 0.17})
 				for enemy: Enemy in victims:
 					if is_instance_valid(enemy) and enemy.is_alive() and enemy.health.hp < int(victims[enemy]):
 						enemy.velocity.y = minf(enemy.velocity.y, knock.y)
@@ -582,9 +601,9 @@ func _reprise_h_tick(hero: Hero, before: float) -> void:
 				var info := DamageInfo.from_player(hero.player_slot, PLUNGE_HIT["damage"],
 					&"sabreur_combo_slam", Vector2(hero.facing * 72.0, 42.0))
 				_end_act(hero, PLUNGE_HIT, Vector2(116, 36), Vector2(0, -15), info,
-					GUARD_BREAK, &"sab_plant0", true)
+					GUARD_BREAK, &"sab_plant0", true, false)
 				if not hero.replaying and GameSettings.effects_scale() > 0.0:
-					_fx.append({"ground_wave": true, "t": 0.24})
+					_fx.append({"w": hero.global_position + Vector2(hero.facing * 8.0, -1), "t": 0.26})
 			elif hero.act_time > 0.10:
 				hero.cancel_act()
 		RepriseHeavy.CRESCENT:
@@ -644,14 +663,15 @@ func _plunge_impact(hero: Hero) -> void:
 		Vector2(hero.facing * float(PLUNGE_HIT["knockback"]), -80.0)))
 
 
-func _end_act(hero: Hero, hit: Dictionary, size: Vector2, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK, pose: StringName = &"", finish: bool = false) -> void:
+func _end_act(hero: Hero, hit: Dictionary, size: Vector2, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK, pose: StringName = &"", finish: bool = false, draw_zone: bool = true) -> void:
 	info.tag = tag
 	hero.cancel_act()
 	hero.lock(hit["lock"], 0.0, pose)
 	if not hero.predicting and not hero.predicted and not hero.replaying and hero.multiplayer.is_server():
 		Combat.hit_rect(hero, hero.global_position + center, size, info, Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY)
 	if not hero.replaying:
-		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5, "attack_pose": pose != &""})
+		if draw_zone:
+			_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5, "attack_pose": pose != &""})
 		if tag == GUARD_BREAK:  # la percée a déjà vibré à l'appui
 			hero.gesture.emit(&"heavy")
 	if not hero.predicting:
@@ -725,7 +745,10 @@ func draw(hero: Hero) -> void:
 	if hero.act == Hero.Act.CHARGE and _reprise_h_mode in [RepriseHeavy.NONE, RepriseHeavy.CRESCENT]:
 		# Jauge de charge : arc clair qui se ferme, plein et plus épais quand le coup chargé est prêt.
 		var ratio: float = clampf(hero.act_time / (0.30 if _reprise_h_mode == RepriseHeavy.CRESCENT else CHARGE_TIME), 0.0, 1.0)
-		draw_charge(hero, ratio)
+		if _reprise_h_mode == RepriseHeavy.CRESCENT:
+			_draw_crescent_charge(hero, f, ratio)
+		else:
+			draw_charge(hero, ratio)
 	elif hero.act == Hero.Act.GUARD:
 		# Garde : arc devant le héros, épais et clair tant que la parade parfaite est possible.
 		var sharp: bool = hero.act_time <= Hero.PARRY_PERFECT
@@ -737,31 +760,17 @@ func draw(hero: Hero) -> void:
 		hero.draw_arc(Vector2(0, -38), 3.0, 0.0, TAU, 8, BLADE_COLOR, 2.0)
 	var effects: float = GameSettings.effects_scale()
 	for fx: Dictionary in _fx:
-		if fx.has("ground_wave"):
-			var time: float = clampf(float(fx["t"]) / 0.24, 0.0, 1.0)
-			var radius: float = lerpf(56.0, 8.0, time)
-			var alpha: float = effects * time
-			for side: int in [-1, 1]:
-				var mid := Vector2(side * radius * 0.65, -12.0 * time)
-				hero.draw_polyline(PackedVector2Array([Vector2.ZERO, mid, Vector2(side * radius, -2.0)]),
-					Color(1.0, 0.79, 0.48, alpha), 2.0)
-		elif fx.has("cut"):
-			if effects <= 0.0:
+		if fx.has("w"):
+			_draw_slam_wave(hero, hero.to_local(fx["w"]), clampf(float(fx["t"]) / 0.26, 0.0, 1.0), effects)
+		elif fx.has("x"):
+			var signed_profile: int = int(fx["i"])
+			var profile: int = absi(signed_profile)
+			if profile < 1 or profile > 8:
 				continue
-			var at: Vector2 = fx["cut"]
-			var direction: float = float(fx["direction"])
-			var group: int = fx["group"]
-			var tilt: int = fx["tilt"]
-			var slope: float = -1.0 if tilt % 2 == 0 else 1.0
-			var reach: float = 19.0 if group >= 2 else 13.0
-			var dy: float = 10.0 if tilt < 2 else 3.0
-			var a := at + Vector2(-direction * reach, dy * slope)
-			var b := at + Vector2(direction * reach, -dy * slope)
-			var midpoint := (a + b) / 2.0 + Vector2(0, -4.0)
-			var alpha := minf(1.0, float(fx["t"]) / FX_TIME) * effects
-			hero.draw_colored_polygon(PackedVector2Array([a, midpoint + Vector2(0, -2), b,
-				midpoint + Vector2(0, 2)]), Color(0.98, 0.75, 0.38, alpha))
-			hero.draw_polyline(PackedVector2Array([a, midpoint, b]), Color(1.0, 0.94, 0.78, alpha), 1.0)
+			var direction: float = 1.0 if signed_profile > 0 else -1.0
+			var at: Vector2 = hero.to_local(fx["x"])
+			var opacity: float = clampf(float(fx["t"]) / 0.09, 0.0, 1.0) * effects
+			_draw_contact_trace(hero, at, direction, profile, opacity)
 		elif fx.has("spark"):
 			var at := Vector2(f * 16.0, -17.0)
 			var reach: float = 14.0 if fx["spark"] else 7.0
@@ -772,10 +781,83 @@ func draw(hero: Hero) -> void:
 			var attack_effect: Variant = fx.get("attack_pose", false)
 			var scalable: bool = (attack_effect is bool and attack_effect) or fx.has("precision_activation")
 			var opacity: float = effects if scalable else 1.0
-			hero.draw_rect(r, Color(1, 1, 1, 0.35 * opacity))
-			hero.draw_rect(r, Color(1, 1, 1, 0.9 * opacity), false, 1.0)
+			if opacity <= 0.0:
+				continue
+			# Arc de lame sur l'allonge du coup, jamais la zone de frappe en rectangle (retour du joueur, 18/12).
+			var reach: float = maxf(absf(r.position.x), absf(r.end.x))
+			var mid: float = 0.0 if f > 0 else PI
+			var arc_c := Vector2(0, r.get_center().y)
+			hero.draw_arc(arc_c, reach, mid - 0.85, mid + 0.85, 14, Color(1.0, 0.97, 0.9, 0.85 * opacity), 3.0)
+			hero.draw_arc(arc_c, reach - 4.0, mid - 0.6, mid + 0.6, 10, Color(1.0, 0.85, 0.55, 0.5 * opacity), 1.0)
 		else:
 			hero.draw_arc(Vector2(0, -14), fx["radius"], 0.0, TAU, 32, Color(1, 0.9, 0.8, 0.9), 2.0)
+
+
+func _draw_contact_trace(hero: Hero, at: Vector2, d: float, profile: int, alpha: float) -> void:
+	if alpha <= 0.0:
+		return
+	# Profils 3/4 : X inscrit sur la cible. 5/6/7 : trois coupes non typographiques.
+	var starts := [Vector2(-13, 4), Vector2(-14, -5), Vector2(-19, -12), Vector2(-18, 12),
+		Vector2(-23, -8), Vector2(-16, -16), Vector2(-26, 10), Vector2(-12, 21)]
+	var ends := [Vector2(14, -7), Vector2(16, 5), Vector2(19, 12), Vector2(18, -12),
+		Vector2(24, -10), Vector2(22, 10), Vector2(27, -2), Vector2(15, -29)]
+	var bows := [Vector2(0, -3), Vector2(0, 3), Vector2(0, -2), Vector2(0, 2),
+		Vector2(0, -6), Vector2(-2, -3), Vector2(0, 9), Vector2(13, 0)]
+	var tint := Color(0.31, 0.82, 0.79, alpha * 0.70).lerp(Color(1.0, 0.68, 0.34, alpha * 0.86),
+		0.33 if profile < 5 else 0.62)
+	var start: Vector2 = starts[profile - 1]
+	var end: Vector2 = ends[profile - 1]
+	var bow: Vector2 = bows[profile - 1]
+	var a := at + start * Vector2(d, 1)
+	var b := at + end * Vector2(d, 1)
+	var normal := (b - a).normalized().orthogonal()
+	var width: float = 3.6 if profile in [7, 8] else 2.2
+	var core := PackedVector2Array()
+	var upper := PackedVector2Array()
+	var lower := PackedVector2Array()
+	for i: int in range(13):
+		var u: float = i / 12.0
+		var pos := a.lerp(b, u) + bow * Vector2(d, 1) * (4.0 * u * (1.0 - u))
+		var taper: float = sin(PI * u) * width
+		core.append(pos)
+		upper.append(pos + normal * taper)
+		lower.append(pos - normal * taper * 0.50)
+	lower.reverse()
+	upper.append_array(lower)
+	hero.draw_colored_polygon(upper, tint)
+	hero.draw_polyline(core, Color(1.0, 0.94, 0.77, alpha), 1.0, false)
+
+
+func _draw_slam_wave(hero: Hero, at: Vector2, left: float, effects: float) -> void:
+	if effects <= 0.0:
+		return
+	var radius: float = lerpf(8.0, 63.0, 1.0 - left * left)
+	for side: int in [-1, 1]:
+		var points := PackedVector2Array()
+		for i: int in range(13):
+			var u: float = i / 12.0
+			points.append(at + Vector2(side * radius * u, -sin(PI * u) * (6.0 + 8.0 * left)))
+		hero.draw_polyline(points, Color(0.26, 0.76, 0.72, effects * left * 0.65), 4.0, false)
+		hero.draw_polyline(points, Color(1.0, 0.85, 0.58, effects * left), 1.0, false)
+		for i: int in range(6):
+			var spread := radius * (0.25 + float(i) * 0.13)
+			var pos := at + Vector2(side * spread, -(1.0 - left) * (6.0 + float(posmod(i * 7, 13))))
+			hero.draw_rect(Rect2(pos, Vector2(2, 1)), Color(0.95, 0.69, 0.35, effects * left))
+
+
+func _draw_crescent_charge(hero: Hero, d: float, ratio: float) -> void:
+	var scale: float = GameSettings.effects_scale()
+	if scale <= 0.0:
+		return
+	var blade := Vector2(d * 12.0, -19.0)
+	var alpha: float = scale * smoothstep(0.0, 0.85, ratio)
+	hero.draw_line(blade + Vector2(-d * 14, 13), blade + Vector2(d * 12, -9),
+		Color(0.61, 0.93, 0.82, alpha), 1.0)
+	for i: int in range(8):
+		var angle: float = TAU * float(i) / 8.0 + ratio * TAU
+		var v := Vector2(cos(angle) * d, sin(angle) * 0.55).rotated(-d * 0.55)
+		var pos := blade + v * lerpf(23.0, 3.0, ratio)
+		hero.draw_rect(Rect2(pos, Vector2(2, 1)), Color(1.0, 0.78, 0.43, alpha))
 
 
 func draw_charge(hero: Hero, ratio: float) -> void:

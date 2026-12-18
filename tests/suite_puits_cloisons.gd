@@ -30,6 +30,7 @@ func run(runner: Node) -> void:
 	t.check(PuitsCloisons.load_data() == PuitsCloisons.load_data() and PuitsCloisons.def().size() == def.size(),
 		"Cloisons : définition stable d'un appel à l'autre")
 	await _check_arena()
+	await _check_rope_art()
 
 
 func _check_bounds(segments: Array) -> void:
@@ -233,3 +234,45 @@ func _check_arena() -> void:
 		"Arène : il se pose sur le fond plat de la cuvette, y 529 (%s)" % hero.position)
 	arena.queue_free()
 	await t.get_tree().process_frame
+
+func _check_rope_art() -> void:
+	for hero_id: String in ["sabreur", "mage", "faucheuse"]:
+		var data := load("res://data/heroes/%s.tres" % hero_id) as HeroData
+		var art_id := StringName(hero_id + "_corde")
+		var world: Node2D = t._make_world()
+		var hero: Hero = t._spawn_hero(world, data)
+		hero.rope = Rect2(93, 164, 14, 160)
+		await t._frames(5)
+		hero.intent.aim = Vector2.UP
+		await t._frames(11)
+		var clip := hero.art.pick(hero)
+		t.check(hero.on_rope and hero.velocity.y < 0 and clip == &"rope_up",
+			"CB18-04 %s : accroche et ascension jouent la corde" % hero_id)
+		var replica := t._spawn_hero(world, data) as Hero
+		replica.apply_net_state(hero.net_state(), func(_id: StringName) -> HeroData: return data)
+		t.check(replica.art.pick(replica) == &"rope_up", "CB18-04 %s : pose distante lue depuis l'instantané" % hero_id)
+		replica.queue_free()
+		hero.intent.aim = Vector2.ZERO
+		await t._frames(2)
+		t.check(hero.on_rope and hero.velocity.y == 0 and hero.art.pick(hero) == &"rope_hold",
+			"CB18-04 %s : tenue immobile" % hero_id)
+		hero.intent.aim = Vector2.DOWN
+		await t._frames(3)
+		t.check(hero.on_rope and hero.velocity.y > 0 and hero.art.pick(hero) == &"rope_down",
+			"CB18-04 %s : descente animée" % hero_id)
+		hero.intent.aim = Vector2.UP
+		var exited := false
+		for i: int in 120:
+			await t.get_tree().physics_frame
+			if hero.rope_art_state() == 2:
+				exited = not hero.on_rope and hero.art.pick(hero) == &"rope_exit"
+				break
+		t.check(exited, "CB18-04 %s : sortie à la margelle avec pose dédiée" % hero_id)
+		var sheet: Dictionary = SpriteCatalog.SHEETS[art_id]
+		var tex := load(sheet["tex"]) as Texture2D
+		var flash := load(sheet["mask"]) as Texture2D
+		var regions: Texture2D = SpriteArt.region_mask(art_id)
+		t.check(tex != null and flash != null and regions != null and tex.get_size() == Vector2(576, 64)
+			and flash.get_size() == tex.get_size() and regions.get_size() == tex.get_size()
+			and sheet["pivot"] == Vector2i(48, 56), "CB18-04 %s : grille et masques stables" % hero_id)
+		await t._cleanup(world)

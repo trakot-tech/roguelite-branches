@@ -9,6 +9,13 @@ const BRANCH_ALTAR := {
 	"pivot": Vector2i(16, 32),
 }
 
+const ROPE_ANIMS := {
+	&"rope_up": {"row": 0, "col": 0, "frames": 4, "fps": 9.0, "loop": true},
+	&"rope_down": {"row": 0, "col": 0, "frames": 4, "fps": 9.0, "loop": true},
+	&"rope_hold": {"row": 0, "col": 4, "frames": 1, "fps": 1.0, "loop": false},
+	&"rope_exit": {"row": 0, "col": 5, "frames": 1, "fps": 1.0, "loop": false},
+}
+
 const SHEETS: Dictionary = {
 	&"sabreur": {
 		"tex": "res://art/heroes/sabreur/sabreur_sheet.png", "mask": "res://art/heroes/sabreur/sabreur_sheet_mask.png",
@@ -81,6 +88,10 @@ const SHEETS: Dictionary = {
 			&"beam_cast": {"row": 15, "frames": 2, "fps": 8.0, "loop": false},
 			&"beam_up": {"row": 16, "frames": 2, "fps": 8.0, "loop": false},
 			&"beam_down": {"row": 17, "frames": 2, "fps": 8.0, "loop": false},
+			&"mage_cast_open": {"row": 4, "col": 0, "frames": 1, "fps": 1.0, "loop": false},
+			&"mage_cast_out": {"row": 4, "col": 1, "frames": 1, "fps": 1.0, "loop": false},
+			&"mage_cast_brace": {"row": 15, "col": 0, "frames": 1, "fps": 1.0, "loop": false},
+			&"mage_cast_recoil": {"row": 15, "col": 1, "frames": 1, "fps": 1.0, "loop": false},
 		},
 	},
 	&"faucheuse": {
@@ -124,6 +135,24 @@ const SHEETS: Dictionary = {
 			&"fau_tornado4": {"row": 4, "col": 3, "frames": 1, "fps": 1.0, "loop": false},
 			&"fau_tornado5": {"row": 4, "col": 4, "frames": 1, "fps": 1.0, "loop": false},
 		},
+	},
+	&"sabreur_corde": {
+		"tex": "res://art/heroes/corde/sabreur.svg",
+		"mask": "res://art/heroes/corde/sabreur_mask.svg",
+		"regions": "res://art/heroes/corde/sabreur_regions.svg",
+		"frame": Vector2i(96, 64), "pivot": Vector2i(48, 56), "anims": ROPE_ANIMS,
+	},
+	&"mage_corde": {
+		"tex": "res://art/heroes/corde/mage.svg",
+		"mask": "res://art/heroes/corde/mage_mask.svg",
+		"regions": "res://art/heroes/corde/mage_regions.svg",
+		"frame": Vector2i(96, 64), "pivot": Vector2i(48, 56), "anims": ROPE_ANIMS,
+	},
+	&"faucheuse_corde": {
+		"tex": "res://art/heroes/corde/faucheuse.svg",
+		"mask": "res://art/heroes/corde/faucheuse_mask.svg",
+		"regions": "res://art/heroes/corde/faucheuse_regions.svg",
+		"frame": Vector2i(96, 64), "pivot": Vector2i(48, 56), "anims": ROPE_ANIMS,
 	},
 	&"grunt": {
 		"tex": "res://art/enemies/grunt/grunt_sheet.png", "mask": "res://art/enemies/grunt/grunt_sheet_mask.png",

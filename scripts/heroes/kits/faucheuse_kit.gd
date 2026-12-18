@@ -610,7 +610,10 @@ func primary(hero: Hero) -> bool:
 		hero.lock(lock, 1.0, pose)
 		hero.reset_combo()
 	if not hero.replaying:
-		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME, "arc": axis.y == 0.0, "attack_pose": dash_exit})
+		if not pilot_p04 and grounded and not dash_exit and GameSettings.effects_scale() > 0.0:
+			_fx.append({"c": hero.global_position + grip, "j": hero.facing * (step + 1), "t": 0.19})
+		elif pilot_p04 or not grounded or dash_exit:
+			_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME, "arc": axis.y == 0.0, "attack_pose": dash_exit})
 	return true
 
 
@@ -704,7 +707,7 @@ func _guillotine(hero: Hero, charged: bool) -> void:
 	var linked: bool = _linked_heavy
 	var recovery: float = P04_HEAVY_TIMING.recovery_seconds() if pilot_p04 and pilot_b04 and not _pilot_h3 and not charged \
 		else float(hit["lock"]) / _speed()
-	_end_act(hero, hit, center, info, GUARD_BREAK, recovery, finish)
+	_end_act(hero, hit, center, info, GUARD_BREAK, recovery, finish, 5 if linked else 6)
 	if finish and not hero.replaying and GameSettings.effects_scale() > 0.0:
 		_fx.append({"spark": false, "t": FX_TIME})
 	if linked:
@@ -736,7 +739,7 @@ func _plunge_impact(hero: Hero) -> void:
 
 
 func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, tag: StringName = GUARD_BREAK,
-		recovery: float = -1.0, finish: bool = false) -> void:
+		recovery: float = -1.0, finish: bool = false, draw_cut: int = 0) -> void:
 	var size: Vector2 = _reach(hero, hit["size"])
 	center.x *= size.x / maxf(1.0, (hit["size"] as Vector2).x)
 	info.tag = tag
@@ -745,7 +748,12 @@ func _end_act(hero: Hero, hit: Dictionary, center: Vector2, info: DamageInfo, ta
 		&"scythe_sweep" if finish else &"")
 	_reap(hero, center, size, info, Hero.RunMastery.Track.PRIMARY, Vector2(hero.facing, 0), Vector2.ZERO)
 	if not hero.replaying:
-		_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5})
+		if not pilot_p04 and draw_cut > 0:
+			if GameSettings.effects_scale() > 0.0:
+				_fx.append({"c": hero.global_position + Vector2(hero.facing * 12.0, -13),
+					"j": hero.facing * draw_cut, "t": 0.24})
+		else:
+			_fx.append({"rect": Rect2(center - size / 2.0, size), "t": FX_TIME * 1.5})
 		if tag == GUARD_BREAK:
 			hero.gesture.emit(&"heavy")
 	if not hero.predicting:
@@ -901,7 +909,7 @@ func _reprise_authority(hero: Hero) -> bool:
 func _tick_reprise_scythe(hero: Hero, before: float) -> void:
 	var elapsed: float = hero.act_time + 0.00001
 	if _reprise_mode == RepriseScythe.TORNADO:
-		set_locked_pose(StringName("fau_tornado%d" % clampi(floori(elapsed * 15.0), 0, 5)), hero.facing)
+		set_locked_pose(StringName("fau_tornado%d" % posmod(floori(elapsed * 30.0), 6)), hero.facing)
 		for frame: int in [6, 18]:
 			var contact: float = float(frame) / 60.0
 			if before + 0.00001 >= contact or elapsed < contact:
@@ -912,7 +920,7 @@ func _tick_reprise_scythe(hero: Hero, before: float) -> void:
 					Combat.ENEMY_MASK, Hero.RunMastery.Track.PRIMARY if frame == 6 else -1)
 				Sfx.play(&"swing", 0.85 if frame == 6 else 0.65)
 			if not hero.replaying and GameSettings.effects_scale() > 0.0:
-				_fx.append({"reprise_tornado": true, "t": 0.25})
+				_fx.append({"reprise_tornado": 1 if frame == 6 else 2, "t": 0.25})
 		if elapsed >= 24.0 / 60.0:
 			hero.cancel_act()
 			hero.lock(0.15, 0.0, &"scythe_sweep")
@@ -1366,11 +1374,22 @@ func draw(hero: Hero) -> void:
 			var at: Vector2 = e.global_position - hero.global_position + Vector2(-4, -e.body_size.y - 16.0)
 			hero.draw_string(GameSettings.BODY_FONT, at, InputHints.key(&"interact"), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, BLADE_COLOR)
 	var effects: float = GameSettings.effects_scale()
+	# Petit reflet de bord uniquement lors du désarmement / rattrapage.
+	# Pas de reprise de la faux sur le corps pendant le vol.
+	if effects > 0.0 and locked_pose in [&"fau_recall_empty", &"fau_recall_catch"]:
+		var rim := PackedVector2Array([Vector2(-7 * f, -5), Vector2(-4 * f, -15),
+			Vector2(-6 * f, -24), Vector2(-4 * f, -32), Vector2(1 * f, -34)])
+		hero.draw_polyline(rim, Color(0.65, 0.55, 0.69, effects * 0.50), 1.0, false)
 	for fx: Dictionary in _fx:
+		if fx.has("c"):
+			var signed_profile: int = int(fx["j"])
+			_draw_scythe_cut(hero, hero.to_local(fx["c"]), signf(signed_profile), absi(signed_profile),
+				float(fx["t"]), effects)
+			continue
 		if fx.has("reprise_recall"):
 			_draw_reprise_recall(hero, fx, effects)
 		elif fx.has("reprise_tornado"):
-			_draw_reprise_tornado(hero, float(fx["t"]), effects)
+			_draw_reprise_tornado(hero, float(fx["t"]), int(fx["reprise_tornado"]), effects)
 		elif fx.has("spark"):
 			var at := Vector2(f * 16.0, -17.0)
 			var reach: float = 14.0 if fx["spark"] else 7.0
@@ -1422,12 +1441,47 @@ func draw(hero: Hero) -> void:
 				var mid: float = 0.0 if f > 0 else PI
 				hero.draw_arc(c, r.size.x + 6.0, mid - 0.9, mid + 0.9, 14, Color(BLADE_COLOR, 0.8 * opacity), 3.0)
 			else:
-				hero.draw_rect(r, Color(BLADE_COLOR, 0.25 * opacity))
-				hero.draw_rect(r, Color(BLADE_COLOR, 0.9 * opacity), false, 1.0)
+				# Arc de faux sur l'allonge du coup, jamais la zone de frappe en rectangle (retour du joueur, 18/12).
+				var reach: float = maxf(absf(r.position.x), absf(r.end.x))
+				var mid2: float = 0.0 if f > 0 else PI
+				hero.draw_arc(Vector2(0, r.get_center().y), reach, mid2 - 0.9, mid2 + 0.9, 14, Color(BLADE_COLOR, 0.8 * opacity), 3.0)
 
 
 func _has_reprise_fx() -> bool:
 	return _fx.any(func(fx: Dictionary) -> bool: return fx.has("reprise_recall") or fx.has("reprise_tornado"))
+
+
+func _draw_scythe_cut(hero: Hero, center: Vector2, d: float, profile: int, left: float, effects: float) -> void:
+	var age: float = 1.0 - clampf(left / (0.24 if profile > 4 else 0.19), 0.0, 1.0)
+	var a: float = effects * (1.0 - age)
+	if a <= 0.0 or profile < 1 or profile > 6:
+		return
+	var edge := PackedVector2Array()
+	var shade := PackedVector2Array()
+	var ridge := PackedVector2Array()
+	var size: Vector2 = [Vector2(35, 15), Vector2(38, 22), Vector2(45, 17), Vector2(56, 22),
+		Vector2(51, 26), Vector2(62, 16)][profile - 1]
+	var tilt: float = [-0.38, 0.58, -0.75, 0.25, 0.58, 0.12][profile - 1]
+	var offset_y: float = 5.0 if profile == 6 else -3.0
+	for i: int in range(25):
+		var u: float = lerpf(0.52 * age, 1.0, i / 24.0)
+		var phi: float = lerpf(-1.58, 1.32, u)
+		var v := Vector2(cos(phi) * size.x, sin(phi) * size.y).rotated(tilt)
+		v.x *= d
+		var point := center + v + Vector2(0, offset_y)
+		var width: float = pow(sin(PI * (float(i) / 24.0)), 1.25) * (4.0 if profile >= 4 else 2.7)
+		var normal := v.normalized()
+		edge.append(point)
+		shade.append(point - normal * width)
+		ridge.append(point - normal * 0.5)
+	shade.reverse()
+	edge.append_array(shade)
+	hero.draw_colored_polygon(edge, Color(0.19, 0.012, 0.045, a * 0.90))
+	hero.draw_polyline(ridge, Color(0.93, 0.17, 0.26, a), 1.0, false)
+	if profile > 4:
+		var low := center + Vector2(d * 10, 10)
+		hero.draw_line(low - Vector2(d * 18 * age, 0), low + Vector2(d * 17 * age, 0),
+			Color(0.28, 0.06, 0.13, a * 0.8), 2.0, false)
 
 
 func _draw_reprise_recall(hero: Hero, fx: Dictionary, effects: float) -> void:
@@ -1437,19 +1491,36 @@ func _draw_reprise_recall(hero: Hero, fx: Dictionary, effects: float) -> void:
 	var pos: Vector2 = hero.to_local(from.lerp(to, t))
 	var angle: float = TAU * 4.45 * t
 	var tang := Vector2.from_angle(angle)
-	# Silhouette indispensable de la faux qui revient, indépendamment du réglage d'effets.
-	hero.draw_line(pos - tang * 14.0, pos + tang * 14.0, Color(0.93, 0.37, 0.45), 2.0)
-	hero.draw_arc(pos + tang * 13.0, 9.0, angle - 0.45, angle + 1.75, 12, Color(1.0, 0.72, 0.73), 2.0)
+	var n := tang.orthogonal()
 	if effects > 0.0:
-		for i: int in range(1, 7):
-			var old: float = maxf(0.0, t - float(i) * 0.026)
+		var ribbon := PackedVector2Array()
+		for i: int in range(26):
+			var old: float = maxf(0.0, t - float(25 - i) * 0.007)
 			var p := hero.to_local(from.lerp(to, old))
 			var prev_angle := TAU * 4.45 * old
-			hero.draw_arc(p, 12.0, prev_angle - 0.8, prev_angle + 1.0, 9,
-				Color(0.72, 0.08, 0.20, effects * (1.0 - float(i) / 7.0)), 2.0)
+			ribbon.append(p + Vector2.from_angle(prev_angle) * 18.0)
+		hero.draw_polyline(ribbon, Color(0.30, 0.016, 0.06, effects * 0.75), 4.0, false)
+		hero.draw_polyline(ribbon, Color(0.93, 0.13, 0.27, effects * 0.62), 1.0, false)
+		var shade := hero.to_local(from)
+		hero.draw_circle(shade + Vector2(0, 15), 6.0 + t * 9.0, Color(0.12, 0.006, 0.028, effects * (1.0 - t) * 0.66))
+	# Une seule silhouette : le manche, la lame triangulée et un tranchant long effilé.
+	hero.draw_line(pos - tang * 21, pos + tang * 15, Color(0.15, 0.045, 0.07), 3.0, false)
+	hero.draw_line(pos - tang * 20, pos + tang * 15, Color(0.72, 0.36, 0.41), 1.0, false)
+	var blade := PackedVector2Array()
+	var inner := PackedVector2Array()
+	for i: int in 15:
+		var u: float = i / 14.0
+		var p := pos + tang * (15.0 - 20.0 * u * u) + n * (24.0 * u)
+		blade.append(p)
+		inner.append(p - tang * sin(u * PI) * 5.0)
+	var outline := blade.duplicate()
+	inner.reverse()
+	blade.append_array(inner)
+	hero.draw_colored_polygon(blade, Color(0.32, 0.038, 0.09))
+	hero.draw_polyline(outline, Color(1.0, 0.48, 0.56), 1.0, false)
 
 
-func _draw_reprise_tornado(hero: Hero, remaining: float, effects: float) -> void:
+func _draw_reprise_tornado(hero: Hero, remaining: float, turn: int, effects: float) -> void:
 	var u := clampf(1.0 - remaining / 0.25, 0.0, 1.0)
 	var alpha := effects * (1.0 - u)
 	if alpha <= 0.0:
@@ -1458,10 +1529,22 @@ func _draw_reprise_tornado(hero: Hero, remaining: float, effects: float) -> void
 		var swirl := PackedVector2Array()
 		for j: int in range(22):
 			var t: float = float(j) / 21.0
-			var phi: float = TAU * (t + u + float(i) * 0.23)
-			swirl.append(Vector2(cos(phi) * (REPRISE_TORNADO_RADIUS - 9.0 * i),
-				sin(phi) * 8.0 - 4.0 - float(i) * 10.0))
-		hero.draw_polyline(swirl, Color(0.74, 0.09 + 0.045 * i, 0.22, alpha * 0.85), 2.0)
+			var phi: float = TAU * (t * 0.87 + u + float(i) * 0.20 + float(turn - 1) * 0.22)
+			var r: float = lerpf(REPRISE_TORNADO_RADIUS * 0.74, REPRISE_TORNADO_RADIUS * 0.98, u) - 7.0 * i
+			swirl.append(Vector2(cos(phi) * r, sin(phi) * (4.0 + i) - 1.0 - float(i) * 9.0 - 5.0 * t))
+		# La chambre sombre laisse un vide lisible sur le buste. Les brins de sol
+		# et les extérieurs restent nets ; traverser la silhouette ne doit pas l'effacer.
+		for j: int in range(1, swirl.size()):
+			var mid: Vector2 = swirl[j - 1].lerp(swirl[j], 0.5)
+			var body_clear: float = smoothstep(7.0, 20.0, absf(mid.x)) if mid.y < -7.0 else 1.0
+			var opacity: float = alpha * lerpf(0.18, 1.0, body_clear)
+			hero.draw_line(swirl[j - 1], swirl[j], Color(0.25, 0.012, 0.05, opacity * 0.50), 3.0, false)
+			hero.draw_line(swirl[j - 1], swirl[j], Color(0.90, 0.15 + 0.035 * i, 0.27,
+				opacity * (0.78 if i == 0 else 0.54)), 1.0, false)
+	for j: int in 10:
+		var phi: float = float(j) * TAU / 10.0 + u * TAU
+		var p := Vector2(cos(phi) * (32.0 + u * 22.0), sin(phi) * 5.0 - 16.0 * u)
+		hero.draw_rect(Rect2(p, Vector2(2, 1)), Color(0.99, 0.42, 0.43, alpha * 0.7))
 
 
 func net_state() -> Dictionary:
