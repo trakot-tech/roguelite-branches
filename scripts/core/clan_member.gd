@@ -62,8 +62,10 @@ static func successor(member: Dictionary) -> Dictionary:
 	return next
 
 
+## Nom affiché : le prénom seul (les titres « le Bavard », « la Rieuse »… ne s'affichent plus : demande du joueur, 18/12).
+## Le titre reste dans la fiche (accords grammaticaux, sauvegardes).
 static func label(member: Dictionary) -> String:
-	return "%s %s" % [member["name"], member["trait"]] if not member.is_empty() else ""
+	return String(member["name"]) if not member.is_empty() else ""
 
 
 static func clan_label(clan: StringName) -> String:
