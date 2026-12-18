@@ -12,6 +12,7 @@ extends "res://tests/fusion_shots.gd"
 
 const SEQ_STEP: int = 2
 const HOLD_FRAMES: int = 40  # T tenu : au-delà du seuil de charge du Mage
+const RECETTE_TAIL: int = 100  # le salto du Sabreur retombe ~70 images après le dernier appui
 
 var _results: Array = []
 var _rec: Dictionary = {}
@@ -114,7 +115,7 @@ func _measure(id: StringName, sequence: String, hold: bool) -> void:
 			wait_until = frame + 1
 		if index >= sequence.length() and done_at < 0 and held_left == 0:
 			done_at = frame
-		if done_at >= 0 and frame >= done_at + HIT_TAIL:
+		if done_at >= 0 and frame >= done_at + RECETTE_TAIL:
 			break
 	if dummy.health.damaged.is_connected(on_hit):
 		dummy.health.damaged.disconnect(on_hit)
