@@ -10,6 +10,8 @@ const RADIUS: float = 4.0
 var velocity: Vector2 = Vector2.ZERO
 var info: DamageInfo
 var mastery_owner: Hero
+## Juice déjà déclenché par ce tir (un tir perçant ne fige pas le lanceur à chaque cible).
+var _juiced: bool = false
 var lifetime: float = 1.0
 var color: Color = Color(0.6, 0.85, 1.0)
 var radius: float = RADIUS
@@ -58,7 +60,8 @@ func _physics_process(delta: float) -> void:
 			var landed: bool = target.receive_hit(info, self)
 			if landed:
 				_resolve_flight(true)
-				if is_instance_valid(mastery_owner) and Combat.same_world(self, mastery_owner):
+				if not _juiced and is_instance_valid(mastery_owner) and Combat.same_world(self, mastery_owner):
+					_juiced = true  # un seul retour par tir, même perçant
 					Juice.landed(mastery_owner, info)
 			if landed and not info.derived and target is Enemy and Combat.same_world(self, mastery_owner):
 				mastery_owner.record_mastery(Hero.RunMastery.Track.PRIMARY)

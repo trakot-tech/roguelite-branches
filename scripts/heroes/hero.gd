@@ -200,6 +200,13 @@ var _affliction_view: int = 0
 var parries: int = 0
 var perfect_parries: int = 0
 var _seen_parries: Array = []
+## Juice : coups ayant touché (hôte/solo) et coup le plus marquant de la fenêtre récente (code stable de Juice.HITS),
+## transmis à l'invité pour qu'il voie le même gel et sente sa secousse.
+var juice_count: int = 0
+var juice_last: int = 0
+var juice_frame: int = -1000
+## Invité : dernier compteur reçu ; -1 tant qu'aucun instantané (rien n'est rejoué au premier).
+var _seen_juice: int = -1
 
 ## Statistiques de session (équilibrage, rapports de bots).
 var damage_taken: int = 0
@@ -911,6 +918,8 @@ func net_state() -> Dictionary:
 	ultimate["ready_count"] = _ultimate_ready_count
 	s["ult"] = ultimate
 	s["par"] = [parries, perfect_parries]
+	if juice_count > 0:
+		s["jl"] = [juice_count, juice_last]
 	if data.kind == HeroData.Kind.SABREUR and riposte_time > 0.0:
 		s["riposte_ready"] = true
 	if affliction_bits() != 0:
@@ -983,6 +992,11 @@ func apply_net_state(s: Dictionary, data_lookup: Callable) -> void:
 			perfect_parries = int(seen[1])
 			_parry_feedback(perfect_parries > was)
 		_seen_parries = [int(seen[0]), int(seen[1])]
+	var jl: Variant = s.get("jl")
+	var landed_count: int = int(jl[0]) if jl is Array and jl.size() == 2 else 0
+	if _seen_juice >= 0 and landed_count > _seen_juice:
+		Juice.replay(self, int(jl[1]))
+	_seen_juice = landed_count
 	health.hp = s["hp"]
 	# Mêmes signaux que chez l'hôte, pour les futurs retours visuels/sonores de l'invité.
 	if health.hp < old_hp:

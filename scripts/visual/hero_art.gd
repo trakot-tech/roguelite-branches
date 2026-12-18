@@ -25,23 +25,45 @@ var _layer: Node2D
 var _material: ShaderMaterial
 var _voie_material: ShaderMaterial
 var _member_key: Array = []
-## Gel d'impact (Juice.landed) : jusqu'à cette image physique, l'animation `_freeze_anim` reste à `_frozen_t`.
+## Gel d'impact (Juice) : demande en attente (images), puis, une fois la pose choisie au dessin suivant, l'animation
+## `_freeze_anim` reste à `_frozen_t` jusqu'à l'image physique `_freeze_until`.
+var _freeze_pending: int = 0
 var _freeze_until: int = -1
 var _freeze_anim: StringName = &""
 var _frozen_t: float = 0.0
 
 
-## Fige la pose courante `frames` images physiques (visuel seulement : le corps et les zones de coup continuent).
+## Demande un gel de `frames` images physiques (visuel seulement : le corps et les zones de coup continuent).
+## La pose figée est celle choisie au prochain dessin : le contact arrive souvent avant que l'attaque ne verrouille
+## sa pose (relecture de GPT de Floz, 18/12).
 func freeze(frames: int) -> void:
-	if frames <= 0 or animator.anim == &"":
-		return
+	if frames > 0:
+		_freeze_pending = maxi(_freeze_pending, frames)
+
+
+## Applique le gel à la pose `a` au temps `t` ; renvoie le temps à dessiner. Le temps figé est rendu à l'animation
+## même si aucun dessin n'a lieu pendant le gel (durée indépendante de la fréquence de rendu).
+func _frozen_time(a: StringName, t: float) -> float:
 	var now := Engine.get_physics_frames()
-	if now < _freeze_until and _freeze_anim == animator.anim:
-		_freeze_until = maxi(_freeze_until, now + frames)
-		return
-	_freeze_anim = animator.anim
-	_frozen_t = SpriteArt.now() - animator.started
-	_freeze_until = now + frames
+	if _freeze_pending > 0:
+		if now < _freeze_until and a == _freeze_anim:
+			_freeze_until = maxi(_freeze_until, now + _freeze_pending)
+		else:
+			_freeze_anim = a
+			_frozen_t = t
+			_freeze_until = now + _freeze_pending
+		_freeze_pending = 0
+	if _freeze_until < 0 or a != _freeze_anim:
+		_freeze_until = -1
+		return t
+	var end_time: float = float(_freeze_until) / float(Engine.physics_ticks_per_second)
+	if now < _freeze_until:
+		animator.started = SpriteArt.now() - _frozen_t
+		return _frozen_t
+	# Gel terminé : l'animation repart de la pose figée à l'instant de fin du gel.
+	animator.started = end_time - _frozen_t
+	_freeze_until = -1
+	return SpriteArt.now() - animator.started
 var _frame: Array = []
 var animator := SpriteAnimator.new()
 var _locked_anim: StringName = &""
@@ -114,10 +136,7 @@ func draw(hero: Hero) -> bool:
 		a = &"air_attack"
 	var restart: bool = hero.state == Hero.State.LOCKED and _lock_key != key_before
 	var t: float = animator.time_in(a, SpriteArt.now(), restart)
-	if Engine.get_physics_frames() < _freeze_until and a == _freeze_anim:
-		# Gel d'impact (Juice) : la pose reste sur l'image du contact, puis l'animation reprend là où elle s'était arrêtée.
-		t = _frozen_t
-		animator.started = SpriteArt.now() - t
+	t = _frozen_time(a, t)
 	if a == &"rope_down":
 		t = float(3 - posmod(floori(t * 9.0), 4)) / 9.0
 	if hero.act == Hero.Act.CHARGE or hero.act == Hero.Act.GUARD:

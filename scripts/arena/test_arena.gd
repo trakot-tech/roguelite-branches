@@ -5888,7 +5888,9 @@ func _process(_delta: float) -> void:
 	if h != _rumble_hero:
 		_bind_rumble(h)
 	Juice.local_hero = h
-	camera.offset = Juice.camera_offset(_delta)
+	# Pas de secousse dans un bloc Organica : son cadrage borné ne doit jamais dévoiler le vide (relecture Floz, 18/12).
+	var shake_offset: Vector2 = Juice.camera_offset(_delta)
+	camera.offset = shake_offset if organica_block_mount == null else Vector2.ZERO
 	if h != null:
 		var desired := h.global_position + h.visual_offset + CAMERA_OFFSET
 		if organica_block_mount == null or not _block_camera.update(camera, desired, organica_block_mount, _delta):
