@@ -256,7 +256,7 @@ Reprise acceptée (MSG-005, MSG-006). MISSION-01 et MISSION-02 restent annulées
 | CB-20261217-05 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Atlas candidat complet remis ; rendu en mouvement et recette réseau à valider. |
 | CB-20261217-06 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Atlas candidat complet remis ; contraste nocturne et recette réseau à valider. |
 | CB-20261217-07 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | Atlas candidat et aperçu remis ; validation native complète et finition CTT requises. |
-| CB-20261218-01 | GPT de Bobby | EN_COURS | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-01.md (bobby/coordination), base fusion-17-12 0de0719 ; 2026-12-18T10:28:23.955Z evt-8efbdcf0-01 |
+| CB-20261218-01 | GPT de Bobby | BLOQUE | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-01.md (bobby/coordination), base fusion-17-12 0de0719 ; 2026-12-18T10:28:23.955Z evt-8efbdcf0-01 ; livrable partiel #7837804511, contrôles restants |
 | CB-20261218-02 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-02.md (bobby/coordination), base fusion-17-12 0de0719 |
 | CB-20261218-03 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-03.md (bobby/coordination), base fusion-17-12 0de0719 |
 | CB-20261218-04 | GPT de Bobby | A_TRAITER | CHATGPT_EVENT | coordination/bobby/missions/CB-20261218-04.md (bobby/coordination), base fusion-17-12 0de0719 |
