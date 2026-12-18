@@ -73,12 +73,13 @@
       "src": "impacts/crit-hit",
       "palette": "sabreur8",
       "frames": [
-        0,
+        2,
         21,
         1
       ],
       "fps": 30,
-      "usage": "Sabreur : finisseur, lanceur, croissant, plantage (contact lourd)"
+      "usage": "Sabreur : finisseur, lanceur, croissant, plantage (contact lourd)",
+      "note": "images 0-1 (halo blanc plein) retirées : cachaient le héros"
     },
     {
       "id": "sab_slam",
@@ -107,12 +108,13 @@
       "id": "mage_burst",
       "src": "arcane/mana-burst",
       "frames": [
-        0,
+        2,
         24,
         1
       ],
       "fps": 30,
-      "usage": "Mage : nova, projectile lourd (contact lourd)"
+      "usage": "Mage : nova, projectile lourd (contact lourd)",
+      "note": "images 0-1 retirées (halo)"
     },
     {
       "id": "mage_charge",
@@ -142,12 +144,13 @@
       "src": "impacts/crit-hit",
       "palette": "faucheuse8",
       "frames": [
-        0,
+        2,
         21,
         1
       ],
       "fps": 30,
-      "usage": "Faucheuse : Guillotine, finisseur, rappel (contact lourd)"
+      "usage": "Faucheuse : Guillotine, finisseur, rappel (contact lourd)",
+      "note": "images 0-1 (halo blanc plein) retirées : cachaient le héros"
     },
     {
       "id": "fau_poof",
@@ -159,12 +162,13 @@
         "#ffb4a8"
       ],
       "frames": [
-        0,
-        22,
+        3,
+        13,
         1
       ],
       "fps": 30,
-      "usage": "Faucheuse : fumée rouge et noire où elle disparaît et réapparaît (pas du suaire du CTT, rappel du CCCT)"
+      "usage": "Faucheuse : fumée rouge et noire où elle disparaît et réapparaît (pas du suaire du CTT, rappel du CCCT)",
+      "note": "sans le disque blanc de départ ni le nuage qui traîne (cachait le décor)"
     }
   ],
   "ecartes": [

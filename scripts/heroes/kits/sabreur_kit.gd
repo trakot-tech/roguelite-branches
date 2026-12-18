@@ -939,5 +939,4 @@ func vfx_key(_hero: Hero) -> StringName:
 func vfx_on_change(hero: Hero, _old: StringName, new: StringName) -> Array:
 	if new != &"plant":
 		return []
-	return [[&"sab_slam", hero.global_position + Vector2(hero.facing * 8.0, 0.0), hero.facing < 0],
-		[&"sab_crit", hero.global_position + Vector2(hero.facing * 10.0, -6.0), hero.facing < 0]]
+	return [[&"sab_slam", hero.global_position + Vector2(hero.facing * 8.0, 0.0), hero.facing < 0]]

@@ -18,5 +18,5 @@ Avant de créer ou modifier une attaque, un personnage, un ennemi, un boss, une 
 - Lecture : `VfxBurst.play()` (effet ponctuel, se libère seul) et `VfxBurst.draw_frame()` (effet lié à l'état du héros, sans nœud).
   Les deux respectent « Secousses et flashs » (`GameSettings.effects_scale`) et ne font aucun message réseau :
   chaque machine les dérive des contacts (`ImpactSparks.spawn`) ou de l'état visuel répliqué du kit (`HeroKit.art_vfx`, `vfx_key`, `vfx_on_change`).
-- Points d'accroche : contact (`ImpactSparks.spawn`, planche par héros, grande planche dès 18 dégâts), Sabreur `vfx_on_change` (katana planté),
+- Points d'accroche : contact (`ImpactSparks.spawn`, planche par héros, grande planche dès 24 dégâts (finisseurs)), Sabreur `vfx_on_change` (katana planté),
   Mage `art_vfx` (Triangle tenu), Faucheuse `vfx_on_change` (pas du suaire, rappel).

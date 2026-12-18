@@ -130,5 +130,5 @@ func _vfx(t: Node) -> void:
 	hero.act_time = 0.3
 	var charge: Array = mage.art_vfx(hero)
 	hero.free()
-	t.check(slam.size() == 2 and slam[0][0] == &"sab_slam" and charge.size() == 1 and charge[0][0] == &"mage_charge",
+	t.check(slam.size() == 1 and slam[0][0] == &"sab_slam" and charge.size() == 1 and charge[0][0] == &"mage_charge",
 		"VFX : plantage du Sabreur et concentration du Mage posés par l'état réel du kit")

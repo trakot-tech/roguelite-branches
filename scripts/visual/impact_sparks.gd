@@ -17,8 +17,8 @@ var _left: float = 0.0
 var _side: int = 0
 
 
-## Contact lourd (finisseurs, lourdes, croissant, nova, rappel) : grande planche au lieu de la petite.
-const HEAVY_CONTACT := 18
+## Contact lourd (finisseurs : plantage, croissant, tir chargé) : grande planche au lieu de la petite.
+const HEAVY_CONTACT := 24
 const CONTACT_VFX: Dictionary = {&"sabreur": [&"sab_hit", &"sab_crit"], &"mage": [&"mage_hit", &"mage_burst"],
 	&"faucheuse": [&"fau_hit", &"fau_crit"]}
 
