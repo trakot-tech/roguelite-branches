@@ -1196,6 +1196,10 @@ func _start_arena(cfg: Dictionary) -> void:
 	arena.refuge_bourg = arena.cloisons_route_on() and ((bourg_mode == "solo" and arena.biome_mode and bool(cfg.get("biome_rooms", false))) \
 		or (bourg_mode == "host" and (cfg.get("coop_biomes_trial", false) == true or cfg.get("coop_biomes", false) == true)))
 	arena.biome_rooms_enabled = bool(cfg.get("biome_rooms", false))
+	# Première expédition (décision du joueur, 19/12) : début normal de la partie solo au Refuge bourg.
+	# Le jeu à deux garde le déroulé actuel tant que la cloche n'est pas répliquée par l'hôte.
+	arena.expedition_cloche_jeu = arena.refuge_bourg and bourg_mode == "solo" and not arena.organica_rooms \
+		and not cfg.has("net_test") and not P04Troncon.requested(cfg) and cfg.get("dev", false) != true
 	arena.experimental_biomes = bool(cfg.get("experimental_biomes", false))
 	if cfg.has("net_test"):
 		var driver: Node = load(NET_TEST_DRIVER).new()

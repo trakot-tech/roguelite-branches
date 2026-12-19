@@ -116,6 +116,7 @@ func _run_all() -> void:
 	await _suite("res://tests/suite_parcours_cloisons.gd")
 	print("--- Première expédition : cloche, traversée, Charognard ---")
 	await _suite("res://tests/suite_expedition_cloche.gd")
+	await _suite("res://tests/suite_expedition_debut.gd")
 	await _suite("res://tests/suite_expedition_combat_continu.gd")
 	await _suite("res://tests/suite_charognard_trois_heros.gd")
 	print("--- Polices pixel (glyphes, tailles entieres, dialogues) ---")

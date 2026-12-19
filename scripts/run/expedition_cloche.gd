@@ -43,6 +43,32 @@ static func valid_day(data: Dictionary) -> bool:
 static func read_day(path: String) -> Dictionary:
 	return {} if path.is_empty() else SaveStore.read(path, SAVE_KIND, valid_day)
 
+## Jeu normal (décision du joueur, 19/12) : l'état vit dans le dossier de la partie (profil/monde), pas à part.
+const WORLD_FILE := "expedition_cloche.sav"
+## Témoin écrit au premier lancement d'un monde neuf : il reste de nuit même après une mort ou un retour.
+const NIGHT_FILE := "expedition_cloche_nuit.sav"
+const NIGHT_KIND := "expedition_cloche_nuit"
+
+## Ancien monde déjà avancé (expédition achevée ou chef de palier vaincu) : il n'est pas renvoyé de nuit.
+static func world_has_progress(dir: String) -> bool:
+	if dir.is_empty():
+		return false
+	var d := SaveStore.read(SaveStore.world_path(dir), "monde")
+	var w: Variant = d.get("world", {})
+	if not w is Dictionary:
+		return false
+	return int(w.get("expeditions_completed", 0)) > 0 or int(w.get("tier_boss_defeats", 0)) > 0
+
+## Lecture seule (avant _ready) : vrai si ce dossier de partie est déjà de jour.
+static func day_at_start(dir: String) -> bool:
+	if dir.is_empty():
+		return false
+	if not read_day(dir.path_join(WORLD_FILE)).is_empty():
+		return true
+	if FileAccess.file_exists(dir.path_join(NIGHT_FILE)):
+		return false
+	return world_has_progress(dir)
+
 static func save_day(path: String) -> bool:
 	if path.is_empty():
 		return false

@@ -34,6 +34,8 @@ const REFUGE_DUMMY_SCENE: PackedScene = preload("res://scenes/enemies/refuge_tra
 const REFUGE_BACKDROP: Script = preload("res://scripts/visual/refuge_backdrop.gd")
 ## Recette interne, désactivée par défaut. Ne pas réutiliser les sauvegardes de la partie normale.
 var expedition_cloche_essai := false
+## Posé par le menu : la première expédition est le début normal de la partie solo (décision du joueur, 19/12).
+var expedition_cloche_jeu := false
 var _cabane: ExpeditionCloche
 var _expedition_approach: Beast
 var _expedition_rope_arrival := false
@@ -59,6 +61,22 @@ func _cloche_restore() -> void:
 		_cloche_ever_rang = true
 		_cloche_jour = true
 		_cloche_saved = true
+
+## Premier lancement d'un dossier de partie sous la première expédition : un ancien monde avancé garde le jour,
+## un monde neuf reçoit son témoin de nuit (une mort ou une expédition ratée ne lèvera jamais le jour seule).
+func _cloche_first_start() -> void:
+	if not expedition_cloche_jeu or _cloche_save_path.is_empty() or _cloche_jour or not _cloche_essai_actif():
+		return
+	var dir := _cloche_save_path.get_base_dir()
+	if FileAccess.file_exists(dir.path_join(ExpeditionCloche.NIGHT_FILE)):
+		return
+	if _world_from_file and (world.expeditions_completed > 0 or world.tier_boss_defeats > 0):
+		_cloche_ever_rang = true
+		_cloche_jour = true
+		_cloche_checkpoint()
+	else:
+		SaveStore.write(dir.path_join(ExpeditionCloche.NIGHT_FILE), ExpeditionCloche.NIGHT_KIND, {"version": 1})
+
 
 func _cloche_checkpoint() -> void:
 	if not _cloche_ever_rang or _cloche_save_path.is_empty() or _cloche_saved:
@@ -522,7 +540,10 @@ func session_note(text: String) -> void:
 
 func _enter_tree() -> void:
 	var solo: bool = net_config.get("mode", "solo") == "solo"
-	if not solo or not (expedition_cloche_essai or OS.get_cmdline_user_args().has("--expedition-cabane")):
+	if not solo or not (expedition_cloche_essai or expedition_cloche_jeu or OS.get_cmdline_user_args().has("--expedition-cabane")):
+		return
+	# Partie déjà de jour : le HUD habituel du jeu.
+	if expedition_cloche_jeu and ExpeditionCloche.day_at_start(String(net_config.get("save_dir", ""))):
 		return
 	var screen := $HUD as Hud
 	var bound_hero := screen.hero
@@ -572,9 +593,13 @@ func _ready() -> void:
 		expedition_cloche_essai = true
 		net_config["save_dir"] = ""  # jamais d’écriture dans la partie normale
 		_cloche_save_path = ExpeditionCloche.SAVE_PATH
+	if mode == "solo" and expedition_cloche_jeu and not expedition_cloche_essai:
+		expedition_cloche_essai = true
+		var game_dir := String(net_config.get("save_dir", ""))
+		_cloche_save_path = "" if game_dir.is_empty() else game_dir.path_join(ExpeditionCloche.WORLD_FILE)
 	if mode == "solo" and expedition_cloche_essai:
-		# Chemin jetable distinct pour la seule recette automatisée.
-		if net_config.has("net_test"):
+		# Chemin jetable distinct pour la seule recette automatisée (le jeu normal garde son dossier de partie).
+		if net_config.has("net_test") and not expedition_cloche_jeu:
 			_cloche_save_path = String(net_config.get("test_cloche_path", ""))
 		_cloche_restore()
 
@@ -618,6 +643,7 @@ func _ready() -> void:
 	# Le monde et sa reprise restent ceux de l'hôte (locaux à la simulation).
 	if save_dir != "" and mode != "client":
 		_load_world_only()
+		_cloche_first_start()
 		var path := SaveStore.recovery_path(save_dir)
 		var snap := _read_startup_recovery(path, mode)
 		var recovery_read_problem := SaveStore.last_error
