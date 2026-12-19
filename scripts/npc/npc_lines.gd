@@ -19,7 +19,7 @@ const PATH: String = "res://data/narration/pnj.json"
 const KEYS: Array[String] = ["premiere", "exp", "dernier_retour", "echecs", "dernier_camp", "dernier_camp_defini",
 	"dernier_cause", "dernier_vainqueur", "dernier_attaquant", "paliers", "chef_puits_vaincu", "chef_cretes_vaincu",
 	"rancoeur_puits", "rancoeur_cretes", "dette_puits", "dette_cretes", "eau_puits", "eau_cretes", "surnaturel_vu", "coop", "niche_ambre_prete", "niche_ambre_ouverte", "souvenir_clan", "releve_clan", "retenue_note", "refuge_v4",
-	"piquet_vu", "filet_ancien"]
+	"piquet_vu", "filet_ancien", "essai_cloche_retour", "essai_cloche_depart"]
 ## Format écran (PNJ.md §0.5) : 1 à 3 lignes de 60 caractères au plus par boîte.
 const MAX_LINES: int = 3
 const MAX_CHARS: int = 60

@@ -32,6 +32,112 @@ const DUMMY_SCENE: PackedScene = preload("res://scenes/enemies/training_dummy.ts
 ## Mannequin d'entraînement du Refuge (recul, pause d'impact, éclats, son ; GPT de Bobby, CB-20261217-04).
 const REFUGE_DUMMY_SCENE: PackedScene = preload("res://scenes/enemies/refuge_training_dummy.tscn")
 const REFUGE_BACKDROP: Script = preload("res://scripts/visual/refuge_backdrop.gd")
+## Recette interne, désactivée par défaut. Ne pas réutiliser les sauvegardes de la partie normale.
+var expedition_cloche_essai := false
+var _cabane: ExpeditionCloche
+var _expedition_approach: Beast
+var _expedition_rope_arrival := false
+var _expedition_arrival_title := ""
+var _expedition_wolf_grace := 0.0
+var _expedition_gripped := false
+const EXPEDITION_FINISH := preload("res://scripts/visual/expedition_rope_finish.gd")
+const EXPEDITION_HUD := preload("res://scripts/ui/expedition_cloche_hud.gd")
+var _expedition_fx: Node2D
+var _expedition_camera_splice := Vector2.ZERO
+var _expedition_camera_elapsed := 0.0
+const EXPEDITION_CAMERA_SETTLE := 0.80
+const EXPEDITION_RAT_FEET := Vector2(1210, 866)
+const EXPEDITION_WOLF_FEET := Vector2(215, ExpeditionCloche.FLOOR_Y)
+var _cloche_jour := false
+var _cloche_save_path := ""
+var _cloche_ever_rang := false
+var _cloche_saved := false
+
+func _cloche_restore() -> void:
+	var record := ExpeditionCloche.read_day(_cloche_save_path)
+	if not record.is_empty():
+		_cloche_ever_rang = true
+		_cloche_jour = true
+		_cloche_saved = true
+
+func _cloche_checkpoint() -> void:
+	if not _cloche_ever_rang or _cloche_save_path.is_empty() or _cloche_saved:
+		return
+	if ExpeditionCloche.save_day(_cloche_save_path):
+		_cloche_saved = true
+	elif is_instance_valid(hud):
+		hud.banner = "La cloche a sonné, mais l’état de l’essai n’a pas pu être sauvegardé."
+
+
+func _cloche_essai_actif() -> bool:
+	return expedition_cloche_essai and not net.is_host() and not net.is_client() and heroes.size() == 1
+
+func _cloche_step(delta: float) -> bool:
+	if not _cloche_essai_actif():
+		return false
+	var expedition_hud := hud as EXPEDITION_HUD
+	if expedition_hud != null:
+		expedition_hud.bell_objective_alpha = 0.0
+	if encounter != BiomeLayout.FORET_ENTRY or not is_instance_valid(_cabane):
+		return false
+	var h := local_hero()
+	if h != null and not h.is_dead():
+		_expedition_wolf_grace = maxf(0.0, _expedition_wolf_grace - delta)
+		if _expedition_rope_arrival and not h.on_rope and h._rope_exit_time <= 0.0 and h.is_on_floor():
+			_expedition_rope_arrival = false
+			hud.encounter_name = _expedition_arrival_title
+			h.rope = Rect2()
+			_expedition_wolf_grace = 0.40
+			Sfx.play(&"expedition_rope_land")
+			if is_instance_valid(_expedition_fx):
+				_expedition_fx.set("landing_world", h.global_position)
+				_expedition_fx.set("dust", 0.16)
+		var leave := _cabane.advance(delta, h.global_position, h.intent.interact_held)
+		if is_instance_valid(_expedition_approach):
+			_expedition_approach.visible = not _cabane.interior and not _expedition_rope_arrival
+			_expedition_approach.set_physics_process(not _cabane.interior)
+			_expedition_approach.set_meta(&"cloche_loup_attend",
+				_expedition_rope_arrival or _expedition_wolf_grace > 0.0)
+			# Le loup reste de son côté du seuil même si le joueur recule vers la cabane.
+			_expedition_approach.global_position.x = minf(ExpeditionCloche.LOUP_STOP_X, _expedition_approach.global_position.x)
+		gate_hint = _cabane.prompt_for(h.global_position)
+		if expedition_hud != null:
+			expedition_hud.bell_objective_alpha = _cabane.bell_objective_alpha()
+		if _cabane.rang > 0 and not _cloche_ever_rang:
+			_cloche_ever_rang = true
+			_cloche_checkpoint() # sauvegarde immédiate, même si on ferme pendant l’aube
+		if _cabane.phase == ExpeditionCloche.Phase.JOUR:
+			_cloche_jour = true
+		if leave:
+			_travel_to_sector.call_deferred(SectorDefs.START, "home")
+	return true
+
+## Prolonge seulement le témoin solo : le pied du massif reste sur le même sol.
+## La vraie carte / son identité réseau ne sont pas remplacées.
+func _expedition_road_beyond_cabane(def: Dictionary) -> void:
+	var old: TerrainGrid = def.get("terrain")
+	if old == null or old.width < 5:
+		return
+	var forest := TerrainGrid.new(old.width + 26, old.height)
+	forest.style = old.style
+	forest.origin = old.origin
+	for x: int in forest.width - 2:
+		var from_x := mini(x, old.width - 3)
+		for y: int in old.height:
+			var src := y * old.width + from_x
+			var dst := y * forest.width + x
+			forest.cells[dst] = old.cells[src]
+			forest.back[dst] = old.back[src]
+			forest.mat[dst] = old.mat[src]
+			forest.supports[dst] = old.supports[src]
+	var size := forest.size_px()
+	var walls := forest.merged_rects(TerrainGrid.SOLID)
+	walls.append(Rect2(0, -64, size.x, 64))
+	def["terrain"] = forest
+	def["solid"] = walls
+	def["width"] = size.x
+
+
 const GRUNT_SCENE: PackedScene = preload("res://scenes/enemies/grunt.tscn")
 const BOSS_SCENE: PackedScene = preload("res://scenes/enemies/boss_draft.tscn")
 const LANCEUR_SCENE: PackedScene = preload("res://scenes/enemies/lanceur.tscn")
@@ -414,6 +520,16 @@ func session_note(text: String) -> void:
 		session_log.note(text)
 
 
+func _enter_tree() -> void:
+	var solo: bool = net_config.get("mode", "solo") == "solo"
+	if not solo or not (expedition_cloche_essai or OS.get_cmdline_user_args().has("--expedition-cabane")):
+		return
+	var screen := $HUD as Hud
+	var bound_hero := screen.hero
+	screen.set_script(EXPEDITION_HUD)
+	screen.hero = bound_hero
+
+
 func _ready() -> void:
 	Juice.reset()  # aucune secousse héritée d'une arène précédente
 	_room_context.level = $Level
@@ -452,6 +568,16 @@ func _ready() -> void:
 	hero.died.connect(_on_hero_died)
 	hero.progress_stat.connect(_on_progress_stat.bind(hero))
 	var mode: String = net_config.get("mode", "solo")
+	if OS.get_cmdline_user_args().has("--expedition-cabane") and mode == "solo":
+		expedition_cloche_essai = true
+		net_config["save_dir"] = ""  # jamais d’écriture dans la partie normale
+		_cloche_save_path = ExpeditionCloche.SAVE_PATH
+	if mode == "solo" and expedition_cloche_essai:
+		# Chemin jetable distinct pour la seule recette automatisée.
+		if net_config.has("net_test"):
+			_cloche_save_path = String(net_config.get("test_cloche_path", ""))
+		_cloche_restore()
+
 	# Lot 5 : la salle du Geôlier s'ouvre aussi à l'hôte en mode développeur (essai à deux).
 	if start_encounter == SectorDefs.GEOLIER_TEST and (not dev_mode or mode == "client"):
 		start_encounter = SectorDefs.START
@@ -2050,6 +2176,13 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		def = RefugeBourg.def()
 		_current_def = def
 		current_gen = {}
+	var intro_cabane := id == BiomeLayout.FORET_ENTRY and _cloche_essai_actif() and not _cloche_jour
+	if intro_cabane:
+		def = def.duplicate(true)
+		_current_def = def
+		def["entries"]["arrival"] = Vector2(ExpeditionCloche.FISSURE_X, ExpeditionCloche.FLOOR_Y)
+		def["gates"] = [] # l’expédition tutorielle ne lance pas un boss régional
+		_expedition_road_beyond_cabane(def)
 	if not _client_loading and (entry == "" or not def["entries"].has(entry)):
 		entry = SectorDefs.default_entry(id) if room.is_empty() else (def["entries"] as Dictionary).keys()[0]
 	if cloisons and coop_biomes_active:
@@ -2181,10 +2314,19 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 				_decor_place = place  # obstacles destructibles : même lieu que le fond
 	elif cloisons:
 		_decor_place = &""
-		level.add_child(PuitsCloisonsDecor.new())
+		var cloison_decor := PuitsCloisonsDecor.new()
+		cloison_decor.set("rock_exit", _expedition_rock_exit())
+		level.add_child(cloison_decor)
+		if _expedition_rock_exit():
+			_mount_expedition_fissure(EXPEDITION_SPLICE_PUITS_ANCHOR, true)
 	elif bourg:
 		_decor_place = &""
-		level.add_child(REFUGE_BACKDROP.new())
+		var backdrop: Node2D = REFUGE_BACKDROP.new()
+		if _cloche_essai_actif():
+			backdrop.name = "ExpeditionRefugeCiel"
+			if _cloche_jour:
+				backdrop.set("expedition_lumiere", 1.0)
+		level.add_child(backdrop)
 	elif _organica_habillage == null:
 		_add_backdrop(width, height, def["tint"], id)
 	if not bourg and not in_block and _organica_habillage == null:
@@ -2196,7 +2338,8 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		for rect: Rect2 in def["platforms"]:
 			_add_block(rect, true, not skinned)
 	if cloisons:
-		_add_cloisons_body(def["segments"])
+		var solid_segments: Array = def["segments"]
+		_add_cloisons_body(_expedition_open_shaft_segments(solid_segments) if _expedition_rock_exit() else solid_segments)
 	if bourg:
 		RefugeBourg.build(level, self)
 	if terrain == null:
@@ -2294,6 +2437,17 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_track_run(id, def)
 	for pos: Vector2 in def["dummies"]:
 		_spawn(REFUGE_DUMMY_SCENE if def.get("bourg", false) else DUMMY_SCENE, pos)
+	if intro_cabane:
+		_cabane = ExpeditionCloche.new()
+		_cabane.name = "ExpeditionCloche"
+		_cabane.position.x = ExpeditionCloche.CABANE_SHIFT
+		level.add_child(_cabane)
+		_mount_expedition_fissure(EXPEDITION_SPLICE_FORET_ANCHOR, false)
+		_cabane.bind_forest_views(level)
+		_cabane.mount_predator(actors)
+		_expedition_approach = _spawn_expedition_mob(&"loup", EXPEDITION_WOLF_FEET)
+	elif id == PuitsCloisons.ID and _cloche_essai_actif() and not _cloche_jour:
+		_spawn_expedition_mob(&"rat_geant", EXPEDITION_RAT_FEET)
 	_remaining = 0
 	# Brume des filets : mêmes postes, même nombre ; les lanceurs se terrent, des rôdeurs myopes sortent.
 	var misty: bool = misty_here()
@@ -3824,6 +3978,48 @@ const FALL_ARRIVAL_SPREAD: float = 12.0
 
 const ROPE_WAIT_HINT: String = "La corde attend toute l'équipe."
 
+const EXPEDITION_ROPE_SPLICE_Y := 194.0
+const EXPEDITION_ROPE_FOREST := Rect2(110, 292, 12, 34)
+const EXPEDITION_SPLICE_PUITS_ANCHOR := Vector2(PuitsCloisons.ROPE_X, EXPEDITION_ROPE_SPLICE_Y + 2.0)
+const EXPEDITION_SPLICE_FORET_ANCHOR := Vector2(116.0, ExpeditionCloche.FLOOR_Y)
+
+
+func _mount_expedition_fissure(anchor: Vector2, preview: bool) -> void:
+	var script_path := "res://scripts/visual/expedition_fissure.gd"
+	if not ResourceLoader.exists(script_path):
+		return
+	var fissure := (load(script_path) as GDScript).new() as Node2D
+	if preview and not ("puits_preview" in fissure):
+		fissure.free() # décor historique en attente de son pendant avant raccord
+		return
+	if "puits_preview" in fissure:
+		fissure.set("puits_preview", preview)
+	fissure.name = "LisiereFissure"
+	fissure.position = anchor
+	level.add_child(fissure)
+
+## Simule l’ouverture de la cheminée sans toucher à la géométrie des Puits ordinaires.
+func _expedition_open_shaft_segments(segments: Array) -> Array:
+	var result: Array = []
+	for row: Array in segments:
+		var a: Vector2 = row[0]
+		var b: Vector2 = row[1]
+		if (a == Vector2(2250, 188) and b == Vector2(2380, 188)) \
+				or (a == Vector2(2380, 188) and b == Vector2(2380, 120)) \
+				or (a == Vector2(2380, 120) and b == Vector2(2263, 120)) \
+				or (a == Vector2(2263, 48) and b == Vector2(2193, 48)):
+			continue
+		result.append(row)
+	# Jouable : le côté droit du conduit se ferme, la montée et la gueule vers le ciel restent libres.
+	result.append([Vector2(2250, 188), Vector2(2263, 120), Vector2(-68, -13).normalized()])
+	result.append([Vector2(2193, 0), Vector2(2193, 48), Vector2.RIGHT])
+	result.append([Vector2(2263, 48), Vector2(2263, 0), Vector2.LEFT])
+	return result
+
+
+func _expedition_rock_exit() -> bool:
+	return _cloche_essai_actif() and not _cloche_jour
+
 ## Seuil physique de la corde : toute l'équipe présente, debout dans le seuil, part pour la Forêt (aucune touche).
 func _cloisons_threshold_step() -> bool:
 	if encounter != PuitsCloisons.ID or _is_remote_view() or _cloisons_refused_visit == sector_version:
@@ -3833,7 +4029,11 @@ func _cloisons_threshold_step() -> bool:
 		return false
 	var inside: int = 0
 	for h: Hero in team:
-		if not h.is_dead() and PuitsCloisons.in_foret_threshold(h.global_position):
+		# Expédition de la cloche : on change de carte sans lâcher la corde, en haut de la montée.
+		var in_exit := h.on_rope and h.intent.aim.y < -0.5 and h.global_position.y <= EXPEDITION_ROPE_SPLICE_Y \
+			and absf(h.global_position.x - PuitsCloisons.ROPE_X) < 2.0 \
+			if _expedition_rock_exit() else PuitsCloisons.in_foret_threshold(h.global_position)
+		if not h.is_dead() and in_exit:
 			inside += 1
 	if inside == 0:
 		if gate_hint == ROPE_WAIT_HINT:
@@ -3845,7 +4045,35 @@ func _cloisons_threshold_step() -> bool:
 		gate_hint = ROPE_WAIT_HINT  # jamais un seuil muet
 		return false
 	gate_hint = ""
-	_enter_foret_by_rope()
+	var carry_rope := _expedition_rock_exit()
+	var before_pixel := team[0].get_global_transform_with_canvas().origin if carry_rope else Vector2.ZERO
+	var before_feet := team[0].global_position
+	var before_velocity := team[0].velocity
+	var before_title := hud.encounter_name
+	if carry_rope and _enter_foret_by_rope():
+		var climber := local_hero()
+		if climber != null:
+			climber.global_position = before_feet - EXPEDITION_SPLICE_PUITS_ANCHOR + EXPEDITION_SPLICE_FORET_ANCHOR
+			climber.velocity = before_velocity
+			climber.rope = EXPEDITION_ROPE_FOREST
+			climber.on_rope = true
+			climber.rope_exit_dir = 1
+			_expedition_rope_arrival = true
+			_expedition_arrival_title = hud.encounter_name
+			hud.encounter_name = before_title
+			if is_instance_valid(_expedition_approach):
+				_expedition_approach.visible = false
+				_expedition_approach.set_meta(&"cloche_loup_attend", true)
+			# Rebaser le secteur sans bouger le repère du corps à l’écran.
+			camera.global_position = climber.global_position + CAMERA_OFFSET
+			camera.reset_smoothing()
+			camera.force_update_scroll()
+			_expedition_camera_splice = (climber.get_global_transform_with_canvas().origin - before_pixel).round()
+			_expedition_camera_elapsed = 0.0
+			camera.offset = _expedition_camera_splice
+			camera.force_update_scroll()
+	elif not carry_rope:
+		_enter_foret_by_rope()
 	return true
 
 
@@ -3853,7 +4081,8 @@ func _cloisons_threshold_step() -> bool:
 func _enter_foret_by_rope() -> bool:
 	var completed: Array = (run.get("completed_biomes", []) as Array).duplicate()
 	if String(BiomeLayout.FORET) in completed:
-		hud.banner = "La corde ne mène plus qu'à des lieux déjà traversés."
+		hud.banner = ("Le passage ne mène qu’à des lieux déjà traversés." if _expedition_rock_exit()
+			else "La corde ne mène plus qu'à des lieux déjà traversés.")
 		_cloisons_refused_visit = sector_version
 		return false
 	var previous := run.duplicate(true)
@@ -5488,7 +5717,8 @@ func _physics_process(delta: float) -> void:
 		biome_merchant.update_offer(local_hero(), run, delta, coop_biomes_active)
 		if coop_biomes_active and net.guest_connected() and not net._guest_gated():
 			biome_merchant.update_offer(hero_for_slot(NetSync.GUEST_SLOT), run, delta, true, false)
-	_process_gates(delta)
+	if not _cloche_step(delta):
+		_process_gates(delta)
 
 
 func _update_secret_hint() -> void:
@@ -5780,6 +6010,12 @@ func _process_gates(delta: float) -> void:
 		for gate: SectorGate in gates:
 			gate.hold = 0.0
 		return
+	if encounter == PuitsCloisons.ID and _expedition_rock_exit():
+		var climber := local_hero()
+		var gripping := climber != null and climber.on_rope
+		if gripping and not _expedition_gripped:
+			Sfx.play(&"expedition_rope_grip")
+		_expedition_gripped = gripping
 	if _cloisons_threshold_step():
 		return
 	var organica_gate := in_organica_rooms()
@@ -5866,6 +6102,25 @@ func _process_gates(delta: float) -> void:
 	gate_hint = hint
 
 
+# La cheminée est réellement ouverte ; aucun masque ne doit bâcher son ciel.
+func _expedition_finish_frame(h: Hero, dt: float) -> void:
+	if not expedition_cloche_essai or h == null:
+		return
+	if _expedition_rope_arrival and not is_instance_valid(_expedition_fx):
+		var overlay := CanvasLayer.new()
+		overlay.layer = 0
+		add_child(overlay)
+		_expedition_fx = EXPEDITION_FINISH.new()
+		overlay.add_child(_expedition_fx)
+	if is_instance_valid(_expedition_fx):
+		var was_active := _expedition_fx.visible
+		var dust := maxf(0.0, float(_expedition_fx.get("dust")) - dt)
+		_expedition_fx.set("dust", dust)
+		_expedition_fx.visible = dust > 0.0
+		if _expedition_fx.visible or was_active:
+			_expedition_fx.queue_redraw()
+
+
 func _process(_delta: float) -> void:
 	if is_instance_valid(_organica_habillage) and _organica_habillage.is_inside_tree():
 		if _is_remote_view():
@@ -5898,6 +6153,14 @@ func _process(_delta: float) -> void:
 		var desired := h.global_position + h.visual_offset + CAMERA_OFFSET
 		if organica_block_mount == null or not _block_camera.update(camera, desired, organica_block_mount, _delta):
 			camera.global_position = desired
+	if _expedition_camera_splice != Vector2.ZERO:
+		_expedition_camera_elapsed += _delta
+		var amount := smoothstep(0.0, EXPEDITION_CAMERA_SETTLE, _expedition_camera_elapsed) \
+			if encounter == BiomeLayout.FORET_ENTRY else 1.0
+		camera.offset += (_expedition_camera_splice * (1.0 - amount)).round()  # la secousse (Juice) reste additionnée
+		if amount >= 1.0:
+			_expedition_camera_splice = Vector2.ZERO
+	_expedition_finish_frame(h, _delta)
 	if amber_marker != null:
 		amber_marker.prompt = amber_invite(h) if _amber_in_reach(h) else ""
 		if amber_marker.prompt != "" and (npc_talk.is_open() or npc_talk._blocked() or npc_talk.nearest_npc(h) != null):
@@ -8841,6 +9104,15 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # --- Construction -------------------------------------------------------------
 
+## Ces postes ne comptent ni pour le nettoyage d’une salle, ni pour un verrou ou une victoire de boss.
+func _spawn_expedition_mob(species: StringName, feet: Vector2) -> Beast:
+	var mob := Bestiary.create(species)
+	mob.position = feet
+	mob.set_meta(&"cloche_faune_essai", true)
+	actors.add_child(mob)
+	return mob
+
+
 func _spawn(scene: PackedScene, pos: Vector2) -> Node2D:
 	var node: Node2D = scene.instantiate()
 	node.position = pos
@@ -8964,6 +9236,7 @@ func _is_remote_view() -> bool:
 
 
 func _exit_tree() -> void:
+	_cloche_checkpoint()
 	if coop_rescue_waiting() and get_tree().process_frame.is_connected(_tick_coop_rescue):
 		get_tree().process_frame.disconnect(_tick_coop_rescue)
 	if _organica_split_marked_viewport and get_viewport() != null:

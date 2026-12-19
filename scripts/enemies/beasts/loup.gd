@@ -24,6 +24,14 @@ func _setup_species() -> void:
 	attack_rest = 0.7
 
 
+func _think(delta: float) -> void:
+	# La gravité et les appuis continuent pendant le bref répit de l'essai.
+	if bool(get_meta(&"cloche_loup_attend", false)):
+		velocity.x = 0.0
+		return
+	super._think(delta)
+
+
 func attacks() -> Array[AttackSpec]:
 	return [bite, leap]
 
@@ -95,6 +103,9 @@ func telegraph_rects() -> Array[Rect2]:
 
 
 func _draw_species(col: Color) -> void:
+	if has_meta(&"cloche_faune_essai"):
+		_draw_forest_wolf(col)
+		return
 	var f: float = float(facing)
 	draw_rect(Rect2(-11, -12, 22, 8), col)  # corps
 	draw_colored_polygon(PackedVector2Array([Vector2(f * 9, -13), Vector2(f * 17, -10), Vector2(f * 9, -6)]), col)  # museau
@@ -103,3 +114,64 @@ func _draw_species(col: Color) -> void:
 	for x: float in [-8.0, -3.0, 4.0, 8.0]:
 		draw_line(Vector2(x, -5), Vector2(x, 0), col.darkened(0.3), 2.0)
 	draw_rect(Rect2(f * 12 - 1.0, -12, 2, 2), Color(1, 0.85, 0.3))
+
+func _wolf_shape(points: Array[Vector2], color: Color) -> void:
+	var shape := PackedVector2Array()
+	for q: Vector2 in points:
+		shape.push_back(Vector2(roundf(q.x * float(facing) * 0.87), q.y))
+	draw_colored_polygon(shape, color)
+
+
+func _draw_forest_wolf(col: Color) -> void:
+	var low := 3.0 if phase == Phase.WINDUP else (-1.0 if phase == Phase.ACTIVE and current == leap else 0.0)
+	var reach := 4.0 if phase == Phase.ACTIVE and current == leap else 0.0
+	var fur := col.lerp(Color("#878483"), 0.50)
+	var dark := Color("#272a32")
+	var shade := fur.darkened(0.35)
+	var edge := fur.lightened(0.15)
+	_wolf_shape([Vector2(-13,-12+low),Vector2(-21,-10+low),Vector2(-26,-6+low),
+		Vector2(-25,-4+low),Vector2(-18,-6+low),Vector2(-12,-9+low)], dark)
+	for x: float in [-12.0, 5.0]:
+		_wolf_shape([Vector2(x,-8+low),Vector2(x+4,-8+low),Vector2(x+2,0),Vector2(x-2,0)], dark)
+	_wolf_shape([Vector2(-15,-12+low),Vector2(-8,-15+low),Vector2(6,-15+low),
+		Vector2(11,-18+low),Vector2(15,-19+low),Vector2(17,-15+low),
+		Vector2(23+reach,-13+low),Vector2(24+reach,-10+low),Vector2(18+reach,-8+low),
+		Vector2(11,-7+low),Vector2(5,-5+low),Vector2(-8,-6+low),Vector2(-14,-8+low)], fur)
+	_wolf_shape([Vector2(-14,-11+low),Vector2(-7,-14+low),Vector2(7,-14+low),
+		Vector2(11,-17+low),Vector2(16,-17+low),Vector2(16,-14+low),Vector2(9,-11+low),
+		Vector2(-4,-10+low)], edge)
+	var pull := 3.0 if phase == Phase.WINDUP else 0.0
+	_wolf_shape([Vector2(9,-15+low),Vector2(8-pull,-23+low),Vector2(11-pull,-21+low),
+		Vector2(15,-17+low)], shade)
+	_wolf_shape([Vector2(13,-17+low),Vector2(13-pull,-25+low),Vector2(18-pull,-21+low),
+		Vector2(17,-16+low)], dark)
+	_wolf_shape([Vector2(-10,-9+low),Vector2(-5,-8+low),Vector2(-6,-4),Vector2(-3,0),
+		Vector2(-8,0),Vector2(-12,-5)], shade)
+	_wolf_shape([Vector2(7,-10+low),Vector2(12,-8+low),Vector2(10+reach,-3),Vector2(14+reach,0),
+		Vector2(9+reach,0),Vector2(6,-4)], shade)
+	_wolf_shape([Vector2(17+reach,-14+low),Vector2(23+reach,-13+low),
+		Vector2(24+reach,-10+low),Vector2(20+reach,-10+low)], dark)
+	draw_rect(Rect2(roundf(13.9 * facing)-0.5,-15+low,2,1), Color("#eac282"))
+
+
+func _draw_telegraphs() -> void:
+	if not has_meta(&"cloche_faune_essai"):
+		super._draw_telegraphs()
+		return
+	if phase != Phase.WINDUP and phase != Phase.ACTIVE:
+		return
+	var pct := windup_progress() if phase == Phase.WINDUP else 1.0
+	var edge := GameSettings.warn_edge() if phase == Phase.WINDUP else Color.WHITE
+	for rect: Rect2 in telegraph_rects():
+		var band := Rect2(to_local(rect.position), rect.size)
+		var y := band.end.y - 2.0
+		var from := Vector2(band.position.x if facing > 0 else band.end.x, y)
+		var dest := Vector2(band.end.x if facing > 0 else band.position.x, y)
+		draw_line(from + Vector2.UP, from + Vector2.DOWN, edge, 2.0)
+		draw_line(dest + Vector2(0,-6), dest + Vector2.DOWN, edge, 2.0)
+		draw_line(from, dest, Color(edge,0.42), 1.0)
+		draw_line(from, from.lerp(dest,maxf(0.10,pct)), edge, 2.0)
+		for f: float in [0.35,0.65]:
+			var tip := from.lerp(dest,f) + Vector2(0,-3)
+			var back := tip - Vector2(float(facing)*3,0)
+			draw_polyline(PackedVector2Array([back+Vector2(0,-2),tip,back+Vector2(0,2)]),edge,1)

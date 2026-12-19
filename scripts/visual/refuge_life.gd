@@ -22,10 +22,10 @@ static func light_pulse(t: float, seed: int) -> float:
 	var b: float = NOISE[posmod(i + seed * 3 + 1, NOISE.size())]
 	return lerpf(a, b, smoothstep(0.0,1.0, fposmod(f,1.0)))
 
-static func draw_painted_ambiance(c: Node2D, left: float, t: float) -> void:
+static func draw_painted_ambiance(c: Node2D, left: float, t: float, in_daylight: bool = false) -> void:
 	for i in range(LIGHTS.size()):
 		var mark: Vector3 = LIGHTS[i]
-		if mark.z < 0:
+		if mark.z < 0 or (in_daylight and mark.z < 2):
 			continue
 		var p := Vector2(mark.x-left, mark.y)
 		if p.x < -44.0 or p.x > 684.0:

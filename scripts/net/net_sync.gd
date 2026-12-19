@@ -306,6 +306,8 @@ func close() -> void:
 	if _peer != null:
 		_peer.close()
 	_peer = null
+	# Les envois retardés appartiennent à cette connexion, jamais à la suivante.
+	_outbox.clear()
 	# Un pair « hors ligne » plutôt que null : get_unique_id()/autorité restent valides.
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	mode = Mode.SOLO
@@ -1131,7 +1133,9 @@ func _rpc_request_grid(sector: String, visit: int, gen: Dictionary) -> void:
 		grids_refused += 1
 		return
 	_send_meta_if_changed(sender)  # la visite est annoncée avant la réponse, sur le même flux fiable
-	_emit(func() -> void: _rpc_receive_grid.rpc_id(sender, sector, visit, reply_gen, data), false)
+	_emit(func() -> void:
+		if sender == _guest_peer and multiplayer.get_peers().has(sender):
+			_rpc_receive_grid.rpc_id(sender, sector, visit, reply_gen, data), false)
 
 
 func _grid_request_current(sector: String, visit: int, gen: Dictionary) -> bool:
@@ -1430,7 +1434,7 @@ func _send_meta_if_changed(peer: int) -> void:
 	if mh != _sent_meta_hash:
 		_sent_meta_hash = mh
 		_emit(func() -> void:
-			if peer == _guest_peer:
+			if peer == _guest_peer and multiplayer.get_peers().has(peer):
 				_rpc_meta.rpc_id(peer, m), false)
 
 
@@ -1445,7 +1449,7 @@ func send_snapshot() -> void:
 	var snap := build_snapshot()
 	# Un paquet retardé ne doit plus partir vers le pair qui vient de libérer la place.
 	_emit(func() -> void:
-		if peer == _guest_peer:
+		if peer == _guest_peer and multiplayer.get_peers().has(peer):
 			_rpc_snapshot.rpc_id(peer, snap), true)
 	_flush()
 	if snapshots_sent == 0:

@@ -1213,6 +1213,33 @@
     "Trois conduites se rejoignent sous le crible.\nAprès la chute du Veilleur, la vanne aval reste ouverte.",
     "J’ai posé un bol sous le filet rapporté au Refuge.\nIl se remplit encore."
    ]
+  },
+  {
+   "id": "vernelle.essai_cloche.retour",
+   "pnj": "vernelle",
+   "quand": {"essai_cloche_retour": true},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": ["T’as bien fait de sonner.\nOn va trouver quelqu’un pour prendre sa place."]
+  },
+  {
+   "id": "vernelle.essai_cloche.depart",
+   "pnj": "vernelle",
+   "quand": {"essai_cloche_depart": true},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": [
+    "Le soleil aurait déjà dû se lever.\nLa cloche n’a pas sonné. Va voir le sonneur.",
+    "Les racines barrent le chemin de la forêt.\nPasse par le puits, tu ressortiras de l’autre côté."
+   ]
+  },
+  {
+   "id": "forgeronne.essai_cloche.depart",
+   "pnj": "forgeronne",
+   "quand": {"essai_cloche_depart": true},
+   "priorite": 0,
+   "une_fois": false,
+   "texte": ["Le puits est plus loin, à l’est du bourg.\nSi tu cherches le sonneur, Vernelle sait où il est."]
   }
  ]
 }
