@@ -78,7 +78,7 @@ enum Phase { MENU, APPEARING, TITLE, ZOOM, TRANSFER }
 var _phase := Phase.MENU
 var _refuge: Backdrop
 var _logo: TextureRect
-var _arrival_screen: StringName
+var _title_menu_button: Button
 var _transition_time := 0.0
 var _departure: Dictionary
 
@@ -121,14 +121,15 @@ func _ready() -> void:
 	add_child(Sfx.new())
 	var show_version_refusal := _has_version_refusal() or last_message == TOKEN_WRITE_REFUSAL or _has_block_recovery_refusal()
 	_build_ui()
-	var first := &"main" if show_version_refusal or GameSettings.intro_seen or not _puits_smoke.is_empty() else &"about"
+	var first := &"main" if show_version_refusal or GameSettings.intro_seen or suppress_launch \
+			or not _puits_smoke.is_empty() else &"about"
 	# Une première connexion incompatible doit afficher le correctif avant l'écran « À propos » : pas de titre animé.
 	if dry_run or dry_run_after_cards or DisplayServer.get_name() == "headless" or suppress_launch \
 			or trial_return or not _puits_smoke.is_empty() or cfg.get("dev", false) or cfg.has("net_test") \
 			or not ParcoursWeb.requested_mode().is_empty() or not _status.text.is_empty() or show_version_refusal:
 		show_screen(first)
 	else:
-		_begin_title(first)
+		_begin_title()
 	if not _puits_smoke.is_empty():
 		_start_puits_smoke.call_deferred()
 
@@ -557,8 +558,7 @@ func current_screen() -> StringName:
 	return &""
 
 
-func _begin_title(first: StringName) -> void:
-	_arrival_screen = first
+func _begin_title() -> void:
 	for screen: Control in _screens.values():
 		screen.hide()
 	_veil.hide()
@@ -576,6 +576,13 @@ func _begin_title(first: StringName) -> void:
 	_logo.position = Vector2(165, 6)
 	_logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_logo)
+	_title_menu_button = _button("Menu", _show_title_menu)
+	_title_menu_button.name = &"TitleMenu"
+	_title_menu_button.position = Vector2(554, 325)
+	_title_menu_button.custom_minimum_size = Vector2(80, 24)
+	_title_menu_button.focus_mode = Control.FOCUS_NONE
+	_title_menu_button.tooltip_text = "Menu : coop, reprise et options (Échap / retour)"
+	add_child(_title_menu_button)
 	_phase = Phase.APPEARING if _refuge.effects_enabled else Phase.TITLE
 	_logo.modulate.a = 0.0 if _phase == Phase.APPEARING else 1.0
 
@@ -611,16 +618,37 @@ func _input(event: InputEvent) -> void:
 		if is_instance_valid(_howto_scroll) and _howto_scroll.is_visible_in_tree() and HowToPlay.scroll_input(_howto_scroll, event):
 			get_viewport().set_input_as_handled()
 		return
+	# Laisser le bouton traiter le cycle complet, y compris le relâchement.
+	if _phase == Phase.TITLE and (event is InputEventMouseButton or event is InputEventScreenTouch) \
+			and is_instance_valid(_title_menu_button) \
+			and (_title_menu_button.button_pressed or _title_menu_button.get_global_rect().has_point(event.position)):
+		return
 	get_viewport().set_input_as_handled()
 	if _phase != Phase.TITLE or not event.is_pressed() or event.is_echo():
 		return
+	if event.is_action_pressed("ui_cancel"):
+		_show_title_menu()
+		return
 	if event is InputEventKey or event is InputEventJoypadButton or event is InputEventScreenTouch \
 			or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+		# Un nouveau lancement ne doit pas abandonner silencieusement une reprise.
+		if SaveStore.recovery_exists(_menu_save_dir()):
+			_show_title_menu()
+			return
 		_phase = Phase.MENU
-		_logo.hide()
-		_veil.show()
-		show_screen(_arrival_screen)
+		_title_menu_button.hide()
+		# Le guide contextuel reste en jeu, pas les cartons avant le zoom.
+		_launch({"mode": "solo", "cards_shown": true})
 
+
+func _show_title_menu() -> void:
+	if _phase != Phase.TITLE:
+		return
+	_phase = Phase.MENU
+	_title_menu_button.hide()
+	_logo.hide()
+	_veil.show()
+	show_screen(&"main")
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and current_screen() != &"main" and current_screen() != &"options":
