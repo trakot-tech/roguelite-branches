@@ -1756,12 +1756,23 @@ func save_guest_techniques(ids: Variant) -> void:
 func _leave_with_message(text: String) -> void:
 	hud.banner = text
 	net.close()
+	_cancel_guest_camera_wait()
 	if net_config.get("stay_on_disconnect", false):
 		return
 	get_tree().create_timer(BACK_TO_MENU_DELAY).timeout.connect(func() -> void:
 		if is_inside_tree():
 			MainMenu.last_message = text
 			get_tree().change_scene_to_file(MENU_SCENE))
+
+
+## Raccord de corde de l'invité : ne jamais laisser le héros caché ni la caméra figée (relecture Floz, 20/12).
+func _cancel_guest_camera_wait() -> void:
+	if _expedition_guest_camera_visit < 0:
+		return
+	_expedition_guest_camera_visit = -1
+	var h := local_hero()
+	if is_instance_valid(h):
+		h.show()
 
 
 static func hero_data_by_id(id: StringName) -> HeroData:
@@ -8685,9 +8696,7 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 	if snap["e"] != encounter or int(snap.get("sv", 0)) != _client_sector_version:
 		var next_visit := int(snap.get("sv", 0))
 		var climber := local_hero()
-		if _expedition_guest_camera_visit >= 0 and is_instance_valid(climber):
-			climber.show()  # une visite différente annule la présentation en attente
-		_expedition_guest_camera_visit = -1
+		_cancel_guest_camera_wait()  # une visite différente annule la présentation en attente
 		if (encounter == PuitsCloisons.ID and snap["e"] == BiomeLayout.FORET_ENTRY
 				and _cloche_remote_active and not _client_loading and is_instance_valid(climber)):
 			_expedition_guest_camera_pixel = climber.get_global_transform_with_canvas() * climber.visual_offset
