@@ -810,6 +810,8 @@ func _parse_args() -> Dictionary:
 			cfg["lag"] = int(arg.get_slice("=", 1))
 		elif arg.begins_with("--loss="):
 			cfg["loss"] = float(arg.get_slice("=", 1))
+		elif arg == "--cloche-duo":
+			cfg["cloche_duo"] = true
 		elif arg == "--net-test-legacy-coop":
 			cfg["net_test_legacy_coop"] = true
 		elif arg == "--p04-g04-puits":
@@ -1193,13 +1195,18 @@ func _start_arena(cfg: Dictionary) -> void:
 	# Seulement quand le puits mène vraiment aux Cloisons : solo avec salles de biome, ou hôte coop. L'essai « Puits (solo) »
 	# sans salles garde l'ancien Refuge et sa porte (sinon puits refusé et portes fermées : joueur coincé).
 	var bourg_mode: String = String(cfg.get("mode", "solo"))
+	# Recette réseau de la première expédition : parcours réel (Refuge bourg, Cloisons) imposé aux deux instances.
+	var cloche_duo_test: bool = cfg.get("cloche_duo", false) == true
+	if cloche_duo_test:
+		arena.cloisons_route = TestArena.ROUTE_CLOISONS
 	arena.refuge_bourg = arena.cloisons_route_on() and ((bourg_mode == "solo" and arena.biome_mode and bool(cfg.get("biome_rooms", false))) \
 		or (bourg_mode == "host" and (cfg.get("coop_biomes_trial", false) == true or cfg.get("coop_biomes", false) == true)))
 	arena.biome_rooms_enabled = bool(cfg.get("biome_rooms", false))
 	# Première expédition (décision du joueur, 19/12) : début normal de la partie solo au Refuge bourg.
-	# Le jeu à deux garde le déroulé actuel tant que la cloche n'est pas répliquée par l'hôte.
-	arena.expedition_cloche_jeu = arena.refuge_bourg and bourg_mode == "solo" and not arena.organica_rooms \
-		and not cfg.has("net_test") and not P04Troncon.requested(cfg) and cfg.get("dev", false) != true
+	# À deux, l'hôte décide (cloche, Charognard, racines, jour) ; l'invité suit par l'instantané.
+	arena.expedition_cloche_jeu = arena.refuge_bourg and bourg_mode in ["solo", "host"] and not arena.organica_rooms \
+		and (not cfg.has("net_test") or cloche_duo_test) and not P04Troncon.requested(cfg) \
+		and not P04Troncon.duo_requested(cfg) and cfg.get("dev", false) != true
 	arena.experimental_biomes = bool(cfg.get("experimental_biomes", false))
 	if cfg.has("net_test"):
 		var driver: Node = load(NET_TEST_DRIVER).new()

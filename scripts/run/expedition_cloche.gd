@@ -170,18 +170,97 @@ func advance(delta: float, feet: Vector2, interact: bool) -> bool:
 	if edge and door_available(feet):
 		_set_interior(true)
 	elif edge and bell_available(feet):
-		phase = Phase.AUBE
-		rang += 1
-		elapsed = 0.0
-		_ring()
+		_ring_now()
+	_tick_phase(delta)
+	queue_redraw()
+	return at_return(feet)
+
+func _ring_now() -> void:
+	phase = Phase.AUBE
+	rang += 1
+	elapsed = 0.0
+	_ring()
+
+func _tick_phase(delta: float) -> void:
 	_bell_objective_left = maxf(0.0, _bell_objective_left - delta) if phase == Phase.CLOCHE else 0.0
 	if phase == Phase.AUBE:
 		elapsed += delta
 		if elapsed >= SUNRISE_SECONDS:
 			phase = Phase.JOUR
 			roots.set_deferred("disabled", true)
-	queue_redraw()
+
+func at_return(feet: Vector2) -> bool:
 	return phase == Phase.JOUR and feet.x < RETURN_X and absf(feet.y - FLOOR_Y) < 18.0
+
+# --- Jeu à deux (décision du joueur, 20/12) : l'hôte seul fait avancer la cabane ---------------------------
+## L'intérieur est une seule pièce pour l'équipe : entrer ou sortir y emmène les deux héros (l'arène les replace).
+var _held_by_slot: Dictionary = {}
+
+## visitors : [[emplacement, pieds, interaction maintenue]] des héros présents et vivants.
+## Retour : {"enter": bool, "exit_side": -1|0|1, "leave": toute l'équipe au retour, "some_leave": au moins un}.
+func team_advance(delta: float, visitors: Array, viewer_feet: Vector2) -> Dictionary:
+	var result := {"enter": false, "exit_side": 0, "leave": not visitors.is_empty(), "some_leave": false}
+	_visitor_feet = viewer_feet
+	_lamp_clock += delta
+	for v: Array in visitors:
+		var slot: int = v[0]
+		var feet: Vector2 = v[1]
+		var interact: bool = v[2]
+		var edge := interact and not bool(_held_by_slot.get(slot, true))
+		_held_by_slot[slot] = interact
+		if edge and door_available(feet):
+			_set_interior(true)
+			result["enter"] = true
+		elif edge and bell_available(feet):
+			_ring_now()
+	if interior and not result["enter"]:
+		for v: Array in visitors:
+			var local_x := to_local(v[1]).x
+			if local_x < LEFT_OUT_X:
+				result["exit_side"] = -1
+			elif local_x > DOOR_OUT_X:
+				result["exit_side"] = 1
+		if result["exit_side"] != 0:
+			_set_interior(false)
+	_tick_phase(delta)
+	for v: Array in visitors:
+		if at_return(v[1]):
+			result["some_leave"] = true
+		else:
+			result["leave"] = false
+	queue_redraw()
+	return result
+
+## Pieds de dedans, juste derrière le seuil, pour un équipier emmené par l'entrée.
+func inside_feet() -> Vector2:
+	return to_global(Vector2(DOOR_WEST_X + 6.0, FLOOR_Y))
+
+## Pieds de dehors, du côté par lequel l'équipe est sortie.
+func outside_feet(side: int) -> Vector2:
+	return to_global(Vector2(LEFT_OUT_X - 6.0 if side < 0 else DOOR_OUT_X + 6.0, FLOOR_Y))
+
+## État affiché chez l'invité (petit tableau dans l'instantané).
+func net_state() -> Array:
+	return [int(phase), rang, 1 if interior else 0, elapsed]
+
+var _net_seen := false
+
+func apply_net_state(state: Array, viewer_feet: Vector2) -> void:
+	if state.size() != 4:
+		return
+	_visitor_feet = viewer_feet
+	var next_rang := int(state[1])
+	if _net_seen and next_rang > rang:
+		_ring()
+	rang = next_rang
+	var next_phase := int(state[0]) as Phase
+	if next_phase == Phase.JOUR and (phase != Phase.JOUR or not _net_seen) and roots != null:
+		roots.set_deferred("disabled", true)
+	phase = next_phase
+	elapsed = float(state[3])
+	_set_interior(int(state[2]) == 1)
+	_net_seen = true
+	queue_redraw()
 
 func _ring() -> void:
 	var sound := AudioStreamPlayer2D.new()

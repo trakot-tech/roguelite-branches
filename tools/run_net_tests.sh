@@ -1109,6 +1109,13 @@ echo "== Scénario 79 : neuf combos, Faucheuse hôte puis Sabreur invité"
 PAIR_HOST_HERO=faucheuse PAIR_GUEST_HERO=sabreur run_pair 79_neuf_combos_fs 24832 neuf_combos --encounter=training
 fi
 
+if net_group b 80 81; then
+echo "== Scénario 80 : première expédition à deux (parcours réel, cabane, cloche sonnée par l'invité, retour de jour)"
+RUN_TIMEOUT=300 run_pair 80_cloche_duo 24834 cloche_duo --cloche-duo
+echo "== Scénario 81 : première expédition à deux sous 80 ms et 2 % de perte"
+RUN_TIMEOUT=300 run_pair 81_cloche_duo_lag 24835 cloche_duo --cloche-duo --lag=80 --loss=0.02
+fi
+
 [[ "$mode" == --list ]] && exit 0
 
 if [ $FAIL -ne 0 ]; then

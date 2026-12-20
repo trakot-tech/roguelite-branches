@@ -241,6 +241,8 @@ func _ready() -> void:
 			_host_combo_sim.call_deferred()
 		"neuf_combos":
 			_host_nine_combos.call_deferred()
+		"cloche_duo":
+			_host_cloche_duo.call_deferred()
 		"mage_f4":
 			_host_mage_f4.call_deferred()
 		"host_guest_profile":
@@ -594,6 +596,7 @@ func client_view() -> Dictionary:
 		"corruption": arena.run_corruption(), "corruption_beasts": _corruption_beasts(),
 		"run": arena.run.duplicate(true), "cf": arena.conflict_view.duplicate(true), "fu": _client_faction_units(), "title": arena.hud.encounter_name, "my_relics": (lh.loadout.relics.duplicate() if lh != null else []), "my_loadout": (lh.loadout.to_net() if lh != null else []), "tier_bosses": _client_tier_boss_count(), "boss_factions": _client_boss_factions(), "my_hero": (lh.data.hero_id if lh != null else &""), "stbits": _client_status_bits(), "imp": _client_imprint(), "ehp": _client_enemy_hp(), "heal_used": _client_heal_used(), "grunt_bits": _client_grunt_bits(), "map": map_view(), "npcs": _npc_view(), "talk": _talk_view(), "boss_hp": arena.tier_boss.health.hp if is_instance_valid(arena.tier_boss) else (_client_boss_hp()), "gz": _client_geolier_zones(), "xp": _profile_xp(), "mage_pa": _mage_remote_path()}
 	view["jr"] = Juice.replays
+	view["cloche"] = _cloche_view()
 	view["spk"] = ImpactSparks.requests
 	if scenario == "cb07_mode_c":
 		var pilot := _has_arg("--cb07-expect-pilot")
@@ -1272,6 +1275,22 @@ func _profile_xp() -> int:
 		for k: Variant in arena.profile.progress.get("heroes", {}):
 			total += int(arena.profile.progress["heroes"][k].get("xp", 0))
 	return total
+
+
+## Première expédition vue par l'invité (ses propres nœuds).
+func _cloche_view() -> Dictionary:
+	var cab: ExpeditionCloche = arena._cabane if is_instance_valid(arena._cabane) else null
+	var pred_visible := false
+	var preds := 0
+	for n: Node in arena.actors.get_children():
+		if n is CabanePredateur and not n.is_queued_for_deletion():
+			preds += 1
+			pred_visible = pred_visible or (n as CanvasItem).visible
+	return {"actif": arena._cloche_essai_actif(), "jour": arena._cloche_jour, "rock": arena._expedition_rock_exit(),
+		"cabane": cab != null, "interior": cab.interior if cab != null else false,
+		"phase": int(cab.phase) if cab != null else -1, "rang": cab.rang if cab != null else 0,
+		"preds": preds, "pred_visible": pred_visible, "hint": arena.gate_hint,
+		"roots_off": cab != null and cab.roots != null and cab.roots.disabled}
 
 
 func _client_types() -> Dictionary:
@@ -8434,6 +8453,108 @@ func _host_nine_combos() -> void:
 			if by_hero.has(key):
 				check(by_hero[key] == amounts, "Neuf combos %s : mêmes contacts que joué par l'autre pair (%s)" % [label, by_hero[key]])
 			by_hero[key] = amounts
+	c_quit.rpc_id(net._guest_peer, 0)
+	await wait_s(0.5)
+	_finish(0 if _failed == 0 else 1)
+
+
+# --- Première expédition à deux (décision du joueur, 20/12) ---------------------------------
+## Parcours réel imposé (--cloche-duo) : Refuge de nuit, chute dans le puits, corde jusqu'à la lisière,
+## cabane ouverte par l'invité, Charognard, cloche sonnée par l'invité, aube et retour de jour ensemble.
+func _host_cloche_duo() -> void:
+	_timeout = 240.0
+	host_hero().use_device_input = false
+	var connected := await wait_until(net.guest_connected, 20.0)
+	check(connected, "Cloche à deux : invité connecté")
+	if not connected:
+		_finish(1)
+		return
+	await wait_s(1.2 + net.sim_latency_ms / 500.0)
+	check(arena.refuge_bourg_active and arena._cloche_essai_actif() and not arena._cloche_jour,
+		"Cloche à deux : Refuge bourg de nuit chez l'hôte, expédition active")
+	var v := await report_until(func(view: Dictionary) -> bool:
+		return view.get("cloche", {}).get("actif", false), 6.0)
+	check(not v.is_empty() and not v["cloche"]["jour"], "Cloche à deux : l'invité reçoit l'expédition et la nuit")
+	# Puits : chute de l'équipe.
+	check(arena._enter_puits_by_fall(), "Cloche à deux : l'équipe tombe dans le puits")
+	var inside_puits := await wait_until(func() -> bool: return arena.encounter == PuitsCloisons.ID, 6.0)
+	v = await report_until(func(view: Dictionary) -> bool:
+		return view.get("enc") == PuitsCloisons.ID and view.get("cloche", {}).get("rock", false), 8.0)
+	check(inside_puits and not v.is_empty(), "Cloche à deux : les deux instances dans Cloisons, cheminée ouverte chez l'invité")
+	# Corde : les deux héros en haut, Haut maintenu (l'invité par son vrai canal d'entrée).
+	await wait_s(0.6)
+	for h: Hero in [host_hero(), guest_hero()]:
+		h.global_position = Vector2(PuitsCloisons.ROPE_X, TestArena.EXPEDITION_ROPE_SPLICE_Y + 12.0)
+		h.velocity = Vector2.ZERO
+		h.rope = PuitsCloisons.ROPE
+		h.on_rope = true
+	host_hero().intent.aim = Vector2(0, -1)
+	client_intent({"aim": Vector2(0, -1)})
+	var crossed := await wait_until(func() -> bool: return arena.encounter == BiomeLayout.FORET_ENTRY, 6.0)
+	host_hero().intent.aim = Vector2.ZERO
+	client_intent({"aim": Vector2.ZERO})
+	check(crossed, "Cloche à deux : Haut maintenu par les deux grimpeurs mène à la lisière sans lâcher la corde")
+	if not crossed:
+		print("NET mesure cloche corde hote=%s invite=%s" % [host_hero().global_position, guest_hero().global_position])
+		arena._enter_foret_by_rope()
+		await wait_until(func() -> bool: return arena.encounter == BiomeLayout.FORET_ENTRY, 4.0)
+	v = await report_until(func(view: Dictionary) -> bool:
+		return view.get("enc") == BiomeLayout.FORET_ENTRY and view.get("cloche", {}).get("cabane", false), 8.0)
+	check(not v.is_empty() and v["cloche"]["preds"] == 1 and not v["cloche"]["pred_visible"],
+		"Cloche à deux : cabane montée chez l'invité, Charognard reçu et caché dehors")
+	check(is_instance_valid(arena._cabane) and arena.gates.is_empty(),
+		"Cloche à deux : la lisière ne lance aucun chef régional")
+	if not is_instance_valid(arena._cabane):
+		_finish(1)
+		return
+	# L'invité ouvre la cabane : l'équipe entre ensemble.
+	await wait_s(1.0)
+	var cab: ExpeditionCloche = arena._cabane
+	place(host_hero(), ExpeditionCloche.FISSURE_X, 1)
+	var door := cab.to_global(Vector2(ExpeditionCloche.DOOR_WEST_X, ExpeditionCloche.FLOOR_Y))
+	place(guest_hero(), door.x, 1)
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	client_intent({"interact_held": true})
+	var entered := await wait_until(func() -> bool: return cab.interior, 3.0)
+	client_intent({"interact_held": false})
+	var host_local := cab.to_local(host_hero().global_position).x
+	check(entered and host_local >= ExpeditionCloche.LEFT_OUT_X and host_local <= ExpeditionCloche.DOOR_OUT_X,
+		"Cloche à deux : l'invité ouvre la porte, l'hôte entre avec lui (une seule pièce)")
+	v = await report_until(func(view: Dictionary) -> bool:
+		return view.get("cloche", {}).get("interior", false) and view["cloche"].get("pred_visible", false), 4.0)
+	check(not v.is_empty(), "Cloche à deux : intérieur et Charognard affichés chez l'invité")
+	# Le Charognard tombe (dégâts de recette côté hôte) ; l'invité voit la mort.
+	var foe: Enemy = cab.foe
+	if is_instance_valid(foe):
+		foe.receive_hit(DamageInfo.make(foe.health.max_hp * 4, &"cloche_duo_fixture"), null)
+	var won := await wait_until(func() -> bool: return cab.phase == ExpeditionCloche.Phase.CLOCHE, 3.0)
+	check(won, "Cloche à deux : Charognard vaincu, la cloche attend")
+	# L'invité sonne.
+	var bell := cab.to_global(Vector2(ExpeditionCloche.BELL_X, ExpeditionCloche.FLOOR_Y))
+	place(guest_hero(), bell.x, 1)
+	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	client_intent({"interact_held": true})
+	var rang := await wait_until(func() -> bool: return cab.rang == 1, 3.0)
+	client_intent({"interact_held": false})
+	check(rang and arena._cloche_ever_rang, "Cloche à deux : l'invité sonne la cloche, l'hôte enregistre la sonnerie")
+	v = await report_until(func(view: Dictionary) -> bool: return view.get("cloche", {}).get("rang", 0) == 1, 4.0)
+	check(not v.is_empty(), "Cloche à deux : la sonnerie est vue chez l'invité")
+	var day := await wait_until(func() -> bool: return cab.phase == ExpeditionCloche.Phase.JOUR, ExpeditionCloche.SUNRISE_SECONDS + 3.0)
+	v = await report_until(func(view: Dictionary) -> bool:
+		return view.get("cloche", {}).get("jour", false) and view["cloche"].get("roots_off", false), 5.0)
+	check(day and arena._cloche_jour and not v.is_empty(), "Cloche à deux : aube puis jour, racines retirées chez les deux")
+	# Retour : un seul héros aux racines attend l'autre, puis l'équipe rentre de jour.
+	var back := Vector2(ExpeditionCloche.RETURN_X - 12.0, ExpeditionCloche.FLOOR_Y)
+	place(host_hero(), back.x, -1)
+	place(guest_hero(), cab.to_global(Vector2(ExpeditionCloche.BELL_X, ExpeditionCloche.FLOOR_Y)).x, 1)
+	await wait_s(0.6)
+	check(arena.encounter == BiomeLayout.FORET_ENTRY and arena.gate_hint == TestArena.ROPE_RETURN_HINT,
+		"Cloche à deux : le retour attend toute l'équipe")
+	place(guest_hero(), back.x, -1)
+	var home := await wait_until(func() -> bool: return arena.encounter == SectorDefs.START, 8.0)
+	v = await report_until(func(view: Dictionary) -> bool:
+		return view.get("enc") == SectorDefs.START and view.get("cloche", {}).get("jour", false), 8.0)
+	check(home and arena._cloche_jour and not v.is_empty(), "Cloche à deux : retour ensemble au Refuge, de jour chez les deux")
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)
