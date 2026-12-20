@@ -195,6 +195,7 @@ func at_return(feet: Vector2) -> bool:
 # --- Jeu à deux (décision du joueur, 20/12) : l'hôte seul fait avancer la cabane ---------------------------
 ## L'intérieur est une seule pièce pour l'équipe : entrer ou sortir y emmène les deux héros (l'arène les replace).
 var _held_by_slot: Dictionary = {}
+const TEAM_FAR_OUT := 64.0
 
 ## visitors : [[emplacement, pieds, interaction maintenue]] des héros présents et vivants.
 ## Retour : {"enter": bool, "exit_side": -1|0|1, "leave": toute l'équipe au retour, "some_leave": au moins un}.
@@ -214,12 +215,18 @@ func team_advance(delta: float, visitors: Array, viewer_feet: Vector2) -> Dictio
 		elif edge and bell_available(feet):
 			_ring_now()
 	if interior and not result["enter"]:
+		# À deux : on sort quand toute l'équipe est dehors, ou quand un héros s'éloigne franchement
+		# (un recul de coup près du passage ne vide jamais la pièce de l'équipier).
+		var all_out := not visitors.is_empty()
 		for v: Array in visitors:
 			var local_x := to_local(v[1]).x
-			if local_x < LEFT_OUT_X:
-				result["exit_side"] = -1
-			elif local_x > DOOR_OUT_X:
-				result["exit_side"] = 1
+			var gap := maxf(LEFT_OUT_X - local_x, local_x - DOOR_OUT_X)
+			if gap <= 0.0:
+				all_out = false
+			elif gap >= TEAM_FAR_OUT:
+				result["exit_side"] = -1 if local_x < LEFT_OUT_X else 1
+		if all_out and result["exit_side"] == 0:
+			result["exit_side"] = -1 if to_local(visitors[0][1]).x < LEFT_OUT_X else 1
 		if result["exit_side"] != 0:
 			_set_interior(false)
 	_tick_phase(delta)

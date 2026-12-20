@@ -119,8 +119,10 @@ func _cloche_apply_flags(state: Variant) -> void:
 
 func _cloche_apply_remote(state: Variant) -> void:
 	var arr: Array = state if state is Array else []
-	if arr.size() < 3 or not arr[2] is Array or not is_instance_valid(_cabane) or encounter != BiomeLayout.FORET_ENTRY:
+	if arr.size() < 3 or not arr[2] is Array or encounter != BiomeLayout.FORET_ENTRY or _client_loading:
 		return
+	if not is_instance_valid(_cabane):
+		_mount_cabane_view()  # l'invité monte le décor dès que l'hôte annonce la cabane (acteurs par l'instantané)
 	var h := local_hero()
 	_cabane.apply_net_state(arr[2], h.global_position if h != null else Vector2(INF, INF))
 	for node: Node in actors.get_children():
@@ -212,6 +214,14 @@ func _cloche_team_step(delta: float) -> bool:
 	elif result["some_leave"]:
 		gate_hint = ROPE_RETURN_HINT
 	return true
+
+func _mount_cabane_view() -> void:
+	_cabane = ExpeditionCloche.new()
+	_cabane.name = "ExpeditionCloche"
+	_cabane.position.x = ExpeditionCloche.CABANE_SHIFT
+	level.add_child(_cabane)
+	_mount_expedition_fissure(EXPEDITION_SPLICE_FORET_ANCHOR, false)
+	_cabane.bind_forest_views(level)
 
 func _cloche_move_hero(h: Hero, feet: Vector2) -> void:
 	h.global_position = feet
@@ -2562,12 +2572,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	for pos: Vector2 in def["dummies"]:
 		_spawn(REFUGE_DUMMY_SCENE if def.get("bourg", false) else DUMMY_SCENE, pos)
 	if intro_cabane:
-		_cabane = ExpeditionCloche.new()
-		_cabane.name = "ExpeditionCloche"
-		_cabane.position.x = ExpeditionCloche.CABANE_SHIFT
-		level.add_child(_cabane)
-		_mount_expedition_fissure(EXPEDITION_SPLICE_FORET_ANCHOR, false)
-		_cabane.bind_forest_views(level)
+		_mount_cabane_view()
 		if not _is_remote_view():  # chez l'invité, le Charognard et le loup arrivent par l'instantané
 			_cabane.mount_predator(actors)
 			_expedition_approach = _spawn_expedition_mob(&"loup", EXPEDITION_WOLF_FEET)
