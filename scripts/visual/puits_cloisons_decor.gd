@@ -13,6 +13,7 @@ var _t: float = 0.0
 ## Éclaboussure en cours (secondes restantes) : réservée à un futur branchement sur les héros.
 var splash: float = 0.0
 var draw_rope: bool = true
+var rock_exit: bool = false
 
 
 func _ready() -> void:
@@ -127,7 +128,9 @@ func _decor(r: Rect2) -> void:
 			var k2: float = fposmod(t * (0.14 + float(i % 3) * 0.035) + i * 0.213, 1.0)
 			var q: Vector2 = (p + Vector2(float((i * 17) % 47) - 21.0 + sin(i + t) * 3.0, 14.0 - k2 * 51.0)).round()
 			draw_rect(Rect2(q, Vector2(1, 1)), Color(0.88, 0.68, 0.38, 0.15 + k2 * 0.14))
-	if r.grow(64.0).intersects(Rect2(2095, 45, 87, 440)):
+	if rock_exit:
+		_draw_rock_exit(r)
+	elif r.grow(64.0).intersects(Rect2(2095, 45, 87, 440)):
 		_glow(Vector2(2150, 70), 57.0, Color(0.60, 0.78, 0.48, 0.071))
 		_quad("arc", Rect2(2076, 3, 68, 124), Color(0.59, 0.63, 0.48, 0.95))
 		draw_colored_polygon(PackedVector2Array([Vector2(2168, -14), Vector2(2217, -13), Vector2(2228, 62), Vector2(2186, 65)]), Color(0.61, 0.72, 0.52, 0.15))
@@ -146,3 +149,15 @@ func _decor(r: Rect2) -> void:
 			var x3: float = 2183.0 + float(i * 3)
 			var points := PackedVector2Array([Vector2(x3, 20.0), Vector2(x3 - 4.0 + float(i), 55.0), Vector2(x3 + sin(i + t) * 1.3, 82.0 + float(i % 3) * 8.0)])
 			draw_polyline(points, Color("#666748"), 1.0)
+
+## La variante solo conserve la vraie corde, sans arche ni margelle.
+func _draw_rock_exit(view: Rect2) -> void:
+	var top := Vector2(PuitsCloisons.ROPE_X, PuitsCloisons.ROPE.position.y) - PuitsCloisons.OFFSET
+	var foot := PuitsCloisons.ROPE.end.y - PuitsCloisons.OFFSET.y
+	if draw_rope and view.grow(64.0).intersects(Rect2(top - Vector2(16, 230), Vector2(32, foot - top.y + 250))):
+		# La corde continue au-delà du cadre, dans la même ouverture que la collision.
+		var highest := -PuitsCloisons.OFFSET.y - 60.0
+		draw_line(Vector2(top.x, highest), Vector2(top.x, foot), Color("#35302a"), 3)
+		draw_line(Vector2(top.x-1, highest), Vector2(top.x-1, foot), Color("#9b895d"), 1.0)
+		for y: int in range(int(highest)+2, int(foot), 8):
+			draw_line(Vector2(top.x - 2, y + 2), Vector2(top.x + 1, y), Color("#796349"), 1.0)

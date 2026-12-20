@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inventorie chaque fichier sous art/, y compris les métadonnées et archives."""
+"""Inventorie chaque fichier sous art/, y compris les métadonnées et archives, et le son de la cloche."""
 import argparse
 from pathlib import Path
 import re
@@ -13,6 +13,18 @@ RULES = [
      "Pixel art vectoriel original, cadres sur la grille native et masques associés · tools/gen_cb18_corde.py"),
     (r"refuge/sol_raccord\.png", "Raccord généré à partir de refuge/physical.png (GPT de Bobby) → tools/gen_refuge_raccord_sol.gd"),
     (r"refuge/puits_roche_recadre\.png", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 · recadrage 108 × 160 (532, 560) de puits_roche.png"),
+    (r"refuge/day/jour_(0[0-9]|1[01])\.png",
+     "Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/"),
+    (r"expedition/cabane_facade\.png",
+     "Façade créée pour Branches · 4c9fb09, b75dac2 · ouverture locale par ImageGen, recomposée dans la façade, ed1d550"),
+    (r"expedition/cabane_sonneur\.png",
+     "Décor intérieur de la cabane du sonneur créé pour Branches · 68f1db5"),
+    (r"expedition/lisiere_(nuit\.webp|racine\.png)",
+     "Fond nocturne et racine d’ancrage créés pour la sortie des Puits · e542ddb"),
+    (r"expedition/lisiere_(sol\.webp|tronc\.png)",
+     "Sol et tronc séparés pour le raccord de lisière de Branches · 4c9fb09"),
+    (r"expedition/predateur/(charognard_atlas|sonneur)\.png",
+     "Sprites distincts du Charognard et du sonneur, créés pour Branches · 68f1db5"),
     (r"refuge/.*", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17"),
     (r"decor/puits_cloisons/.*", "Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17"),
     (r"environment/organica/cb51_tendon_detail\.png", "Pixel art original : détail et animation du tendon CB51 → tools/gen_cb51_tendon_detail.py"),
@@ -121,6 +133,20 @@ def render():
             if origin == "Origine à documenter":
                 unknown.append(f"art/{rel}")
             lines.append(f"| `art/{rel}` | {origin} | {license_or_type} |")
+    lines.extend(["", "## Son de la cloche", "",
+                  "Le tintement est une synthèse propre au projet ; la licence des images ne s’applique pas à l’audio.", "",
+                  "| Fichier | Origine | Licence ou type |", "| --- | --- | --- |"])
+    for filename, origin, kind in (
+        ("expedition_cloche.wav",
+         "Synthèse originale par résonances amorties · tools/gen_expedition_cloche.py · WAV mono, 24 kHz, 2,7 s",
+         "Création du projet ; aucun échantillon tiers"),
+        ("expedition_cloche.wav.import",
+         "Fiche d’import Godot de `expedition_cloche.wav`", "Métadonnées"),
+    ):
+        rel = f"audio/{filename}"
+        if not (ROOT / rel).is_file():
+            unknown.append(rel)
+        lines.append(f"| `{rel}` | {origin} | {kind} |")
     return "\n".join(lines) + "\n", unknown
 
 

@@ -1176,7 +1176,9 @@ func _send_relay() -> void:
 	var peer: int = net._guest_peer
 	# Passe par la latence/perte simulée de l'hôte, comme un instantané : le bot de l'invité
 	# subit le délai de perception (hôte → invité) PLUS le délai d'entrée (invité → hôte).
-	net._emit(func() -> void: c_relay.rpc_id(peer, data), true)
+	net._emit(func() -> void:
+		if peer == net._guest_peer and multiplayer.get_peers().has(peer):
+			c_relay.rpc_id(peer, data), true)
 	it.clear_edges()
 
 
@@ -1319,8 +1321,11 @@ func _host_route(route: String, cut: bool = false, legacy_resume: bool = false) 
 		if sector == SectorDefs.LAIR:
 			victory_ms[0] = Time.get_ticks_msec() - start_ms)
 	arena.sector_entered.connect(func(sector: StringName, entry: String) -> void:
-		var at: Vector2 = SectorDefs.SECTORS[sector]["entries"][entry]
-		var ok: bool = arena.heroes.size() == 2
+		# Le retour d'une reprise historique charge le Refuge bourg, pas l'ancien
+		# décor de 960 px. Utiliser l'ancre prévue par la définition réellement chargée.
+		var entries: Dictionary = arena.sector_def().get("entries", {})
+		var at: Vector2 = entries.get(entry, Vector2.INF)
+		var ok: bool = at.is_finite() and arena.heroes.size() == 2
 		for h: Hero in arena.present_heroes():
 			ok = ok and h.global_position.distance_to(at) < 40.0
 		var elapsed: int = Time.get_ticks_msec() - start_ms
@@ -2031,7 +2036,7 @@ func _host_progression() -> void:
 				if point.distance_to(detonation_at) <= 48.0:
 					return true
 		return false, 3.0)
-	check(not fv.is_empty(), "Synergie : le signe visuel de la detonation est affiche chez l'invite")
+	check(not fv.is_empty(), "Synergie : une nouvelle detonation reelle a ete affichee chez l'invite durant cette visite")
 	# Changement de héros demandé par l'invité via le réseau : refusé en expédition, accepté au refuge.
 	arena.load_sector(&"a1")
 	await wait_s(0.5 + net.sim_latency_ms / 500.0)
@@ -3008,7 +3013,8 @@ func map_view() -> Dictionary:
 		"dfp": MapPool.def_fingerprint(d) if d.has("terrain") and not arena.coop_biomes_active else "", "blocks": hash("|".join(rects)), "nblocks": rects.size(),
 		"gates": gate_rects, "finds": finds, "types": _client_types(), "loading": arena._client_loading, "failed": arena.client_load_failed, "intent_move": net.local_intent.move,
 		"hero_frozen": lh != null and lh.process_mode == Node.PROCESS_MODE_DISABLED, "req": net.grids_requested, "recv": net.grids_received,
-		"ignored": net.grid_ignored_by.duplicate(), "refused": net.grids_refused, "sv": arena._client_sector_version, "banner": arena.hud.banner}
+		"ignored": net.grid_ignored_by.duplicate(), "refused": net.grids_refused, "sv": arena._client_sector_version,
+		"announced_visit": arena._client_announced_visit, "banner": arena.hud.banner}
 
 
 ## Compare la carte de l'hôte (cette instance) à ce que l'invité rapporte.
@@ -3106,14 +3112,22 @@ func _host_j8map() -> void:
 			v = await _guest_map_ready(20.0)
 		"prefirst":
 			check(await wait_until(func() -> bool: return net.grid_requests_accepted >= 1, 10.0), "%s : la requete de grille de l'invite est arrivee (reponse retardee)" % label)
-			net.test_hold_snapshots(2600)  # l'invite n'aura AUCUN instantane de la nouvelle visite avant l'arrivee de la reponse perimee
+			var old_visit: int = arena.sector_version
+			net.test_hold_snapshots(15000)
 			arena.load_sector(arena.encounter)
-			await wait_s(0.5)
-			v = await report()
+			var announced_visit: int = arena.sector_version
+			v = await report_until(func(view: Dictionary) -> bool:
+				var m: Dictionary = view.get("map", {})
+				return int(m.get("announced_visit", -1)) == announced_visit and int(m.get("sv", -1)) == old_visit, 4.0)
 			_check_waiting(label + " [avant le 1er instantane de la nouvelle visite]", v)
+			v = await report_until(func(view: Dictionary) -> bool:
+				var m: Dictionary = view.get("map", {})
+				return int(m.get("announced_visit", -1)) == announced_visit and int(m.get("sv", -1)) == old_visit \
+					and int(m.get("ignored", {}).get("announced", 0)) >= 1, 6.0)
+			check(announced_visit == old_visit + 1 and not v.is_empty(),
+				"%s : reponse perimee rejetee par annonce fiable, avant tout instantane de la nouvelle visite" % label)
+			net.test_hold_snapshots(0)
 			v = await _guest_map_ready(30.0)
-			var mp: Dictionary = v.get("map", {})
-			check(int((mp.get("ignored", {}) as Dictionary).get("announced", 0)) >= 1, "%s : reponse perimee recue AVANT l'instantane de la nouvelle visite, ignoree car la visite est annoncee en fiable (%s ; demandes %d, recues %d, refus hote %d)" % [label, mp.get("ignored", {}), int(mp.get("req", 0)), int(mp.get("recv", 0)), net.grids_refused])
 		"diverge", "late", "tamper":
 			check(await wait_until(func() -> bool: return net.grid_requests_accepted >= 1, 10.0), "%s : la requete de grille de l'invite est arrivee" % label)
 			await wait_s(0.3)
@@ -3552,6 +3566,41 @@ func _host_pnj_cut() -> void:
 
 
 class CoopDoorBot extends HeroBot:
+	# La géométrie du Bourg est construite en polygones, absents du graphe
+	# rectangulaire historique du bot. Pour la route de la Forêt, franchir le
+	# puits avec les mêmes commandes que le joueur : une margelle à la fois.
+	var _well_landing_x: float = NAN
+
+	func _go_to(goal: Vector2, delta: float) -> void:
+		if nav_arena.encounter != SectorDefs.START or not nav_arena.sector_def().get("bourg", false):
+			_well_landing_x = NAN
+			super._go_to(goal, delta)
+			return
+		var p := hero.global_position
+		var center: float = RefugeBourg.WELL_X
+		var rim: float = (RefugeBourg.WELL_OPEN + RefugeBourg.WELL_OUTER) * 0.5
+		if not is_nan(_well_landing_x):
+			if hero.is_on_floor() and _jump_hold <= 0.0:
+				_well_landing_x = NAN
+			else:
+				var dx: float = _well_landing_x - p.x
+				_out.move = clampf(dx / 6.0, -1.0, 1.0) if absf(dx) > 2.0 else 0.0
+				last_action = "navigation (saut du puits)"
+				return
+		var direction: float = signf(goal.x - center)
+		var side: float = (p.x - center) * direction
+		if absf(goal.x - center) > RefugeBourg.WELL_OUTER and side < 0.0 \
+				and absf(p.x - center) <= RefugeBourg.WELL_OUTER + 24.0 and hero.is_on_floor():
+			if p.y > RefugeBourg.RIM_Y + 5.0:
+				_well_landing_x = center - direction * rim
+			else:
+				_well_landing_x = center + direction * rim
+			_out.move = direction
+			_jump()
+			last_action = "navigation (saut du puits)"
+			return
+		super._go_to(goal, delta)
+
 	func _navigate(delta: float) -> void:
 		super._navigate(delta)
 		if nav_arena.in_organica_rooms() and last_action == "attend (sortie)":

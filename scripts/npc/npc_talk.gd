@@ -280,7 +280,15 @@ func open_with(npc: NpcActor) -> bool:
 		return false
 	var slot: int = h.player_slot
 	var boxes: Array[String] = []
-	if npc.npc_id == &"vernelle" and arena.encounter == SectorDefs.START and arena.profile.retenue_note \
+	if npc.npc_id == &"vernelle" and arena.encounter == SectorDefs.START \
+			and arena.refuge_bourg_active and arena._cloche_essai_actif():
+		line_id = "vernelle.essai_cloche.retour" if arena._cloche_jour else "vernelle.essai_cloche.depart"
+		boxes = NpcLines.boxes(line_id)
+	elif npc.npc_id == &"forgeronne" and arena.encounter == SectorDefs.START \
+			and arena.refuge_bourg_active and arena._cloche_essai_actif() and not arena._cloche_jour:
+		line_id = "forgeronne.essai_cloche.depart"
+		boxes = NpcLines.boxes(line_id)
+	elif npc.npc_id == &"vernelle" and arena.encounter == SectorDefs.START and arena.profile.retenue_note \
 			and (arena.biome_run or arena.coop_biomes_active):
 		line_id = "vernelle.retenue.releve"
 		boxes = NpcLines.boxes(line_id)

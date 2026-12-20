@@ -87,6 +87,10 @@ static func play(id: StringName, pitch: float = 1.0) -> void:
 func _play(id: StringName, pitch: float) -> void:
 	if id == &"puits_chains" and not _streams.has(id):
 		_streams[id] = _synth(PUITS_CHAINS)
+	if id == &"expedition_rope_grip" and not _streams.has(id):
+		_streams[id] = _synth(["noise_sweep", 750.0, 115.0, 0.075, 0.13, 1.0])
+	if id == &"expedition_rope_land" and not _streams.has(id):
+		_streams[id] = _synth(["noise_sweep", 420.0, 95.0, 0.09, 0.19, 1.0])
 	if not _streams.has(id):
 		return
 	var now: float = Time.get_ticks_msec() / 1000.0

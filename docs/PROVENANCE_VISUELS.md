@@ -230,6 +230,22 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/environment/repaire/tiles.png.import` | Fiche d’import Godot de `environment/repaire/tiles.png` | Métadonnées |
 | `art/environment/title.png` | Génération ChatGPT / ImageGen → tools/gen_environment.py | [CC BY 4.0](../art/LICENSE.md) |
 | `art/environment/title.png.import` | Fiche d’import Godot de `environment/title.png` | Métadonnées |
+| `art/expedition/cabane_facade.png` | Façade créée pour Branches · 4c9fb09, b75dac2 · ouverture locale par ImageGen, recomposée dans la façade, ed1d550 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/expedition/cabane_facade.png.import` | Fiche d’import Godot de `expedition/cabane_facade.png` | Métadonnées |
+| `art/expedition/cabane_sonneur.png` | Décor intérieur de la cabane du sonneur créé pour Branches · 68f1db5 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/expedition/cabane_sonneur.png.import` | Fiche d’import Godot de `expedition/cabane_sonneur.png` | Métadonnées |
+| `art/expedition/lisiere_nuit.webp` | Fond nocturne et racine d’ancrage créés pour la sortie des Puits · e542ddb | [CC BY 4.0](../art/LICENSE.md) |
+| `art/expedition/lisiere_nuit.webp.import` | Fiche d’import Godot de `expedition/lisiere_nuit.webp` | Métadonnées |
+| `art/expedition/lisiere_racine.png` | Fond nocturne et racine d’ancrage créés pour la sortie des Puits · e542ddb | [CC BY 4.0](../art/LICENSE.md) |
+| `art/expedition/lisiere_racine.png.import` | Fiche d’import Godot de `expedition/lisiere_racine.png` | Métadonnées |
+| `art/expedition/lisiere_sol.webp` | Sol et tronc séparés pour le raccord de lisière de Branches · 4c9fb09 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/expedition/lisiere_sol.webp.import` | Fiche d’import Godot de `expedition/lisiere_sol.webp` | Métadonnées |
+| `art/expedition/lisiere_tronc.png` | Sol et tronc séparés pour le raccord de lisière de Branches · 4c9fb09 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/expedition/lisiere_tronc.png.import` | Fiche d’import Godot de `expedition/lisiere_tronc.png` | Métadonnées |
+| `art/expedition/predateur/charognard_atlas.png` | Sprites distincts du Charognard et du sonneur, créés pour Branches · 68f1db5 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/expedition/predateur/charognard_atlas.png.import` | Fiche d’import Godot de `expedition/predateur/charognard_atlas.png` | Métadonnées |
+| `art/expedition/predateur/sonneur.png` | Sprites distincts du Charognard et du sonneur, créés pour Branches · 68f1db5 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/expedition/predateur/sonneur.png.import` | Fiche d’import Godot de `expedition/predateur/sonneur.png` | Métadonnées |
 | `art/fonts/POLICES.md` | Documentation du dépôt | Documentation |
 | `art/fonts/_sources/.gdignore` | Marqueur Godot pour les planches sources | Métadonnées |
 | `art/fonts/_sources/texte.txt` | Grilles originales de la police Taille d’Eau · art/fonts/POLICES.md | [CC BY 4.0](../art/LICENSE.md) |
@@ -422,6 +438,30 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/props/water_reserve.png.import` | Fiche d’import Godot de `props/water_reserve.png` | Métadonnées |
 | `art/refuge/ambiance_glow.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/refuge/branches_wordmark_epique.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_00.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_00.png.import` | Fiche d’import Godot de `refuge/day/jour_00.png` | Métadonnées |
+| `art/refuge/day/jour_01.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_01.png.import` | Fiche d’import Godot de `refuge/day/jour_01.png` | Métadonnées |
+| `art/refuge/day/jour_02.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_02.png.import` | Fiche d’import Godot de `refuge/day/jour_02.png` | Métadonnées |
+| `art/refuge/day/jour_03.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_03.png.import` | Fiche d’import Godot de `refuge/day/jour_03.png` | Métadonnées |
+| `art/refuge/day/jour_04.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_04.png.import` | Fiche d’import Godot de `refuge/day/jour_04.png` | Métadonnées |
+| `art/refuge/day/jour_05.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_05.png.import` | Fiche d’import Godot de `refuge/day/jour_05.png` | Métadonnées |
+| `art/refuge/day/jour_06.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_06.png.import` | Fiche d’import Godot de `refuge/day/jour_06.png` | Métadonnées |
+| `art/refuge/day/jour_07.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_07.png.import` | Fiche d’import Godot de `refuge/day/jour_07.png` | Métadonnées |
+| `art/refuge/day/jour_08.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_08.png.import` | Fiche d’import Godot de `refuge/day/jour_08.png` | Métadonnées |
+| `art/refuge/day/jour_09.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_09.png.import` | Fiche d’import Godot de `refuge/day/jour_09.png` | Métadonnées |
+| `art/refuge/day/jour_10.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_10.png.import` | Fiche d’import Godot de `refuge/day/jour_10.png` | Métadonnées |
+| `art/refuge/day/jour_11.png` | Douze plans jour du Refuge repris à l’identique · 7f1bff7 · handoff/2026-12-17/refuge-premiere-arrivee/art/ | [CC BY 4.0](../art/LICENSE.md) |
+| `art/refuge/day/jour_11.png.import` | Fiche d’import Godot de `refuge/day/jour_11.png` | Métadonnées |
 | `art/refuge/forge_pose_0.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/refuge/forge_pose_1.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
 | `art/refuge/forge_pose_2.png` | Génération ChatGPT (GPT de Bobby) pour Branches · handoff/2026-12-17 | [CC BY 4.0](../art/LICENSE.md) |
@@ -478,3 +518,12 @@ Les mentions « à confirmer » signalent les étapes dont la provenance reste �
 | `art/vfx/sab_hit.png.import` | Fiche d’import Godot de `vfx/sab_hit.png` | Métadonnées |
 | `art/vfx/sab_slam.png` | PixelFX 0.3.1 (patch-gg, commit 5294518), palettes et découpes de Branches → tools/vfx/bake_pixelfx.mjs | MIT (© Patch ; parts © Hugo Duprez, © rehan-remade) · THIRD_PARTY_LICENSES.txt |
 | `art/vfx/sab_slam.png.import` | Fiche d’import Godot de `vfx/sab_slam.png` | Métadonnées |
+
+## Son de la cloche
+
+Le tintement est une synthèse propre au projet ; la licence des images ne s’applique pas à l’audio.
+
+| Fichier | Origine | Licence ou type |
+| --- | --- | --- |
+| `audio/expedition_cloche.wav` | Synthèse originale par résonances amorties · tools/gen_expedition_cloche.py · WAV mono, 24 kHz, 2,7 s | Création du projet ; aucun échantillon tiers |
+| `audio/expedition_cloche.wav.import` | Fiche d’import Godot de `expedition_cloche.wav` | Métadonnées |
