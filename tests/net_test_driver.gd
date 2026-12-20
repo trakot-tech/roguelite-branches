@@ -8461,6 +8461,15 @@ func _host_nine_combos() -> void:
 # --- Première expédition à deux (décision du joueur, 20/12) ---------------------------------
 ## Parcours réel imposé (--cloche-duo) : Refuge de nuit, chute dans le puits, corde jusqu'à la lisière,
 ## cabane ouverte par l'invité, Charognard, cloche sonnée par l'invité, aube et retour de jour ensemble.
+func _cloche_trace(step: String, view: Dictionary) -> void:
+	var cab: ExpeditionCloche = arena._cabane if is_instance_valid(arena._cabane) else null
+	var info := "enc=%s" % arena.encounter
+	if cab != null:
+		info += " int=%s ph=%d rang=%d hote_local=%.1f invite_local=%.1f" % [cab.interior, int(cab.phase), cab.rang,
+			cab.to_local(host_hero().global_position).x, cab.to_local(guest_hero().global_position).x]
+	print("NET mesure cloche %s : %s | invite=%s types=%s" % [step, info, view.get("cloche", {}), view.get("types", {})])
+
+
 func _host_cloche_duo() -> void:
 	_timeout = 240.0
 	host_hero().use_device_input = false
@@ -8502,6 +8511,7 @@ func _host_cloche_duo() -> void:
 		return view.get("enc") == BiomeLayout.FORET_ENTRY and view.get("cloche", {}).get("cabane", false), 8.0)
 	check(not v.is_empty() and v["cloche"]["preds"] == 1 and not v["cloche"]["pred_visible"],
 		"Cloche à deux : cabane montée chez l'invité, Charognard reçu et caché dehors")
+	_cloche_trace("lisiere", v if not v.is_empty() else await report())
 	check(is_instance_valid(arena._cabane) and arena.gates.is_empty(),
 		"Cloche à deux : la lisière ne lance aucun chef régional")
 	if not is_instance_valid(arena._cabane):
@@ -8523,6 +8533,7 @@ func _host_cloche_duo() -> void:
 	v = await report_until(func(view: Dictionary) -> bool:
 		return view.get("cloche", {}).get("interior", false) and view["cloche"].get("pred_visible", false), 4.0)
 	check(not v.is_empty(), "Cloche à deux : intérieur et Charognard affichés chez l'invité")
+	_cloche_trace("interieur", v if not v.is_empty() else await report())
 	# Le Charognard tombe (dégâts de recette côté hôte) ; l'invité voit la mort.
 	var foe: Enemy = cab.foe
 	if is_instance_valid(foe):
@@ -8537,6 +8548,7 @@ func _host_cloche_duo() -> void:
 	var rang := await wait_until(func() -> bool: return cab.rang == 1, 3.0)
 	client_intent({"interact_held": false})
 	check(rang and arena._cloche_ever_rang, "Cloche à deux : l'invité sonne la cloche, l'hôte enregistre la sonnerie")
+	_cloche_trace("cloche", await report())
 	v = await report_until(func(view: Dictionary) -> bool: return view.get("cloche", {}).get("rang", 0) == 1, 4.0)
 	check(not v.is_empty(), "Cloche à deux : la sonnerie est vue chez l'invité")
 	var day := await wait_until(func() -> bool: return cab.phase == ExpeditionCloche.Phase.JOUR, ExpeditionCloche.SUNRISE_SECONDS + 3.0)

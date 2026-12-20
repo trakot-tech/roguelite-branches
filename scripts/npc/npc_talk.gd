@@ -194,7 +194,8 @@ func update_proximity(h: Hero, delta: float) -> void:
 			npcs.append(node)
 	var ok: bool = _hero_ok(h)
 	# Un PNJ libéré (changement de salle) ne doit jamais être passé à halo_pick (argument typé).
-	if halo_npc != null and not is_instance_valid(halo_npc):
+	# (un objet libéré peut ne plus se comparer à null : on teste seulement sa validité)
+	if not is_instance_valid(halo_npc):
 		halo_npc = null
 	var pick: NpcActor = null
 	if ok and not is_open() and not _blocked():
