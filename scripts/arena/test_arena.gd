@@ -46,6 +46,8 @@ const EXPEDITION_FINISH := preload("res://scripts/visual/expedition_rope_finish.
 const EXPEDITION_HUD := preload("res://scripts/ui/expedition_cloche_hud.gd")
 var _expedition_fx: Node2D
 var _expedition_camera_splice := Vector2.ZERO
+var _expedition_guest_camera_visit := -1
+var _expedition_guest_camera_pixel := Vector2.ZERO
 var _expedition_camera_elapsed := 0.0
 const EXPEDITION_CAMERA_SETTLE := 0.80
 const EXPEDITION_RAT_FEET := Vector2(1210, 866)
@@ -2555,6 +2557,10 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 			climber.rope_exit_dir = 1
 			climber.on_rope = false
 	if _is_remote_view():
+		if _expedition_guest_camera_visit == _client_sector_version and id == BiomeLayout.FORET_ENTRY:
+			camera.global_position = EXPEDITION_SPLICE_FORET_ANCHOR + CAMERA_OFFSET
+			camera.reset_smoothing()
+			camera.force_update_scroll()
 		_client_coop_gold = Vector2i.ZERO
 		hud.banner = ""  # la bannière du nouveau secteur arrive par les méta-données
 		_apply_pending_meta()
@@ -6286,7 +6292,7 @@ func _process(_delta: float) -> void:
 	# Pas de secousse dans un bloc Organica : son cadrage borné ne doit jamais dévoiler le vide (relecture Floz, 18/12).
 	var shake_offset: Vector2 = Juice.camera_offset(_delta)
 	camera.offset = shake_offset if organica_block_mount == null else Vector2.ZERO
-	if h != null:
+	if h != null and _expedition_guest_camera_visit < 0:
 		var desired := h.global_position + h.visual_offset + CAMERA_OFFSET
 		if organica_block_mount == null or not _block_camera.update(camera, desired, organica_block_mount, _delta):
 			camera.global_position = desired
@@ -8677,6 +8683,16 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 	var reloaded: bool = _client_reload_pending
 	_client_reload_pending = false
 	if snap["e"] != encounter or int(snap.get("sv", 0)) != _client_sector_version:
+		var next_visit := int(snap.get("sv", 0))
+		var climber := local_hero()
+		if _expedition_guest_camera_visit >= 0 and is_instance_valid(climber):
+			climber.show()  # une visite différente annule la présentation en attente
+		_expedition_guest_camera_visit = -1
+		if (encounter == PuitsCloisons.ID and snap["e"] == BiomeLayout.FORET_ENTRY
+				and _cloche_remote_active and not _client_loading and is_instance_valid(climber)):
+			_expedition_guest_camera_pixel = climber.get_global_transform_with_canvas() * climber.visual_offset
+			_expedition_guest_camera_visit = next_visit
+			climber.hide()  # n'affiche jamais des pieds des Puits dans le repère Forêt
 		var g: Dictionary = snap.get("gen", {})
 		var next_block: Variant = g.get(OrganicaBlockWire.KEY)
 		var keep_beasts: bool = (organica_block_mount != null and net_config.get(OrganicaBlockWire.KEY, false) == true
@@ -8787,6 +8803,24 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 		# Héros changé (au refuge) : l'historique de prédiction ne vaut plus -> recalage franc.
 		var swapped: bool = h.data != null and h.data.hero_id != entry[1]["d"]
 		h.apply_net_state(entry[1], hero_data_by_id)
+		if (_expedition_guest_camera_visit == _client_sector_version and slot == local_slot
+				and encounter == BiomeLayout.FORET_ENTRY and not _client_loading):
+			var feet: Variant = entry[1].get("p")
+			if feet is Vector2 and feet.is_finite():
+				# L'instantané porte déjà la position dans le nouveau repère. Ne pas afficher
+				# un pas de rendu avec les coordonnées des Puits avant la réconciliation.
+				_expedition_guest_camera_visit = -1
+				h.global_position = feet
+				h.visual_offset = Vector2.ZERO
+				h.show()
+				camera.global_position = h.global_position + CAMERA_OFFSET
+				camera.reset_smoothing()
+				camera.force_update_scroll()
+				if absf(feet.x - EXPEDITION_SPLICE_FORET_ANCHOR.x) < 48.0:
+					_expedition_camera_splice = (h.get_global_transform_with_canvas().origin - _expedition_guest_camera_pixel).round()
+					_expedition_camera_elapsed = 0.0
+					camera.offset += _expedition_camera_splice
+					camera.force_update_scroll()
 		if _client_loading:
 			if h.predicted:
 				h.process_mode = Node.PROCESS_MODE_DISABLED

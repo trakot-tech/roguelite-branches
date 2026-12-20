@@ -566,6 +566,7 @@ func _begin_title(first: StringName) -> void:
 	_refuge.z_index = 0
 	_refuge.title_left = 287.0
 	_refuge.title_zoom = 0.94
+	_refuge.expedition_lumiere = 1.0 if ExpeditionCloche.day_at_start(_menu_save_dir()) else 0.0
 	_refuge.effects_enabled = GameSettings.effects_scale() > 0.0
 	add_child(_refuge)
 	move_child(_refuge, _veil.get_index())
