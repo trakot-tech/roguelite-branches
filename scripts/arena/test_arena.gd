@@ -87,12 +87,56 @@ func _cloche_checkpoint() -> void:
 		hud.banner = "La cloche a sonné, mais l’état de l’essai n’a pas pu être sauvegardé."
 
 
+## Vrai pendant la première expédition (solo, ou à deux côté hôte et côté invité d'après l'instantané).
 func _cloche_essai_actif() -> bool:
-	return expedition_cloche_essai and not net.is_host() and not net.is_client() and heroes.size() == 1
+	if net.is_client():
+		return _cloche_remote_active
+	if not expedition_cloche_essai:
+		return false
+	if net.is_host():
+		return expedition_cloche_jeu and coop_biomes_active
+	return heroes.size() == 1
+
+## Jeu à deux : drapeaux reçus de l'hôte (actif, jour).
+var _cloche_remote_active := false
+const ROPE_RETURN_HINT := "Le retour attend toute l'équipe."
+
+## Côté hôte : [actif, jour, état de la cabane] ; vide hors expédition.
+func cloche_net_state() -> Array:
+	if net.is_client() or not _cloche_essai_actif():
+		return []
+	var out: Array = [1, 1 if _cloche_jour else 0]
+	if encounter == BiomeLayout.FORET_ENTRY and is_instance_valid(_cabane):
+		out.append(_cabane.net_state())
+	return out
+
+## Côté invité, avant tout chargement de carte (même ordre que le drapeau « bourg »).
+func _cloche_apply_flags(state: Variant) -> void:
+	var arr: Array = state if state is Array else []
+	_cloche_remote_active = arr.size() >= 2 and int(arr[0]) == 1
+	if _cloche_remote_active:
+		_cloche_jour = int(arr[1]) == 1
+
+func _cloche_apply_remote(state: Variant) -> void:
+	var arr: Array = state if state is Array else []
+	if arr.size() < 3 or not arr[2] is Array or encounter != BiomeLayout.FORET_ENTRY or _client_loading:
+		return
+	if not is_instance_valid(_cabane):
+		_mount_cabane_view()  # l'invité monte le décor dès que l'hôte annonce la cabane (acteurs par l'instantané)
+	var h := local_hero()
+	_cabane.apply_net_state(arr[2], h.global_position if h != null else Vector2(INF, INF))
+	for node: Node in actors.get_children():
+		if node is CabanePredateur:
+			(node as CanvasItem).visible = _cabane.interior
+	gate_hint = _cabane.prompt_for(h.global_position) if h != null else ""
 
 func _cloche_step(delta: float) -> bool:
 	if not _cloche_essai_actif():
 		return false
+	if net.is_client():
+		return encounter == BiomeLayout.FORET_ENTRY and is_instance_valid(_cabane)
+	if net.is_host():
+		return _cloche_team_step(delta)
 	var expedition_hud := hud as EXPEDITION_HUD
 	if expedition_hud != null:
 		expedition_hud.bell_objective_alpha = 0.0
@@ -129,6 +173,68 @@ func _cloche_step(delta: float) -> bool:
 		if leave:
 			_travel_to_sector.call_deferred(SectorDefs.START, "home")
 	return true
+
+## Jeu à deux (hôte) : la cabane avance pour toute l'équipe ; une seule pièce partagée, retour ensemble.
+func _cloche_team_step(delta: float) -> bool:
+	if encounter != BiomeLayout.FORET_ENTRY or not is_instance_valid(_cabane):
+		return false
+	var visitors: Array = []
+	var team := present_heroes()
+	for h: Hero in team:
+		if not h.is_dead():
+			visitors.append([h.player_slot, h.global_position, h.intent.interact_held])
+	var me := local_hero()
+	var result := _cabane.team_advance(delta, visitors, me.global_position if me != null else Vector2(INF, INF))
+	if result["enter"]:
+		for h: Hero in team:
+			if _cabane.to_local(h.global_position).x < ExpeditionCloche.LEFT_OUT_X \
+					or _cabane.to_local(h.global_position).x > ExpeditionCloche.DOOR_OUT_X \
+					or not _cabane.door_available(h.global_position):
+				_cloche_move_hero(h, _cabane.inside_feet())
+	elif int(result["exit_side"]) != 0:
+		var side: int = result["exit_side"]
+		for h: Hero in team:
+			var local_x := _cabane.to_local(h.global_position).x
+			if local_x >= ExpeditionCloche.LEFT_OUT_X and local_x <= ExpeditionCloche.DOOR_OUT_X:
+				_cloche_move_hero(h, _cabane.outside_feet(side))
+	if is_instance_valid(_cabane.foe):
+		_cabane.foe.visible = _cabane.interior
+	if is_instance_valid(_expedition_approach):
+		_expedition_approach.set_physics_process(not _cabane.interior)
+		_expedition_approach.visible = not _cabane.interior
+		_expedition_approach.global_position.x = minf(ExpeditionCloche.LOUP_STOP_X, _expedition_approach.global_position.x)
+	gate_hint = _cabane.prompt_for(me.global_position) if me != null else ""
+	if _cabane.rang > 0 and not _cloche_ever_rang:
+		_cloche_ever_rang = true
+		_cloche_checkpoint()
+	if _cabane.phase == ExpeditionCloche.Phase.JOUR:
+		_cloche_jour = true
+	if result["leave"] and not _coop_gate_in_progress and (_coop_team_ready() or _coop_c1_guest_absent()):
+		_cloche_team_return.call_deferred()
+	elif result["some_leave"]:
+		gate_hint = ROPE_RETURN_HINT
+	return true
+
+func _mount_cabane_view() -> void:
+	_cabane = ExpeditionCloche.new()
+	_cabane.name = "ExpeditionCloche"
+	_cabane.position.x = ExpeditionCloche.CABANE_SHIFT
+	level.add_child(_cabane)
+	_mount_expedition_fissure(EXPEDITION_SPLICE_FORET_ANCHOR, false)
+	_cabane.bind_forest_views(level)
+
+func _cloche_move_hero(h: Hero, feet: Vector2) -> void:
+	h.global_position = feet
+	h.velocity = Vector2.ZERO
+
+func _cloche_team_return() -> void:
+	if _coop_gate_in_progress or encounter != BiomeLayout.FORET_ENTRY:
+		return
+	_coop_gate_in_progress = true
+	for gate: SectorGate in gates:
+		gate.hold = 0.0
+	_travel_to_sector(SectorDefs.START, "home")
+	_coop_gate_in_progress = false
 
 ## Prolonge seulement le témoin solo : le pied du massif reste sur le même sol.
 ## La vraie carte / son identité réseau ne sont pas remplacées.
@@ -593,11 +699,11 @@ func _ready() -> void:
 		expedition_cloche_essai = true
 		net_config["save_dir"] = ""  # jamais d’écriture dans la partie normale
 		_cloche_save_path = ExpeditionCloche.SAVE_PATH
-	if mode == "solo" and expedition_cloche_jeu and not expedition_cloche_essai:
+	if mode in ["solo", "host"] and expedition_cloche_jeu and not expedition_cloche_essai:
 		expedition_cloche_essai = true
 		var game_dir := String(net_config.get("save_dir", ""))
 		_cloche_save_path = "" if game_dir.is_empty() else game_dir.path_join(ExpeditionCloche.WORLD_FILE)
-	if mode == "solo" and expedition_cloche_essai:
+	if mode in ["solo", "host"] and expedition_cloche_essai:
 		# Chemin jetable distinct pour la seule recette automatisée (le jeu normal garde son dossier de partie).
 		if net_config.has("net_test") and not expedition_cloche_jeu:
 			_cloche_save_path = String(net_config.get("test_cloche_path", ""))
@@ -2203,6 +2309,8 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 		_current_def = def
 		current_gen = {}
 	var intro_cabane := id == BiomeLayout.FORET_ENTRY and _cloche_essai_actif() and not _cloche_jour
+	# Identité réseau = salle d'origine : l'invité la reconstruit puis applique le même aménagement de l'expédition.
+	var identity_def := def
 	if intro_cabane:
 		def = def.duplicate(true)
 		_current_def = def
@@ -2214,7 +2322,7 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	if cloisons and coop_biomes_active:
 		current_gen = _client_gen if trial_guest_room else PuitsCloisons.identity(entry)
 	elif not room.is_empty() and coop_biomes_active:
-		current_gen = _client_gen if trial_guest_room else _coop_room_identity(id, entry, def)
+		current_gen = _client_gen if trial_guest_room else _coop_room_identity(id, entry, identity_def)
 	if net.is_host() and (coop_biomes_active or not current_gen.is_empty()):
 		net.host_begin_map_visit()
 	_room_entry = "" if room.is_empty() else entry
@@ -2464,15 +2572,11 @@ func load_sector(id: StringName, entry: String = "", verified_room: Dictionary =
 	for pos: Vector2 in def["dummies"]:
 		_spawn(REFUGE_DUMMY_SCENE if def.get("bourg", false) else DUMMY_SCENE, pos)
 	if intro_cabane:
-		_cabane = ExpeditionCloche.new()
-		_cabane.name = "ExpeditionCloche"
-		_cabane.position.x = ExpeditionCloche.CABANE_SHIFT
-		level.add_child(_cabane)
-		_mount_expedition_fissure(EXPEDITION_SPLICE_FORET_ANCHOR, false)
-		_cabane.bind_forest_views(level)
-		_cabane.mount_predator(actors)
-		_expedition_approach = _spawn_expedition_mob(&"loup", EXPEDITION_WOLF_FEET)
-	elif id == PuitsCloisons.ID and _cloche_essai_actif() and not _cloche_jour:
+		_mount_cabane_view()
+		if not _is_remote_view():  # chez l'invité, le Charognard et le loup arrivent par l'instantané
+			_cabane.mount_predator(actors)
+			_expedition_approach = _spawn_expedition_mob(&"loup", EXPEDITION_WOLF_FEET)
+	elif id == PuitsCloisons.ID and _cloche_essai_actif() and not _cloche_jour and not _is_remote_view():
 		_spawn_expedition_mob(&"rat_geant", EXPEDITION_RAT_FEET)
 	_remaining = 0
 	# Brume des filets : mêmes postes, même nombre ; les lanceurs se terrent, des rôdeurs myopes sortent.
@@ -4072,18 +4176,25 @@ func _cloisons_threshold_step() -> bool:
 		return false
 	gate_hint = ""
 	var carry_rope := _expedition_rock_exit()
-	var before_pixel := team[0].get_global_transform_with_canvas().origin if carry_rope else Vector2.ZERO
-	var before_feet := team[0].global_position
-	var before_velocity := team[0].velocity
+	var me := local_hero()
+	var before_pixel := me.get_global_transform_with_canvas().origin if carry_rope and me != null else Vector2.ZERO
+	# Chaque grimpeur garde sa place sur la corde (à deux : l'équipe entière, déjà en haut).
+	var carried: Array = []
+	for h: Hero in team:
+		carried.append([h, h.global_position, h.velocity])
 	var before_title := hud.encounter_name
 	if carry_rope and _enter_foret_by_rope():
-		var climber := local_hero()
+		for entry: Array in carried:
+			var grimpeur: Hero = entry[0]
+			if not is_instance_valid(grimpeur):
+				continue
+			grimpeur.global_position = (entry[1] as Vector2) - EXPEDITION_SPLICE_PUITS_ANCHOR + EXPEDITION_SPLICE_FORET_ANCHOR
+			grimpeur.velocity = entry[2]
+			grimpeur.rope = EXPEDITION_ROPE_FOREST
+			grimpeur.on_rope = true
+			grimpeur.rope_exit_dir = 1
+		var climber := me
 		if climber != null:
-			climber.global_position = before_feet - EXPEDITION_SPLICE_PUITS_ANCHOR + EXPEDITION_SPLICE_FORET_ANCHOR
-			climber.velocity = before_velocity
-			climber.rope = EXPEDITION_ROPE_FOREST
-			climber.on_rope = true
-			climber.rope_exit_dir = 1
 			_expedition_rope_arrival = true
 			_expedition_arrival_title = hud.encounter_name
 			hud.encounter_name = before_title
@@ -8585,6 +8696,7 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 		if coop_biomes_active:
 			biome_mode = true
 		refuge_bourg = coop_biomes_active and snap.get("bourg", false) == true
+		_cloche_apply_flags(snap.get("cl", []) if coop_biomes_active else [])
 		_coop_pending_room = {}
 		_coop_client_maps = {}
 		_coop_plan_blocked = false
@@ -8601,6 +8713,9 @@ func client_apply_snapshot(snap: Dictionary) -> void:
 		# Journal de l'invité : changements de secteur aussi (les dégâts y sont regroupés).
 		if session_log != null and ENCOUNTERS.has(snap["e"]):
 			session_log.sector(String(snap["e"]), ENCOUNTERS[snap["e"]]["title"])
+	if coop_biomes_active:
+		_cloche_apply_flags(snap.get("cl", []))
+		_cloche_apply_remote(snap.get("cl", []))
 	if snap.has(OrganicaBlockWire.KEY):
 		var packet: Variant = snap[OrganicaBlockWire.KEY]
 		if net_config.get(OrganicaBlockWire.KEY, false) != true or not packet is Dictionary \

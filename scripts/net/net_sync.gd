@@ -1509,6 +1509,10 @@ func build_snapshot() -> Dictionary:
 		snap_out["coop_v4"] = true
 		if arena.refuge_bourg:
 			snap_out["bourg"] = true
+		# Première expédition à deux : drapeaux posés AVANT le chargement de la carte chez l'invité.
+		var cloche := arena.cloche_net_state()
+		if not cloche.is_empty():
+			snap_out["cl"] = cloche
 		snap_out["vg"] = arena.coop_gates_state()
 	var block := arena.organica_block_snapshot()
 	if not block.is_empty():
@@ -1611,6 +1615,7 @@ const ENTITY_REGISTRY: Dictionary = {
 	&"grunt": "res://scenes/enemies/grunt.tscn",
 	&"boss": "res://scenes/enemies/boss_draft.tscn",
 	&"lanceur": "res://scenes/enemies/lanceur.tscn",
+	&"cabane_predateur": "res://scenes/enemies/cabane_predateur.tscn",
 	&"loup": "res://scripts/enemies/beasts/loup.gd",
 	&"sanglier": "res://scripts/enemies/beasts/sanglier.gd",
 	&"rat_geant": "res://scripts/enemies/beasts/rat_geant.gd",

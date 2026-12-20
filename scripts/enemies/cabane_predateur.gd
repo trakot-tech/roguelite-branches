@@ -1,6 +1,6 @@
 class_name CabanePredateur
 extends Enemy
-## Prédateur de l'essai solo, hors graphe des chefs et hors réseau.
+## Prédateur de la première expédition, hors graphe des chefs ; affiché chez l'invité par l'instantané.
 const ATLAS := preload("res://art/expedition/predateur/charognard_atlas.png")
 const CELL := Vector2(80, 56)
 const PIVOT := Vector2(40, 51)
@@ -196,3 +196,32 @@ func _draw_telegraphs() -> void:
 		var end := to_local(Vector2(clampf(global_position.x - float(facing) * 18.0, (LEFT + encounter_offset_x), (RIGHT + encounter_offset_x)), FLOOR - 2.0))
 		var start := to_local(Vector2(clampf(global_position.x - float(facing) * 33.0, (LEFT + encounter_offset_x), (RIGHT + encounter_offset_x)), FLOOR - 2.0))
 		draw_line(start, end, Color("#a27d65"), 2.0)
+
+
+# --- Jeu à deux : affichage chez l'invité ------------------------------------
+func net_type() -> StringName:
+	return &"cabane_predateur"
+
+func attack_by_id(id: StringName) -> AttackSpec:
+	if id == bond.id:
+		return bond
+	if id == balayage.id:
+		return balayage
+	return null
+
+func net_state() -> Dictionary:
+	var s := super.net_state()
+	s["al"] = alerted
+	s["rv"] = reveal
+	s["ox"] = encounter_offset_x
+	s["aa"] = _attack_area
+	s["vis"] = visible  # caché tant que l'équipe n'est pas entrée dans la cabane
+	return s
+
+func apply_net_state(s: Dictionary) -> void:
+	alerted = bool(s.get("al", alerted))
+	reveal = float(s.get("rv", reveal))
+	encounter_offset_x = float(s.get("ox", encounter_offset_x))
+	_attack_area = s.get("aa", _attack_area)
+	visible = bool(s.get("vis", visible))
+	super.apply_net_state(s)
