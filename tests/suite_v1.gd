@@ -718,7 +718,7 @@ func test_u6_remap_conflicts_reset_persistence() -> void:
 	var dodge_before: Array[int] = InputRemap.pad_of(&"dodge")
 	t.check(InputRemap.conflict(&"dodge", JOY_BUTTON_A, true) == &"jump", "U6 : conflit manette detecte (A est deja a Saut)")
 	r = InputRemap.rebind(&"dodge", JOY_BUTTON_A, true)
-	t.check(r["ok"] and _u6_has_pad(&"dodge", JOY_BUTTON_A) and not _u6_has_pad(&"dodge", JOY_BUTTON_B) and _u6_has_pad(&"jump", JOY_BUTTON_B)
+	t.check(r["ok"] and _u6_has_pad(&"dodge", JOY_BUTTON_A) and not _u6_has_pad(&"dodge", JOY_BUTTON_RIGHT_SHOULDER) and _u6_has_pad(&"jump", JOY_BUTTON_RIGHT_SHOULDER)
 			and InputRemap.pad_of(&"jump") == dodge_before and not InputRemap.pad_of(&"jump").is_empty(),
 		"U6 : remappage manette applique + echange en cas de conflit")
 	t.check(not InputRemap.rebind(&"jump", JOY_BUTTON_START, true)["ok"] and not InputRemap.rebind(&"jump", JOY_BUTTON_DPAD_UP, true)["ok"] \
@@ -733,7 +733,7 @@ func test_u6_remap_conflicts_reset_persistence() -> void:
 	InputRemap.reset_all()
 	GameSettings.save_settings()
 	t.check(not InputRemap.is_custom() and _u6_has_key(&"jump", KEY_SPACE) and _u6_has_key(&"attack", KEY_J) and _u6_has_key(&"attack", KEY_X) and not _u6_has_key(&"attack", KEY_G)
-			and _u6_has_pad(&"dodge", JOY_BUTTON_B) and _u6_has_pad(&"dodge", JOY_BUTTON_RIGHT_SHOULDER) and _u6_has_pad(&"jump", JOY_BUTTON_A) and Hud.help_text() == Hud.HELP_TEXT,
+			and not _u6_has_pad(&"dodge", JOY_BUTTON_B) and _u6_has_pad(&"dodge", JOY_BUTTON_RIGHT_SHOULDER) and _u6_has_pad(&"jump", JOY_BUTTON_A) and Hud.help_text() == Hud.HELP_TEXT,
 		"U6 : « Par defaut » restaure toutes les commandes d'origine (clavier, manette, aide) et le fichier")
 	var after := ConfigFile.new()
 	after.load(GameSettings.path())
@@ -899,7 +899,7 @@ func test_u6_review_fixes() -> void:
 	bad.set_value("commandes", "manette_zone", [-1])
 	bad.save(GameSettings.path())
 	GameSettings.load_settings()
-	t.check(not InputRemap.is_custom() and _u6_has_key(&"jump", KEY_SPACE) and _u6_has_key(&"attack", KEY_J) and _u6_has_pad(&"dodge", JOY_BUTTON_B),
+	t.check(not InputRemap.is_custom() and _u6_has_key(&"jump", KEY_SPACE) and _u6_has_key(&"attack", KEY_J) and _u6_has_pad(&"dodge", JOY_BUTTON_RIGHT_SHOULDER),
 		"U6 revue : codes hors plage dans le fichier -> commandes par defaut")
 	# 3. Partages avec ui_* : explicites (Espace, fleches, A, B) ; tout autre code porte par ui_* est refuse partout.
 	t.check(not InputRemap.is_reserved(KEY_SPACE, false) and not InputRemap.is_reserved(JOY_BUTTON_A, true) and InputRemap.is_reserved(KEY_KP_ENTER, false),

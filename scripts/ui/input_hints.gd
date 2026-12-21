@@ -17,14 +17,14 @@ const KEY_NAMES: Dictionary = {
 	&"move": "Flèches/ZQSD", &"down": "Bas",
 }
 const PAD_NAMES: Dictionary = {
-	&"interact": "LB", &"jump": "A", &"attack": "X", &"zone": "Y", &"dodge": "B",
-	&"heavy": "RT", &"guard": "LT", &"tech": "Clic stick G", &"ultimate": "Clic stick D", &"voie": "Select",
+	&"interact": "LB", &"jump": "A", &"attack": "X", &"zone": "B", &"dodge": "RB",
+	&"heavy": "Y", &"guard": "LT", &"tech": "Clic stick G", &"ultimate": "Clic stick D", &"voie": "Select",
 	&"pause": "Start", &"swap_hero": "Start (pause)", &"up_down": "Croix haut/bas", &"accept": "A",
 	&"move": "Stick/croix", &"down": "Bas",
 }
 const PAD_NAMES_PS: Dictionary = {
-	&"interact": "L1", &"jump": "Croix", &"attack": "Carré", &"zone": "Triangle", &"dodge": "Rond",
-	&"heavy": "R2", &"guard": "L2", &"tech": "L3", &"ultimate": "R3", &"voie": "Create",
+	&"interact": "L1", &"jump": "Croix", &"attack": "Carré", &"zone": "Rond", &"dodge": "R1",
+	&"heavy": "Triangle", &"guard": "L2", &"tech": "L3", &"ultimate": "R3", &"voie": "Create",
 	&"pause": "Options", &"swap_hero": "Options (pause)", &"up_down": "Flèches haut/bas", &"accept": "Croix",
 	# « croix » désigne ici le bouton Croix : la croix directionnelle s'appelle « flèches » (comme l'aide F1).
 	&"move": "Stick/flèches", &"down": "Bas",

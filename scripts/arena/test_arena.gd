@@ -119,6 +119,30 @@ func _cloche_apply_flags(state: Variant) -> void:
 	if _cloche_remote_active:
 		_cloche_jour = int(arr[1]) == 1
 
+var _coop_bell_objective_started := false
+var _coop_bell_objective_left := 0.0
+
+## Présentation locale de l'état autoritaire existant. L'invite de portée reste indépendante.
+func _update_coop_bell_objective(delta: float) -> void:
+	var waiting := (net.is_host() or net.is_client()) and _cloche_essai_actif() \
+		and encounter == BiomeLayout.FORET_ENTRY and not _client_loading and is_instance_valid(_cabane) \
+		and _cabane.phase == ExpeditionCloche.Phase.CLOCHE and _cabane.rang == 0
+	if not waiting:
+		_coop_bell_objective_started = false
+		_coop_bell_objective_left = 0.0
+		hud.show_coop_bell_objective(0.0)
+		return
+	if not _coop_bell_objective_started:
+		_coop_bell_objective_started = true
+		_coop_bell_objective_left = ExpeditionCloche.BELL_OBJECTIVE_SECONDS
+	else:
+		_coop_bell_objective_left = maxf(0.0, _coop_bell_objective_left - delta)
+	var me := local_hero()
+	var show := _cabane.interior and is_instance_valid(me) and not me.is_dead() and not me.absent \
+		and not _cabane.bell_available(me.global_position)
+	hud.show_coop_bell_objective(minf(1.0, _coop_bell_objective_left * 3.0) if show else 0.0)
+
+
 func _cloche_apply_remote(state: Variant) -> void:
 	var arr: Array = state if state is Array else []
 	if arr.size() < 3 or not arr[2] is Array or encounter != BiomeLayout.FORET_ENTRY or _client_loading:
@@ -6283,6 +6307,7 @@ func _process(_delta: float) -> void:
 			_organica_habillage.show_rank(OrganicaHostility.rank(organica.hostility()))
 	_update_retenue_art()
 	_update_organica_minimap()
+	_update_coop_bell_objective(_delta)
 	if not _coop_travel_pending.is_empty():
 		if not net.guest_connected():
 			_cancel_coop_travel("Le partenaire s’est déconnecté.", true)
