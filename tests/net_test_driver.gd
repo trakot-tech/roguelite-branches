@@ -3311,7 +3311,7 @@ func _talk_view() -> Dictionary:
 	return {"open": tk.is_open(), "speaker": tk.box.speaker, "line": tk.line_id, "lines": tk.box.current_lines().size(),
 		"device": net.use_device_input, "intent": Array(net.local_intent.pack()),
 		"page": tk.box.page, "seq": net._seq, "talking": net.local_intent.talking,
-		"cancel_held": tk.pressed(&"ui_cancel"), "dodge_held": tk.pressed(&"dodge"),
+		"cancel_held": tk.pressed(&"ui_cancel"), "dodge_held": tk.pressed(&"dodge"), "zone_held": tk.pressed(&"zone"),
 		"jump_held": tk.pressed(&"jump") or bool(tk._prev.get(&"jump", false)),
 		"prompt": (tk.target.prompt_text() if tk.target != null and is_instance_valid(tk.target) else "")}
 
@@ -3511,7 +3511,8 @@ func _host_pnj() -> void:
 	tv = v.get("talk", {})
 	var held_seq: int = int(tv.get("seq", -1)) + 1
 	var applied_held := await wait_until(func() -> bool: return net._last_applied_seq >= held_seq, 5.0)
-	var held_locked: bool = applied_held and bool(tv.get("dodge_held", false)) and not bool(tv.get("device", true)) and gh.intent.talking
+	# 21/12 : Rond = ui_cancel ET zone (esquive passée sur R1) ; l'action de jeu partagée reste tenue, sans effet.
+	var held_locked: bool = applied_held and bool(tv.get("zone_held", false)) and not bool(tv.get("device", true)) and gh.intent.talking
 	c_talk.rpc_id(net._guest_peer, "pad_b_up")
 	v = await report_until(func(view: Dictionary) -> bool:
 		var talk: Dictionary = view.get("talk", {})
