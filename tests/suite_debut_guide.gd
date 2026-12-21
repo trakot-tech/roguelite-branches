@@ -175,11 +175,11 @@ func test_hints() -> void:
 		"Invites clavier : jetons remplacés (« Bas + Espace : descendre », « Échap : passer »)")
 	InputHints.using_pad = true
 	GameSettings.pad_style_mode = 1
-	t.check(InputHints.fill("{move}|{jump}|{attack}|{zone}|{dodge}|{interact}|{pause}") == "Stick/croix|A|X|Y|B|LB|Start",
-		"Invites manette Xbox : Stick/croix, A, X, Y, B, LB, Start")
+	t.check(InputHints.fill("{move}|{jump}|{attack}|{zone}|{dodge}|{interact}|{pause}") == "Stick/croix|A|X|B|RB|LB|Start",
+		"Invites manette Xbox : Stick/croix, A, X, B, RB, LB, Start")
 	GameSettings.pad_style_mode = 2
 	var ps: String = InputHints.fill("{move}|{down}|{jump}|{attack}|{zone}|{dodge}|{interact}|{pause}")
-	t.check(ps == "Stick/flèches|Bas|Croix|Carré|Triangle|Rond|L1|Options",
+	t.check(ps == "Stick/flèches|Bas|Croix|Carré|Rond|R1|L1|Options",
 		"Invites manette PS5 : %s (la croix directionnelle s'appelle « flèches », comme l'aide F1)" % ps)
 	GameSettings.pad_style_mode = 0
 	InputHints.using_pad = false
@@ -496,7 +496,7 @@ func test_invites_devices() -> void:
 	await t._frames(3)
 	ps.append(g.invite_shown())
 	var want: Array = [["guide.invite.bouger", "Stick/flèches"], ["guide.invite.sauter", "Croix"], ["guide.invite.descendre", "Croix"],
-		["guide.invite.attaquer", "Carré"], ["guide.invite.zone", "Triangle"], ["guide.invite.esquiver", "Rond"]]
+		["guide.invite.attaquer", "Carré"], ["guide.invite.zone", "Rond"], ["guide.invite.esquiver", "R1"]]
 	var ps_ok: bool = ps.size() == want.size()
 	for n: int in mini(ps.size(), want.size()):
 		ps_ok = ps_ok and ps[n] == GuideTexts.shown(String(want[n][0])) and ps[n].contains(String(want[n][1]))

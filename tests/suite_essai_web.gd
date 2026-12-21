@@ -1,5 +1,5 @@
 extends RefCounted
-## Version navigateur d'essai (CombatPreview) : combos et Game Feel allumés seulement dans le jeu Web.
+## Version navigateur (CombatPreview) : depuis le 21/12, mêmes combos que sur PC ; seule la pression des bêtes s'allume.
 ## Hors Web (PC, jeu à 2, tests), rien ne change.
 
 var t: Node
@@ -13,8 +13,10 @@ func run(runner: Node) -> void:
 	t.check(not applied_desktop and _read().values().all(func(v: bool) -> bool: return not v),
 		"Essai Web · hors navigateur, aucun interrupteur ne s'allume %s" % [_read()])
 	var applied_web := CombatPreview.apply(true)
-	t.check(applied_web and _read().values().all(func(v: bool) -> bool: return v),
-		"Essai Web · dans le navigateur, combos et Game Feel sont allumés %s" % [_read()])
+	var flags := _read()
+	var only_pressure := flags.keys().all(func(k: String) -> bool: return flags[k] == (k == "pression"))
+	t.check(applied_web and only_pressure,
+		"Essai Web · dans le navigateur, mêmes combos validés que sur PC (P04 coupé), pression des bêtes allumée %s" % [flags])
 	t.check(not SabreurKit.pilot_windup, "Essai Web · la préparation du coup léger reste coupée")
 	_write(saved)
 

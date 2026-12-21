@@ -8,9 +8,9 @@ var t: Node
 ## Bouton PS5 (nom affiché) -> [indice SDL de Godot, actions de jeu attendues].
 const PS5: Array = [
 	["Croix", JOY_BUTTON_A, [&"jump"]],
-	["Rond", JOY_BUTTON_B, [&"dodge"]],
+	["Rond", JOY_BUTTON_B, [&"zone"]],  # 21/12 : Rond = zone, esquive sur R1
 	["Carré", JOY_BUTTON_X, [&"attack"]],
-	["Triangle", JOY_BUTTON_Y, [&"zone"]],
+	["Triangle", JOY_BUTTON_Y, [&"heavy"]],  # 21/12 : Triangle = lourde (T des combos)
 	["R1", JOY_BUTTON_RIGHT_SHOULDER, [&"dodge"]],
 	["L1", JOY_BUTTON_LEFT_SHOULDER, [&"interact"]],
 	["L3", JOY_BUTTON_LEFT_STICK, [&"tech"]],
@@ -71,8 +71,8 @@ func run(runner: Node) -> void:
 	t.check(conflicts.is_empty(), "Manette PS5 : aucun bouton ne déclenche deux actions de jeu (%s)" % [conflicts])
 	t.check(unnamed.is_empty(), "Manette PS5 : tous les boutons câblés ont un nom PlayStation (sans nom : %s)" % [unnamed])
 	# Les invites en jeu suivent le même câblage.
-	t.check(InputHints.key(&"jump") == "Croix" and InputHints.key(&"attack") == "Carré" and InputHints.key(&"zone") == "Triangle"
-		and InputHints.key(&"dodge") == "Rond" and InputHints.key(&"interact") == "L1" and InputHints.key(&"pause") == "Options",
+	t.check(InputHints.key(&"jump") == "Croix" and InputHints.key(&"attack") == "Carré" and InputHints.key(&"zone") == "Rond"
+		and InputHints.key(&"heavy") == "Triangle" and InputHints.key(&"dodge") == "R1" and InputHints.key(&"interact") == "L1" and InputHints.key(&"pause") == "Options",
 		"Manette PS5 : invites en jeu = câblage (saut %s, attaque %s, zone %s, esquive %s, interagir %s, pause %s)" % [InputHints.key(&"jump"),
 		InputHints.key(&"attack"), InputHints.key(&"zone"), InputHints.key(&"dodge"), InputHints.key(&"interact"), InputHints.key(&"pause")])
 	GameSettings.pad_style_mode = mode0

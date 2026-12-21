@@ -21,13 +21,13 @@ Les versions Windows et Linux sont dans les [Releases](https://github.com/trakot
 | Action | Clavier | Manette |
 |---|---|---|
 | Se déplacer | flèches ou ZQSD | stick / croix |
-| Sauter (bas + saut : descendre) | Espace | A |
-| Attaque (Mage : maintenir pour un tir continu) | J ou X | X |
-| Attaque lourde (maintenir pour charger) | I | RT |
-| Défense | U | LT |
+| Sauter (bas + saut : descendre) | Espace | A / Croix |
+| Attaque légère (Mage : maintenir pour un tir continu) | J ou X | X / Carré |
+| Attaque lourde (maintenir pour charger) | I | Y / Triangle |
+| Défense | U | LT / L2 |
 | Technique / ultime | O / P | Stick gauche / droit (clic) |
-| Attaque de zone (avec recharge) | K ou C | Y |
-| Esquive | L, V ou Maj | B ou RB |
+| Attaque de zone (avec recharge) | K ou C | B / Rond |
+| Esquive | L, V ou Maj | RB / R1 |
 | Prendre, boire, relever (maintenir) | E | LB |
 | Changer de héros (au Refuge) | Tab | Pause → Changer de héros |
 | Pause | Échap | Start / Options |

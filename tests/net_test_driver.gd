@@ -1278,6 +1278,11 @@ func _profile_xp() -> int:
 
 
 ## Première expédition vue par l'invité (ses propres nœuds).
+func _coop_bell_objective_visible() -> bool:
+	var label := arena.hud._hint
+	return label != null and label.visible and label.text == "Sonner la cloche"
+
+
 func _cloche_view() -> Dictionary:
 	var cab: ExpeditionCloche = arena._cabane if is_instance_valid(arena._cabane) else null
 	var pred_visible := false
@@ -1290,6 +1295,7 @@ func _cloche_view() -> Dictionary:
 		"cabane": cab != null, "interior": cab.interior if cab != null else false,
 		"phase": int(cab.phase) if cab != null else -1, "rang": cab.rang if cab != null else 0,
 		"preds": preds, "pred_visible": pred_visible, "hint": arena.gate_hint,
+		"bell_objective": _coop_bell_objective_visible(), "bell_font": arena.hud._hint.get_theme_font_size("font_size"),
 		"roots_off": cab != null and cab.roots != null and cab.roots.disabled}
 
 
@@ -8534,16 +8540,33 @@ func _host_cloche_duo() -> void:
 		return view.get("cloche", {}).get("interior", false) and view["cloche"].get("pred_visible", false), 4.0)
 	check(not v.is_empty(), "Cloche à deux : intérieur et Charognard affichés chez l'invité")
 	_cloche_trace("interieur", v if not v.is_empty() else await report())
+	check(not v.is_empty() and not _coop_bell_objective_visible() and not v["cloche"]["bell_objective"],
+		"Objectif coop : absent pendant le combat des deux côtés")
+	var bell := cab.to_global(Vector2(ExpeditionCloche.BELL_X, ExpeditionCloche.FLOOR_Y))
+	place(host_hero(), bell.x + 56.0, 1)
+	place(guest_hero(), bell.x + 72.0, 1)
+	await wait_s(0.35 + net.sim_latency_ms / 500.0)
 	# Le Charognard tombe (dégâts de recette côté hôte) ; l'invité voit la mort.
 	var foe: Enemy = cab.foe
 	if is_instance_valid(foe):
 		foe.receive_hit(DamageInfo.make(foe.health.max_hp * 4, &"cloche_duo_fixture"), null)
 	var won := await wait_until(func() -> bool: return cab.phase == ExpeditionCloche.Phase.CLOCHE, 3.0)
 	check(won, "Cloche à deux : Charognard vaincu, la cloche attend")
-	# L'invité sonne.
-	var bell := cab.to_global(Vector2(ExpeditionCloche.BELL_X, ExpeditionCloche.FLOOR_Y))
+	v = await report_until(func(view: Dictionary) -> bool:
+		return view.get("cloche", {}).get("bell_objective", false), 2.0)
+	check(_coop_bell_objective_visible() and not v.is_empty(),
+		"Objectif coop : Sonner la cloche affiché à distance chez les deux après victoire")
+	if _has_arg("--qa-large-bell-text"):
+		check(arena.hud._hint.get_theme_font_size("font_size") == 24
+			and int(v.get("cloche", {}).get("bell_font", 0)) == 24,
+			"Objectif coop : invite stock réellement affichée en 24 px chez les deux")
+	# Seul l'invité s'approche : son invite remplace l'objectif, l'hôte le garde.
 	place(guest_hero(), bell.x, 1)
-	await wait_s(0.5 + net.sim_latency_ms / 500.0)
+	v = await report_until(func(view: Dictionary) -> bool:
+		var cl: Dictionary = view.get("cloche", {})
+		return String(cl.get("hint", "")).contains("Sonner la cloche") and not cl.get("bell_objective", true), 1.8)
+	check(_coop_bell_objective_visible() and not v.is_empty(),
+		"Objectif coop : invite à portée chez l'invité, objectif toujours visible à distance chez l'hôte")
 	client_intent({"interact_held": true})
 	var rang := await wait_until(func() -> bool: return cab.rang == 1, 3.0)
 	client_intent({"interact_held": false})
@@ -8551,6 +8574,11 @@ func _host_cloche_duo() -> void:
 	_cloche_trace("cloche", await report())
 	v = await report_until(func(view: Dictionary) -> bool: return view.get("cloche", {}).get("rang", 0) == 1, 4.0)
 	check(not v.is_empty(), "Cloche à deux : la sonnerie est vue chez l'invité")
+	var after := await report_until(func(view: Dictionary) -> bool:
+		var cl: Dictionary = view.get("cloche", {})
+		return cl.get("rang", 0) == 1 and not cl.get("bell_objective", true), 2.0)
+	check(not _coop_bell_objective_visible() and not after.is_empty(),
+		"Objectif coop : disparu des deux HUD après la sonnerie")
 	var day := await wait_until(func() -> bool: return cab.phase == ExpeditionCloche.Phase.JOUR, ExpeditionCloche.SUNRISE_SECONDS + 3.0)
 	v = await report_until(func(view: Dictionary) -> bool:
 		return view.get("cloche", {}).get("jour", false) and view["cloche"].get("roots_off", false), 5.0)
@@ -8567,6 +8595,8 @@ func _host_cloche_duo() -> void:
 	v = await report_until(func(view: Dictionary) -> bool:
 		return view.get("enc") == SectorDefs.START and view.get("cloche", {}).get("jour", false), 8.0)
 	check(home and arena._cloche_jour and not v.is_empty(), "Cloche à deux : retour ensemble au Refuge, de jour chez les deux")
+	check(not v.is_empty() and not _coop_bell_objective_visible() and not v["cloche"]["bell_objective"],
+		"Objectif coop : aucun rappel au retour au Refuge")
 	c_quit.rpc_id(net._guest_peer, 0)
 	await wait_s(0.5)
 	_finish(0 if _failed == 0 else 1)

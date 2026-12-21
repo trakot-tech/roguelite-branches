@@ -6,10 +6,14 @@ extends RefCounted
 ## Restent coupés : la préparation du coup léger (pilot_windup) et tous les essais d'Organica.
 
 
+## 21/12 (remontée du joueur via GPT de Bobby) : les combos validés (CCCC, CTT, CCCT, chorégraphies de reprise) sont
+## ceux du jeu par défaut, interrupteurs P04 coupés. Les allumer dans le navigateur remplaçait ces chorégraphies par
+## l'ancien essai P04 : le navigateur joue maintenant exactement les combos du PC. Seule la pression des bêtes reste.
 static func apply(is_web: bool = OS.has_feature("web")) -> bool:
 	if not is_web:
 		return false
-	set_enabled(true)
+	set_enabled(false)
+	EnemyTactics.pressure_pilot = true
 	return true
 
 
